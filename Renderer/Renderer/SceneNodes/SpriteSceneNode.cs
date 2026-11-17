@@ -43,6 +43,10 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         private readonly float spriteSize;
         private readonly SpriteBorder? border;
 
+        // Position and scale the bounds were last fitted to
+        private Vector3 boundsPosition;
+        private float boundsScale;
+
         public override bool IsPointMarker => true;
 
         /// <summary>
@@ -97,9 +101,26 @@ namespace ValveResourceFormat.Renderer.SceneNodes
 
         public override void Update(Scene.UpdateContext context)
         {
-            Transform = Matrix4x4.CreateScale(spriteSize * PlacementScale)
-                * context.Camera.BillboardMatrix
-                * Matrix4x4.CreateTranslation(Transform.Translation);
+            var scale = spriteSize * PlacementScale;
+            var position = Transform.Translation;
+            var billboard = context.Camera.BillboardMatrix;
+
+            // The camera rotation scaled and placed at the sprite, which is what scale * billboard * translation comes to
+            SetTransformWithinBounds(new Matrix4x4(
+                billboard.M11 * scale, billboard.M12 * scale, billboard.M13 * scale, 0f,
+                billboard.M21 * scale, billboard.M22 * scale, billboard.M23 * scale, 0f,
+                billboard.M31 * scale, billboard.M32 * scale, billboard.M33 * scale, 0f,
+                position.X, position.Y, position.Z, 1f));
+
+            if (position == boundsPosition && scale == boundsScale)
+            {
+                return;
+            }
+
+            // Holds the quad, whose corners are sqrt(2) from its center, however the camera turns
+            boundsPosition = position;
+            boundsScale = scale;
+            BoundingBox = new AABB(position, scale * MathF.Sqrt(2f));
         }
 
         public override void Render(Scene.RenderContext context)

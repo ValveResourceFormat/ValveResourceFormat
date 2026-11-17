@@ -126,6 +126,10 @@ namespace ValveResourceFormat.Renderer
         /// </summary>
         public AABB BoundingBox { get; protected set; }
 
+        /// <summary>Sets the transform without refitting the bounds, for a node whose bounds already hold every transform it takes.</summary>
+        /// <param name="value">The new transform.</param>
+        protected void SetTransformWithinBounds(in Matrix4x4 value) => transform = value;
+
         /// <summary>
         /// Gets or sets the local-space axis-aligned bounding box. Setting this also updates <see cref="BoundingBox"/>.
         /// </summary>
