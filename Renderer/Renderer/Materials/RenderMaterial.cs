@@ -223,8 +223,27 @@ namespace ValveResourceFormat.Renderer.Materials
         /// Gets whether this material can perform early depth priming and then shade with Equal comparison.
         /// An alpha-tested material is primed even when it opts out of the depth prepass.
         /// </summary>
-        public bool CanPrimeDepth => !IsOverlay && !disableDepthTest && !HasInterior
-            && (IsAlphaTest || (IntParams.GetValueOrDefault("F_NO_Z_PREPASS") == 0 && IntParams.GetValueOrDefault("F_DISABLE_Z_PREPASS") == 0));
+        public bool CanPrimeDepth => !IsOverlay && !disableDepthTest && !HasInterior && (IsAlphaTest || !OptsOutOfZPrepass);
+
+        // Read per draw while collecting, so the two lookups are redone only when the int params change
+        private bool OptsOutOfZPrepass
+        {
+            get
+            {
+                if (optsOutOfZPrepassVersion != IntParams.Version || !optsOutOfZPrepassKnown)
+                {
+                    optsOutOfZPrepass = IntParams.GetValueOrDefault("F_NO_Z_PREPASS") != 0 || IntParams.GetValueOrDefault("F_DISABLE_Z_PREPASS") != 0;
+                    optsOutOfZPrepassVersion = IntParams.Version;
+                    optsOutOfZPrepassKnown = true;
+                }
+
+                return optsOutOfZPrepass;
+            }
+        }
+
+        private bool optsOutOfZPrepass;
+        private bool optsOutOfZPrepassKnown;
+        private uint optsOutOfZPrepassVersion;
 
         private readonly RendererContext? Context;
 

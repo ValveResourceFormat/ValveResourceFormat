@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using ValveResourceFormat.Renderer.Editor.Collision;
 using ValveResourceFormat.Renderer.SceneNodes;
 
@@ -12,6 +13,9 @@ namespace ValveResourceFormat.Renderer.Editor;
 public sealed class ToolsVisibility : IDrawFilter
 {
     private readonly HashSet<SceneNode> selectedNodes = [];
+
+    // Tool brush group of each material, found by its name once rather than for every draw, or null for none
+    private readonly ConditionalWeakTable<RenderMaterial, StrongBox<string?>> materialGroups = [];
 
     /// <summary>
     /// Gets or sets whether tools-only content is drawn: entities that only exist in the editor and tools
@@ -108,15 +112,26 @@ public sealed class ToolsVisibility : IDrawFilter
 
         var hiddenGroups = HiddenToolBrushGroups;
         var hiddenByGroup = hiddenGroups.Count > 0
-            && (ToolBrushGroups.GetGroup(material.Material.Name) ?? (material.IsToolsMaterial ? ToolBrushGroups.RootGroup : null)) is { } group
+            && GetToolBrushGroup(material) is { } group
             && (hiddenGroups.Contains((group, null)) || hiddenGroups.Contains((group, ToolBrushGroups.GetEntityClass(node))));
 
-        if ((!hiddenByGroup && (!material.IsToolsMaterial || ShowTools)) || selectedNodes.Contains(node))
+        if ((!hiddenByGroup && (!material.IsToolsMaterial || ShowTools)) || (selectedNodes.Count > 0 && selectedNodes.Contains(node)))
         {
             return DrawVisibility.Drawn;
         }
 
         // A hidden group hides its materials entirely, but hidden tools materials that block light still cast shadows
         return !hiddenByGroup && material.BlocksLight ? DrawVisibility.ShadowOnly : DrawVisibility.Hidden;
+    }
+
+    private string? GetToolBrushGroup(RenderMaterial material)
+    {
+        if (!materialGroups.TryGetValue(material, out var group))
+        {
+            group = new StrongBox<string?>(ToolBrushGroups.GetGroup(material.Material.Name) ?? (material.IsToolsMaterial ? ToolBrushGroups.RootGroup : null));
+            materialGroups.AddOrUpdate(material, group);
+        }
+
+        return group.Value;
     }
 }
