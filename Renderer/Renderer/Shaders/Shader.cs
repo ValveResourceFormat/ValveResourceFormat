@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.Hashing;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Extensions.Logging;
@@ -80,6 +81,14 @@ namespace ValveResourceFormat.Renderer.Shaders
                 Default.IntParams.Clear();
                 Default.VectorParams.Clear();
                 Default.Matrices.Clear();
+                Default.Textures.Clear();
+
+                // Block members are not reported as uniforms, so unlike the loose samplers
+                // StoreUniformLocations picks up, these are seeded from the layout.
+                foreach (var sampler in value.Samplers)
+                {
+                    Default.Textures[sampler.Name] = MaterialLoader.GetDefaultTexture(sampler.Name, sampler.Sampler);
+                }
 
                 AddDefaults(value);
                 AddDefaults(expressionInputs);
@@ -478,9 +487,33 @@ namespace ValveResourceFormat.Renderer.Shaders
             }
 
             AssignTextureUnits(samplers);
+            TrimReservedTextures();
+        }
 
-            // Seeded from the source, where a sampler behind a combo the linker dropped still looks used.
-            ReservedTexturesUsed.RemoveWhere(reserved => ActiveUniformLocation(reserved) == -1);
+        /// <summary>
+        /// Narrows <see cref="ReservedTexturesUsed"/> down to what this variant kept. It is seeded from the
+        /// source, where a sampler behind a dropped combo still looks used.
+        /// </summary>
+        private void TrimReservedTextures()
+        {
+            // A sampler in the scene textures block has no uniform location; the linker instead leaves it
+            // out of the block's active members, which is the invalid index here.
+            string[] blockNames = [.. ReservedTexturesUsed.Where(SceneTexturesLayout.Contains)];
+            var blockIndices = new int[blockNames.Length];
+
+            if (blockNames.Length > 0)
+            {
+                GL.GetUniformIndices(Program, blockNames.Length, blockNames, blockIndices);
+            }
+
+            ReservedTexturesUsed.RemoveWhere(reserved =>
+            {
+                var block = Array.IndexOf(blockNames, reserved);
+
+                return block > -1
+                    ? blockIndices[block] == -1
+                    : ActiveUniformLocation(reserved) == -1;
+            });
         }
 
         /// <summary>
@@ -497,10 +530,10 @@ namespace ValveResourceFormat.Renderer.Shaders
             {
                 var location = ActiveUniformLocation(driverName);
 
-                if (MaterialLoader.ReservedTextureSlotByName.TryGetValue(name, out var slot))
+                if (MaterialLoader.ReservedSamplerByName.TryGetValue(name, out var reserved))
                 {
-                    GL.ProgramUniform1(Program, location, (int)slot);
-                    textureUnits[name] = (int)slot;
+                    GL.ProgramUniform1(Program, location, (int)reserved.Slot);
+                    textureUnits[name] = (int)reserved.Slot;
                     continue;
                 }
 
@@ -542,6 +575,7 @@ namespace ValveResourceFormat.Renderer.Shaders
             GL.UseProgram(Program);
 
             Default.BindGlobals(this);
+            RendererContext.SceneTextures.Bind();
         }
 
         /// <summary>Sets a packed global uniform in this shader's own constant buffer.</summary>
@@ -630,19 +664,33 @@ namespace ValveResourceFormat.Renderer.Shaders
         }
 
 #if DEBUG
-        /// <summary>Checks the offsets <see cref="GlobalsLayout"/> computed against the driver's own std140 layout (debug builds only).</summary>
+        /// <summary>Checks every uniform block this program reads against the layout it was built from.</summary>
         private void VerifyGlobalsLayout()
         {
-            if (GlobalsLayout.Size == 0)
+            VerifyBlockLayout(GlobalsLayout.Members);
+
+            if (GLEnvironment.BindlessTextures)
+            {
+                VerifyBlockLayout(SceneTexturesLayout.Members);
+            }
+        }
+
+        /// <summary>
+        /// Both sides are std140 so the offsets have to agree, but getting it wrong corrupts every material
+        /// silently.
+        /// </summary>
+        private void VerifyBlockLayout(IReadOnlyDictionary<string, GlobalsMember> members)
+        {
+            if (members.Count == 0)
             {
                 return;
             }
 
-            var names = new string[GlobalsLayout.Members.Count];
+            var names = new string[members.Count];
             var expected = new int[names.Length];
             var i = 0;
 
-            foreach (var (name, constant) in GlobalsLayout.Members)
+            foreach (var (name, constant) in members)
             {
                 // The driver names an array by its first element
                 names[i] = constant.ArrayLength > 0 ? $"{name}[0]" : name;
@@ -753,15 +801,33 @@ namespace ValveResourceFormat.Renderer.Shaders
             return textureUnits.GetValueOrDefault(name, -1);
         }
 
-        /// <summary>Binds a texture to the unit of the named sampler uniform, returning <see langword="false"/> if the texture or sampler is absent.</summary>
+        /// <summary>
+        /// Points the named sampler at a texture, returning <see langword="false"/> if the texture or the sampler is absent.
+        /// </summary>
+        /// <remarks>
+        /// A packed sampler's handle goes into the constant buffer of <see cref="Default"/>, which a draw reads only
+        /// while no material is bound; set a material's textures on the material. A reserved one goes into the
+        /// shared buffer, and the rest are bound to their texture unit.
+        /// </remarks>
         /// <param name="name">The sampler uniform name.</param>
-        /// <param name="texture">The texture to bind.</param>
-        /// <returns><see langword="true"/> if the texture was bound; otherwise <see langword="false"/>.</returns>
+        /// <param name="texture">The texture to sample.</param>
+        /// <returns><see langword="true"/> if the texture was set; otherwise <see langword="false"/>.</returns>
         public bool SetTexture(string name, RenderTexture? texture)
         {
             if (texture == null)
             {
                 return false;
+            }
+
+            if (Default.SetTexture(name, texture))
+            {
+                return true;
+            }
+
+            if (SceneTexturesLayout.Contains(name))
+            {
+                RendererContext.SceneTextures.SetTexture(name, texture);
+                return true;
             }
 
             var unit = GetTextureUnit(name);

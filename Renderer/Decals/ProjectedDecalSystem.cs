@@ -931,7 +931,7 @@ namespace ValveResourceFormat.Renderer.Decals
                 GL.BindTextureUnit((int)slot, texture.Handle);
             }
 
-            scene.LightingInfo.BindLightmapTextures();
+            scene.LightingInfo.BindLightmapTextures(scene.RendererContext.SceneTextures);
 
             passShader.SetTexture("g_tDecalColor", colorArray.ArrayTexture);
             passShader.SetTexture("g_tDecalNormal", normalArray.ArrayTexture);
