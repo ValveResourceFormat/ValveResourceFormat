@@ -85,7 +85,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
     public static ContextFlags Flags => ContextFlags.ForwardCompatible;
 #endif
 
-    protected readonly Lock glLock = new();
+    private readonly GLContextLock contextLock = new();
 
     private int MaxSamples;
     // At least 1 on purpose: render targets are always multisample textures, so shaders read them through one sampler2DMS path.
@@ -128,7 +128,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
 
         // Holding the lock keeps the window from being destroyed after the check. Making the context
         // current is not nestable, so callers must not have it current already.
-        using var glScope = glLock.EnterScope();
+        using var glScope = contextLock.EnterReleased();
 
         if (GraphicsContext is null || GLNativeWindow is not { Exists: true })
         {
@@ -196,7 +196,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
 
     public Control InitializeUiControls(bool isPreview = false)
     {
-        GLControl = new GLControl(glLock)
+        GLControl = new GLControl(contextLock)
         {
             Dock = DockStyle.Fill,
             // Back-reference for FindHostedIn: this class is not itself a WinForms control, so the
@@ -466,7 +466,8 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
     {
         RendererContext.CancelLoading();
 
-        using var lockedGl = glLock.EnterScope();
+        // The window cannot be destroyed while the render loop keeps its context current
+        using var lockedGl = contextLock.EnterReleased();
 
         RestoreCursorAfterDrag();
 
@@ -506,6 +507,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
         GLNativeWindow?.MouseMove -= OnNativeMouseMove;
 
         NativeWindowFactory.Destroy(GLNativeWindow);
+        contextLock.Dispose();
     }
 
     private void OnNativeWindowDestroying(object? sender, EventArgs e) => ReleaseGraphics();
@@ -515,7 +517,8 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
     {
         RendererContext.CancelLoading();
 
-        using var lockedGl = glLock.EnterScope();
+        // The context cannot be made current here while the render loop keeps it
+        using var lockedGl = contextLock.EnterReleased();
 
         if (GraphicsContext is null)
         {
@@ -1201,7 +1204,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
 
     public bool Draw(bool isPaused)
     {
-        using var lockedGl = glLock.EnterScope();
+        using var lockedGl = contextLock.Enter();
 
         if (GLNativeWindow == null || !GLNativeWindow.Exists || GraphicsContext == null)
         {
@@ -1221,6 +1224,8 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
             Log.Debug(nameof(GLFWGraphicsContext), e.Message);
             return false;
         }
+
+        contextLock.Keep();
 
         if (ShouldResize)
         {
@@ -1257,7 +1262,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
         catch (OperationCanceledException) when (RendererContext.CancellationToken.IsCancellationRequested)
         {
             // The tab was closed while the scene was loading on this thread
-            GraphicsContext.End();
+            ReleaseKeptContext();
             RenderLoopThread.UnsetCurrentGLControl(this);
             return false;
         }
@@ -1269,7 +1274,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
         if (SkipBufferSwap)
         {
             SkipBufferSwap = false;
-            GraphicsContext.End();
+            ReleaseContextIfRequested();
             return false;
         }
 
@@ -1288,7 +1293,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
 
         lastSwapTimestamp = swapEnd;
 
-        GraphicsContext.End();
+        ReleaseContextIfRequested();
 
         if (firstDraw)
         {
@@ -1304,7 +1309,33 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
         //
     }
 
-    public GLLockScope MakeCurrent() => new(glLock, this);
+    // Another thread waits for the context, so the loop stops keeping it after this frame
+    private void ReleaseContextIfRequested()
+    {
+        if (contextLock.IsRequested)
+        {
+            ReleaseKeptContext();
+        }
+    }
+
+    private void ReleaseKeptContext()
+    {
+        GraphicsContext?.End();
+        contextLock.Release();
+    }
+
+    /// <summary>Releases the context the render loop kept current after drawing. Called on the render loop thread.</summary>
+    public void ReleaseRenderLoopContext()
+    {
+        using var lockedGl = contextLock.Enter();
+
+        if (contextLock.IsKeptByCurrentThread)
+        {
+            ReleaseKeptContext();
+        }
+    }
+
+    public GLLockScope MakeCurrent() => new(contextLock, this);
 
     static bool loadedBindings;
     private static void LoadOpenGLBindings()
