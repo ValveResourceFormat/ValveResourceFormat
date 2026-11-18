@@ -303,8 +303,13 @@ public class Renderer : ISceneHost
     private readonly DepthPyramid depthPyramid;
 
     private readonly ScreenSpaceAo screenSpaceAo;
-    private readonly Action<Framebuffer> computeScreenSpaceAo;
+    private readonly Action<Framebuffer> afterMainDepthPrepass;
     private bool screenSpaceAoComputed;
+    private bool screenSpaceAoWanted;
+
+    // The volumetric fog waits for the depth prepass of the main view, to skip the froxels behind it
+    private bool volumetricFogPending;
+    private Camera? volumetricFogCamera;
 
     private readonly List<Scene> scenes = [];
     private readonly Dictionary<Scene, SceneViewState> mainViewStates = [];
@@ -382,7 +387,7 @@ public class Renderer : ISceneHost
         EntitySystem.SpawnGroupManager.Host = this;
         depthPyramid = new DepthPyramid(rendererContext);
         screenSpaceAo = new ScreenSpaceAo(rendererContext);
-        computeScreenSpaceAo = ComputeScreenSpaceAo;
+        afterMainDepthPrepass = AfterMainDepthPrepass;
 
         Scene.PhysicsWorld = EntitySystem.PhysicsWorld;
         scenes.Add(Scene);
@@ -1150,7 +1155,7 @@ public class Renderer : ISceneHost
     }
 
     /// <summary>Updates every view's per-frame GPU state, leaving the main view bound.</summary>
-    private void UpdatePerViewGpuBuffers(ReadOnlySpan<SceneView> views, float deltaTime)
+    private void UpdatePerViewGpuBuffers(ReadOnlySpan<SceneView> views, float deltaTime, bool deferVolumetricFog = false)
     {
         Debug.Assert(ViewBuffer != null);
 
@@ -1190,14 +1195,18 @@ public class Renderer : ISceneHost
             }
         }
 
-        // With the main view bound, which the fog grid is built for
         if (Scene.FogInfo.Volumetric is { } volumetricFog)
         {
             if (Settings.FogEnabled && Settings.VolumetricFogEnabled)
             {
-                using var _ = new GLDebugGroup("Volumetric Fog");
-                Debug.Assert(BarnLightShadowBuffer?.Depth != null);
-                volumetricFog.Render(Scene, mainCamera, BarnLightShadowBuffer.Depth, FogShadowBuffer?.Depth);
+                volumetricFogPending = true;
+                volumetricFogCamera = mainCamera;
+
+                // With the main view bound, which the fog grid is built for
+                if (!deferVolumetricFog)
+                {
+                    RenderVolumetricFog(sceneDepth: null);
+                }
             }
             else
             {
@@ -1219,12 +1228,9 @@ public class Renderer : ISceneHost
         {
             DrawThrough(view, state, ref renderContext);
 
-            Action<Framebuffer>? afterDepthPrepass = null;
+            screenSpaceAoWanted = withScreenSpaceAo && state.WantsSsao && !screenSpaceAoComputed;
 
-            if (withScreenSpaceAo && state.WantsSsao && !screenSpaceAoComputed)
-            {
-                afterDepthPrepass = computeScreenSpaceAo;
-            }
+            var afterDepthPrepass = screenSpaceAoWanted || volumetricFogPending ? afterMainDepthPrepass : null;
 
             state.RenderOpaqueLayer(renderContext, depthOnlyShader, afterDepthPrepass);
         }
@@ -1252,17 +1258,40 @@ public class Renderer : ISceneHost
         }
     }
 
-    /// <summary>Resolves the depth of the prepass that just drew and computes the occlusion from it. The opaque draws that follow sample the result.</summary>
-    private void ComputeScreenSpaceAo(Framebuffer framebuffer)
+    /// <summary>
+    /// Resolves the depth of the prepass that just drew, and computes the occlusion and the volumetric fog from it.
+    /// The opaque draws that follow sample the results.
+    /// </summary>
+    private void AfterMainDepthPrepass(Framebuffer framebuffer)
     {
+        GrabFramebufferCopy(framebuffer, copyColor: false, copyDepth: true);
         Debug.Assert(ResolvedSceneDepth != null);
 
-        screenSpaceAoComputed = true;
+        if (screenSpaceAoWanted)
+        {
+            screenSpaceAoComputed = true;
+            screenSpaceAo.Run(ResolvedSceneDepth);
+            SetScreenSpaceAoTexture(screenSpaceAo.Result);
+        }
 
-        GrabFramebufferCopy(framebuffer, copyColor: false, copyDepth: true);
-        screenSpaceAo.Run(ResolvedSceneDepth);
+        if (volumetricFogPending)
+        {
+            RenderVolumetricFog(ResolvedSceneDepth);
+        }
+    }
 
-        SetScreenSpaceAoTexture(screenSpaceAo.Result);
+    private void RenderVolumetricFog(RenderTexture? sceneDepth)
+    {
+        volumetricFogPending = false;
+
+        if (Scene.FogInfo.Volumetric is not { } volumetricFog || volumetricFogCamera == null)
+        {
+            return;
+        }
+
+        using var _ = new GLDebugGroup("Volumetric Fog");
+        Debug.Assert(BarnLightShadowBuffer?.Depth != null);
+        volumetricFog.Render(Scene, volumetricFogCamera, BarnLightShadowBuffer.Depth, FogShadowBuffer?.Depth, sceneDepth);
     }
 
     private void SetScreenSpaceAoTexture(RenderTexture? texture)
@@ -1536,7 +1565,8 @@ public class Renderer : ISceneHost
 
         var mainState = mainView.States[0];
 
-        UpdatePerViewGpuBuffers(views, DeltaTime);
+        // Only the material pass has a depth prepass for the fog to cap its columns with
+        UpdatePerViewGpuBuffers(views, DeltaTime, deferVolumetricFog: isMaterialPass && Settings.EnableDepthPrepass);
 
         ViewmodelCamera.CopyFrom(mainView.Camera);
         ViewmodelCamera.FieldOfView = ComputeViewmodelFov();
@@ -1561,6 +1591,12 @@ public class Renderer : ISceneHost
 
             var withScreenSpaceAo = isMaterialPass && Settings.EnableScreenSpaceAo;
             RenderOpaqueLayer(mainView, ref renderContext, isMaterialPass ? depthOnlyShader : null, withScreenSpaceAo);
+
+            // Without a prepass the opaque draws read the last frame's fog, so build it for the next one
+            if (volumetricFogPending)
+            {
+                RenderVolumetricFog(sceneDepth: null);
+            }
         }
 
         var skyOccluders = isMaterialPass && !isWireframe && renderContext.Framebuffer.DepthFormat == ImageFormat.D32FS8;
