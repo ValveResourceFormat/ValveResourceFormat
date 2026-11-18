@@ -230,6 +230,11 @@ namespace ValveResourceFormat.Renderer
         private readonly ParallelDispatch simulationDispatch = new();
         private SimulationWork? simulationWork;
 
+        // Passes over every dynamic node that are a few stores each, so claimed in large chunks
+        private readonly ParallelDispatch dynamicNodeDispatch = new(chunkSize: 256);
+        private DynamicBoundsWork? dynamicBoundsWork;
+        private InstanceEntryWork? instanceEntryWork;
+
         private readonly List<(SceneNode Node, bool Dynamic)> pendingAdds = [];
         private readonly Dictionary<SceneNode, bool> pendingRemovals = [];
         private bool updating;
@@ -621,6 +626,21 @@ namespace ValveResourceFormat.Renderer
             }
         }
 
+        /// <summary>Copies each dynamic node's bounds into its slot of the spatial set.</summary>
+        private sealed class DynamicBoundsWork(SpatialNodeSet set, List<SceneNode> nodes) : IParallelWork
+        {
+            public void Execute(int index) => set.Update(nodes[index]);
+        }
+
+        /// <summary>Writes each dynamic node's instance entry, transform and draw entries, which no other node shares.</summary>
+        private sealed class InstanceEntryWork(Scene scene) : IParallelWork
+        {
+            public bool RebindProbes;
+            public bool RebindEnvMaps;
+
+            public void Execute(int index) => scene.WriteInstanceEntries(scene.dynamicNodes[index], RebindProbes, RebindEnvMaps);
+        }
+
         /// <summary>Runs the two passes after placement, for the nodes that take part in them.</summary>
         private void SimulateNodes(UpdateContext updateContext)
         {
@@ -688,10 +708,8 @@ namespace ValveResourceFormat.Renderer
 
             LightingInfo.StoreChangedLights();
 
-            foreach (var node in dynamicNodes)
-            {
-                DynamicSet.Update(node);
-            }
+            dynamicBoundsWork ??= new DynamicBoundsWork(DynamicSet, dynamicNodes);
+            dynamicNodeDispatch.Run(dynamicBoundsWork, dynamicNodes.Count);
 
             if (StaticSet.Dirty || DynamicSet.Dirty)
             {
@@ -1026,40 +1044,14 @@ namespace ValveResourceFormat.Renderer
                 return;
             }
 
-            var transforms = CollectionsMarshal.AsSpan(transformDataCpu);
             var readsNodeBindings = LightingInfo.LightmapGameVersionNumber < 2;
-            var rebindProbes = readsNodeBindings && boundLightProbes is { Count: > 0 };
-            var rebindEnvMaps = readsNodeBindings && LightingInfo.EnvMaps.Count > 0;
 
-            foreach (var node in dynamicNodes)
-            {
-                // Nodes the last layout has not seen have no entries yet
-                if (node.Id == 0 || node.Id >= objectEntryCount)
-                {
-                    continue;
-                }
+            instanceEntryWork ??= new InstanceEntryWork(this);
+            instanceEntryWork.RebindProbes = readsNodeBindings && boundLightProbes is { Count: > 0 };
+            instanceEntryWork.RebindEnvMaps = readsNodeBindings && LightingInfo.EnvMaps.Count > 0;
+            dynamicNodeDispatch.Run(instanceEntryWork, dynamicNodes.Count);
 
-                if (rebindProbes || rebindEnvMaps)
-                {
-                    RebindMovedNodeLighting(node, rebindProbes, rebindEnvMaps);
-                }
-
-                ref var entry = ref instanceDataCpu[node.Id];
-                entry.TintAlpha = EntryTint(node);
-                entry.LightingData = LightingEntry(node);
-
-                // An aggregate's slot starts its own run of instance transforms
-                if (entry.TransformIndex != 0 && node is not SceneAggregate { InstanceTransforms.Count: > 0 })
-                {
-                    transforms[(int)entry.TransformIndex] = node.Transform.To3x4();
-                }
-
-                if (node is MeshCollectionNode meshNode)
-                {
-                    WriteDrawEntries(meshNode);
-                }
-            }
-
+            var transforms = CollectionsMarshal.AsSpan(transformDataCpu);
             var drawEntryStart = dynamicDrawEntryStart;
             var atlasVersion = RendererContext.MorphAtlas.LayoutVersion;
 
@@ -1084,6 +1076,35 @@ namespace ValveResourceFormat.Renderer
             transformUploadStart = Math.Min(transformUploadStart, dynamicTransformStart);
             UploadRange(TransformBufferGpu, transforms, transformUploadStart, transforms.Length);
             transformUploadStart = int.MaxValue;
+        }
+
+        private void WriteInstanceEntries(SceneNode node, bool rebindProbes, bool rebindEnvMaps)
+        {
+            // Nodes the last layout has not seen have no entries yet
+            if (node.Id == 0 || node.Id >= objectEntryCount)
+            {
+                return;
+            }
+
+            if (rebindProbes || rebindEnvMaps)
+            {
+                RebindMovedNodeLighting(node, rebindProbes, rebindEnvMaps);
+            }
+
+            ref var entry = ref instanceDataCpu![node.Id];
+            entry.TintAlpha = EntryTint(node);
+            entry.LightingData = LightingEntry(node);
+
+            // An aggregate's slot starts its own run of instance transforms
+            if (entry.TransformIndex != 0 && node is not SceneAggregate { InstanceTransforms.Count: > 0 })
+            {
+                CollectionsMarshal.AsSpan(transformDataCpu)[(int)entry.TransformIndex] = node.Transform.To3x4();
+            }
+
+            if (node is MeshCollectionNode meshNode)
+            {
+                WriteDrawEntries(meshNode);
+            }
         }
 
         private void RebindMovedNodeLighting(SceneNode node, bool rebindProbes, bool rebindEnvMaps)
@@ -2315,6 +2336,7 @@ namespace ValveResourceFormat.Renderer
                 lpvBuffer?.Delete();
                 envMapBuffer?.Delete();
                 simulationDispatch.Dispose();
+                dynamicNodeDispatch.Dispose();
                 LightingInfo.DisposeBarnLights();
                 LightingInfo.DeleteProbeAtlas();
                 LightingInfo.DeleteEnvMapArray();
