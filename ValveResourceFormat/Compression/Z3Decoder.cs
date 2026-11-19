@@ -397,9 +397,10 @@ namespace ValveResourceFormat.Compression
                 var totalLiteralLength = 0L;
                 var totalMatchLength = 0L;
 
-                for (var i = 0; i < tokenCount; i++)
+                var tokens = Tokens[..tokenCount];
+
+                foreach (var token in tokens)
                 {
-                    var token = Tokens[i];
                     var flags = TokenFlags[token];
 
                     Contexts[offsetCount] = (byte)(flags >> 4);
@@ -417,9 +418,9 @@ namespace ValveResourceFormat.Compression
 
                 var matchContextCount = 0;
 
-                for (var i = 0; i < tokenCount; i++)
+                foreach (var token in tokens)
                 {
-                    var flags = TokenFlags[Tokens[i]];
+                    var flags = TokenFlags[token];
 
                     Contexts[matchContextCount] = (byte)(flags & NewOffsetFlag);
                     matchContextCount += (flags & MatchEscapeFlag) >> 2;
@@ -497,9 +498,9 @@ namespace ValveResourceFormat.Compression
                 var matchIndex = 0;
                 var contextIndex = 0;
 
-                for (var i = 0; i < tokenCount; i++)
+                foreach (var token in Tokens[..tokenCount])
                 {
-                    GetLengths(Tokens[i], ref literalIndex, ref matchIndex, out var literalLength, out var matchLength);
+                    GetLengths(token, ref literalIndex, ref matchIndex, out var literalLength, out var matchLength);
 
                     for (var j = 0; j < literalLength; j++)
                     {
@@ -575,10 +576,8 @@ namespace ValveResourceFormat.Compression
                 var literalLengthIndex = 0;
                 var matchLengthIndex = 0;
 
-                for (var i = 0; i < tokenCount; i++)
+                foreach (var token in Tokens[..tokenCount])
                 {
-                    var token = Tokens[i];
-
                     GetLengths(token, ref literalLengthIndex, ref matchLengthIndex, out var literalLength, out var matchLength);
 
                     WriteLiterals((int)literalLength, delta, output, ref outputPosition, ref literalIndex);

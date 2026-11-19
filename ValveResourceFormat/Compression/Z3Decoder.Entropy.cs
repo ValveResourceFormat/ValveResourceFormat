@@ -36,6 +36,7 @@ namespace ValveResourceFormat.Compression
         private static readonly byte[] PresetData = LoadPresets();
         private static readonly int[] PresetSlotMasks = CreatePresetSlotMasks();
         private static readonly ushort[]?[] PresetLookups = new ushort[4 * PresetTablesPerSet][];
+        private static readonly ushort[] FlatLookup = CreateFlatLookup();
 
         // Offset code tables indexed by low bit count
         private static readonly ExtraCode[] OffsetCodeTables =
@@ -180,37 +181,28 @@ namespace ValveResourceFormat.Compression
             return result;
         }
 
-        private static bool IsCompleteCode(ReadOnlySpan<byte> lengths)
-        {
-            var sum = 0;
-
-            foreach (var length in lengths)
-            {
-                if (length == 0)
-                {
-                    continue;
-                }
-
-                if (length > MaxCodeLength)
-                {
-                    return false;
-                }
-
-                sum += LookupSize >> length;
-            }
-
-            return sum == LookupSize;
-        }
-
         // Entry is symbol << 4 | code length, indexed by the next maxLength stream bits; an unwritten entry is 0
-        private static void BuildLookup(ReadOnlySpan<byte> lengths, Span<ushort> lookup, int maxLength)
+        // Returns whether the lengths form a complete code
+        private static bool BuildLookup(ReadOnlySpan<byte> lengths, Span<ushort> lookup, int maxLength)
         {
             var lookupSize = 1 << maxLength;
             Span<int> nextCode = stackalloc int[maxLength + 2];
 
             foreach (var length in lengths)
             {
+                if (length > maxLength)
+                {
+                    return false;
+                }
+
                 nextCode[length + 1]++;
+            }
+
+            var space = 0;
+
+            for (var length = 1; length <= maxLength; length++)
+            {
+                space += nextCode[length + 1] << (maxLength - length);
             }
 
             nextCode[1] = 0;
@@ -240,6 +232,18 @@ namespace ValveResourceFormat.Compression
                     lookup[index] = entry;
                 }
             }
+
+            return space == lookupSize;
+        }
+
+        private static ushort[] CreateFlatLookup()
+        {
+            Span<byte> lengths = stackalloc byte[256];
+            lengths.Fill(8);
+
+            var lookup = new ushort[LookupSize];
+            BuildLookup(lengths, lookup, MaxCodeLength);
+            return lookup;
         }
 
         private struct SectionCursor(int position, int end, bool hasLengths)
@@ -490,12 +494,11 @@ namespace ValveResourceFormat.Compression
                                 ParseRunLength(ref bitPosition, alphabet, lengths);
                             }
 
-                            if (!IsCompleteCode(lengths))
+                            if (!BuildLookup(lengths, GetLookup(globalSlot, 1), MaxCodeLength))
                             {
                                 throw new InvalidDataException("z3 huffman table is not a complete code.");
                             }
 
-                            BuildLookup(lengths, GetLookup(globalSlot, 1), MaxCodeLength);
                             break;
                         case 1:
                             var symbol = (int)ReadBits(ref bitPosition, singleBits);
@@ -531,9 +534,7 @@ namespace ValveResourceFormat.Compression
                                 throw new InvalidDataException("z3 flat table needs a 256 symbol alphabet.");
                             }
 
-                            var flat = lengthStorage[..256];
-                            flat.Fill(8);
-                            BuildLookup(flat, GetLookup(globalSlot, 1), MaxCodeLength);
+                            FlatLookup.CopyTo(GetLookup(globalSlot, 1));
                             break;
                     }
 
