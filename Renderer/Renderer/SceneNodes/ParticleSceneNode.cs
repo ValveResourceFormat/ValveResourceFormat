@@ -625,6 +625,10 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         /// <summary>Offset of control point 0 from the node, set by the preview configuration.</summary>
         private Vector3 previewOrigin;
 
+        // Reads the nodes its control points follow, which other workers may be placing
+        /// <inheritdoc/>
+        protected internal override bool UpdatesInParallel => false;
+
         /// <inheritdoc/>
         public override void Update(Scene.UpdateContext context)
         {

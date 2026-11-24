@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Microsoft.Extensions.Logging;
 using ValveResourceFormat.Blocks;
 using ValveResourceFormat.Renderer.Decals;
@@ -234,6 +235,13 @@ namespace ValveResourceFormat.Renderer
         private readonly ParallelDispatch dynamicNodeDispatch = new(chunkSize: 256);
         private DynamicBoundsWork? dynamicBoundsWork;
         private InstanceEntryWork? instanceEntryWork;
+
+        // Most roots place in well under a microsecond, so they are claimed in chunks that keep the claims uncontended
+        private readonly ParallelDispatch placementDispatch = new(chunkSize: 64);
+        private PlacementWork? placementWork;
+
+        // Models whose animation crossed sound events while placed, played once placement is done
+        private readonly List<ModelSceneNode> eventSoundNodes = [];
 
         private readonly List<(SceneNode Node, bool Dynamic)> pendingAdds = [];
         private readonly Dictionary<SceneNode, bool> pendingRemovals = [];
@@ -641,6 +649,56 @@ namespace ValveResourceFormat.Renderer
             public void Execute(int index) => scene.WriteInstanceEntries(scene.dynamicNodes[index], RebindProbes, RebindEnvMaps);
         }
 
+        /// <summary>
+        /// Places the root hierarchies whose nodes all update in parallel, and collects the other roots for the
+        /// calling thread to place after.
+        /// </summary>
+        private sealed class PlacementWork(Scene scene) : IParallelWork
+        {
+            private UpdateContext context;
+
+            // Indices of the roots left to the calling thread, grown to the node count so workers never resize it
+            private int[] serialRoots = [];
+            private int serialRootCount;
+
+            public void Begin(UpdateContext updateContext, int count)
+            {
+                context = updateContext;
+                serialRootCount = 0;
+
+                if (serialRoots.Length < count)
+                {
+                    serialRoots = new int[count];
+                }
+            }
+
+            public void Execute(int index)
+            {
+                var node = scene.PlacedNodeAt(index);
+
+                if (node.Parent != null)
+                {
+                    return;
+                }
+
+                if (PlacesInParallel(node))
+                {
+                    node.UpdateHierarchy(context);
+                    return;
+                }
+
+                serialRoots[Interlocked.Increment(ref serialRootCount) - 1] = index;
+            }
+
+            /// <summary>Gets the roots left to the calling thread, in scene order.</summary>
+            public ReadOnlySpan<int> TakeSerialRoots()
+            {
+                var roots = serialRoots.AsSpan(0, serialRootCount);
+                roots.Sort();
+                return roots;
+            }
+        }
+
         /// <summary>Runs the two passes after placement, for the nodes that take part in them.</summary>
         private void SimulateNodes(UpdateContext updateContext)
         {
@@ -739,25 +797,74 @@ namespace ValveResourceFormat.Renderer
 
         private void UpdateNodes(Scene.UpdateContext updateContext)
         {
-            foreach (var node in staticNodesToUpdate)
+            var count = staticNodesToUpdate.Count + dynamicNodes.Count;
+
+            if (RendererContext.ParallelSimulation)
             {
-                if (node.Parent == null)
+                placementWork ??= new PlacementWork(this);
+                placementWork.Begin(updateContext, count);
+                placementDispatch.Run(placementWork, count);
+
+                foreach (var index in placementWork.TakeSerialRoots())
                 {
-                    node.UpdateHierarchy(updateContext);
+                    PlacedNodeAt(index).UpdateHierarchy(updateContext);
+                }
+            }
+            else
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    var node = PlacedNodeAt(i);
+
+                    // Child nodes are placed by their parent
+                    if (node.Parent == null)
+                    {
+                        node.UpdateHierarchy(updateContext);
+                    }
                 }
             }
 
-            foreach (var node in dynamicNodes)
+            foreach (var node in eventSoundNodes)
             {
-                if (node.Parent != null)
-                {
-                    continue; // child nodes are updated by their parent
-                }
-
-                node.UpdateHierarchy(updateContext);
+                node.AnimationController.PlayEventSounds();
             }
+
+            eventSoundNodes.Clear();
 
             SimulateNodes(updateContext);
+        }
+
+        // Static nodes to update first, then the dynamic ones
+        private SceneNode PlacedNodeAt(int index)
+            => index < staticNodesToUpdate.Count ? staticNodesToUpdate[index] : dynamicNodes[index - staticNodesToUpdate.Count];
+
+        private static bool PlacesInParallel(SceneNode node)
+        {
+            if (!node.UpdatesInParallel)
+            {
+                return false;
+            }
+
+            var children = node.Children;
+
+            for (var i = 0; i < children.Count; i++)
+            {
+                if (!PlacesInParallel(children[i]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>Queues a model to play the sound events its animation crossed, once every hierarchy is placed.</summary>
+        internal void QueueEventSounds(ModelSceneNode node)
+        {
+            lock (eventSoundNodes)
+            {
+                eventSoundNodes.Add(node);
+            }
         }
 
         /// <summary>Allocates GPU uniform and storage buffers for lighting, environment maps, light probes, frustum planes, and indirect draws.</summary>
@@ -1204,7 +1311,20 @@ namespace ValveResourceFormat.Renderer
 
             model.WriteSkinningTransforms(transforms.Slice(boneStart, skinningSlots));
 
-            transformUploadStart = Math.Min(transformUploadStart, boneStart);
+            // Models are placed on several threads at once
+            var start = Volatile.Read(ref transformUploadStart);
+
+            while (boneStart < start)
+            {
+                var seen = Interlocked.CompareExchange(ref transformUploadStart, boneStart, start);
+
+                if (seen == start)
+                {
+                    break;
+                }
+
+                start = seen;
+            }
         }
 
         /// <summary>
@@ -2337,6 +2457,7 @@ namespace ValveResourceFormat.Renderer
                 envMapBuffer?.Delete();
                 simulationDispatch.Dispose();
                 dynamicNodeDispatch.Dispose();
+                placementDispatch.Dispose();
                 LightingInfo.DisposeBarnLights();
                 LightingInfo.DeleteProbeAtlas();
                 LightingInfo.DeleteEnvMapArray();

@@ -9,8 +9,8 @@ namespace ValveResourceFormat.Renderer
     public partial class AnimationPlayer
     {
         /// <summary>
-        /// Raised for every event of an animation graph clip crossed while the player advances its clips.
-        /// Consumers filter for the event types they handle.
+        /// Raised for every event of an animation graph clip crossed while the player advances its clips, on the
+        /// thread that updates it, which may be a worker. Consumers filter for the event types they handle.
         /// </summary>
         public event Action<Animation.Event>? ClipEventFired;
 
@@ -45,7 +45,11 @@ namespace ValveResourceFormat.Renderer
                 foreach (var clipEvent in new SampledAnimationEvents<Animation.Event>(clipAnimation.Events, duration, previousTime, newTime, finished))
                 {
                     clipHandler?.Invoke(clipEvent);
-                    PlayEventSound(clip, clipEvent, newTime, finished);
+
+                    if (clipEvent is Animation.SoundEvent { Relevance: not Animation.EventRelevance.ServerOnly } soundEvent)
+                    {
+                        pendingClipSounds.Add((clip, soundEvent, newTime, finished));
+                    }
                 }
             }
             else if (clip.Animation is SequenceAnimation sequence)
@@ -55,7 +59,11 @@ namespace ValveResourceFormat.Renderer
                 foreach (var sequenceEvent in new SampledAnimationEvents<AnimationEvent>(sequence.Events, duration, previousTime, newTime, finished))
                 {
                     sequenceHandler?.Invoke(sequenceEvent);
-                    PlayEventSound(sequenceEvent);
+
+                    if (IsPlaySoundEvent(sequenceEvent))
+                    {
+                        pendingSequenceSounds.Add(sequenceEvent);
+                    }
                 }
             }
         }
@@ -76,13 +84,45 @@ namespace ValveResourceFormat.Renderer
 
         private readonly List<ActiveClipSound> activeClipSounds = [];
 
-        private void PlayEventSound(PlaybackClip clip, Animation.Event clipEvent, float newTime, bool finished)
+        // Sound events the updates crossed, played by PlayEventSounds as the sound player is not thread safe
+        private readonly List<(PlaybackClip Clip, Animation.SoundEvent Event, float NewTime, bool Finished)> pendingClipSounds = [];
+        private readonly List<AnimationEvent> pendingSequenceSounds = [];
+
+        // Whether the clips advanced since the active clip sounds were last checked for interruption
+        private bool clipSoundsAdvanced;
+
+        /// <summary>Gets whether <see cref="PlayEventSounds"/> has sounds to start or stop.</summary>
+        public bool HasEventSounds => pendingClipSounds.Count > 0 || pendingSequenceSounds.Count > 0
+            || (clipSoundsAdvanced && activeClipSounds.Count > 0);
+
+        /// <summary>
+        /// Plays the sounds of the events the last update crossed, and stops clip sounds it interrupted. Updates may
+        /// run on worker threads, so this is called after them on the thread that owns the sound player.
+        /// </summary>
+        public void PlayEventSounds()
         {
-            if (clipEvent is not Animation.SoundEvent soundEvent || soundEvent.Relevance == Animation.EventRelevance.ServerOnly)
+            foreach (var (clip, soundEvent, newTime, finished) in pendingClipSounds)
             {
-                return;
+                PlayEventSound(clip, soundEvent, newTime, finished);
             }
 
+            foreach (var sequenceEvent in pendingSequenceSounds)
+            {
+                PlayEventSound(sequenceEvent);
+            }
+
+            pendingClipSounds.Clear();
+            pendingSequenceSounds.Clear();
+
+            if (clipSoundsAdvanced)
+            {
+                clipSoundsAdvanced = false;
+                UpdateActiveClipSounds();
+            }
+        }
+
+        private void PlayEventSound(PlaybackClip clip, Animation.SoundEvent soundEvent, float newTime, bool finished)
+        {
             var soundName = ResolveSoundName(soundEvent, TaggedSounds);
 
             if (soundName == null)
@@ -93,9 +133,9 @@ namespace ValveResourceFormat.Renderer
             var duration = clip.Animation.Duration;
             var currentTime = duration > 0f ? newTime % duration : newTime;
 
-            var fireTime = finished && clipEvent.StartSeconds >= currentTime
+            var fireTime = finished && soundEvent.StartSeconds >= currentTime
                 ? newTime
-                : newTime - ((currentTime - clipEvent.StartSeconds + duration) % duration);
+                : newTime - ((currentTime - soundEvent.StartSeconds + duration) % duration);
 
             // The eye position is the listener itself, play it unspatialized; the entity position plays at the entity
             var position = soundEvent.Position == Animation.SoundEvent.PositionType.EntityPos
@@ -125,11 +165,6 @@ namespace ValveResourceFormat.Renderer
 
         private void PlayEventSound(AnimationEvent sequenceEvent)
         {
-            if (!IsPlaySoundEvent(sequenceEvent))
-            {
-                return;
-            }
-
             // The sound name is the "name" key of m_EventData, m_sOptions is unused for this event type
             var soundName = sequenceEvent.EventData?.GetStringProperty("name");
 

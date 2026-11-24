@@ -466,6 +466,12 @@ namespace ValveResourceFormat.Renderer
         public NodeSimulation Simulation { get; protected set; }
 
         /// <summary>
+        /// Gets whether <see cref="Update"/> touches only this node and its children, so the scene can place
+        /// its hierarchy on a worker thread alongside others.
+        /// </summary>
+        protected internal virtual bool UpdatesInParallel => true;
+
+        /// <summary>
         /// Called each frame to render this node.
         /// </summary>
         /// <param name="context">The current render context.</param>

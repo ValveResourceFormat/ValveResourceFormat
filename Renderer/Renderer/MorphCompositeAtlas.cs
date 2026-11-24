@@ -40,10 +40,14 @@ namespace ValveResourceFormat.Renderer
         /// <summary>Queues a composite whose weights changed, to be drawn by the next <see cref="Render"/>.</summary>
         public void Queue(MorphComposite composite)
         {
-            if (!composite.IsQueued)
+            // Models queue from the worker threads that place them
+            lock (queued)
             {
-                composite.IsQueued = true;
-                queued.Add(composite);
+                if (!composite.IsQueued)
+                {
+                    composite.IsQueued = true;
+                    queued.Add(composite);
+                }
             }
         }
 
