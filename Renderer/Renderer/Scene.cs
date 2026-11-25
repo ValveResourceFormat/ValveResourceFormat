@@ -134,10 +134,26 @@ namespace ValveResourceFormat.Renderer
         public Matrix4x4 ToViewerWorld { get; internal set; } = Matrix4x4.Identity;
 
         /// <summary>Gets or sets the voxel visibility data.</summary>
-        public IWorldVisibility? VoxelVisibility { get; set; }
+        public IWorldVisibility? VoxelVisibility
+        {
+            get;
+            set
+            {
+                field = value;
+                StaticSet.Dirty = true;
+            }
+        }
 
         /// <summary>Gets or sets the transform from scene space into the space <see cref="VoxelVisibility"/> was compiled in.</summary>
-        public Matrix4x4 WorldToVisibility { get; set; } = Matrix4x4.Identity;
+        public Matrix4x4 WorldToVisibility
+        {
+            get;
+            set
+            {
+                field = value;
+                StaticSet.Dirty = true;
+            }
+        } = Matrix4x4.Identity;
 
         /// <summary>Gets the <c>info_visibility_box</c> volumes spawned in this scene.</summary>
         public VisibilityBoxSet VisibilityBoxes { get; } = new();
@@ -199,6 +215,12 @@ namespace ValveResourceFormat.Renderer
 
         /// <summary>Gets the flat spatial set holding static scene nodes.</summary>
         public SpatialNodeSet StaticSet { get; } = new();
+
+        /// <summary>
+        /// Gets the static fragments that only draw through the indirect draws of their aggregate, which the GPU
+        /// culls. Rebuilt with <see cref="StaticSet"/>, and holds none of its nodes.
+        /// </summary>
+        internal SpatialNodeSet IndirectFragmentSet { get; } = new();
 
         /// <summary>Gets the flat spatial set holding dynamic scene nodes.</summary>
         public SpatialNodeSet DynamicSet { get; } = new();
@@ -307,8 +329,8 @@ namespace ValveResourceFormat.Renderer
         /// </summary>
         public void Initialize()
         {
-            UpdateSpatialSets();
             UpdateNodeIndices();
+            UpdateSpatialSets();
             CreateBuffers();
             CalculateLightProbeBindings();
             CalculateEnvironmentMaps();
@@ -771,11 +793,11 @@ namespace ValveResourceFormat.Renderer
 
             if (StaticSet.Dirty || DynamicSet.Dirty)
             {
-                // Indirect draw commands bake node ids, so recreate them only after reindexing
+                // Indirect draw commands and the spatial sets bake node ids, so recreate them only after reindexing
                 var staticDirty = StaticSet.Dirty;
 
-                UpdateSpatialSets();
                 UpdateNodeIndices();
+                UpdateSpatialSets();
                 CreateInstanceTransformBuffers();
 
                 if (staticDirty)
@@ -1593,9 +1615,13 @@ namespace ValveResourceFormat.Renderer
                 return true;
             }
 
-            var clusters = node.GetVisClusters(VoxelVisibility, WorldToVisibility);
+            return IsInPvs(node.GetVisClusters(VoxelVisibility, WorldToVisibility), visibilityRow);
+        }
 
-            if (clusters.IsEmpty)
+        /// <summary>Gets whether any of the vis clusters is visible in the row, or either of them is empty.</summary>
+        internal static bool IsInPvs(ReadOnlySpan<ushort> clusters, ReadOnlySpan<byte> visibilityRow)
+        {
+            if (clusters.IsEmpty || visibilityRow.IsEmpty)
             {
                 return true;
             }
@@ -1735,13 +1761,27 @@ namespace ValveResourceFormat.Renderer
             if (StaticSet.Dirty)
             {
                 StaticSet.Clear();
+                IndirectFragmentSet.Clear();
 
                 foreach (var node in staticNodes)
                 {
-                    if (node.LayerEnabled)
+                    if (!node.LayerEnabled)
                     {
-                        StaticSet.Insert(node);
+                        continue;
                     }
+
+                    // Static nodes never move, so the set holds their clusters for the PVS test of its queries
+                    var visClusters = VoxelVisibility == null || (node.Flags & ObjectTypeFlags.DisableVisCulling) != 0
+                        ? []
+                        : node.GetVisClusters(VoxelVisibility, WorldToVisibility);
+
+                    // A material that overrides its bloom amount also draws the fragment on its own
+                    var set = node is SceneAggregate.Fragment { Parent.CanDrawIndirect: true } fragment
+                        && !fragment.DrawCall.Material.Shader.OverridesBloomAmount
+                            ? IndirectFragmentSet
+                            : StaticSet;
+
+                    set.Insert(node, visClusters);
                 }
 
                 StaticSet.Dirty = false;
@@ -2151,6 +2191,7 @@ namespace ValveResourceFormat.Renderer
                 }
 
                 StaticSet.Query(envMap.BoundingBox, nodes);
+                IndirectFragmentSet.Query(envMap.BoundingBox, nodes);
                 DynamicSet.Query(envMap.BoundingBox, nodes);
 
                 foreach (var node in nodes)

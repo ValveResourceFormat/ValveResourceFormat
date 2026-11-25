@@ -110,7 +110,7 @@ public sealed class SunCascades
 
         if (sun.UseSceneBoundsForSunLightFrustum)
         {
-            var staticBounds = scene.StaticSet.GetBounds();
+            var staticBounds = scene.StaticSet.GetBounds().Union(scene.IndirectFragmentSet.GetBounds());
             var dynamicBounds = scene.DynamicSet.GetBounds();
             var sceneBounds = staticBounds.Union(dynamicBounds);
             var max = sceneBounds.Size.MaxComponent();
