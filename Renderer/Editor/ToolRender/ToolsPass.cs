@@ -14,7 +14,9 @@ public sealed class ToolsPass : IDisposable
 
     private static readonly ToolRenderLayer[] Layers = Enum.GetValues<ToolRenderLayer>();
 
+    private readonly RendererContext rendererContext;
     private readonly ToolShaders shaders;
+    private readonly Shader resolveShader;
     private readonly Framebuffer sceneFramebuffer;
     private readonly Framebuffer output;
     private readonly InfiniteGrid grid;
@@ -30,7 +32,9 @@ public sealed class ToolsPass : IDisposable
     {
         ArgumentNullException.ThrowIfNull(sceneFramebuffer);
 
+        this.rendererContext = rendererContext;
         shaders = new ToolShaders(rendererContext);
+        resolveShader = rendererContext.ShaderLoader.LoadShader("tools_resolve");
         grid = new InfiniteGrid(rendererContext);
         this.sceneFramebuffer = sceneFramebuffer;
 
@@ -93,11 +97,20 @@ public sealed class ToolsPass : IDisposable
             GL.Disable(EnableCap.FramebufferSrgb);
         }
 
-        GL.BlitNamedFramebuffer(output.FboHandle, target.FboHandle, 0, 0, width, height, 0, 0, width, height,
-            ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Nearest);
-
-        // Text and other content drawn after this goes to the target
+        // Stays bound for the text and other content drawn after this
         target.Bind(FramebufferTarget.Framebuffer);
+        GL.Viewport(0, 0, width, height);
+
+        // Drawn, since a blit fails when the driver multisamples the target with another sample count
+        using (GraphicsContext.RenderState.Scope(depthTest: false, depthWrite: false, blend: false))
+        {
+            resolveShader.Use();
+            resolveShader.SetTexture(0, "g_tSourceMsaa", output.Color);
+            resolveShader.SetUniform("g_iSampleCount", output.NumSamples);
+
+            GL.BindVertexArray(rendererContext.MeshBufferCache.EmptyVAO);
+            GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
+        }
     }
 
     private void RenderScene(SceneViewState view, Renderer renderer, SelectionVisuals selection, ToolGeometry extraShapes, TextRenderer textRenderer)
