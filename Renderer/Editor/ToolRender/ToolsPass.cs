@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using OpenTK.Graphics.OpenGL;
 using ValveResourceFormat.Renderer.Editor.Selection;
 
@@ -39,7 +40,7 @@ public sealed class ToolsPass : IDisposable
         this.sceneFramebuffer = sceneFramebuffer;
 
         output = Framebuffer.Prepare(nameof(ToolsPass), sceneFramebuffer.Width, sceneFramebuffer.Height, sceneFramebuffer.NumSamples,
-            ImageFormat.RGBA8888, sceneFramebuffer.DepthFormat);
+            ImageFormat.RGBA8888, null);
         output.IsColorSrgb = true;
         output.Initialize();
     }
@@ -51,33 +52,31 @@ public sealed class ToolsPass : IDisposable
 
     /// <summary>
     /// Post processes the scene, outlines the selected nodes, draws the grid and the occlusion debug of the main
-    /// scene, then the tool shapes of the nodes, those of the selection and the extra shapes over them, and puts the
-    /// result in the target.
+    /// scene, then the tool shapes of the nodes, those of the selection and the extra shapes over them. The opaque
+    /// shapes are left in the depth of the scene framebuffer. <see cref="Present"/> shows the result.
     /// </summary>
     /// <param name="renderer">The renderer of the frame.</param>
-    /// <param name="target">Framebuffer that receives the final image.</param>
     /// <param name="selection">The selection, with its shapes in world space.</param>
     /// <param name="extraShapes">Shapes in world space of the main scene that are not tied to a node or the selection.</param>
     /// <param name="textRenderer">Text renderer for the labels among the shapes of the main scene.</param>
-    public void Render(Renderer renderer, Framebuffer target, SelectionVisuals selection, ToolGeometry extraShapes, TextRenderer textRenderer)
+    public void Render(Renderer renderer, SelectionVisuals selection, ToolGeometry extraShapes, TextRenderer textRenderer)
     {
         ArgumentNullException.ThrowIfNull(renderer);
-        ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(selection);
         ArgumentNullException.ThrowIfNull(extraShapes);
         ArgumentNullException.ThrowIfNull(textRenderer);
 
-        var (width, height) = (sceneFramebuffer.Width, sceneFramebuffer.Height);
-        output.Resize(width, height, sceneFramebuffer.NumSamples);
+        Debug.Assert(sceneFramebuffer.Depth != null);
+
+        output.Resize(sceneFramebuffer.Width, sceneFramebuffer.Height, sceneFramebuffer.NumSamples);
 
         renderer.PostprocessRender(sceneFramebuffer, output);
         selection.RenderOutline(renderer, sceneFramebuffer, output);
 
         using (new GLDebugGroup("Tools"))
         {
-            // The scene's depth, so the shapes are hidden by it
-            GL.BlitNamedFramebuffer(sceneFramebuffer.FboHandle, output.FboHandle, 0, 0, width, height, 0, 0, width, height,
-                ClearBufferMask.DepthBufferBit, BlitFramebufferFilter.Nearest);
+            // The scene's depth hides the shapes. Attached for these draws only, so the scene framebuffer can free it.
+            sceneFramebuffer.Depth.AttachToFramebuffer(output, FramebufferAttachment.DepthAttachment, 0);
 
             output.Bind(FramebufferTarget.Framebuffer);
 
@@ -95,11 +94,19 @@ public sealed class ToolsPass : IDisposable
             }
 
             GL.Disable(EnableCap.FramebufferSrgb);
-        }
 
-        // Stays bound for the text and other content drawn after this
+            output.DetachDepth();
+        }
+    }
+
+    /// <summary>Draws the image of the last <see cref="Render"/> into the target, and leaves the target bound.</summary>
+    /// <param name="target">Framebuffer that receives the final image, in gamma colors.</param>
+    public void Present(Framebuffer target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+
         target.Bind(FramebufferTarget.Framebuffer);
-        GL.Viewport(0, 0, width, height);
+        GL.Viewport(0, 0, output.Width, output.Height);
 
         // Drawn, since a blit fails when the driver multisamples the target with another sample count
         using (GraphicsContext.RenderState.Scope(depthTest: false, depthWrite: false, blend: false))

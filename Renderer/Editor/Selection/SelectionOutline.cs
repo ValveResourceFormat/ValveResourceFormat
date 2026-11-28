@@ -89,6 +89,9 @@ internal sealed class SelectionOutline
                 GL.BlitNamedFramebuffer(mask.FboHandle, resolvedMask.FboHandle, 0, 0, width, height, 0, 0, width, height,
                     ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Nearest);
             }
+
+            // Detached, so the scene framebuffer can free its depth
+            mask.DetachDepth();
         }
 
         target.Bind(FramebufferTarget.Framebuffer);

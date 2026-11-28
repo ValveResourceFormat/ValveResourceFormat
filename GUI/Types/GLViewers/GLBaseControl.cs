@@ -1249,7 +1249,8 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
         return true;
     }
 
-    protected virtual void BlitFramebufferToScreen()
+    /// <summary>Draws the last rendered frame into the window, without the text drawn over it.</summary>
+    protected virtual void PresentFrame()
     {
         //
     }
@@ -1281,7 +1282,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
 
         using var lockedGl = MakeCurrent();
 
-        BlitFramebufferToScreen();
+        PresentFrame();
 
         GLDefaultFramebuffer.Bind(FramebufferTarget.ReadFramebuffer);
         GL.ReadPixels(0, 0, GLDefaultFramebuffer.Width, GLDefaultFramebuffer.Height, PixelFormat.Bgra, PixelType.UnsignedByte, pixels);

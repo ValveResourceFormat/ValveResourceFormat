@@ -388,6 +388,12 @@ public class Framebuffer
         GL.NamedFramebufferTextureLayer(FboHandle, FramebufferAttachment.DepthAttachment, Depth.Handle, 0, layer);
     }
 
+    /// <summary>Removes the texture from the depth attachment point, such as the depth of another framebuffer.</summary>
+    public void DetachDepth()
+    {
+        GL.NamedFramebufferTexture(FboHandle, FramebufferAttachment.DepthAttachment, 0, 0);
+    }
+
     /// <summary>
     /// Attaches a specific mip level of the color texture to the color attachment point.
     /// </summary>

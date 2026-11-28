@@ -828,15 +828,12 @@ namespace GUI.Types.GLViewers
             }, renderContext.Camera, depthMask: true);
         }
 
-        protected override void BlitFramebufferToScreen()
+        protected override void PresentFrame()
         {
-            Debug.Assert(MainFramebuffer != null);
             Debug.Assert(GLDefaultFramebuffer != null);
+            Debug.Assert(toolsPass != null);
 
-            Debug.Assert(toolsPass != null && selectionVisuals != null);
-
-            // The tools and overlays are drawn over the final image, so they keep their colors whatever the exposure
-            toolsPass.Render(Renderer, GLDefaultFramebuffer, selectionVisuals, overlayShapes, TextRenderer);
+            toolsPass.Present(GLDefaultFramebuffer);
         }
 
         private void UpdateOverlays()
@@ -972,8 +969,6 @@ namespace GUI.Types.GLViewers
                 DrawWorldSpaceText("-Y", 10f, -Vector3.UnitY * labelDistance, yAxisColor, renderContext);
             }
 
-            GL.EndQuery(QueryTarget.TimeElapsed);
-
             if (Paused)
             {
                 DrawLowerCornerText("Paused", new(255, 100, 0));
@@ -1018,7 +1013,11 @@ namespace GUI.Types.GLViewers
                 DrawLowerCornerText(fpsText, Color32.White);
             }
 
-            BlitFramebufferToScreen();
+            // The tools and overlays are drawn over the final image, so they keep their colors whatever the exposure
+            toolsPass.Render(Renderer, selectionVisuals, overlayShapes, TextRenderer);
+            PresentFrame();
+
+            GL.EndQuery(QueryTarget.TimeElapsed);
 
             if (Input.ShowCrosshair)
             {
