@@ -88,6 +88,6 @@ void main()
         discard;
     }
 
-    gl_FragDepth = gl_DepthRange.diff * depth + gl_DepthRange.near;
+    gl_FragDepth = mix(g_flViewportMinZ, g_flViewportMaxZ, depth);
     outputColor = vec4(SrgbGammaToLinear(color.rgb), color.a);
 }
