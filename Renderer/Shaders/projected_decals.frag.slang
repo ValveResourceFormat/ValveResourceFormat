@@ -414,12 +414,12 @@ void main()
             {
                 vec3 toLeft = positionWs - GetScenePosition(fragCoord - vec2(1.0, 0.0));
                 vec3 toRight = GetScenePosition(fragCoord + vec2(1.0, 0.0)) - positionWs;
-                vec3 toBelow = positionWs - GetScenePosition(fragCoord + vec2(0.0, 1.0));
-                vec3 toAbove = GetScenePosition(fragCoord - vec2(0.0, 1.0)) - positionWs;
+                vec3 toAbove = positionWs - GetScenePosition(fragCoord - vec2(0.0, 1.0));
+                vec3 toBelow = GetScenePosition(fragCoord + vec2(0.0, 1.0)) - positionWs;
 
-                positionDdx = dot(toLeft, toLeft) < dot(toRight, toRight) ? toLeft : toRight;
-                positionDdy = dot(toBelow, toBelow) < dot(toAbove, toAbove) ? toBelow : toAbove;
-                geometricNormal = normalize(cross(positionDdx, positionDdy));
+                positionDdx = abs(toLeft.z) < abs(toRight.z) ? toLeft : toRight;
+                positionDdy = abs(toAbove.z) < abs(toBelow.z) ? toAbove : toBelow;
+                geometricNormal = normalize(cross(positionDdy, positionDdx));
 
                 hasSurface = true;
             }
