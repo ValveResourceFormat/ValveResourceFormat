@@ -70,6 +70,9 @@ public static class GLEnvironment
     /// <exception cref="NotSupportedException">Thrown if the OpenGL version is too old.</exception>
     public static void Initialize(ILogger logger)
     {
+        // Pixel store state belongs to the context, and uploads pack rows tightly
+        GL.PixelStore(PixelStoreParameter.UnpackAlignment, 1);
+
         if (GpuRendererAndDriver != null)
         {
             return;
