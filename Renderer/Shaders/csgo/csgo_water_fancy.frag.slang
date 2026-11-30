@@ -655,13 +655,13 @@ struct Caustics_t
 };
 
 Caustics_t GetCaustics(WaterSurface_t surface, vec3 darkenedRefractedColor, float causticVisibility, vec2 refractionUVOffset,
-    float siltStrength, float blueNoiseX, vec3 sunDir, vec3 sunColor)
+    float refractedNormalizedDepth, float siltStrength, float blueNoiseX, vec3 sunDir, vec3 sunColor)
 {
     WaterView_t view = surface.View;
     FoamDebris_t fd = surface.FoamDebris;
 
-    vec3 refractedViewDir = (-normalize((view.DirInv + ((g_vCameraUpDirWs * (-refractionUVOffset.y)) * 2.0)) + ((cross(g_vCameraDirWs, g_vCameraUpDirWs) * (-refractionUVOffset.x)) * 2.0))).xyz;
-    float sceneViewDistance = GetRayScaleFromNormalizedDepth(surface.Scene.NormalizedDepth, view.Dir);
+    vec3 refractedViewDir = (-normalize((view.DirInv + ((g_vCameraUpDirWs * refractionUVOffset.y) * 2.0)) + ((cross(g_vCameraDirWs, g_vCameraUpDirWs) * (-refractionUVOffset.x)) * 2.0))).xyz;
+    float sceneViewDistance = GetRayScaleFromNormalizedDepth(saturate(refractedNormalizedDepth), refractedViewDir);
 
     vec3 refractedSceneHitPosWs = g_vCameraPositionWs + normalize(refractedViewDir) * sceneViewDistance;
 
@@ -791,7 +791,6 @@ Refraction_t GetRefraction(WaterSurface_t surface, vec4 blueNoise, vec3 sunDir, 
     vec2 gbufferUV = surface.View.GbufferUV;
 
     vec2 refractionUVOffsetRaw = (vec2(dot(surface.PerturbedNormal.xy, cross(surface.View.DirInv, vec3(0.0, 0.0, -1.0)).xy), dot(surface.PerturbedNormal.xy, surface.View.DirInv.xy)) + ((blueNoiseNegHalfToHalf * 0.002) * g_flWaterFogStrength)).xy * min(g_flRefractionLimit, surface.ColumnDepth);
-    refractionUVOffsetRaw.y = -refractionUVOffsetRaw.y;
     float depthBufferRange = g_flViewportMaxZ - g_flViewportMinZ;
     float surfaceDepth = -(g_matWorldToView * vec4(surface.Position, 1.0)).z;
 
@@ -823,7 +822,7 @@ Refraction_t GetRefraction(WaterSurface_t surface, vec4 blueNoise, vec3 sunDir, 
     if (F_CAUSTICS == 1 && causticVisibility > 0.0)
     {
         Caustics_t caustics = GetCaustics(surface, darkenedRefractedColor, causticVisibility, finalRefractionUVOffset,
-            refraction.SiltStrength, blueNoise.x, sunDir, sunColor);
+            finalRefractedNormalizedDepth, refraction.SiltStrength, blueNoise.x, sunDir, sunColor);
 
         refraction.Color = caustics.Color;
         refraction.DebrisCoverage = caustics.DebrisCoverage;
@@ -918,10 +917,10 @@ vec3 ApplyScreenSpaceReflection(vec3 reflectionColor, vec3 waterColor, WaterSurf
         vec2 scaledSsrUVs = finalSsrUVCoords;
         float sampleOffset = fracOfTotalSteps * (-0.00390625);
         vec3 SsrColorSample = ((
-        (textureLod(g_tSceneColor, saturate(scaledSsrUVs + vec2(sampleOffset, -sampleOffset)).xy, 0).xyz * 0.444444) +
-        (textureLod(g_tSceneColor, saturate(scaledSsrUVs + vec2(0.001953125, -sampleOffset)).xy, 0).xyz * 0.222222)) +
-        (textureLod(g_tSceneColor, saturate(scaledSsrUVs + vec2(sampleOffset, -0.001953125)).xy, 0).xyz * 0.222222)) +
-        (textureLod(g_tSceneColor, saturate(scaledSsrUVs + vec2(0.001953125, -0.001953125)).xy, 0).xyz * 0.111111);
+        (textureLod(g_tSceneColor, saturate(scaledSsrUVs + vec2(sampleOffset)).xy, 0).xyz * 0.444444) +
+        (textureLod(g_tSceneColor, saturate(scaledSsrUVs + vec2(0.001953125, sampleOffset)).xy, 0).xyz * 0.222222)) +
+        (textureLod(g_tSceneColor, saturate(scaledSsrUVs + vec2(sampleOffset, 0.001953125)).xy, 0).xyz * 0.222222)) +
+        (textureLod(g_tSceneColor, saturate(scaledSsrUVs + vec2(0.001953125)).xy, 0).xyz * 0.111111);
 
         SsrReflectionResult = (SsrColorSample + ((normalize(SsrColorSample + vec3(0.001)) * ClampToPositive(GetLuma(SsrColorSample.xyz) - g_flSSRBoostThreshold)) * g_flSSRBoost)) * g_flSSRBrightness;
     }
