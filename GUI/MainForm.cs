@@ -197,7 +197,9 @@ namespace GUI
             List<string> packagePaths = [];
             var innerFile = file;
 
-            if (VpkLink.IsVpkLink(file))
+            var isVpkLink = VpkLink.IsVpkLink(file);
+
+            if (isVpkLink)
             {
                 (packagePaths, innerFile) = VpkLink.Parse(file);
 
@@ -211,6 +213,12 @@ namespace GUI
             if (packagePaths.Count > 0)
             {
                 file = packagePaths[0];
+            }
+
+            // Links come from web pages, so they must not reach network shares or device paths
+            if (isVpkLink && file.Replace('\\', '/').StartsWith("//", StringComparison.Ordinal))
+            {
+                throw new MissingFileException($"Network and device paths are not opened from vpk: links: '{file}'.");
             }
 
             // Paths can be relative to a Steam app, such as "steam:730/game/csgo/pak01_dir.vpk"
