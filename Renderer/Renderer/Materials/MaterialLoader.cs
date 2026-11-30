@@ -459,7 +459,7 @@ namespace ValveResourceFormat.Renderer.Materials
 
             if (rgba8UncompressedFallback)
             {
-                decodedBuffer = ArrayPool<byte>.Shared.Rent(data.Width * data.Height * data.Depth * 4);
+                decodedBuffer = ArrayPool<byte>.Shared.Rent(checked(data.Width * data.Height * data.Depth * 4));
             }
 
             Monitor.Enter(data); // reader lock

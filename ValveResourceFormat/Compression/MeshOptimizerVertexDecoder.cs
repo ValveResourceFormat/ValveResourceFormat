@@ -349,6 +349,18 @@ namespace ValveResourceFormat.Compression
                 throw new ArgumentException("Vertex size is expected to be between 1 and 256");
             }
 
+            if (vertexCount < 0)
+            {
+                throw new ArgumentException("Vertex count is expected to be non-negative.");
+            }
+
+            var resultSize = (long)vertexCount * vertexSize;
+
+            if (resultSize > Array.MaxLength)
+            {
+                throw new ArgumentException("Vertex buffer is too large.");
+            }
+
             if (vertexSize % 4 != 0)
             {
                 throw new ArgumentException("Vertex size is expected to be a multiple of 4.");
@@ -382,7 +394,7 @@ namespace ValveResourceFormat.Compression
                 throw new ArgumentException("Buffer too small to contain tail data.");
             }
 
-            var resultArray = GC.AllocateUninitializedArray<byte>(vertexCount * vertexSize);
+            var resultArray = GC.AllocateUninitializedArray<byte>((int)resultSize);
 
             // C code always uses [256] here, but more than vertexSize can't be used
             using var lastVertexBuffer = new RentedBuffer<byte>(vertexSize);

@@ -1077,6 +1077,16 @@ namespace ValveResourceFormat.ResourceTypes
             var height = MathUtils.MipLevelSize(Height, (int)mipLevel);
             var depth = (Flags & VTexFlags.VOLUME_TEXTURE) == 0 ? Depth : MathUtils.MipLevelSize(Depth, (int)mipLevel);
 
+            if (depth == 0)
+            {
+                if ((Flags & (VTexFlags.CUBE_TEXTURE | VTexFlags.TEXTURE_ARRAY)) != 0)
+                {
+                    throw new InvalidDataException("Texture has no slices.");
+                }
+
+                depth = 1;
+            }
+
             if ((Flags & VTexFlags.CUBE_TEXTURE) != 0)
             {
                 depth *= 6;
@@ -1120,12 +1130,22 @@ namespace ValveResourceFormat.ResourceTypes
                     depth = 4;
                 }
 
-                var numBlocks = (width * height) >> 4;
+                var numBlocks = ((long)width * height) >> 4;
 
-                return numBlocks * depth * bytesPerPixel;
+                return CheckBufferSize(numBlocks * depth * bytesPerPixel);
             }
 
-            return width * height * depth * bytesPerPixel;
+            return CheckBufferSize((long)width * height * depth * bytesPerPixel);
+        }
+
+        private static int CheckBufferSize(long size)
+        {
+            if (size > Array.MaxLength)
+            {
+                throw new InvalidDataException($"Texture mip level size {size} is too large.");
+            }
+
+            return (int)size;
         }
 
         private void SkipMipmaps(uint desiredMipLevel)

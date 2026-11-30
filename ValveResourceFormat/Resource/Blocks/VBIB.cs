@@ -93,7 +93,19 @@ namespace ValveResourceFormat.Blocks
             /// <summary>
             /// Total size of the buffer in bytes.
             /// </summary>
-            public readonly uint TotalSizeInBytes => ElementCount * ElementSizeInBytes;
+            public readonly long TotalSizeInBytes => (long)ElementCount * ElementSizeInBytes;
+        }
+
+        private static int GetDecompressedSize(OnDiskBufferData buffer)
+        {
+            var size = buffer.TotalSizeInBytes;
+
+            if (size > Array.MaxLength)
+            {
+                throw new InvalidDataException($"Buffer size {size} is too large.");
+            }
+
+            return (int)size;
         }
 
         /// <summary>
@@ -283,7 +295,7 @@ namespace ValveResourceFormat.Blocks
 
             reader.BaseStream.Position = refB + dataOffset;
 
-            var decompressedSize = (int)buffer.TotalSizeInBytes;
+            var decompressedSize = GetDecompressedSize(buffer);
 
             if (decompressedSize > totalSize)
             {
@@ -402,7 +414,7 @@ namespace ValveResourceFormat.Blocks
 
             if (bufferData != null)
             {
-                var decompressedSize = (int)buffer.TotalSizeInBytes;
+                var decompressedSize = GetDecompressedSize(buffer);
 
                 buffer.Data = bufferData.Length == decompressedSize
                     ? bufferData
@@ -434,7 +446,8 @@ namespace ValveResourceFormat.Blocks
 
                 if (isZstdCompressed || isMeshoptCompressed)
                 {
-                    buffer.Data = DecompressData(buffer, span, (int)buffer.TotalSizeInBytes, isVertex, isZstdCompressed, isMeshoptCompressed);
+                    var decompressedSize = GetDecompressedSize(buffer);
+                    buffer.Data = DecompressData(buffer, span, decompressedSize, isVertex, isZstdCompressed, isMeshoptCompressed);
                 }
                 else
                 {
