@@ -30,7 +30,7 @@ internal class ThumbnailSVGRenderer : ThumbnailRenderer
 
         try
         {
-            svg.Load(ms);
+            svg.Load(ms, UntrustedSvg.Parameters);
         }
         catch
         {

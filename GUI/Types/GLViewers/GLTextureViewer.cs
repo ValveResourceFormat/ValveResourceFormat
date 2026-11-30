@@ -625,7 +625,7 @@ namespace GUI.Types.GLViewers
             {
                 using var ms = new MemoryStream(panoramaData.Data);
                 var svg = new SKSvg();
-                svg.Load(ms);
+                svg.Load(ms, UntrustedSvg.Parameters);
 
                 SetSvg(svg);
             }
