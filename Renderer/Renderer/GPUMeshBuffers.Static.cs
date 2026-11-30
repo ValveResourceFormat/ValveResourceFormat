@@ -11,7 +11,7 @@ public partial class GPUMeshBufferCache
     {
         get
         {
-            quadIndices ??= new QuadIndexBuffer(65532);
+            quadIndices ??= new QuadIndexBuffer(QuadIndexBuffer.SharedIndexCount);
 
             return quadIndices;
         }

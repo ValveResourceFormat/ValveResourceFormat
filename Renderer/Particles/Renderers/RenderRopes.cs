@@ -23,8 +23,6 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
     {
         private const string DefaultTextureName = "materials/particle/base_trail.vtex";
 
-        /// <summary>The shared quad index buffer covers 65532 indices, six per quad.</summary>
-        private const int MaxQuads = 65532 / 6;
         private const int MaxSubdivisions = 128;
 
         /// <summary>
@@ -463,7 +461,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             // A first layer showing a sheet places its frames by the card coordinate, and V stays 0
             var lengthV = !Layers[0].HasSheet;
 
-            var maxQuads = Math.Min(MaxQuads, segmentCount * subdivisions);
+            var maxQuads = Math.Min(QuadIndexBuffer.SharedQuadCount, segmentCount * subdivisions);
             var quadCount = 0;
             var arcLength = (scrollRate * systemState.Age) + vOffsetAccumulator;
 

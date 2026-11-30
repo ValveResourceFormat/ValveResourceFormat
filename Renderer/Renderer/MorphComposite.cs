@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using OpenTK.Graphics.OpenGL;
 using ValveResourceFormat.ResourceTypes;
@@ -78,6 +79,11 @@ namespace ValveResourceFormat.Renderer
 
             var vertices = new List<MorphRectVertex>();
             hasNormalWrinkleBundle = FillVertices(morph, morphDatas, vertices);
+
+            if (vertices.Count / 4 > QuadIndexBuffer.SharedQuadCount)
+            {
+                throw new InvalidDataException($"Morph has {vertices.Count / 4} rects, more than the {QuadIndexBuffer.SharedQuadCount} that one draw can hold");
+            }
 
             allVertices = [.. vertices];
             usedVertices = new MorphRectVertex[allVertices.Length];

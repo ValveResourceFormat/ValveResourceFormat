@@ -481,7 +481,12 @@ namespace ValveResourceFormat.Renderer
             shader.SetUniform("g_fRange", TextureRange);
 
             VertexArray.Bind(vao, shader);
-            GL.DrawElements(PrimitiveType.Triangles, letters * 6, DrawElementsType.UnsignedShort, 0);
+
+            for (var firstLetter = 0; firstLetter < letters; firstLetter += QuadIndexBuffer.SharedQuadCount)
+            {
+                var chunkLetters = Math.Min(letters - firstLetter, QuadIndexBuffer.SharedQuadCount);
+                GL.DrawElementsBaseVertex(PrimitiveType.Triangles, chunkLetters * 6, DrawElementsType.UnsignedShort, 0, firstLetter * 4);
+            }
 
             PerfStats.Active.ResumeTriangleCounter();
 

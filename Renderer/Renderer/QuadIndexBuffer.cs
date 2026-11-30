@@ -5,6 +5,12 @@ namespace ValveResourceFormat.Renderer
     /// </summary>
     public class QuadIndexBuffer
     {
+        /// <summary>Index count of the shared buffer, the most that 16-bit indices address in whole quads.</summary>
+        public const int SharedIndexCount = 65532;
+
+        /// <summary>Quad count of the shared buffer.</summary>
+        public const int SharedQuadCount = SharedIndexCount / 6;
+
         /// <summary>Gets the OpenGL buffer object handle.</summary>
         public int GLHandle { get; }
 
