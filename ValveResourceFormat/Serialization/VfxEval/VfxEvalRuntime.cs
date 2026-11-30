@@ -123,8 +123,7 @@ namespace ValveResourceFormat.Serialization.VfxEval
             }
         }
 
-        // Bytecode stores every local before loading it
-        [SkipLocalsInit]
+        // Locals stay zero initialized, bytecode may load one before storing it
         private static bool Run(ReadOnlySpan<byte> bytecode, IVfxEvalContext context, ref ValueStack stack, out bool isConstant)
         {
             isConstant = true;
