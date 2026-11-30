@@ -954,6 +954,12 @@ namespace ValveResourceFormat.IO
                 }
 
                 // Non-numeric dependencies are local addon folders referenced by name (e.g. "steamvr_home") in the first addon root
+                if (Path.GetFileName(dependencyName) != dependencyName || dependencyName is "." or "..")
+                {
+                    Logger.LogWarning("Ignoring addon dependency \"{Dependency}\", which is not a folder name", dependencyName);
+                    continue;
+                }
+
                 if (CurrentGameAddonsPaths.FirstOrDefault() is { } addonsPath)
                 {
                     var addonFolder = Path.Combine(addonsPath, dependencyName);

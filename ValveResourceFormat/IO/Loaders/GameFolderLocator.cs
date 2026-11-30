@@ -386,12 +386,17 @@ namespace ValveResourceFormat.IO
             return match;
         }
 
+        /// <summary>
+        /// Checks whether a path is the folder itself or below it.
+        /// </summary>
         /// <param name="path">Full path.</param>
-        /// <param name="folder">Full path of the folder, ending with a separator.</param>
-        private static bool IsInsideFolder(string path, string folder)
+        /// <param name="folder">Full path of the folder, with or without a trailing separator.</param>
+        internal static bool IsInsideFolder(string path, string folder)
         {
-            return path.StartsWith(folder, PathComparison)
-                || path.AsSpan().Equals(Path.TrimEndingDirectorySeparator(folder.AsSpan()), PathComparison);
+            var prefix = Path.EndsInDirectorySeparator(folder) ? folder : folder + Path.DirectorySeparatorChar;
+
+            return path.StartsWith(prefix, PathComparison)
+                || path.AsSpan().Equals(Path.TrimEndingDirectorySeparator(prefix.AsSpan()), PathComparison);
         }
 
         private static SteamLibraryGameInfo? GetGameInfoFromAppManifestFile(string steamPath, string appManifestPath)
@@ -406,9 +411,10 @@ namespace ValveResourceFormat.IO
             }
 
             // The trailing separator stops prefix matches, such as "Artifact" matching "Artifact 2.0"
-            var gamePath = Path.GetFullPath(Path.Combine(steamPath, "common", installDir)) + Path.DirectorySeparatorChar;
+            var commonPath = Path.GetFullPath(Path.Combine(steamPath, "common"));
+            var gamePath = Path.GetFullPath(Path.Combine(commonPath, installDir)) + Path.DirectorySeparatorChar;
 
-            if (!Directory.Exists(gamePath))
+            if (!IsInsideFolder(gamePath, commonPath) || !Directory.Exists(gamePath))
             {
                 return null;
             }

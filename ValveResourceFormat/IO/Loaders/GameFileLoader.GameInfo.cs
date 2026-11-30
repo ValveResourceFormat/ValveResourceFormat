@@ -78,9 +78,17 @@ namespace ValveResourceFormat.IO
                 }
             }
 
+            var gameRootFullPath = Path.GetFullPath(gameInfo.GameRoot);
+
             foreach (var (key, searchPath) in gameInfo.SearchPaths)
             {
                 var path = Path.Combine(gameInfo.GameRoot, searchPath);
+
+                if (!GameFolderLocator.IsInsideFolder(Path.GetFullPath(path), gameRootFullPath))
+                {
+                    Logger.LogWarning("Ignoring search path \"{SearchPath}\" outside of \"{GameRoot}\"", searchPath, gameInfo.GameRoot);
+                    continue;
+                }
 
                 if (key.Equals("Game", StringComparison.OrdinalIgnoreCase)
                     || (MountLowViolence && key.Equals("Game_LowViolence", StringComparison.OrdinalIgnoreCase)))
