@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -863,6 +864,11 @@ namespace ValveResourceFormat.Renderer
                 // Everything else keeps a zero mask, which the cull shader reads as always drawn
                 if (node is SceneAggregate.Fragment { LodGroupMask: > 0 } lodFragment && lodFragment.LodSetupIndex >= 0)
                 {
+                    if (lodFragment.LodSetupIndex >= lodFragment.Parent.LodSetups.Length)
+                    {
+                        throw new InvalidDataException($"LOD setup index {lodFragment.LodSetupIndex} is out of range of {lodFragment.Parent.LodSetups.Length} setups");
+                    }
+
                     lodData[node.Id] = new ObjectLodInfo
                     {
                         LodGroupMask = lodFragment.LodGroupMask,
@@ -1281,6 +1287,14 @@ namespace ValveResourceFormat.Renderer
                         var start = drawCall.FirstMeshlet;
                         var stop = start + drawCall.NumMeshlets;
 
+                        if (start < 0 || drawCall.NumMeshlets < 0 || stop > agg.RenderMesh.Meshlets.Count)
+                        {
+                            throw new InvalidDataException($"Draw call meshlet range {start}+{drawCall.NumMeshlets} exceeds the {agg.RenderMesh.Meshlets.Count} meshlets of the mesh");
+                        }
+
+                        var drawFirstIndex = drawCall.StartIndex / drawCall.IndexSizeInBytes;
+                        var drawEndIndex = drawFirstIndex + drawCall.IndexCount;
+
                         for (var drawMeshletIndex = start; drawMeshletIndex < stop; drawMeshletIndex++)
                         {
                             var meshlet = agg.RenderMesh.Meshlets[drawMeshletIndex];
@@ -1300,6 +1314,11 @@ namespace ValveResourceFormat.Renderer
 
                                 count = (uint)trisPerCluster * 3;
                                 firstIndex = (uint)(drawMeshletIndex * count);
+                            }
+
+                            if ((long)firstIndex + count > drawEndIndex)
+                            {
+                                throw new InvalidDataException($"Meshlet index range {firstIndex}+{count} exceeds the draw call indices ending at {drawEndIndex}");
                             }
 
                             if (!fragment.LayerEnabled || !fragment.Visible)

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using OpenTK.Graphics.OpenGL;
 using ValveResourceFormat.Blocks;
@@ -494,9 +495,18 @@ namespace ValveResourceFormat.Renderer
                 };
                 drawCall.IndexBuffer = indexBuffer;
 
-                var indexElementSize = vbib.IndexBuffers[(int)bufferIndex].ElementSizeInBytes;
-                drawCall.StartIndex = (nint)(objectDrawCall.GetUInt32Property("m_nStartIndex") * indexElementSize);
-                drawCall.IndexCount = objectDrawCall.GetInt32Property("m_nIndexCount");
+                var indexBufferVbib = vbib.IndexBuffers[(int)bufferIndex];
+                var indexElementSize = indexBufferVbib.ElementSizeInBytes;
+                var startIndex = objectDrawCall.GetUInt32Property("m_nStartIndex");
+                var indexCount = objectDrawCall.GetInt32Property("m_nIndexCount");
+
+                if (indexCount < 0 || startIndex + indexCount > indexBufferVbib.ElementCount)
+                {
+                    throw new InvalidDataException($"Draw call index range {startIndex}+{indexCount} exceeds the index buffer of {indexBufferVbib.ElementCount} elements");
+                }
+
+                drawCall.StartIndex = (nint)((long)startIndex * indexElementSize);
+                drawCall.IndexCount = indexCount;
 
                 drawCall.IndexType = indexElementSize switch
                 {
@@ -574,8 +584,21 @@ namespace ValveResourceFormat.Renderer
                     drawCall.VertexBuffers[bindingIndex++] = vertexBuffer;
                 }
 
-                drawCall.BaseVertex = objectDrawCall.GetInt32Property("m_nBaseVertex");
-                drawCall.VertexCount = objectDrawCall.GetUInt32Property("m_nVertexCount");
+                var baseVertex = objectDrawCall.GetInt32Property("m_nBaseVertex");
+                var vertexCount = objectDrawCall.GetUInt32Property("m_nVertexCount");
+
+                foreach (var vertexBuffer in drawCall.VertexBuffers)
+                {
+                    var elementCount = vbib.VertexBuffers[vertexBuffer.BufferIndex].ElementCount;
+
+                    if (baseVertex < 0 || baseVertex + vertexCount > elementCount)
+                    {
+                        throw new InvalidDataException($"Draw call vertex range {baseVertex}+{vertexCount} exceeds the vertex buffer of {elementCount} elements");
+                    }
+                }
+
+                drawCall.BaseVertex = baseVertex;
+                drawCall.VertexCount = vertexCount;
             }
 
             var tintAlpha = Vector4.One;
