@@ -1,3 +1,4 @@
+using System.IO;
 using System.Numerics.Tensors;
 using ValveKeyValue;
 using ValveResourceFormat.Serialization.KeyValues;
@@ -91,7 +92,18 @@ namespace ValveResourceFormat.ResourceTypes
         /// Gets the color correction LUT data.
         /// </summary>
         public byte[] GetColorCorrectionLUT()
-            => Data.GetArray<byte>("m_colorCorrectionVolumeData");
+        {
+            var dimension = (long)GetColorCorrectionLUTDimension();
+            var lut = Data.GetArray<byte>("m_colorCorrectionVolumeData");
+
+            // A resource without color correction has no data and a dimension of zero
+            if (dimension < 0 || lut.Length != dimension * dimension * dimension * 4)
+            {
+                throw new InvalidDataException($"Color correction volume data of {lut.Length} bytes does not match dimension {dimension}.");
+            }
+
+            return lut;
+        }
 
         /// <summary>
         /// Gets the color correction LUT data converted to RAW format (alpha bytes stripped).
