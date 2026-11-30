@@ -336,7 +336,7 @@ namespace GUI
                 {
                     context.CurrentPackage.ReadEntry(file, out var output, validateCrc: file.CRC32 > 0);
 
-                    var tempPath = $"{Path.GetTempPath()}Source 2 Viewer - {Path.GetFileName(context.CurrentPackage.FileName)} - {file.GetFileName()}";
+                    var tempPath = $"{Path.GetTempPath()}Source 2 Viewer - {Path.GetFileName(context.CurrentPackage.FileName)} - {Path.GetFileName(file.GetFileName())}";
                     File.WriteAllBytes(tempPath, output);
 
                     Process.Start(new ProcessStartInfo(tempPath) { UseShellExecute = true });

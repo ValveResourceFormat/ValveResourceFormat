@@ -580,7 +580,7 @@ public partial class GltfModelExporter
 
     private Image CreateNewGLTFImage(ModelRoot model, string textureName)
     {
-        var newImage = model.CreateImage(textureName);
+        var newImage = model.CreateImage(Path.GetFileName(textureName));
         newImage.Content = new MemoryImage(DummyPng);
 
         if (SatelliteImages)

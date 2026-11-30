@@ -2102,12 +2102,14 @@ namespace CLI
                     return;
                 }
 
+                var folder = Path.GetDirectoryName(Path.GetRelativePath(OutputRoot, path))!;
+
                 foreach (var contentSubFile in contentFile.SubFiles)
                 {
                     var data = contentSubFile.Extract?.Invoke();
                     if (data != null)
                     {
-                        DumpFile(Path.Join(Path.GetDirectoryName(path)!, contentSubFile.FileName), data);
+                        DumpFile(Path.Join(OutputRoot, ContentFile.JoinSubFileName(folder, contentSubFile.FileName)), data);
                     }
                 }
             }
@@ -2151,6 +2153,9 @@ namespace CLI
             return contentFile.Data;
         }
 
+        // Output folder, or the folder of the output file
+        private string OutputRoot => OutputIsDirectory ? OutputFile! : Path.GetDirectoryName(OutputFile)!;
+
         private string GetConsoleOutputPath(string path) => Path.GetRelativePath(OutputFile!, path).Replace('\\', '/');
 
         private void DumpFile(string path, ReadOnlySpan<byte> data)
@@ -2169,6 +2174,8 @@ namespace CLI
 
                 return;
             }
+
+            path = ContentFile.GetPathInsideRoot(OutputRoot, Path.GetRelativePath(OutputRoot, path));
 
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 
@@ -2278,7 +2285,7 @@ namespace CLI
 
                 inputPath = inputPath[InputFile.Length..];
 
-                return Path.Combine(OutputFile, inputPath);
+                return ContentFile.GetPathInsideRoot(OutputFile, inputPath);
             }
             else if (OutputIsDirectory)
             {
@@ -2287,7 +2294,7 @@ namespace CLI
                     inputPath = Path.GetFileName(inputPath);
                 }
 
-                return Path.Combine(OutputFile, inputPath);
+                return ContentFile.GetPathInsideRoot(OutputFile, inputPath);
             }
 
             return Path.GetFullPath(OutputFile);

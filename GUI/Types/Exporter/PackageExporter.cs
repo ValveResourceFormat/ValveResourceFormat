@@ -529,7 +529,7 @@ namespace GUI.Types.Exporter
             foreach (var contentSubFile in contentFile.SubFiles)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                contentSubFile.FileName = Path.Join(contentRelativeFolder, contentSubFile.FileName).Replace(Path.DirectorySeparatorChar, '/');
+                contentSubFile.FileName = ContentFile.JoinSubFileName(contentRelativeFolder, contentSubFile.FileName);
 
                 if (extractedFiles.Contains(contentSubFile.FileName))
                 {
@@ -575,6 +575,8 @@ namespace GUI.Types.Exporter
 
         private void EnsureDirectoryExists(string outFilePath)
         {
+            ContentFile.GetPathInsideRoot(OutputPath, Path.GetRelativePath(OutputPath, outFilePath));
+
             var directory = Path.GetDirectoryName(outFilePath);
 
             // Consecutive files usually share a folder, so avoid hitting the filesystem for each one

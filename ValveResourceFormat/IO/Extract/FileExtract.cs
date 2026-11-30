@@ -97,6 +97,47 @@ namespace ValveResourceFormat.IO
         }
 
         /// <summary>
+        /// Joins a sub-file name to <paramref name="folder"/>, the output relative folder of its content file.
+        /// Parent folder segments of <paramref name="name"/> stop at the output folder.
+        /// </summary>
+        internal static string JoinSubFileName(string folder, string name)
+        {
+            name = name.Replace('\\', '/');
+
+            while (name.StartsWith("../", StringComparison.Ordinal))
+            {
+                name = name[3..];
+                folder = Path.GetDirectoryName(folder) ?? string.Empty;
+            }
+
+            return Path.Join(folder, name).Replace('\\', '/');
+        }
+
+        /// <summary>
+        /// Gets the full path of <paramref name="name"/> inside <paramref name="root"/>.
+        /// </summary>
+        /// <exception cref="InvalidDataException">The name resolves to the root itself or outside of it.</exception>
+        internal static string GetPathInsideRoot(string root, string name)
+        {
+            // Colons select alternate data streams and drive relative paths
+            if (OperatingSystem.IsWindows() && name.Contains(':', StringComparison.Ordinal))
+            {
+                throw new InvalidDataException($"The path \"{name}\" is not allowed to contain a colon.");
+            }
+
+            var fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+            var fullPath = Path.GetFullPath(Path.Join(fullRoot, name.Replace('\\', '/')));
+            var isRoot = Path.TrimEndingDirectorySeparator(fullPath).Length <= fullRoot.Length;
+
+            if (isRoot || !GameFolderLocator.IsInsideFolder(fullPath, fullRoot))
+            {
+                throw new InvalidDataException($"The path \"{name}\" is outside of the output folder.");
+            }
+
+            return fullPath;
+        }
+
+        /// <summary>
         /// Releases resources used by this instance.
         /// </summary>
         protected virtual void Dispose(bool disposing)
