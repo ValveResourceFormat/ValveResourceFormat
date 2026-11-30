@@ -58,7 +58,7 @@ namespace GUI.Types.GLViewers
         private bool modelStatsPosted;
         private string modelStatsText = string.Empty;
         private int statsLod = -1;
-        internal ModelSceneNode? modelSceneNode;
+        private ModelSceneNode? modelSceneNode;
         protected AnimationController? animationController;
         private AnimationGraph? animGraph;
         private GraphSession[] graphSessions = [];

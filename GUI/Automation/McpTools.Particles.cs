@@ -3,7 +3,6 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using GUI.Types.GLViewers;
@@ -14,7 +13,6 @@ using ValveResourceFormat.Particles;
 using ValveResourceFormat.Renderer;
 using ValveResourceFormat.Renderer.SceneNodes;
 using ValveResourceFormat.ResourceTypes;
-using ValveResourceFormat.Serialization.KeyValues;
 
 namespace GUI.Automation;
 
@@ -343,7 +341,7 @@ internal sealed partial class McpTools
                 }
                 else if (nodes != null)
                 {
-                    throw new ToolException($"spawn_particle did not add node {NodeIds.IdOf(node)}, so it cannot be removed. Use hidden_nodes to hide it.");
+                    throw new ToolException($"spawn_particle did not add node {NodeIds.IdOf(node)}, so it cannot be removed.");
                 }
             }
 
@@ -405,40 +403,6 @@ internal sealed partial class McpTools
         {
             node.Restart();
         }
-    }
-
-    [Tool("List the functions of a particle system tab by group, and its child systems. 'status' is unsupported for a class the viewer does not implement, removed for one the format upgrade removed, and left out otherwise. 'was' is the class it was upgraded from.")]
-    private static Task<object> ListParticleFunctions(GLParticleViewer viewer)
-    {
-        // Reads only what the system loaded with, so it returns a task to run on the thread pool instead of between frames
-        var lists = viewer.functionLists ?? throw new ToolException("The particle system has not loaded yet.");
-        var system = viewer.particleSystem;
-
-        static GLParticleViewer.FunctionSupport? Status(GLParticleViewer.FunctionSupport support)
-        {
-            if (support == GLParticleViewer.FunctionSupport.Supported)
-            {
-                return null;
-            }
-
-            return support;
-        }
-
-        return Task.FromResult<object>(new
-        {
-            Groups = GLParticleViewer.FunctionGroups
-                .Where(group => lists.GetValueOrDefault(group.ListName) is { Count: > 0 })
-                .ToDictionary(static group => JsonNamingPolicy.SnakeCaseLower.ConvertName(group.ListName[2..]), group => lists[group.ListName].Select(function => new
-                {
-                    function.Class,
-                    Status = Status(GLParticleViewer.GetFunctionSupport(function, group.IsSupported)),
-                    Was = function.RemovedByUpgrade ? null : function.OriginalClass,
-                }).ToList()),
-            Children = system.GetChildren()
-                .Where(static child => !string.IsNullOrEmpty(child.GetStringProperty("m_ChildRef")))
-                .Select(child => new { Ref = child.GetStringProperty("m_ChildRef"), Disabled = Flag(!system.IsChildEnabled(child)) })
-                .ToList(),
-        });
     }
 }
 #endif

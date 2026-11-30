@@ -29,7 +29,7 @@ namespace GUI.Types.GLViewers
 
         // Order matches the CS2 particle editor (PET): pre-emission first, then emit/init/operate,
         // forces, constraints, and renderers last.
-        internal static readonly (string Title, string ListName, Func<string, bool> IsSupported)[] FunctionGroups =
+        private static readonly (string Title, string ListName, Func<string, bool> IsSupported)[] FunctionGroups =
         [
             ("Pre-Emission Operators", "m_PreEmissionOperators", ParticleSupportInfo.IsPreEmissionOperatorSupported),
             ("Emitters", "m_Emitters", ParticleSupportInfo.IsEmitterSupported),
@@ -40,9 +40,9 @@ namespace GUI.Types.GLViewers
             ("Renderers", "m_Renderers", ParticleRendererFactory.IsSupported),
         ];
 
-        internal readonly ParticleSystem particleSystem;
+        private readonly ParticleSystem particleSystem;
         private readonly ParticleSnapshot? particleSnapshot;
-        internal IReadOnlyDictionary<string, IReadOnlyList<ParticleUpgradeTrace.TracedFunction>>? functionLists;
+        private IReadOnlyDictionary<string, IReadOnlyList<ParticleUpgradeTrace.TracedFunction>>? functionLists;
         private ParticleSceneNode? particleSceneNode;
         private GLViewerSliderControl? slowmodeTrackBar;
         private ThemedButton? restartButton;
@@ -435,7 +435,7 @@ namespace GUI.Types.GLViewers
         /// <summary>Whether the viewer runs a particle function, or the format upgrade removed it.</summary>
         /// <param name="function">The function as the upgrade left it.</param>
         /// <param name="isSupported">Whether the viewer implements a class of the function's group.</param>
-        internal static FunctionSupport GetFunctionSupport(ParticleUpgradeTrace.TracedFunction function, Func<string, bool> isSupported)
+        private static FunctionSupport GetFunctionSupport(ParticleUpgradeTrace.TracedFunction function, Func<string, bool> isSupported)
         {
             if (function.RemovedByUpgrade)
             {
@@ -450,7 +450,7 @@ namespace GUI.Types.GLViewers
             return FunctionSupport.Unsupported;
         }
 
-        internal enum FunctionSupport
+        private enum FunctionSupport
         {
             Supported,
             Unsupported,

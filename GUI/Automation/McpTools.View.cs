@@ -463,13 +463,6 @@ internal sealed partial class McpTools
         };
     }
 
-    [Tool("Zoom a texture, image or graph tab around its center, in the 1.25x steps of the mouse wheel. Returns the zoom, where 1 is 100%.", Redraws = true)]
-    private static object Zoom(GLTextureViewer viewer, [Description("Wheel steps: positive zooms in.")][Range(-100, 100)] int steps = 0, [Description("Return to 100% before stepping.")] bool reset = false)
-    {
-        viewer.ZoomSteps(steps, reset);
-        return new { zoom = viewer.Zoom };
-    }
-
     [Tool("Render a tab at an exact pixel size, capped to the window, so screenshots of two builds compare. Pass no size to follow the window again.", Redraws = true)]
     private static object SetViewport(GLBaseControl viewer, [Description("Render width in pixels.")][Range(1, int.MaxValue)] int? width = null, [Description("Render height in pixels.")][Range(1, int.MaxValue)] int? height = null)
     {
