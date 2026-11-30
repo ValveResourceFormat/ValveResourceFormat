@@ -137,8 +137,6 @@ public sealed class SceneViewState
 
     private readonly HashSet<SceneAggregate> aggregatesWithVisibleFragments = [];
 
-    private readonly Predicate<MeshBatchRenderer.Request> hasNoVisibleFragments;
-
     private readonly Dictionary<DepthOnlyBucket, List<MeshBatchRenderer.Request>> depthOnlyDraws = CreateDepthOnlyBuckets();
 
     // A bit per node ID instead of draw lists, as there can be hundreds of barn light faces
@@ -226,7 +224,6 @@ public sealed class SceneViewState
         ArgumentNullException.ThrowIfNull(scene);
 
         Scene = scene;
-        hasNoVisibleFragments = request => request.Node is SceneAggregate aggregate && !aggregatesWithVisibleFragments.Contains(aggregate);
         collectsShadowCasters = shadowCasters;
 
         if (shadowCasters)
@@ -589,7 +586,19 @@ public sealed class SceneViewState
                 if (parent != lastFragmentParent)
                 {
                     lastFragmentParent = parent;
-                    aggregatesWithVisibleFragments.Add(parent);
+
+                    var isFirstVisibleFragment = aggregatesWithVisibleFragments.Add(parent);
+
+                    // The first visible fragment queues the indirect draw of its aggregate
+                    if (isFirstVisibleFragment && IsDrawnByAggregate(fragment))
+                    {
+                        Add(new MeshBatchRenderer.Request
+                        {
+                            Mesh = parent.RenderMesh,
+                            Call = parent.RenderMesh.DrawCallsOpaque[0],
+                            Node = parent,
+                        }, RenderPass.OpaqueAggregate);
+                    }
                 }
 
                 Add(new MeshBatchRenderer.Request
@@ -654,15 +663,6 @@ public sealed class SceneViewState
                             Node = node,
                         }, RenderPass.Opaque);
                     }
-                }
-                else if (Scene.DrawMeshletsIndirect && aggregate.CanDrawIndirect)
-                {
-                    Add(new MeshBatchRenderer.Request
-                    {
-                        Mesh = aggregate.RenderMesh,
-                        Call = aggregate.RenderMesh.DrawCallsOpaque[0],
-                        Node = node,
-                    }, RenderPass.OpaqueAggregate);
                 }
             }
             else if (node is ShapeSceneNode { ToolsMaterial: { } toolsMaterial } && !Scene.IsDrawn(toolsMaterial, node))
@@ -753,10 +753,6 @@ public sealed class SceneViewState
         {
             staticTranslucentCount = translucentList.Count;
         }
-
-        renderLists[RenderPass.OpaqueAggregate].RemoveAll(hasNoVisibleFragments);
-        alphaTestAggregateDraws.RemoveAll(hasNoVisibleFragments);
-        unprimedAggregateDraws.RemoveAll(hasNoVisibleFragments);
 
         // avoid buffer updates mid rendering
         foreach (var node in customBufferNodes)
