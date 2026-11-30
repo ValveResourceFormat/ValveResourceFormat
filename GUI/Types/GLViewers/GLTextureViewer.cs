@@ -1322,6 +1322,12 @@ namespace GUI.Types.GLViewers
             );
         }
 
+        protected override void TrimRenderTargets()
+        {
+            base.TrimRenderTargets();
+            RenderUpToDate = false;
+        }
+
         protected override void OnResize(int w, int h)
         {
             base.OnResize(w, h);
