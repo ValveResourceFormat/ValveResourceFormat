@@ -66,6 +66,9 @@ namespace ValveResourceFormat.Renderer.Materials
 
         private long lastDemandTimestamp;
         private float demandDecay;
+        // Simulation time since the last demand pass, in seconds
+        private float simulationSecondsSincePass;
+
         private Vector3 demandEye;
         private bool demandOrthographic;
         private float demandPixelsPerUnitAtUnitDistance;
@@ -238,13 +241,16 @@ namespace ValveResourceFormat.Renderer.Materials
         /// draws they keep through <see cref="BeginDemandView"/> and <see cref="AddDemand"/>, and
         /// <see cref="EndDemandPass"/> points every texture at the mips it needs. Call on a thread with a GL context.
         /// </summary>
+        /// <param name="timestep">Simulation time of this frame in seconds, which ages the remembered demand.</param>
         /// <returns>Whether this frame's draws are to be measured.</returns>
-        internal bool BeginDemandPass()
+        internal bool BeginDemandPass(float timestep)
         {
             if (Mode == TextureStreamingMode.Synchronous)
             {
                 return false;
             }
+
+            simulationSecondsSincePass += timestep;
 
             var first = lastDemandTimestamp == 0;
             var elapsed = first ? 0f : (float)Stopwatch.GetElapsedTime(lastDemandTimestamp).TotalSeconds;
@@ -256,7 +262,8 @@ namespace ValveResourceFormat.Renderer.Materials
             }
 
             lastDemandTimestamp = Stopwatch.GetTimestamp();
-            demandDecay = MathF.Pow(2f, -elapsed / DemandHalfLifeSeconds);
+            demandDecay = MathF.Pow(2f, -simulationSecondsSincePass / DemandHalfLifeSeconds);
+            simulationSecondsSincePass = 0f;
 
             return true;
         }

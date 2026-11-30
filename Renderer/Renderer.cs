@@ -2620,7 +2620,7 @@ public class Renderer : ISceneHost
         var pvsEnabled = !Settings.DisableAllCulling && Settings.EnablePvsCulling;
 
         var streaming = RendererContext.TextureStreaming;
-        var measureTextureDemand = !Prewarming && streaming.BeginDemandPass();
+        var measureTextureDemand = !Prewarming && streaming.BeginDemandPass(updateContext.Timestep);
 
         foreach (var view in views)
         {
