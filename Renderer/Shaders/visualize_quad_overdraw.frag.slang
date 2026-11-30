@@ -28,9 +28,8 @@ void main()
     ivec2 quad = ivec2(gl_FragCoord.xy * 0.5);
     outputColor = OverdrawColor(g_quadOverdraw[QuadOverdrawCountIndex(quad)]);
 
-    // heat map legend near the bottom of the screen, flipped on y compared to Source 2 because gl_FragCoord is y-up
+    // heat map legend near the bottom of the screen
     vec2 uv = gl_FragCoord.xy * g_vInvViewportSize;
-    uv.y = 1.0 - uv.y;
 
     if (all(greaterThan(uv, vec2(0.1, 0.9))) && all(lessThan(uv, vec2(0.9, 0.92))))
     {

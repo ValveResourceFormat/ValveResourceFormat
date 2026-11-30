@@ -129,9 +129,8 @@ vec3 FetchKarisWeighted(ivec2 coord)
 
 vec3 DownsampleThresholdPointTaps()
 {
-    // The 4x4 block starts one texel past the quarter resolution texel on the top row and column,
-    // and framebuffer rows count from the bottom, so the rows start one texel before it
-    ivec2 baseCoord = ivec2(gl_FragCoord.xy) * 4 + ivec2(1, -1);
+    // The 4x4 block starts one texel past the quarter resolution texel on the top row and column
+    ivec2 baseCoord = ivec2(gl_FragCoord.xy) * 4 + ivec2(1, 1);
     vec3 sum = vec3(0.0);
 
     for (int y = 0; y < 4; y++)

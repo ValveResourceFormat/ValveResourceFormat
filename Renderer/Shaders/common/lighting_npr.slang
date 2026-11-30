@@ -161,7 +161,7 @@ float NprRimDepthOcclusion(vec3 positionWs, vec3 normal)
 
     vec3 samplePosition = positionWs + normalize(mix(normal, vec3(0.0, 0.0, 1.0), 0.5)) * g_flNPRRimOcclusionSampleDistance;
     vec4 sampleClip = g_matWorldToProjection * vec4(samplePosition, 1.0);
-    vec2 sampleUv = saturate(sampleClip.xy / sampleClip.w * 0.5 + 0.5);
+    vec2 sampleUv = saturate(NdcToScreenUv(sampleClip.xy / sampleClip.w));
     ivec2 samplePixel = ivec2(sampleUv * g_vViewportSize);
 
     float surfaceDepth = GetNprSceneViewDepth(ivec2(gl_FragCoord.xy));

@@ -250,7 +250,7 @@ void ApplyBevelNormal(inout MaterialProperties_t mat, LayerBlend_t blend)
 #if (F_LAYERS > 0) && (F_FANCY_BLENDING > 1)
     float bevelBlend = ApplyBlendModulation(blend.VertexBlend, blend.Mask, g_flBlendSoftness * g_flBevelBlendWidth);
     vec3 bevelPosition = vFragPosition + vNormalOut * (bevelBlend * g_flBevelBlendStrength);
-    vec3 bevelNormal = normalize(cross(-dFdyFine(bevelPosition), dFdxFine(bevelPosition)));
+    vec3 bevelNormal = normalize(cross(dFdyFine(bevelPosition), dFdxFine(bevelPosition)));
     float bevelAmount = saturate((1.0 - 2.0 * abs(0.5 - bevelBlend)) * g_flBevelBlendSharpness);
     mat.Normal = normalize(mat.Normal + bevelNormal * bevelAmount);
 #endif

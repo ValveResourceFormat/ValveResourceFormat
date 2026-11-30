@@ -175,7 +175,7 @@ float CalculateDynamicLightShadow(uint nShadowSlot, vec3 vPositionWs)
     vec3 vNdc = vClipPos.xyz / vClipPos.w;
 
     vec4 vOffsetScale = g_vLightShadowOffsetScale[nShadowSlot];
-    vec2 vShadowUv = vNdc.xy * vOffsetScale.zw + vOffsetScale.xy;
+    vec2 vShadowUv = vec2(vNdc.x, -vNdc.y) * vOffsetScale.zw + vOffsetScale.xy;
     vec2 vTexelSize = 1.0 / vec2(textureSize(g_tBarnLightShadowDepth, 0));
 
     float flShadowRef = saturate(vNdc.z + SHADOW_RECEIVER_DEPTH_BIAS);

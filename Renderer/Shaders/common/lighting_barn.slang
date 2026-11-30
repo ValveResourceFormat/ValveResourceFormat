@@ -277,10 +277,10 @@ float GetBarnLightShadow(BarnLightConstants barnLight, vec3 ndc)
         return 1.0;
     }
 
-    vec2 shadowUV = ndc.xy;
+    vec2 shadowUV = vec2(ndc.x, -ndc.y);
     if ((barnLight.m_nPathTraceIndex_BarnLightFlags & BARN_LIGHT_FLAG_SWAPPED_SHADOW_AXES) != 0u)
     {
-        shadowUV = ndc.yx * vec2(1.0, -1.0);
+        shadowUV = ndc.yx;
     }
 
     vec2 texelSize = 1.0 / vec2(textureSize(g_tBarnLightShadowDepth, 0));

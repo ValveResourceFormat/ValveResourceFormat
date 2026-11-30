@@ -11,8 +11,6 @@ layout (local_size_x = 8, local_size_y = 8) in;
 // Also bins the average luminance of each pixel's samples into the auto exposure histogram
 #define D_HISTOGRAM 0
 
-uniform bool g_bFlipY = false;
-
 uniform int g_iSampleCount;
 
 layout(binding = 0) uniform sampler2DMS g_tSourceMsaa;
@@ -37,9 +35,6 @@ uniform sampler2DMS g_tSceneDepthMsaa; // bound above the reserved slots, this i
 // Writes the resolved pixel and returns the average color of its samples
 vec3 ResolvePixel(ivec2 coord)
 {
-    ivec2 sampleCoord = coord;
-    sampleCoord.y = g_bFlipY ? textureSize(g_tSourceMsaa).y - sampleCoord.y - 1 : sampleCoord.y;
-
     float invNumSamples = 1.0 / float(g_iSampleCount);
     vec3 resolved = vec3(0.0);
     vec3 averageColor = vec3(0.0);
@@ -55,7 +50,7 @@ vec3 ResolvePixel(ivec2 coord)
 
     for (int i = 0; i < g_iSampleCount; i++)
     {
-        vec4 texel = texelFetch(g_tSourceMsaa, sampleCoord, i);
+        vec4 texel = texelFetch(g_tSourceMsaa, coord, i);
         // Flush NaN/+Inf to 0; clamp(NaN/+Inf, ...) otherwise returns 65504 (white) on NVIDIA and blows up bloom.
         // The range test catches both and survives the fast-math no-NaN folding that would defeat isnan().
         bvec3 valid = lessThanEqual(texel.rgb, vec3(65504.0));
@@ -65,7 +60,7 @@ vec3 ResolvePixel(ivec2 coord)
         averageColor += s * invNumSamples;
 
 #if D_DOF == 1
-        lowestDepth = min(texelFetch(g_tSceneDepthMsaa, sampleCoord, i).x, lowestDepth);
+        lowestDepth = min(texelFetch(g_tSceneDepthMsaa, coord, i).x, lowestDepth);
 #else
         outputAlpha += texel.a * invNumSamples;
 #endif
@@ -79,8 +74,7 @@ vec3 ResolvePixel(ivec2 coord)
 
     // Convert from screen coords to clipspace (normalised device coordinates)
     vec4 screenToClip = vec4(
-        sampleUV.x * 2.0 - 1.0,
-        sampleUV.y * 2.0 - 1.0,
+        ScreenUvToNdc(sampleUV),
         LinearRamp(g_flViewportMinZ, g_flViewportMaxZ, lowestDepth),
         1.0
     );

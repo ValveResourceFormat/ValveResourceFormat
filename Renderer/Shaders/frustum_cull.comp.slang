@@ -1,5 +1,6 @@
 #version 460
 
+#include "common/utils.slang"
 #include "common/view_constants.slang"
 #include "common/instancing_base.slang"
 #include "common/structs.slang"
@@ -208,8 +209,8 @@ bool testAABBOcclusion(vec3 bmin, vec3 bmax)
     ndcMax = min(ndcMax, vec3(1.0));
 
     // Convert to UV space [0, 1]
-    vec2 uvMin = ndcMin.xy * 0.5 + 0.5;
-    vec2 uvMax = ndcMax.xy * 0.5 + 0.5;
+    vec2 uvMin = NdcToScreenUv(vec2(ndcMin.x, ndcMax.y));
+    vec2 uvMax = NdcToScreenUv(vec2(ndcMax.x, ndcMin.y));
     vec2 uvSize = uvMax - uvMin;
 
     // Early out: degenerate rect, or beyond far plane

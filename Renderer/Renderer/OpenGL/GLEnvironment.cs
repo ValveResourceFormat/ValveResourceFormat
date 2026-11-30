@@ -163,7 +163,7 @@ public static class GLEnvironment
     public static void SetDefaultRenderState()
     {
         GL.Enable(EnableCap.TextureCubeMapSeamless);
-        GL.ClipControl(ClipOrigin.LowerLeft, ClipDepthMode.ZeroToOne); // reverse-Z clip range
+        GL.ClipControl(ClipOrigin.UpperLeft, ClipDepthMode.ZeroToOne); // top-down framebuffer rows, reverse-Z clip range
 
         GraphicsContext.RenderState.SetPassBaseline(RenderState.Default);
         GraphicsContext.RenderState.ApplyDynamic(DynamicState.Default);

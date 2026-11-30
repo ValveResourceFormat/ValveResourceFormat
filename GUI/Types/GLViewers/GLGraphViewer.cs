@@ -830,7 +830,6 @@ namespace GUI.Types.GLViewers
 
         protected override void OnGLLoad()
         {
-            UseDefaultFramebuffer();
             UpdateGraphBounds();
         }
 
@@ -848,21 +847,24 @@ namespace GUI.Types.GLViewers
 
         protected override int GetRenderHash()
         {
-            Debug.Assert(MainFramebuffer != null);
+            Debug.Assert(Backbuffer != null);
 
             return HashCode.Combine(
                 GetCurrentPositionAndScale(),
                 View.VisualVersion,
-                MainFramebuffer.Width,
-                MainFramebuffer.Height,
+                Backbuffer.Width,
+                Backbuffer.Height,
                 needsFit);
         }
 
         protected override void RenderToFramebuffer()
         {
-            Debug.Assert(MainFramebuffer != null);
+            Debug.Assert(Backbuffer != null);
 
-            MainFramebuffer.Bind(FramebufferTarget.Framebuffer);
+            Backbuffer.Bind(FramebufferTarget.Framebuffer);
+
+            // Skia assumes the default clip origin
+            GL.ClipControl(ClipOrigin.LowerLeft, ClipDepthMode.ZeroToOne);
 
             if (grContext == null)
             {
@@ -877,7 +879,7 @@ namespace GUI.Types.GLViewers
                 grContext.ResetContext();
             }
 
-            var newSize = new SKSizeI(MainFramebuffer.Width, MainFramebuffer.Height);
+            var newSize = new SKSizeI(Backbuffer.Width, Backbuffer.Height);
 
             if (renderTarget == null || lastSize != newSize || !renderTarget.IsValid)
             {
@@ -900,7 +902,7 @@ namespace GUI.Types.GLViewers
                 renderTarget = new GRBackendRenderTarget(newSize.Width, newSize.Height, samples, 0, glInfo);
             }
 
-            surface ??= SKSurface.Create(grContext, renderTarget, GRSurfaceOrigin.BottomLeft, SKColorType.Rgba8888);
+            surface ??= SKSurface.Create(grContext, renderTarget, GRSurfaceOrigin.TopLeft, SKColorType.Rgba8888);
 
             var canvas = surface.Canvas;
 
@@ -939,8 +941,8 @@ namespace GUI.Types.GLViewers
             var visibleRect = new SKRect(
                 position.X / scale + graphBounds.Left,
                 position.Y / scale + graphBounds.Top,
-                (position.X + MainFramebuffer.Width) / scale + graphBounds.Left,
-                (position.Y + MainFramebuffer.Height) / scale + graphBounds.Top
+                (position.X + Backbuffer.Width) / scale + graphBounds.Left,
+                (position.Y + Backbuffer.Height) / scale + graphBounds.Top
             );
             visibleRect.Inflate(50f / scale, 50f / scale);
 
@@ -949,6 +951,10 @@ namespace GUI.Types.GLViewers
             canvas.Restore();
             canvas.Flush();
             grContext.Flush();
+
+            GL.ClipControl(ClipOrigin.UpperLeft, ClipDepthMode.ZeroToOne);
+
+            GraphicsContext.RenderState.Resync();
         }
 
         /// <summary>

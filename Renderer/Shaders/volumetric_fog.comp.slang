@@ -287,7 +287,7 @@ float GetFogShadowFromTile(sampler2DShadow shadowMap, mat4 matWorldToShadow, vec
 
     float flShadowRef = saturate(vNdc.z + SHADOW_RECEIVER_DEPTH_BIAS);
 
-    return ComputeShadow_PCF_3x3_Gaussian(shadowMap, vNdc.xy * vOffsetScale.zw + vOffsetScale.xy, flShadowRef, vTexelSize);
+    return ComputeShadow_PCF_3x3_Gaussian(shadowMap, vec2(vNdc.x, -vNdc.y) * vOffsetScale.zw + vOffsetScale.xy, flShadowRef, vTexelSize);
 }
 
 // How much of a light reaches a position through its shadow map of the scene

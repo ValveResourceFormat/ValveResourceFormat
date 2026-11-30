@@ -34,6 +34,8 @@ namespace GUI.Types.GLViewers
 
         protected internal ScenePicker? Picker { get; private set; }
 
+        protected Framebuffer? MainFramebuffer;
+
         /// <summary>The nodes selected in this viewer, drawn with an outline and helpers.</summary>
         protected internal SelectionSet Selection { get; } = new();
 
@@ -430,6 +432,7 @@ namespace GUI.Types.GLViewers
         protected override void TrimRenderTargets()
         {
             base.TrimRenderTargets();
+            MainFramebuffer?.Resize(1, 1, NumSamples);
             Renderer.TrimRenderTargets();
             Picker?.Resize(1, 1);
             toolsPass?.ReleaseOutput();
@@ -438,6 +441,11 @@ namespace GUI.Types.GLViewers
         protected override void OnResize(int w, int h)
         {
             base.OnResize(w, h);
+
+            if (w > 0 && h > 0)
+            {
+                MainFramebuffer?.Resize(w, h, NumSamples);
+            }
 
             Renderer.Camera.SetViewportSize(w, h);
 
@@ -533,6 +541,15 @@ namespace GUI.Types.GLViewers
         {
             base.OnGLLoad();
 
+            MainFramebuffer = Framebuffer.Prepare(nameof(MainFramebuffer),
+                4, 4,
+                NumSamples,
+                ImageFormat.RGBA16161616F,
+                ImageFormat.D32FS8
+            );
+
+            MainFramebuffer.Initialize();
+
             ReportLoadingStatus("Preparing renderer…");
 
             frametimeQuery1 = GraphicsDevice.CreateQuery(QueryTarget.TimeElapsed, "Frame Time Query");
@@ -544,8 +561,6 @@ namespace GUI.Types.GLViewers
 
             TextRenderer.Load();
             Renderer.Postprocess.Load(NumSamples);
-
-            Debug.Assert(MainFramebuffer != null);
 
             selectionVisuals = new(Selection, EntityVisuals, Tools, Scene.RendererContext);
             toolsPass = new(Scene.RendererContext, MainFramebuffer);
@@ -830,10 +845,10 @@ namespace GUI.Types.GLViewers
 
         protected override void PresentFrame()
         {
-            Debug.Assert(GLDefaultFramebuffer != null);
+            Debug.Assert(Backbuffer != null);
             Debug.Assert(toolsPass != null);
 
-            toolsPass.Present(GLDefaultFramebuffer);
+            toolsPass.Present(Backbuffer);
         }
 
         private void UpdateOverlays()

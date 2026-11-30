@@ -183,7 +183,8 @@ vec4 ShadeFullWater(vec3 normal, vec3 cameraRay)
     vec2 screenUv = gl_FragCoord.xy * g_vInvViewportSize;
     float depthFactor = GetWaterDepthFactor(cameraRay);
 
-    vec2 refractionUv = screenUv - normal.xy * (g_flRefractionAmount * depthFactor) * ScreenOffsetScale / cameraDistance;
+    vec2 refractionOffset = normal.xy * (g_flRefractionAmount * depthFactor) * ScreenOffsetScale / cameraDistance;
+    vec2 refractionUv = screenUv - vec2(refractionOffset.x, -refractionOffset.y);
     vec3 refracted = textureLod(g_tSceneColor, saturate(refractionUv), 0.0).rgb;
 
     // The light on an upward facing surface, with the sun reaching it and with the sun fully shadowed

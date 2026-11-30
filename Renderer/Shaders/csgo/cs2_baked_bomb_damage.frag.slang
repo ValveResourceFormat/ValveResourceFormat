@@ -21,11 +21,12 @@ flat in float vtxPhase;
 
 out vec4 outputColor;
 
+#include "../common/utils.slang"
 #include "../common/view_constants.slang"
 
 bool Dither()
 {
-    vec2 screenPos = (vtxClipPos.xy / vtxClipPos.w * 0.5 + 0.5) * g_vViewportSize;
+    vec2 screenPos = NdcToScreenUv(vtxClipPos.xy / vtxClipPos.w) * g_vViewportSize;
     return mod(screenPos.x, DITHER_BLOCK_SIZE) < DITHER_THRESHOLD != mod(screenPos.y, DITHER_BLOCK_SIZE) < DITHER_THRESHOLD;
 }
 

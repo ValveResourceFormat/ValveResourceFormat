@@ -2459,7 +2459,7 @@ public class Renderer : ISceneHost
     /// <summary>
     /// Multisampling resolve, postprocess the image, and convert to gamma.
     /// </summary>
-    public void PostprocessRender(Framebuffer inputFramebuffer, Framebuffer outputFramebuffer, bool flipY = false)
+    public void PostprocessRender(Framebuffer inputFramebuffer, Framebuffer outputFramebuffer)
     {
         using var _ = new GLDebugGroup("Post Processing");
 
@@ -2472,7 +2472,7 @@ public class Renderer : ISceneHost
 
         var meterLuminance = MeterSceneLuminance && ReferenceEquals(inputFramebuffer, MainFramebuffer);
 
-        Postprocess.Render(inputFramebuffer, outputFramebuffer, ResolvedSceneColor!, Camera, flipY, meterLuminance);
+        Postprocess.Render(inputFramebuffer, outputFramebuffer, ResolvedSceneColor!, Camera, meterLuminance);
     }
 
     /// <summary>

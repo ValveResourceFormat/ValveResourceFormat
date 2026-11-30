@@ -27,8 +27,10 @@ void main(void)
     // The edges of the quad in window pixels, which the border is drawn along
     vec2 centerNdc = centerPs.xy / centerPs.w;
     vec2 extentNdc = g_vInvViewportSize * (2.0 * vHandleSize);
-    vec2 minPx = ((centerNdc - extentNdc) * 0.5 + 0.5) / g_vInvViewportSize;
-    vec2 maxPx = ((centerNdc + extentNdc) * 0.5 + 0.5) / g_vInvViewportSize;
+    vec2 cornerAPx = NdcToScreenUv(centerNdc - extentNdc) / g_vInvViewportSize;
+    vec2 cornerBPx = NdcToScreenUv(centerNdc + extentNdc) / g_vInvViewportSize;
+    vec2 minPx = min(cornerAPx, cornerBPx);
+    vec2 maxPx = max(cornerAPx, cornerBPx);
 
     vColorOut = vec4(SrgbGammaToLinear(vCOLOR.rgb), vCOLOR.a);
     vTexCoord = vec2(vHandleCorner.x * 0.5 + 0.5, 0.5 - vHandleCorner.y * 0.5);

@@ -115,7 +115,7 @@ uniform sampler2D g_tSceneColor; // reserved
 
 vec2 WaterEffectsUV(vec4 clipPos)
 {
-    return clipPos.w > 1e-4 ? PackToColor(clipPos.xy / clipPos.w) : vec2(-1.0);
+    return clipPos.w > 1e-4 ? NdcToScreenUv(clipPos.xy / clipPos.w) : vec2(-1.0);
 }
 
 // The view of the water surface. The skybox copy is scaled up and is not offset by the view depth.
@@ -314,7 +314,7 @@ vec3 ReconstructNormalFromDepth(SceneBehind_t scene, WaterView_t view)
     vec3 refractShiftedPos = scene.HitPositionWs + view.DepthOffsetFactor * clamp(GetLuma(scene.Color.rgb), 0.0, 0.4);
 
     vec3 refractShiftedPosDdx = dFdx(refractShiftedPos);
-    vec3 refractShiftedPosDdy = -dFdy(refractShiftedPos);
+    vec3 refractShiftedPosDdy = dFdy(refractShiftedPos);
     return -normalize(cross(refractShiftedPosDdx, refractShiftedPosDdy));
 }
 
@@ -628,8 +628,8 @@ vec4 SampleRefractedSceneColor(vec2 gbufferUV, vec2 refractionUVOffset, float co
     float smallOffset = 0.001 * columnDepth;
     float sampleSpread = g_flRefractSampleOffset * columnDepth;
     vec4 sample1 = textureLod(g_tSceneColor, saturate(gbufferUV + refractionUVOffset), 0);
-    vec4 sample2 = textureLod(g_tSceneColor, saturate(gbufferUV + (refractionUVOffset * (1.0 + sampleSpread)) + vec2(0.0, smallOffset)), 0);
-    vec4 sample3 = textureLod(g_tSceneColor, saturate(gbufferUV + (refractionUVOffset * (1.0 + sampleSpread * 2.0)) - vec2(0.0, smallOffset)), 0);
+    vec4 sample2 = textureLod(g_tSceneColor, saturate(gbufferUV + (refractionUVOffset * (1.0 + sampleSpread)) - vec2(0.0, smallOffset)), 0);
+    vec4 sample3 = textureLod(g_tSceneColor, saturate(gbufferUV + (refractionUVOffset * (1.0 + sampleSpread * 2.0)) + vec2(0.0, smallOffset)), 0);
     vec4 sample4 = textureLod(g_tSceneColor, saturate(gbufferUV + (refractionUVOffset * (1.0 + sampleSpread * 3.0)) + vec2(smallOffset, 0.0)), 0);
     vec4 sample5 = textureLod(g_tSceneColor, saturate(gbufferUV + (refractionUVOffset * (1.0 + sampleSpread * 4.0)) - vec2(smallOffset, 0.0)), 0);
 
@@ -660,7 +660,7 @@ Caustics_t GetCaustics(WaterSurface_t surface, vec3 darkenedRefractedColor, floa
     WaterView_t view = surface.View;
     FoamDebris_t fd = surface.FoamDebris;
 
-    vec3 refractedViewDir = (-normalize((view.DirInv + ((g_vCameraUpDirWs * refractionUVOffset.y) * 2.0)) + ((cross(g_vCameraDirWs, g_vCameraUpDirWs) * (-refractionUVOffset.x)) * 2.0))).xyz;
+    vec3 refractedViewDir = (-normalize((view.DirInv + ((g_vCameraUpDirWs * (-refractionUVOffset.y)) * 2.0)) + ((cross(g_vCameraDirWs, g_vCameraUpDirWs) * (-refractionUVOffset.x)) * 2.0))).xyz;
     float sceneViewDistance = GetRayScaleFromNormalizedDepth(surface.Scene.NormalizedDepth, view.Dir);
 
     vec3 refractedSceneHitPosWs = g_vCameraPositionWs + normalize(refractedViewDir) * sceneViewDistance;
@@ -754,7 +754,7 @@ Caustics_t GetCaustics(WaterSurface_t surface, vec3 darkenedRefractedColor, floa
     vec3 modifiedCausticsRefractColor = darkenedRefractedColor * (vec3(1.0) + (((((pow(causticsBase, vec3(2.5)) * causticBaseIntensity) * sunColor) * g_vCausticsTint.xyz) * g_flCausticsStrength) * 0.1));
 
     float causticsLuma = pow(GetLuma(modifiedCausticsRefractColor), 0.2);
-    float causticsLumaGradient = clamp(dFdxFine(causticsLuma), -1.0, 1.0) + clamp(-dFdyFine(causticsLuma), -1.0, 1.0);
+    float causticsLumaGradient = clamp(dFdxFine(causticsLuma), -1.0, 1.0) + clamp(dFdyFine(causticsLuma), -1.0, 1.0);
 
     Caustics_t caustics;
     caustics.DebrisCoverage = causticDebrisCoverage;
@@ -791,6 +791,7 @@ Refraction_t GetRefraction(WaterSurface_t surface, vec4 blueNoise, vec3 sunDir, 
     vec2 gbufferUV = surface.View.GbufferUV;
 
     vec2 refractionUVOffsetRaw = (vec2(dot(surface.PerturbedNormal.xy, cross(surface.View.DirInv, vec3(0.0, 0.0, -1.0)).xy), dot(surface.PerturbedNormal.xy, surface.View.DirInv.xy)) + ((blueNoiseNegHalfToHalf * 0.002) * g_flWaterFogStrength)).xy * min(g_flRefractionLimit, surface.ColumnDepth);
+    refractionUVOffsetRaw.y = -refractionUVOffsetRaw.y;
     float depthBufferRange = g_flViewportMaxZ - g_flViewportMinZ;
     float surfaceDepth = -(g_matWorldToView * vec4(surface.Position, 1.0)).z;
 
@@ -857,7 +858,7 @@ vec3 ApplyScreenSpaceReflection(vec3 reflectionColor, vec3 waterColor, WaterSurf
     vec4 projectedPos = g_matViewToProjection * vec4(-viewSpacePos.xyz, 1.0);
     vec3 baseNdcCoords = projectedPos.xyz / vec3(projectedPos.w);
 
-    vec2 baseSsrUV = PackToColor(baseNdcCoords.xy);
+    vec2 baseSsrUV = NdcToScreenUv(baseNdcCoords.xy);
     float initialStepSize = (fma(blueNoiseNegOneToOne, g_flSSRSampleJitter, g_flSSRStepSize) / fma(surface.ReflectionsLodFactor, 2.0, 1.0)) * mix(20.0, 1.0, cosNormAngle);
 
     float baseStepSize = initialStepSize;
@@ -885,7 +886,7 @@ vec3 ApplyScreenSpaceReflection(vec3 reflectionColor, vec3 waterColor, WaterSurf
         currSamplePos = prevSamplePos + SSReflectDir * currStepSize;
         vec4 currViewSpacePos = g_matViewToProjection * vec4(-currSamplePos, 1.0);
         vec3 currNdc = currViewSpacePos.xyz / vec3(currViewSpacePos.w);
-        vec2 currSsrUV = PackToColor(currNdc.xy);
+        vec2 currSsrUV = NdcToScreenUv(currNdc.xy);
         float currNormalizedDepth = (textureLod(g_tSceneDepth, currSsrUV.xy, 0.0).x - g_flViewportMinZ) / (g_flViewportMaxZ - g_flViewportMinZ);
 
         currNormalizedDepth = max(currNormalizedDepth, 0.0000001);
@@ -917,10 +918,10 @@ vec3 ApplyScreenSpaceReflection(vec3 reflectionColor, vec3 waterColor, WaterSurf
         vec2 scaledSsrUVs = finalSsrUVCoords;
         float sampleOffset = fracOfTotalSteps * (-0.00390625);
         vec3 SsrColorSample = ((
-        (textureLod(g_tSceneColor, saturate(scaledSsrUVs + vec2(sampleOffset)).xy, 0).xyz * 0.444444) +
-        (textureLod(g_tSceneColor, saturate(scaledSsrUVs + vec2(0.001953125, sampleOffset)).xy, 0).xyz * 0.222222)) +
-        (textureLod(g_tSceneColor, saturate(scaledSsrUVs + vec2(sampleOffset, 0.001953125)).xy, 0).xyz * 0.222222)) +
-        (textureLod(g_tSceneColor, saturate(scaledSsrUVs + vec2(0.001953125)).xy, 0).xyz * 0.111111);
+        (textureLod(g_tSceneColor, saturate(scaledSsrUVs + vec2(sampleOffset, -sampleOffset)).xy, 0).xyz * 0.444444) +
+        (textureLod(g_tSceneColor, saturate(scaledSsrUVs + vec2(0.001953125, -sampleOffset)).xy, 0).xyz * 0.222222)) +
+        (textureLod(g_tSceneColor, saturate(scaledSsrUVs + vec2(sampleOffset, -0.001953125)).xy, 0).xyz * 0.222222)) +
+        (textureLod(g_tSceneColor, saturate(scaledSsrUVs + vec2(0.001953125, -0.001953125)).xy, 0).xyz * 0.111111);
 
         SsrReflectionResult = (SsrColorSample + ((normalize(SsrColorSample + vec3(0.001)) * ClampToPositive(GetLuma(SsrColorSample.xyz) - g_flSSRBoostThreshold)) * g_flSSRBoost)) * g_flSSRBrightness;
     }
@@ -929,7 +930,7 @@ vec3 ApplyScreenSpaceReflection(vec3 reflectionColor, vec3 waterColor, WaterSurf
         SsrReflectionResult = mix((waterColor.xyz + reflectionColor) * 0.5, reflectionColor, vec3(fracOfTotalSteps));
     }
 
-    return mix(reflectionColor, SsrReflectionResult, vec3(saturate(1.0 - pow(fracOfTotalSteps, 4.0)) * saturate((1.0 - finalSsrUVCoords.y) * 8) * saturate(SSRViewFade * 2.0)));
+    return mix(reflectionColor, SsrReflectionResult, vec3(saturate(1.0 - pow(fracOfTotalSteps, 4.0)) * saturate(finalSsrUVCoords.y * 8) * saturate(SSRViewFade * 2.0)));
 }
 
 // Discards the water more and more towards the edge of the map, where the skybox copy of it takes over

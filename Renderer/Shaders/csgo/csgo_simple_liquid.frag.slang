@@ -327,15 +327,14 @@ vec3 GetIrradianceBehind(MaterialProperties_t mat)
         vec3 straight = refract(viewToSurface, g_vRefractionNormal, 1.0);
         vec2 offset = (g_matWorldToView * vec4(direction - straight, 0.0)).xy * (0.4 * 400.0);
 
-        vec2 pixel = clamp(gl_FragCoord.xy + offset, vec2(0.0), g_vViewportSize);
+        vec2 pixel = clamp(gl_FragCoord.xy + vec2(offset.x, -offset.y), vec2(0.0), g_vViewportSize);
         vec2 uv = pixel / vec2(textureSize(g_tSceneColor, 0));
 
-        // Screen space is y up here
         vec3 center = texture(g_tSceneColor, uv).rgb;
-        vec3 tap1 = texture(g_tSceneColor, uv + vec2(0.0007, -0.001)).rgb;
-        vec3 tap2 = texture(g_tSceneColor, uv + vec2(0.0007, 0.001)).rgb;
-        vec3 tap3 = texture(g_tSceneColor, uv + vec2(-0.0007, -0.001)).rgb;
-        vec3 tap4 = texture(g_tSceneColor, uv + vec2(-0.0007, 0.001)).rgb;
+        vec3 tap1 = texture(g_tSceneColor, uv + vec2(0.0007, 0.001)).rgb;
+        vec3 tap2 = texture(g_tSceneColor, uv + vec2(0.0007, -0.001)).rgb;
+        vec3 tap3 = texture(g_tSceneColor, uv + vec2(-0.0007, 0.001)).rgb;
+        vec3 tap4 = texture(g_tSceneColor, uv + vec2(-0.0007, -0.001)).rgb;
 
         return (center * 2.0 + tap1 * vec3(2.0, 1.0, 0.0) + tap2 + tap3 * vec3(0.0, 1.0, 2.0) + tap4) / 6.0;
     }

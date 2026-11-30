@@ -181,7 +181,7 @@ public class DOFRenderer
         while (sample < 256 && radius < CurrentDofParams.MaxBlurSize)
         {
             var x = MathF.Cos(angle) * g_vInvRenderTargetDim.X * radius;
-            var y = MathF.Sin(angle) * g_vInvRenderTargetDim.Y * radius;
+            var y = -MathF.Sin(angle) * g_vInvRenderTargetDim.Y * radius;
 
             var currentSampleIndex = sample * 4;
             Offsets[currentSampleIndex] = x;

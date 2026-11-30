@@ -18,8 +18,8 @@ float GetGlassEdge(MaterialProperties_t mat, float thickness, float falloff)
 // The scene behind the glass, offset by the normal map and optionally blurred
 vec3 SampleRefraction(sampler2D sceneColor, MaterialProperties_t mat, float refractScale, bool blur)
 {
-    // Screen space is y up here, the normal map offsets towards the bottom of the screen for positive y
-    vec2 offset = vec2(mat.NormalMap.x, -mat.NormalMap.y) * (refractScale * vVertexColorOut.a);
+    // The normal map offsets towards the bottom of the screen for positive y
+    vec2 offset = mat.NormalMap.xy * (refractScale * vVertexColorOut.a);
     vec2 uv = gl_FragCoord.xy / vec2(textureSize(sceneColor, 0)) + offset;
 
     if (!blur)
@@ -28,10 +28,10 @@ vec3 SampleRefraction(sampler2D sceneColor, MaterialProperties_t mat, float refr
     }
 
     const float texel = 1.0 / 1024.0;
-    vec3 refracted = texture(sceneColor, uv - vec2(texel)).rgb * (4.0 / 9.0);
-    refracted += texture(sceneColor, uv + vec2(2.0 * texel, -texel)).rgb * (2.0 / 9.0);
-    refracted += texture(sceneColor, uv + vec2(-texel, 2.0 * texel)).rgb * (2.0 / 9.0);
-    refracted += texture(sceneColor, uv + vec2(2.0 * texel)).rgb * (1.0 / 9.0);
+    vec3 refracted = texture(sceneColor, uv + vec2(-texel, texel)).rgb * (4.0 / 9.0);
+    refracted += texture(sceneColor, uv + vec2(2.0 * texel, texel)).rgb * (2.0 / 9.0);
+    refracted += texture(sceneColor, uv + vec2(-texel, -2.0 * texel)).rgb * (2.0 / 9.0);
+    refracted += texture(sceneColor, uv + vec2(2.0 * texel, -2.0 * texel)).rgb * (1.0 / 9.0);
     return refracted;
 }
 

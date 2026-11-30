@@ -40,7 +40,7 @@ vec3 GetWorldPositionFromDepthValue(float flSceneDepth, vec3 vCameraRay)
 /// vFragCoord: the pixel, in gl_FragCoord units.
 vec3 GetCameraRay(vec2 vFragCoord)
 {
-    vec2 vNdc = vFragCoord * g_vInvViewportSize * 2.0 - 1.0;
+    vec2 vNdc = ScreenUvToNdc(vFragCoord * g_vInvViewportSize);
     vec4 vViewRay = g_matProjectionToWorld * vec4(vNdc, 1.0, 1.0);
 
     return transpose(mat3(g_matWorldToView)) * (vViewRay.xyz / vViewRay.w);

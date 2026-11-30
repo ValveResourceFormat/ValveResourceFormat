@@ -335,7 +335,8 @@ vec2 SampleFlow(vec2 uv)
 vec3 SampleRefraction(vec4 texel)
 {
     vec2 pixelSize = 1.0 / vec2(textureSize(g_tSceneColor, 0));
-    vec2 uv = (gl_FragCoord.xy * pixelSize) - (((texel.xy - vec2(0.5)) * 2.0) * (uRefractAmount * texel.a));
+    vec2 refractOffset = ((texel.xy - vec2(0.5)) * 2.0) * (uRefractAmount * texel.a);
+    vec2 uv = (gl_FragCoord.xy * pixelSize) - vec2(refractOffset.x, -refractOffset.y);
 
     if (uRefractBlurRadius <= 0)
     {

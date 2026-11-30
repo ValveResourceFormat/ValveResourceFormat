@@ -27,6 +27,18 @@ T pow2<T : IFloat>(T val)
     return val * val;
 }
 
+// Normalized device coordinates to the uv of a rendered target, whose row 0 is the top of the picture
+vec2 NdcToScreenUv(vec2 ndc)
+{
+    return vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+}
+
+// The uv of a rendered target to normalized device coordinates
+vec2 ScreenUvToNdc(vec2 uv)
+{
+    return vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+}
+
 // Guards against pow(0, 0) = NaN by clamping the base off zero.
 float SafePow(float base, float exponent)
 {

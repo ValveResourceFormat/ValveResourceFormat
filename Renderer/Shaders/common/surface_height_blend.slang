@@ -421,7 +421,7 @@ vec3 BlendBevelNormal(vec3 normal, vec3 geometricNormal, vec3 tangent, vec3 bita
     float height = (p.curve > 0.0) ? pow(ramp, curve) : 1.0 - pow(1.0 - ramp, curve);
 
     vec3 ramped = positionWs + geometricNormal * height;
-    vec3 slope = cross(-dFdyFine(ramped), dFdxFine(ramped));
+    vec3 slope = cross(dFdyFine(ramped), dFdxFine(ramped));
 
     if (seam.paintMask == 0.0 || length_squared(slope) <= 0.0)
     {
@@ -456,7 +456,7 @@ vec3 BlendBevelNormalOld(vec3 normal, vec3 geometricNormal, vec3 tangent, vec3 b
     float fall = pow(smoothstep(1.0, 0.5, share), curve);
 
     vec3 ramped = positionWs + geometricNormal * (((rise + 1.0) - fall) * p.strength);
-    vec3 slope = cross(-dFdyFine(ramped), dFdxFine(ramped));
+    vec3 slope = cross(dFdyFine(ramped), dFdxFine(ramped));
 
     if (length(slope) <= 0.0)
     {

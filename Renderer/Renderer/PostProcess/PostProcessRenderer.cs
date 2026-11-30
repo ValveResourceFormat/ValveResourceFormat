@@ -294,10 +294,9 @@ namespace ValveResourceFormat.Renderer.PostProcess
         /// <param name="colorBufferDraw">Where the final LDR image goes.</param>
         /// <param name="resolveTarget">The texture the MSAA resolve writes the scene color to.</param>
         /// <param name="camera">The camera the scene was drawn with.</param>
-        /// <param name="flipY">Whether the image is flipped vertically.</param>
         /// <param name="meterLuminance">Whether to measure the average luminance of the scene into <see cref="AverageLuminance"/>.</param>
         public void Render(Framebuffer colorBufferRead, Framebuffer colorBufferDraw,
-            RenderTexture resolveTarget, Camera camera, bool flipY, bool meterLuminance)
+            RenderTexture resolveTarget, Camera camera, bool meterLuminance)
         {
             Debug.Assert(shaderMsaaResolve != null);
             Debug.Assert(shaderPostProcess != null && shaderPostProcessBloom != null);
@@ -323,7 +322,6 @@ namespace ValveResourceFormat.Renderer.PostProcess
                 msaaResolveShader.SetTexture(0, "g_tSourceMsaa", colorBufferRead.Color);
                 GL.BindImageTexture(1, resolveTarget.Handle, 0, false, 0,
                     TextureAccess.WriteOnly, SizedInternalFormat.Rgba16f);
-                msaaResolveShader.SetUniform("g_bFlipY", flipY);
                 msaaResolveShader.SetUniform("g_iSampleCount", colorBufferRead.NumSamples);
 
                 if (DOF.Enabled)

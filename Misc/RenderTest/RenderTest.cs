@@ -19,6 +19,8 @@ internal sealed class RenderTestWindow : GameWindow
 {
     private Renderer? SceneRenderer;
     private Framebuffer? framebuffer;
+    private Framebuffer? backbuffer;
+    private FlippedPresenter? flippedPresenter;
     private TextRenderer? textRenderer;
     private UserInput? Input;
     private readonly RendererContext rendererContext;
@@ -234,6 +236,7 @@ internal sealed class RenderTestWindow : GameWindow
         GL.Viewport(0, 0, e.Width, e.Height);
         SceneRenderer?.Camera.SetViewportSize(e.Width, e.Height);
         framebuffer?.Resize(e.Width, e.Height);
+        backbuffer?.Resize(e.Width, e.Height);
     }
 
     protected override void OnRenderFrame(FrameEventArgs args)
@@ -272,6 +275,11 @@ internal sealed class RenderTestWindow : GameWindow
             ImageFormat.RGBA16161616F,
             ImageFormat.D32);
         framebuffer.Initialize();
+
+        backbuffer = Framebuffer.Prepare("Backbuffer", 4, 4, 0, ImageFormat.RGBA8888, null);
+        backbuffer.Initialize();
+
+        flippedPresenter = new FlippedPresenter(rendererContext);
 
         SceneRenderer.Initialize();
         SceneRenderer.MainFramebuffer = framebuffer;
@@ -314,10 +322,11 @@ internal sealed class RenderTestWindow : GameWindow
     {
         Debug.Assert(SceneRenderer != null, "SceneRenderer is not loaded.");
         Debug.Assert(framebuffer is not null, "Framebuffer is not created.");
+        Debug.Assert(backbuffer is not null, "Backbuffer is not created.");
         Debug.Assert(textRenderer != null, "TextRenderer is not created.");
 
         SceneRenderer.Render(framebuffer);
-        SceneRenderer.PostprocessRender(framebuffer, Framebuffer.GLDefaultFramebuffer, flipY: false);
+        SceneRenderer.PostprocessRender(framebuffer, backbuffer);
 
         textRenderer.AddText(new TextRenderer.TextRenderRequest
         {
@@ -329,6 +338,9 @@ internal sealed class RenderTestWindow : GameWindow
         });
 
         textRenderer.Render(SceneRenderer.Camera);
+
+        Debug.Assert(flippedPresenter is not null, "Presenter is not created.");
+        flippedPresenter.Present(backbuffer);
     }
 
     protected override void Dispose(bool disposing)

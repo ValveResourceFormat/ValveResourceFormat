@@ -91,7 +91,7 @@ namespace GUI.Types.GLViewers
             }
 
             SaveAsFbo.BindAndClear();
-            Renderer.PostprocessRender(MainFramebuffer, SaveAsFbo, flipY: true);
+            Renderer.PostprocessRender(MainFramebuffer, SaveAsFbo);
 
             GL.Flush();
             GL.Finish();

@@ -975,8 +975,8 @@ namespace GUI.Types.GLViewers
                 var readFormat = MaterialLoader.GetImageExportFormat(hdr);
                 GL.ReadPixels(0, 0, bitmap.Width, bitmap.Height, readFormat.ToGLPixelFormat(), readFormat.ToGLPixelType(), pixels);
 
-                Debug.Assert(MainFramebuffer is not null);
-                MainFramebuffer.Bind(FramebufferTarget.Framebuffer);
+                Debug.Assert(Backbuffer is not null);
+                Backbuffer.Bind(FramebufferTarget.Framebuffer);
 
                 var bitmapToReturn = bitmap;
                 bitmap = null;
@@ -1523,21 +1523,6 @@ namespace GUI.Types.GLViewers
             {
                 SetupTexture(false);
             }
-
-            UseDefaultFramebuffer();
-        }
-
-        protected void UseDefaultFramebuffer()
-        {
-            if (MainFramebuffer != GLDefaultFramebuffer)
-            {
-                MainFramebuffer?.Delete();
-                MainFramebuffer = GLDefaultFramebuffer;
-            }
-
-            Debug.Assert(MainFramebuffer != null);
-            MainFramebuffer.ClearColor = OpenTK.Mathematics.Color4.White;
-            MainFramebuffer.ClearMask = ClearBufferMask.ColorBufferBit;
         }
 
         protected override void OnFirstPaint()
@@ -1634,7 +1619,7 @@ namespace GUI.Types.GLViewers
 
         protected override void OnPaint(float frameTime)
         {
-            Debug.Assert(MainFramebuffer is not null);
+            Debug.Assert(Backbuffer is not null);
             Debug.Assert(GLControl is not null);
 
             base.OnPaint(frameTime);
@@ -1671,7 +1656,7 @@ namespace GUI.Types.GLViewers
 
         protected virtual int GetRenderHash()
         {
-            Debug.Assert(MainFramebuffer is not null);
+            Debug.Assert(Backbuffer is not null);
 
             return HashCode.Combine(
                 HashCode.Combine(
@@ -1686,20 +1671,20 @@ namespace GUI.Types.GLViewers
                 SelectedFiltering,
                 VisualizeTiling,
                 ShowLightBackground,
-                MainFramebuffer.Width,
-                MainFramebuffer.Height,
+                Backbuffer.Width,
+                Backbuffer.Height,
                 HashCode.Combine(CurrentSpriteFrame, SelectedSequence, SpriteSheetDisplayMode)
             );
         }
 
         protected virtual void RenderToFramebuffer()
         {
-            Debug.Assert(MainFramebuffer is not null);
+            Debug.Assert(Backbuffer is not null);
             Debug.Assert(GLControl is not null);
 
             GL.Viewport(0, 0, GLControl.Width, GLControl.Height);
-            MainFramebuffer.BindAndClear();
-            Draw(MainFramebuffer);
+            Backbuffer.BindAndClear();
+            Draw(Backbuffer);
         }
 
         protected void InvalidateRender()

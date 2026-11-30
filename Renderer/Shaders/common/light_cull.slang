@@ -3,6 +3,7 @@
 #ifndef VRF_LIGHT_CULL_INCLUDE
 #define VRF_LIGHT_CULL_INCLUDE
 
+#include "utils.slang"
 #include "view_constants.slang"
 
 layout(std430, binding = 4) readonly buffer LightCullBitsBuffer
@@ -39,7 +40,7 @@ vec2 GetCullPixelFromPosition(vec3 positionWs)
     vec4 cullClip = g_matWorldToProjection * vec4(positionWs, 1.0);
     vec2 cullNdc = cullClip.xy / max(cullClip.w, 1e-6);
 
-    return ((cullNdc * 0.5) + 0.5) * g_vViewportSize;
+    return NdcToScreenUv(cullNdc) * g_vViewportSize;
 }
 
 CullLookup_t GetCullLookup(vec3 positionWs)

@@ -175,7 +175,6 @@ void main()
     {
         if (!g_bCapturingScreenshot)
         {
-            vScreenCoords.y = 1.0 - vScreenCoords.y;
             vBackgroundColor = CheckerboardPattern(vScreenCoords);
         }
 

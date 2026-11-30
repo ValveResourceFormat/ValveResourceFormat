@@ -128,11 +128,6 @@ internal abstract class ThumbnailRenderer : IDisposable
         Framebuffer.GLDefaultFramebuffer.Bind(FramebufferTarget.ReadFramebuffer);
         GL.ReadPixels(0, 0, currentSize, currentSize, PixelFormat.Bgra, PixelType.UnsignedByte, pixels);
 
-        // Flip y
-        using var canvas = new SkiaSharp.SKCanvas(bitmap);
-        canvas.Scale(1, -1, 0, bitmap.Height / 2f);
-        canvas.DrawBitmap(bitmap, new SkiaSharp.SKPoint(), SkiaSharp.SKSamplingOptions.Default);
-
         return bitmap.ToBitmap();
     }
 
@@ -206,7 +201,7 @@ internal abstract class ThumbnailRenderer : IDisposable
         SceneRenderer.Render(framebuffer);
         framebuffer.Bind(FramebufferTarget.ReadFramebuffer);
         Framebuffer.GLDefaultFramebuffer.Bind(FramebufferTarget.DrawFramebuffer);
-        SceneRenderer.PostprocessRender(framebuffer, Framebuffer.GLDefaultFramebuffer, flipY: false);
+        SceneRenderer.PostprocessRender(framebuffer, Framebuffer.GLDefaultFramebuffer);
 
         textRenderer.Render(SceneRenderer.Camera);
 

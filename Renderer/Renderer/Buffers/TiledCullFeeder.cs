@@ -807,7 +807,7 @@ public sealed class TiledCullFeeder
         }
     }
 
-    private Vector2 NdcToPixel(Vector2 ndc) => ((ndc * 0.5f) + new Vector2(0.5f)) * viewportSize;
+    private Vector2 NdcToPixel(Vector2 ndc) => new Vector2((ndc.X * 0.5f) + 0.5f, 0.5f - (ndc.Y * 0.5f)) * viewportSize;
 
     /// <summary>
     /// Convex hull of the projected points summed with the tile square, counter clockwise, by Andrew's
@@ -952,10 +952,10 @@ public sealed class TiledCullFeeder
 
         var a = m00 * sx * sx;
         var b = m11 * sy * sy;
-        var cc = 2f * m01 * sx * sy;
-        var d = 2f * sx * (m02 - m00 - m01);
-        var e = 2f * sy * (m12 - m11 - m01);
-        var f = m00 + m11 + m22 + (2f * m01) - (2f * m02) - (2f * m12);
+        var cc = -2f * m01 * sx * sy;
+        var d = 2f * sx * (m02 - m00 + m01);
+        var e = -2f * sy * (m12 + m11 - m01);
+        var f = m00 + m11 + m22 - (2f * m01) - (2f * m02) + (2f * m12);
 
         var scale = MathF.Max(MathUtils.Max(MathF.Abs(a), MathF.Abs(b), MathF.Abs(cc)), MathUtils.Max(MathF.Abs(d), MathF.Abs(e), MathF.Abs(f)));
 

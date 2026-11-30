@@ -108,7 +108,7 @@ public sealed class ToolsPass : IDisposable
         target.Bind(FramebufferTarget.Framebuffer);
         GL.Viewport(0, 0, output.Width, output.Height);
 
-        // Drawn, since a blit fails when the driver multisamples the target with another sample count
+        // Drawn so the samples average as linear colors
         using (GraphicsContext.RenderState.Scope(depthTest: false, depthWrite: false, blend: false))
         {
             resolveShader.Use();

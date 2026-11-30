@@ -118,7 +118,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
 
         // A control that never drew has no targets to give back, and may be detached while the loading
         // thread still holds its context for the prewarm.
-        var releasesTargets = !FirstPaint && MainFramebuffer != GLDefaultFramebuffer && MainFramebuffer?.Width > 1;
+        var releasesTargets = !FirstPaint && Backbuffer?.Width > 1;
 
         if (!streaming.HasStorageToTrim() && !releasesTargets)
         {
@@ -147,7 +147,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
     /// <summary>Shrinks the render targets to their lowest memory footprint.</summary>
     protected virtual void TrimRenderTargets()
     {
-        MainFramebuffer?.Resize(1, 1, NumSamples);
+        Backbuffer?.Resize(1, 1);
     }
 
     protected long lastFpsUpdate;
@@ -156,7 +156,10 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
     protected internal readonly RendererContext RendererContext;
 
     protected Framebuffer? GLDefaultFramebuffer;
-    protected Framebuffer? MainFramebuffer;
+
+    /// <summary>The image of the window, with the top row first. Copied to the window before the buffer swap.</summary>
+    protected Framebuffer? Backbuffer;
+    private FlippedPresenter? flippedPresenter;
 
     public GLBaseControl(RendererContext rendererContext)
     {
@@ -394,17 +397,13 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
             return;
         }
 
-        if (GLDefaultFramebuffer is null || MainFramebuffer is null)
+        if (GLDefaultFramebuffer is null || Backbuffer is null)
         {
             return;
         }
 
         GLDefaultFramebuffer.Resize(w, h);
-
-        if (MainFramebuffer != GLDefaultFramebuffer)
-        {
-            MainFramebuffer.Resize(w, h, NumSamples);
-        }
+        Backbuffer.Resize(w, h);
     }
 
     public void OnLostFocus(object? sender, EventArgs e)
@@ -1063,15 +1062,11 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
         MaxSamples = GL.GetInteger(GetPName.MaxSamples);
         GLDefaultFramebuffer = Framebuffer.GLDefaultFramebuffer;
 
-        // Framebuffer used to draw geometry
-        MainFramebuffer = Framebuffer.Prepare(nameof(MainFramebuffer),
-            4, 4,
-            NumSamples,
-            ImageFormat.RGBA16161616F,
-            ImageFormat.D32FS8
-        );
+        Backbuffer = Framebuffer.Prepare(nameof(Backbuffer), 4, 4, 0, ImageFormat.RGBA8888, null);
+        Backbuffer.Initialize();
+        Backbuffer.ClearColor = OpenTK.Mathematics.Color4.White;
 
-        MainFramebuffer.Initialize();
+        flippedPresenter = new FlippedPresenter(RendererContext);
 
         OnGLLoad();
 
@@ -1227,6 +1222,9 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
             return false;
         }
 
+        Debug.Assert(Backbuffer != null && flippedPresenter != null);
+        flippedPresenter.Present(Backbuffer);
+
         var swapStart = Stopwatch.GetTimestamp();
         GLNativeWindow.Context.SwapBuffers();
         var swapEnd = Stopwatch.GetTimestamp();
@@ -1249,7 +1247,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
         return true;
     }
 
-    /// <summary>Draws the last rendered frame into the window, without the text drawn over it.</summary>
+    /// <summary>Draws the last rendered frame into <see cref="Backbuffer"/>, without the text drawn over it.</summary>
     protected virtual void PresentFrame()
     {
         //
@@ -1272,25 +1270,20 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
     /// <summary>Reads back the frame as the window shows it.</summary>
     internal SkiaSharp.SKBitmap? ReadWindowPixels()
     {
-        if (GLDefaultFramebuffer is null)
+        if (Backbuffer is null)
         {
             return null;
         }
 
-        var bitmap = new SkiaSharp.SKBitmap(GLDefaultFramebuffer.Width, GLDefaultFramebuffer.Height, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Opaque);
+        var bitmap = new SkiaSharp.SKBitmap(Backbuffer.Width, Backbuffer.Height, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Opaque);
         var pixels = bitmap.GetPixels(out var length);
 
         using var lockedGl = MakeCurrent();
 
         PresentFrame();
 
-        GLDefaultFramebuffer.Bind(FramebufferTarget.ReadFramebuffer);
-        GL.ReadPixels(0, 0, GLDefaultFramebuffer.Width, GLDefaultFramebuffer.Height, PixelFormat.Bgra, PixelType.UnsignedByte, pixels);
-
-        // Flip y
-        using var canvas = new SkiaSharp.SKCanvas(bitmap);
-        canvas.Scale(1, -1, 0, bitmap.Height / 2f);
-        canvas.DrawBitmap(bitmap, new SkiaSharp.SKPoint(), SkiaSharp.SKSamplingOptions.Default);
+        Backbuffer.Bind(FramebufferTarget.ReadFramebuffer);
+        GL.ReadPixels(0, 0, Backbuffer.Width, Backbuffer.Height, PixelFormat.Bgra, PixelType.UnsignedByte, pixels);
 
         return bitmap;
     }

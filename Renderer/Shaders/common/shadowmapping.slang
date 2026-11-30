@@ -3,6 +3,7 @@
 #ifndef VRF_SHADOWMAPPING_INCLUDE
 #define VRF_SHADOWMAPPING_INCLUDE
 
+#include "utils.slang"
 #include "view_constants.slang"
 
 #define SUN_CASCADE_COUNT 3
@@ -18,7 +19,7 @@ float SampleSunCascadeTap(vec2 shadowCoords, vec2 offset, vec2 texelSize, int ca
 
 float SampleSunCascadePCF(vec3 projCoords, int cascade)
 {
-    vec2 shadowCoords = clamp(projCoords.xy * 0.5 + 0.5, vec2(-1), vec2(2));
+    vec2 shadowCoords = clamp(NdcToScreenUv(projCoords.xy), vec2(-1), vec2(2));
 
     // Positive bias moves the reference toward the light so surfaces pass their own comparison
     float currentDepth = saturate(projCoords.z) + g_flSunShadowBias;
@@ -102,7 +103,7 @@ float CalculateSunShadowThickness(vec3 vPosition)
     vec4 projCoordsW = g_matWorldToShadow[0] * vec4(vPosition, 1.0);
     vec3 projCoords = projCoordsW.xyz / projCoordsW.w;
 
-    vec2 shadowCoords = clamp(projCoords.xy * 0.5 + 0.5, vec2(-1), vec2(2));
+    vec2 shadowCoords = clamp(NdcToScreenUv(projCoords.xy), vec2(-1), vec2(2));
     float currentDepth = saturate(projCoords.z) + g_flSunShadowBias;
 
     const int nThicknessSteps = 4;

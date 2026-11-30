@@ -188,6 +188,19 @@ namespace ValveResourceFormat.Renderer
         /// and would otherwise inherit whatever the last draw latched.</summary>
         public void RestorePassBaseline() => Apply(CurrentPass);
 
+        /// <summary>Re-applies the tracked pass and dynamic state after code outside the tracker changed GL state.</summary>
+        public void Resync()
+        {
+            var pass = CurrentPass;
+            var dynamic = CurrentDynamic;
+
+            appliedKnown = false;
+            dynamicKnown = false;
+
+            Apply(in pass);
+            ApplyDynamic(in dynamic);
+        }
+
         /// <summary>Gets the dynamic state currently set.</summary>
         public DynamicState CurrentDynamic { get; private set; } = DynamicState.Default;
 
