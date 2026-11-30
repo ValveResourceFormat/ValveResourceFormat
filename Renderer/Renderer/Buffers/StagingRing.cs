@@ -17,6 +17,9 @@ internal sealed unsafe class StagingRing(string name, int size)
     private const int InUse = -1;
     private const int NothingCopied = 0;
 
+    // Largest pixel type size in bytes. GL rejects an unpack at an offset that is not a multiple of the type size.
+    private const int RegionAlignment = 8;
+
     private struct Slot
     {
         public long End;
@@ -63,8 +66,9 @@ internal sealed unsafe class StagingRing(string name, int size)
 
         Reclaim();
 
-        var start = tail;
-        var offset = (int)(start % size);
+        var tailOffset = (int)(tail % size);
+        var offset = MathUtils.AlignUp(tailOffset, RegionAlignment);
+        var start = tail + offset - tailOffset;
 
         // A region never wraps, so it skips the end of the buffer when it does not fit there
         if (offset + length > size)
