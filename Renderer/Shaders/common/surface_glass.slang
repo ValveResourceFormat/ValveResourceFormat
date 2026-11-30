@@ -28,10 +28,10 @@ vec3 SampleRefraction(sampler2D sceneColor, MaterialProperties_t mat, float refr
     }
 
     const float texel = 1.0 / 1024.0;
-    vec3 refracted = texture(sceneColor, uv + vec2(-texel, texel)).rgb * (4.0 / 9.0);
-    refracted += texture(sceneColor, uv + vec2(2.0 * texel, texel)).rgb * (2.0 / 9.0);
-    refracted += texture(sceneColor, uv + vec2(-texel, -2.0 * texel)).rgb * (2.0 / 9.0);
-    refracted += texture(sceneColor, uv + vec2(2.0 * texel, -2.0 * texel)).rgb * (1.0 / 9.0);
+    vec3 refracted = texture(sceneColor, uv - vec2(texel)).rgb * (4.0 / 9.0);
+    refracted += texture(sceneColor, uv + vec2(2.0 * texel, -texel)).rgb * (2.0 / 9.0);
+    refracted += texture(sceneColor, uv + vec2(-texel, 2.0 * texel)).rgb * (2.0 / 9.0);
+    refracted += texture(sceneColor, uv + vec2(2.0 * texel)).rgb * (1.0 / 9.0);
     return refracted;
 }
 

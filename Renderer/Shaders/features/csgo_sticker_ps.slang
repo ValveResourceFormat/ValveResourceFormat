@@ -70,7 +70,7 @@ vec3 ApplyStickerGlitter(vec2 stickerCoord, vec3 color, float glitterAmount, Mat
     float scale = 2.5 * g_flGlitterScaleSticker0;
     vec2 flakeCoord = stickerCoord * scale;
     vec2 offsetFlakeCoord = (vec2(0.5) + stickerCoord) * scale;
-    vec2 flakeCoordDerivative = max(dFdx(flakeCoord), -dFdy(flakeCoord));
+    vec2 flakeCoordDerivative = max(dFdx(flakeCoord), dFdy(flakeCoord));
 
     // Filtered read of the first layer
     vec4 flakeTexel = texture(g_tGlitterNormalSticker0, flakeCoord);

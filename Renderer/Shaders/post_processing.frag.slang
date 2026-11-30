@@ -92,7 +92,7 @@ vec3 GameTonemapColor(vec3 vColor)
 vec3 ApplyVignette(vec3 vColor, vec2 vUv)
 {
     float flOuterRadius = g_flVignetteRadius + g_flVignetteFeather;
-    vec2 vDistance = max(abs(ScreenUvToNdc(vUv) - g_vVignetteCenter), vec2(1e-6));
+    vec2 vDistance = max(abs(vUv * 2.0 - 1.0 - g_vVignetteCenter), vec2(1e-6));
 
     vec2 vInner = pow(vec2(g_flVignetteRadius) * vDistance, vec2(g_flVignetteExponent));
     vec2 vOuter = pow(vec2(flOuterRadius) * vDistance, vec2(g_flVignetteExponent));
