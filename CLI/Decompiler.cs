@@ -1805,6 +1805,7 @@ namespace CLI
                 lock (ConsoleWriterLock)
                 {
                     Console.ForegroundColor = ConsoleColor.Cyan;
+                    FailedFiles++;
                     Console.Error.WriteLine($"Failed to open vpk '{GetPathInPackage(path, originalPath)}' - {e.Message}");
                     Console.ResetColor();
                 }
