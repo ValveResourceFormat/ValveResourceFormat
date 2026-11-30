@@ -53,7 +53,7 @@ namespace ValveResourceFormat.Renderer.Buffers
         /// the slice of the light cookie volume (Y), -1 for none, and the reciprocal tangent of the outer cone angle (Z).
         /// </summary>
         [MarshalAs(UnmanagedType.ByValArray, SizeConst = MAX_LIGHTS)] public Vector4[] LightShadowParams;
-        /// <summary>Transform from world space to the shadow frustum of each shadowed dynamic light.</summary>
+        /// <summary>Transform from world space to shadow atlas texture coordinates (XY) and depth (Z) of each shadowed dynamic light.</summary>
         [MarshalAs(UnmanagedType.ByValArray, SizeConst = MAX_SHADOWED_DYNAMIC_LIGHTS)] public Matrix4x4[] LightWorldToShadow;
         /// <summary>Shadow atlas offset (XY) and scale (ZW) of each shadowed dynamic light.</summary>
         [MarshalAs(UnmanagedType.ByValArray, SizeConst = MAX_SHADOWED_DYNAMIC_LIGHTS)] public Vector4[] LightShadowOffsetScale;

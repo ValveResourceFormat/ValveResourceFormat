@@ -172,15 +172,13 @@ void CalculateSunLighting(inout LightingTerms_t lighting, MaterialProperties_t m
 float CalculateDynamicLightShadow(uint nShadowSlot, vec3 vPositionWs)
 {
     vec4 vClipPos = g_matLightWorldToShadow[nShadowSlot] * vec4(vPositionWs, 1.0);
-    vec3 vNdc = vClipPos.xyz / vClipPos.w;
+    vec3 vShadowCoords = vClipPos.xyz / vClipPos.w;
 
-    vec4 vOffsetScale = g_vLightShadowOffsetScale[nShadowSlot];
-    vec2 vShadowUv = vec2(vNdc.x, -vNdc.y) * vOffsetScale.zw + vOffsetScale.xy;
     vec2 vTexelSize = 1.0 / vec2(textureSize(g_tBarnLightShadowDepth, 0));
 
-    float flShadowRef = saturate(vNdc.z + SHADOW_RECEIVER_DEPTH_BIAS);
+    float flShadowRef = saturate(vShadowCoords.z + SHADOW_RECEIVER_DEPTH_BIAS);
 
-    return ComputeBarnLightShadow_PCF_3x3_Gaussian(vShadowUv, flShadowRef, vTexelSize);
+    return ComputeBarnLightShadow_PCF_3x3_Gaussian(vShadowCoords.xy, flShadowRef, vTexelSize);
 }
 
 // The factor a stationary light's baked strength takes from its real-time shadow, 1 for lights without one

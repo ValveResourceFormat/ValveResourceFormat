@@ -233,9 +233,13 @@ public sealed class SunCascades
         biasOffsets[cascade] = BiasOffset(ShadowBias, depthMax - depthMin);
     }
 
-    /// <summary>Gets the matrix a cascade is sampled with, which keeps <see cref="ShadowBias"/> within a few world units.</summary>
+    /// <summary>Gets the matrix from world space to the texture coordinates and depth a cascade is sampled with, which keeps <see cref="ShadowBias"/> within a few world units.</summary>
     public Matrix4x4 GetShadowMatrix(int cascade)
-        => Cameras[cascade].ViewProjectionMatrix * Matrix4x4.CreateTranslation(0f, 0f, biasOffsets[cascade]);
+    {
+        var worldToClip = Cameras[cascade].ViewProjectionMatrix * Matrix4x4.CreateTranslation(0f, 0f, biasOffsets[cascade]);
+
+        return ShadowMapper.CreateShadowLookupMatrix(worldToClip, new Vector4(0.5f));
+    }
 
     private static float BiasOffset(float bias, float depthRange) => MathF.Min(bias, MaxWorldBias / depthRange) - bias;
 }

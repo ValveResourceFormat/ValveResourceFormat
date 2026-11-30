@@ -177,6 +177,17 @@ public class ShadowMapper
         return new Vector4(offset.X, offset.Y, scale.X, scale.Y);
     }
 
+    /// <summary>Appends the map from clip space to shadow map texture coordinates, with the top row at v = 0.</summary>
+    /// <param name="worldToFrustum">Transform into the clip space of the shadow map.</param>
+    /// <param name="offsetScale">Texture coordinates of the clip space center in xy, and of its half size in zw.</param>
+    internal static Matrix4x4 CreateShadowLookupMatrix(in Matrix4x4 worldToFrustum, Vector4 offsetScale)
+    {
+        var clipToUv = Matrix4x4.CreateScale(offsetScale.Z, -offsetScale.W, 1f)
+            * Matrix4x4.CreateTranslation(offsetScale.X, offsetScale.Y, 0f);
+
+        return worldToFrustum * clipToUv;
+    }
+
     private static int RoundToCell(int value)
     {
         const int cell = ShadowAtlasPacker.CellSize;

@@ -1172,7 +1172,11 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
                 shadowFaces[shadowFaceCount++] = new ShadowFace(eye, renderMatrix, region);
             }
 
-            shadowFaceGpu[shadowSlotCount++] = new FogShadowFaceGpu { WorldToShadow = worldToFrustum, OffsetScale = offsetScale };
+            shadowFaceGpu[shadowSlotCount++] = new FogShadowFaceGpu
+            {
+                WorldToShadow = ShadowMapper.CreateShadowLookupMatrix(worldToFrustum, offsetScale),
+                OffsetScale = offsetScale,
+            };
         }
 
         private ShadowLightCache RentShadowCache()

@@ -265,29 +265,31 @@ float GetFogShadowFromTile(sampler2DShadow shadowMap, mat4 matWorldToShadow, vec
         return 0.0;
     }
 
-    vec3 vNdc = vClipPos.xyz / vClipPos.w;
+    vec3 vShadowCoords = vClipPos.xyz / vClipPos.w;
     vec2 vTexelSize = 1.0 / vec2(textureSize(shadowMap, 0));
 
     // The tile edge is inset by three texels, so the filter stays inside the tile
-    vec2 vTileEdge = vec2(1.0) - 3.0 * vTexelSize / vOffsetScale.zw;
+    vec2 vTileEdge = vOffsetScale.zw - 3.0 * vTexelSize;
 
-    if (vNdc.z < 0.0 || vNdc.z > 1.0)
+    if (vShadowCoords.z < 0.0 || vShadowCoords.z > 1.0)
     {
         return 0.0;
     }
+
+    vec2 vFromCenter = vShadowCoords.xy - vOffsetScale.xy;
 
     if (bClampToTile)
     {
-        vNdc.xy = clamp(vNdc.xy, -vTileEdge, vTileEdge);
+        vShadowCoords.xy = vOffsetScale.xy + clamp(vFromCenter, -vTileEdge, vTileEdge);
     }
-    else if (any(greaterThan(abs(vNdc.xy), vTileEdge)))
+    else if (any(greaterThan(abs(vFromCenter), vTileEdge)))
     {
         return 0.0;
     }
 
-    float flShadowRef = saturate(vNdc.z + SHADOW_RECEIVER_DEPTH_BIAS);
+    float flShadowRef = saturate(vShadowCoords.z + SHADOW_RECEIVER_DEPTH_BIAS);
 
-    return ComputeShadow_PCF_3x3_Gaussian(shadowMap, vec2(vNdc.x, -vNdc.y) * vOffsetScale.zw + vOffsetScale.xy, flShadowRef, vTexelSize);
+    return ComputeShadow_PCF_3x3_Gaussian(shadowMap, vShadowCoords.xy, flShadowRef, vTexelSize);
 }
 
 // How much of a light reaches a position through its shadow map of the scene

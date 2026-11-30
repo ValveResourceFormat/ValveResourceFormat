@@ -1043,7 +1043,7 @@ namespace ValveResourceFormat.Renderer.World
                 }
 
                 var light = binned.Light;
-                LightingData.LightWorldToShadow[slot] = light.BarnFaces[0].WorldToFrustum;
+                LightingData.LightWorldToShadow[slot] = ShadowMapper.CreateShadowLookupMatrix(light.BarnFaces[0].WorldToFrustum, placement.OffsetScale);
                 LightingData.LightShadowOffsetScale[slot] = placement.OffsetScale;
                 LightingData.LightShadowParams[ShadowedDynamicLightIndices[light]].X = slot;
                 slot++;

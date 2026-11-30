@@ -19,7 +19,7 @@ float SampleSunCascadeTap(vec2 shadowCoords, vec2 offset, vec2 texelSize, int ca
 
 float SampleSunCascadePCF(vec3 projCoords, int cascade)
 {
-    vec2 shadowCoords = clamp(NdcToScreenUv(projCoords.xy), vec2(-1), vec2(2));
+    vec2 shadowCoords = clamp(projCoords.xy, vec2(-1), vec2(2));
 
     // Positive bias moves the reference toward the light so surfaces pass their own comparison
     float currentDepth = saturate(projCoords.z) + g_flSunShadowBias;
@@ -62,7 +62,7 @@ float CalculateSunShadowMapVisibility(vec3 vPosition)
         vec3 projCoords = projCoordsW.xyz / projCoordsW.w;
 
         // A linear band over the outer tenth of each axis
-        vec2 axisFade = vec2(1.0) - saturate(abs(projCoords.xy) * 10.0 - 9.0);
+        vec2 axisFade = vec2(1.0) - saturate(abs(projCoords.xy - 0.5) * 20.0 - 9.0);
         float edgeFade = axisFade.x * axisFade.y;
 
         if (edgeFade <= 0.0)
@@ -103,7 +103,7 @@ float CalculateSunShadowThickness(vec3 vPosition)
     vec4 projCoordsW = g_matWorldToShadow[0] * vec4(vPosition, 1.0);
     vec3 projCoords = projCoordsW.xyz / projCoordsW.w;
 
-    vec2 shadowCoords = clamp(NdcToScreenUv(projCoords.xy), vec2(-1), vec2(2));
+    vec2 shadowCoords = clamp(projCoords.xy, vec2(-1), vec2(2));
     float currentDepth = saturate(projCoords.z) + g_flSunShadowBias;
 
     const int nThicknessSteps = 4;
