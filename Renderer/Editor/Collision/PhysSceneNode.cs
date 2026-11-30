@@ -319,6 +319,7 @@ namespace ValveResourceFormat.Renderer.Editor.Collision
                         using var drawnVerticesBuffer = new RentedBuffer<int>(vertexPositions.Length);
                         var positions = positionsBuffer.Span;
                         var drawnVertices = drawnVerticesBuffer.Span;
+                        drawnVertices.Fill(-1);
 
                         for (var i = 0; i < vertexPositions.Length; i++)
                         {
@@ -362,8 +363,14 @@ namespace ValveResourceFormat.Renderer.Editor.Collision
 
                             if (i < twin)
                             {
-                                lines.Add(drawnVertices[edges[i].Origin]);
-                                lines.Add(drawnVertices[edges[twin].Origin]);
+                                var start = drawnVertices[edges[i].Origin];
+                                var end = drawnVertices[edges[twin].Origin];
+
+                                if (start >= 0 && end >= 0)
+                                {
+                                    lines.Add(start);
+                                    lines.Add(end);
+                                }
                             }
                         }
                     }
