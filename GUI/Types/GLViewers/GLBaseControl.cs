@@ -88,6 +88,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
     protected readonly Lock glLock = new();
 
     private int MaxSamples;
+    // At least 1 on purpose: render targets are always multisample textures, so shaders read them through one sampler2DMS path.
     protected int NumSamples => Math.Max(1, Math.Min(Settings.Config.AntiAliasingSamples, MaxSamples));
 
     private bool FirstPaint = true;
