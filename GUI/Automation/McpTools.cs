@@ -525,20 +525,25 @@ internal sealed partial class McpTools : IDisposable
                 return null;
             }, cancellationToken).ConfigureAwait(false);
 
-            try
+            if (loading != null)
             {
-                if (loading != null)
-                {
-                    await loading.WaitAsync(LoadTimeout, cancellationToken).ConfigureAwait(false);
-                }
-            }
-            catch (TimeoutException)
-            {
-                throw new ToolException(string.Create(CultureInfo.InvariantCulture, $"The tab is still loading after {LoadTimeout.TotalSeconds:F0}s."));
+                await WaitForLoad(loading, cancellationToken).ConfigureAwait(false);
             }
         }
 
         return target;
+    }
+
+    private static async Task WaitForLoad(Task loading, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await loading.WaitAsync(LoadTimeout, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            throw new ToolException(string.Create(CultureInfo.InvariantCulture, $"The tab is still loading after {LoadTimeout.TotalSeconds:F0}s."));
+        }
     }
 
     /// <summary>Runs a tool on the thread it needs.</summary>

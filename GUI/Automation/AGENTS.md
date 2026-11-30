@@ -31,6 +31,16 @@ Lets an agent drive the viewer over MCP: `Source2Viewer.exe --mcp[=port]`, debug
 - For failures that the caller can fix, throw `ToolException` or `ArgumentException`. The server logs all other exceptions as bugs.
 - Ids for tabs, nodes and spawned systems are in weak tables, so an id lasts as long as its object.
 
+### Eval
+
+- `eval` compiles the script with Roslyn against every loaded assembly, with accessibility checks off, into a collectible load context that is unloaded after the call. Roslyn is a Debug-only package reference.
+- A script runs under `ControlledExecution`, inside the GL scope or the UI callback, and its result is serialized there. An abort cannot interrupt a loop inside a `catch` or `finally` block, so the call fails after a grace period and the viewer must be restarted.
+- Only loaded assemblies are referenced. A script reaches a type of another assembly after an earlier call ran `Assembly.Load` on the assembly the compile error names.
+- A modal dialog opened on the UI thread, or `MainForm.Invoke` called from the GL thread, blocks the script until the abort, which can then land in a later tool call.
+- A window created on the GL thread hangs the UI thread for good, and `Application.Exit` leaves a process that `quit` cannot close.
+- A failed `Debug.Assert` in code a script calls ends the process.
+- When another viewer's `MakeCurrent` scope ends, no context is current, so a script enters `Viewer.MakeCurrent()` again before more GL calls.
+
 ### Keep it concise
 
 An agent pays for every character of the tool list and of each reply.

@@ -16,7 +16,8 @@ namespace GUI.Automation;
 /// handshake. Every request carries its protocol version, so the server keeps nothing between calls.
 /// </summary>
 /// <remarks>
-/// There is deliberately no sandbox. The tools can open any file that the user can open in the UI.
+/// There is deliberately no sandbox. The tools can open any file that the user can open in the UI,
+/// and eval runs arbitrary code in the viewer process.
 /// This local developer feature listens only when the command line asks for it.
 /// </remarks>
 internal sealed class McpServer : IDisposable
