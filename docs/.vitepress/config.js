@@ -4,7 +4,8 @@ import { resolve } from "path";
 import { parseToc } from "./toc-parser.js";
 
 const docsDir = resolve(import.meta.dirname, "..");
-const siteUrl = "https://s2v.app/ValveResourceFormat/";
+const base = "/ValveResourceFormat/";
+const siteUrl = `https://s2v.app${base}`;
 const siteDescription =
     "Source 2 resource file format parser, decompiler, and exporter";
 
@@ -21,6 +22,16 @@ if (vrfRoot?.items) {
         rendererSidebar = [vrfRoot.items.splice(rendererIndex, 1)[0]];
     }
 }
+
+// First group of every sidebar
+const sectionGroup = {
+    text: "Section",
+    items: [
+        { text: "Guides", link: "/guides/getting-started" },
+        { text: "Library", link: "/api/ValveResourceFormat" },
+        { text: "Renderer", link: "/api/ValveResourceFormat.Renderer" },
+    ],
+};
 
 // The permalink label is built from the heading's markdown source, which still holds escapes
 // such as \( and the {#id} suffix. Replacing the source with the parsed text cleans the label.
@@ -62,7 +73,20 @@ export default defineConfig({
     },
 
     description: siteDescription,
-    base: "/ValveResourceFormat/",
+    base,
+
+    head: [
+        [
+            "link",
+            {
+                rel: "preload",
+                href: `${base}fonts/Manrope.woff2`,
+                as: "font",
+                type: "font/woff2",
+                crossorigin: "",
+            },
+        ],
+    ],
 
     themeConfig: {
         logo: {
@@ -70,29 +94,16 @@ export default defineConfig({
             dark: "/images/source2viewer_dark.png",
         },
 
-        nav: [
-            { text: "Guides", link: "/guides/getting-started" },
-            {
-                text: "Library",
-                link: "/api/ValveResourceFormat",
-                activeMatch: "^/api/ValveResourceFormat(?!\\.Renderer)",
-            },
-            {
-                text: "Renderer",
-                link: "/api/ValveResourceFormat.Renderer",
-                activeMatch: "^/api/ValveResourceFormat\\.Renderer",
-            },
-            { text: "Wiki", link: "https://www.source2.wiki" },
-            {
-                text: "Schema Explorer",
-                link: "https://s2v.app/SchemaExplorer/",
-            },
-        ],
+        logoLink: "https://s2v.app/",
 
         sidebar: {
-            "/api/ValveResourceFormat.Renderer": rendererSidebar,
-            "/api/": apiSidebar,
+            "/api/ValveResourceFormat.Renderer": [
+                sectionGroup,
+                ...rendererSidebar,
+            ],
+            "/api/": [sectionGroup, ...apiSidebar],
             "/": [
+                sectionGroup,
                 { text: "Introduction", link: "/" },
                 {
                     text: "Source 2 Viewer",
@@ -208,14 +219,6 @@ export default defineConfig({
                 },
             },
         },
-
-        socialLinks: [
-            {
-                icon: "github",
-                link: "https://github.com/ValveResourceFormat/ValveResourceFormat",
-            },
-            { icon: "discord", link: "https://discord.gg/s9QQ7Wg7r4" },
-        ],
 
         footer: {
             message:
