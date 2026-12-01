@@ -217,11 +217,22 @@ body {
 /* The logo cell shrinks to the logo alone */
 @media (max-width: 767px) {
     .VPNav .VPNavBar.VPNavBar .container > .title {
-        width: 64px;
+        width: 60px;
     }
 
     .VPNav .VPNavBarTitle .title > span {
         display: none;
+    }
+}
+
+/* The menu button reaches the bar edge and centres its icon 12px from it */
+@media (max-width: 767px) {
+    .VPNav .VPNavBar.VPNavBar .wrapper {
+        padding-right: 0;
+    }
+
+    .VPNavBar .content-body > .hamburger {
+        width: 40px;
     }
 }
 
