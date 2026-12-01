@@ -375,16 +375,16 @@ body {
     border-right: 1px solid var(--vp-c-divider);
 }
 
-/* The sidebar and content start at the left edge */
+/* The header spans the full width. VitePress adds has-sidebar to the bar only after hydration */
+.VPNav .VPNavBar.VPNavBar .container {
+    max-width: none;
+}
+
+.VPNav .VPNavBar.VPNavBar .container > .content {
+    padding: 0;
+}
+
 @media (min-width: 960px) {
-    .VPNav .VPNavBar.has-sidebar .container > .content {
-        padding: 0;
-    }
-
-    .VPNav .VPNavBar.has-sidebar .content-body {
-        background-color: transparent;
-    }
-
     /* The sidebar starts below the header */
     .Layout .VPSidebar.VPSidebar {
         top: var(--vp-nav-height);
