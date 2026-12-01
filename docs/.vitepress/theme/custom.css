@@ -394,6 +394,11 @@ body {
         width: var(--vp-sidebar-width);
     }
 
+    /* Groups fill the sidebar inside its padding */
+    .VPSidebar.VPSidebar .group {
+        width: auto;
+    }
+
     .Layout .VPSidebar .curtain {
         display: none;
     }
