@@ -94,7 +94,7 @@ export default defineConfig({
             dark: "/images/source2viewer_dark.png",
         },
 
-        logoLink: "https://s2v.app/",
+        logoLink: { link: "https://s2v.app/", target: "_self" },
 
         sidebar: {
             "/api/ValveResourceFormat.Renderer": [

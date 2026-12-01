@@ -9,9 +9,12 @@ defineProps({
 <template>
     <div class="header-links" :class="{ screen }">
         <nav class="site-links" aria-label="Source 2 Viewer sites">
-            <a href="https://s2v.app/release/">Releases</a>
+            <!-- A target attribute stops the VitePress router handling the link -->
+            <a href="https://s2v.app/release/" target="_self">Releases</a>
             <a :href="withBase('/')" aria-current="page">Docs</a>
-            <a href="https://s2v.app/SchemaExplorer/">Schema Explorer</a>
+            <a href="https://s2v.app/SchemaExplorer/" target="_self"
+                >Schema Explorer</a
+            >
             <a v-if="screen" href="https://www.source2.wiki">Wiki</a>
             <a v-if="screen" href="https://discord.gg/s9QQ7Wg7r4">Discord</a>
             <a
@@ -45,7 +48,7 @@ defineProps({
                 />
             </svg>
         </a>
-        <a class="download" href="https://s2v.app/">Download</a>
+        <a class="download" href="https://s2v.app/" target="_self">Download</a>
     </div>
 </template>
 
