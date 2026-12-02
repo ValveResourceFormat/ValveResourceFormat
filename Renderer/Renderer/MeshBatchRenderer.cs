@@ -156,7 +156,6 @@ namespace ValveResourceFormat.Renderer
 
         private ref struct Uniforms
         {
-            public int MeshId = -1;
             public int ShaderId = -1;
             public int ShaderProgramId = -1;
 
@@ -265,7 +264,6 @@ namespace ValveResourceFormat.Renderer
 
                         if (shader.Name == "picking")
                         {
-                            uniforms.MeshId = shader.GetUniformLocation("meshId");
                             uniforms.ShaderId = shader.GetUniformLocation("shaderId");
                             uniforms.ShaderProgramId = shader.GetUniformLocation("shaderProgramId");
                         }
@@ -322,9 +320,8 @@ namespace ValveResourceFormat.Renderer
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void Draw(Shader shader, ref Uniforms uniforms, ref Config config, BatchRequest request)
         {
-            if (uniforms.MeshId != -1)
+            if (uniforms.ShaderId != -1)
             {
-                GL.ProgramUniform1((uint)shader.Program, uniforms.MeshId, (uint)request.Mesh.MeshIndex);
                 GL.ProgramUniform1((uint)shader.Program, uniforms.ShaderId, request.Call.Material.Shader.NameHash);
                 GL.ProgramUniform1((uint)shader.Program, uniforms.ShaderProgramId, (uint)request.Call.Material.Shader.Program);
             }

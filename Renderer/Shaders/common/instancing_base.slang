@@ -13,6 +13,7 @@ struct InstanceDataStandard
     uint MorphAtlasOrigin;
     uint MorphAtlasStride;
     uint LightingData; // light probe volume in the low 16 bits, env map in the high 16
+    uint MeshIndex; // index of the mesh within its model
 };
 
 layout(std430, binding = 0) readonly buffer InstanceBuffer

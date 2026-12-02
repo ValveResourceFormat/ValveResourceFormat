@@ -883,6 +883,7 @@ namespace ValveResourceFormat.Renderer
                     Identification = node.Id,
                     MorphVertexIdOffset = -1,
                     LightingData = LightingEntry(node),
+                    MeshIndex = NodeMeshIndex(node),
                 };
 
                 if (node is MeshCollectionNode meshNode)
@@ -965,6 +966,14 @@ namespace ValveResourceFormat.Renderer
             }
         }
 
+        // Aggregates and their fragments draw from the entry of the node, so it carries the mesh index
+        private static uint NodeMeshIndex(SceneNode node) => node switch
+        {
+            SceneAggregate aggregate => (uint)aggregate.RenderMesh.MeshIndex,
+            SceneAggregate.Fragment fragment => (uint)fragment.RenderMesh.MeshIndex,
+            _ => 0u,
+        };
+
         // Fills a mesh node's draw entries from its own entry, with the tint, skinning and morph rect of each draw
         private void WriteDrawEntries(MeshCollectionNode node)
         {
@@ -974,6 +983,7 @@ namespace ValveResourceFormat.Renderer
             {
                 var entry = entries[node.Id];
                 entry.MeshBoneData = InstanceDataStandard.PackMeshBoneData(mesh);
+                entry.MeshIndex = (uint)mesh.MeshIndex;
 
                 var composite = mesh.FlexStateManager?.MorphComposite;
                 var morphed = composite is { IsPlaced: true };

@@ -89,6 +89,8 @@ public struct InstanceDataStandard
     public uint MorphAtlasStride;
     /// <summary>The scene node's light probe volume index in the low 16 bits, and its env map index in the high 16.</summary>
     public uint LightingData;
+    /// <summary>Index of the mesh drawn within its model.</summary>
+    public uint MeshIndex;
 
     /// <summary>Packs <see cref="MeshBoneData"/> for a mesh.</summary>
     /// <param name="mesh">The mesh a draw call belongs to.</param>

@@ -962,8 +962,6 @@ namespace ValveResourceFormat.Renderer.SceneNodes
 
             replacement.Use();
 
-            replacement.SetUniform1("meshId", 0u);
-
             // A tube or a card can turn either face toward the camera.
             using var _ = GraphicsContext.RenderState.Scope(cullMode: RsCullMode.None);
 

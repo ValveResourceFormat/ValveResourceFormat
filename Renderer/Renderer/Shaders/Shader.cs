@@ -221,23 +221,6 @@ namespace ValveResourceFormat.Renderer.Shaders
             return variant;
         }
 
-        /// <summary>Sets a uniform on this shader and on every variant taken from it.
-        /// Each variant is a separate program with its own copy. Variants can be taken of variants, so the walk recurses.</summary>
-        public void SetUniform1AllVariants(string name, uint value)
-        {
-            SetUniform1(name, value);
-
-            if (variants == null)
-            {
-                return;
-            }
-
-            foreach (var variant in variants.Values)
-            {
-                variant.SetUniform1AllVariants(name, value);
-            }
-        }
-
         /// <summary>Gets the locations this program reads, as a mask. Checked in <see cref="VertexArray"/>.</summary>
         public int RequiredAttributes { get; private set; }
 
