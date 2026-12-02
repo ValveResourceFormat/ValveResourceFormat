@@ -316,7 +316,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
                 srgbRead: TexturesAreColor, baseSrgbRead: BaseTextureSrgbRead);
             layerBuffer = ParticleTextureLayer.CreateBuffer(Layers);
             bufferLabel = $"{GetType().Name}: {System.IO.Path.GetFileName(textureName)}";
-            clampSampler = rendererContext.MaterialLoader.GetOrCreateSampler(RsTextureAddressMode.Clamp, RsTextureAddressMode.Clamp);
+            clampSampler = MaterialLoader.GetMaterialSampler(RsTextureAddressMode.Clamp, RsTextureAddressMode.Clamp);
             sheetCache = rendererContext.ParticleSheets;
             this.scene = scene;
             CropsFrames = ReadCropsFrames(parse);

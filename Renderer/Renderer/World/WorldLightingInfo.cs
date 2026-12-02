@@ -143,8 +143,8 @@ namespace ValveResourceFormat.Renderer.World
         private Dictionary<string, int> LightCookieSlices { get; } = new(StringComparer.OrdinalIgnoreCase);
         private RenderTexture? LightCookieVolume;
         private bool LightCookiesLoaded;
-        private int CookieSamplerClampBorder;
-        private int CookieSamplerWrap;
+        private static readonly SamplerState CookieSamplerClampBorder = new(RsTextureAddressMode.Border, RsTextureAddressMode.Border);
+        private static readonly SamplerState CookieSamplerWrap = new(RsTextureAddressMode.Wrap, RsTextureAddressMode.Wrap);
         private bool WarnedAboutTooManyLights;
 
         /// <summary>Binds the scene's lightmap, light probe atlas, and barn light cookie textures to their reserved units.</summary>
@@ -180,13 +180,11 @@ namespace ValveResourceFormat.Renderer.World
             // and leaving their reserved units empty makes shaders sample an incomplete texture.
             var cookieAtlas = BarnLightCookieAtlas ?? (DefaultCookieAtlas ??= CreateDefaultCookieAtlas());
 
-            EnsureCookieSamplers();
-
             GL.BindTextureUnit((int)ReservedTextureSlots.LightCookieTexture, cookieAtlas.Handle);
-            GL.BindSampler((int)ReservedTextureSlots.LightCookieTexture, CookieSamplerClampBorder);
+            GL.BindSampler((int)ReservedTextureSlots.LightCookieTexture, GraphicsDevice.GetSampler(CookieSamplerClampBorder));
 
             GL.BindTextureUnit((int)ReservedTextureSlots.LightCookieTextureWrap, cookieAtlas.Handle);
-            GL.BindSampler((int)ReservedTextureSlots.LightCookieTextureWrap, CookieSamplerWrap);
+            GL.BindSampler((int)ReservedTextureSlots.LightCookieTextureWrap, GraphicsDevice.GetSampler(CookieSamplerWrap));
 
             BindLightCookieVolume();
         }
@@ -194,21 +192,11 @@ namespace ValveResourceFormat.Renderer.World
         /// <summary>Binds the light cookie volume of spot lights, or a black one when the scene has none.</summary>
         public void BindLightCookieVolume()
         {
-            EnsureCookieSamplers();
-
             // The light cookie volume is a 3D sampler, so it needs a texture of its own kind bound as well
             var cookieVolume = LightCookieVolume ?? scene.RendererContext.MaterialLoader.GetDefaultBlackVolume();
 
             GL.BindTextureUnit((int)ReservedTextureSlots.LightCookieVolume, cookieVolume.Handle);
-            GL.BindSampler((int)ReservedTextureSlots.LightCookieVolume, CookieSamplerClampBorder);
-        }
-
-        private void EnsureCookieSamplers()
-        {
-            if (CookieSamplerClampBorder == 0)
-            {
-                CreateCookieSamplers();
-            }
+            GL.BindSampler((int)ReservedTextureSlots.LightCookieVolume, GraphicsDevice.GetSampler(CookieSamplerClampBorder));
         }
 
         /// <summary>
@@ -1334,19 +1322,6 @@ namespace ValveResourceFormat.Renderer.World
             return atlas;
         }
 
-        private void CreateCookieSamplers()
-        {
-            var clampBorder = new Sampler(nameof(CookieSamplerClampBorder));
-            clampBorder.SetWrapMode(RsTextureAddressMode.Border, RsTextureAddressMode.Border);
-            clampBorder.SetFiltering(TextureMinFilter.LinearMipmapLinear, TextureMagFilter.Linear);
-            CookieSamplerClampBorder = clampBorder.Handle;
-
-            var wrap = new Sampler(nameof(CookieSamplerWrap));
-            wrap.SetWrapMode(RsTextureAddressMode.Wrap, RsTextureAddressMode.Wrap);
-            wrap.SetFiltering(TextureMinFilter.LinearMipmapLinear, TextureMagFilter.Linear);
-            CookieSamplerWrap = wrap.Handle;
-        }
-
         /// <summary>Allocates the GPU storage buffer used to pass barn light data to shaders.</summary>
         public void CreateBarnLightBuffer()
         {
@@ -1386,18 +1361,6 @@ namespace ValveResourceFormat.Renderer.World
             LightCookieVolume = null;
             LightCookieSlices.Clear();
             LightCookiesLoaded = false;
-
-            if (CookieSamplerClampBorder != 0)
-            {
-                GL.DeleteSampler(CookieSamplerClampBorder);
-                CookieSamplerClampBorder = 0;
-            }
-
-            if (CookieSamplerWrap != 0)
-            {
-                GL.DeleteSampler(CookieSamplerWrap);
-                CookieSamplerWrap = 0;
-            }
         }
     }
 }

@@ -697,11 +697,16 @@ namespace ValveResourceFormat.Renderer.Materials
             boundSamplerUnits.Clear();
 
             var userConfigSampler = 0;
-            if (shader.SamplerUserConfigUniforms.Count > 0 && Context?.MaterialLoader is { } loader)
+            if (shader.SamplerUserConfigUniforms.Count > 0)
             {
                 var addressModeU = ToAddressMode(IntParams.GetValueOrDefault("g_nTextureAddressModeU"));
                 var addressModeV = ToAddressMode(IntParams.GetValueOrDefault("g_nTextureAddressModeV"));
-                userConfigSampler = loader.GetOrCreateSampler(addressModeU, addressModeV);
+
+                // Wrapping on both axes is what the textures already do
+                if (addressModeU != RsTextureAddressMode.Wrap || addressModeV != RsTextureAddressMode.Wrap)
+                {
+                    userConfigSampler = MaterialLoader.GetMaterialSampler(addressModeU, addressModeV);
+                }
 
                 static RsTextureAddressMode ToAddressMode(long mode)
                     => mode is >= 0 and <= (long)RsTextureAddressMode.MirrorOnce

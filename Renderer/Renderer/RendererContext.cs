@@ -140,6 +140,7 @@ public class RendererContext : IDisposable
 
         ShaderLoader?.Dispose();
         MorphAtlas.Dispose();
+        Device.DeleteSamplers();
     }
 
     // Outlive Dispose: the loader wait runs off the UI thread after teardown and reads these fields.

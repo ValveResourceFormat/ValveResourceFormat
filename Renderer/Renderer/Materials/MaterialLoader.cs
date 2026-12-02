@@ -24,7 +24,6 @@ namespace ValveResourceFormat.Renderer.Materials
 
         private readonly Dictionary<string, RenderTexture> Textures = [];
         private readonly Dictionary<string, RenderTexture> TexturesSrgb = [];
-        private readonly Dictionary<(RsTextureAddressMode AddressU, RsTextureAddressMode AddressV, bool Mipmaps, bool AnisotropicFiltering), int> Samplers = [];
         private readonly RendererContext RendererContext;
         private RenderTexture? ErrorTexture;
         private RenderMaterial? ErrorMaterial;
@@ -77,13 +76,6 @@ namespace ValveResourceFormat.Renderer.Materials
             }
 
             TexturesSrgb.Clear();
-
-            foreach (var sampler in Samplers.Values)
-            {
-                GL.DeleteSampler(sampler);
-            }
-
-            Samplers.Clear();
 
             RendererContext.TextureStreaming.CancelAllStreaming();
             RendererContext.TextureStreaming.DeleteStaging();
@@ -257,35 +249,14 @@ namespace ValveResourceFormat.Renderer.Materials
             return evicted;
         }
 
-        /// <summary>
-        /// Gets a sampler object for the supplied texture address modes, creating and caching one per <see cref="MaterialLoader" />.
-        /// </summary>
-        public int GetOrCreateSampler(RsTextureAddressMode addressModeU, RsTextureAddressMode addressModeV, bool mipmaps = true, bool anisotropicFiltering = true)
+        /// <summary>Gets the sampler object of a material texture, anisotropic when the driver supports at least 4 samples.</summary>
+        /// <param name="addressS">Addressing mode across the width.</param>
+        /// <param name="addressT">Addressing mode across the height.</param>
+        public static int GetMaterialSampler(RsTextureAddressMode addressS, RsTextureAddressMode addressT)
         {
-            var key = (addressModeU, addressModeV, mipmaps, anisotropicFiltering);
+            var anisotropy = MaxTextureMaxAnisotropy >= 4 ? MaxTextureMaxAnisotropy : 1f;
 
-            if (key == (RsTextureAddressMode.Wrap, RsTextureAddressMode.Wrap, true, true))
-            {
-                return 0; // the default sampler state already wraps
-            }
-
-            if (Samplers.TryGetValue(key, out var sampler))
-            {
-                return sampler;
-            }
-
-            var newSampler = new Sampler($"Sampler{addressModeU}{addressModeV}");
-
-            newSampler.SetWrapMode(addressModeU, addressModeV);
-            newSampler.SetFiltering(mipmaps ? TextureMinFilter.LinearMipmapLinear : TextureMinFilter.Linear, TextureMagFilter.Linear);
-
-            if (anisotropicFiltering && MaxTextureMaxAnisotropy >= 4)
-            {
-                newSampler.SetMaxAnisotropy(MaxTextureMaxAnisotropy);
-            }
-
-            Samplers[key] = newSampler.Handle;
-            return newSampler.Handle;
+            return GraphicsDevice.GetSampler(new SamplerState(addressS, addressT) { MaxAnisotropy = anisotropy });
         }
 
         private RenderTexture LoadTexture(string name, bool srgbRead = false, bool async = false)

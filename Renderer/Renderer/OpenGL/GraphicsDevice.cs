@@ -12,6 +12,8 @@ public sealed class GraphicsDevice
 {
     internal static GraphicsDevice Current => GraphicsContext.Current.Device;
 
+    private readonly Dictionary<SamplerState, int> samplers = [];
+
     /// <summary>
     /// Creates a device. Called once per set of GPU objects that can be used with each other.
     /// </summary>
@@ -60,8 +62,8 @@ public sealed class GraphicsDevice
     public static int CreateTextureView(int texture, TextureTarget target, ImageFormat format, int minLevel, int numLevels, int minLayer, int numLayers, string name)
         => Current.CreateTextureViewCore(texture, target, format, minLevel, numLevels, minLayer, numLayers, name);
 
-    /// <summary>Creates a sampler object with default state.</summary>
-    public static int CreateSampler(string name) => Current.CreateSamplerCore(name);
+    /// <summary>Gets the sampler object of a sampler state, created on first use and kept until <see cref="DeleteSamplers"/>.</summary>
+    public static int GetSampler(in SamplerState state) => Current.GetSamplerCore(state);
 
     /// <summary>Creates a framebuffer object without attachments.</summary>
     public static int CreateFramebuffer(string name) => Current.CreateFramebufferCore(name);
@@ -124,11 +126,30 @@ public sealed class GraphicsDevice
         return handle;
     }
 
-    private int CreateSamplerCore(string name)
+    private int GetSamplerCore(in SamplerState state)
     {
-        GL.CreateSamplers(1, out int handle);
-        Label(ObjectLabelIdentifier.Sampler, handle, name);
+        if (samplers.TryGetValue(state, out var handle))
+        {
+            return handle;
+        }
+
+        GL.CreateSamplers(1, out handle);
+        Label(ObjectLabelIdentifier.Sampler, handle, state.ToString());
+        state.ApplyTo(handle);
+
+        samplers.Add(state, handle);
         return handle;
+    }
+
+    /// <summary>Deletes the sampler objects <see cref="GetSampler"/> created.</summary>
+    internal void DeleteSamplers()
+    {
+        foreach (var handle in samplers.Values)
+        {
+            GL.DeleteSampler(handle);
+        }
+
+        samplers.Clear();
     }
 
     private int CreateFramebufferCore(string name)
