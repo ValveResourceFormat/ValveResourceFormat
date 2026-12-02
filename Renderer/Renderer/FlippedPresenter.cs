@@ -24,12 +24,11 @@ public sealed class FlippedPresenter
     public void Present(Framebuffer source)
     {
         Framebuffer.GLDefaultFramebuffer.Bind(FramebufferTarget.Framebuffer);
-        GL.Viewport(0, 0, source.Width, source.Height);
-        GL.Disable(EnableCap.FramebufferSrgb);
+        GraphicsContext.RenderState.SetViewport(0, 0, source.Width, source.Height);
 
         // Drawn, since a blit into a window the driver multisamples with another sample count fails
         using (GraphicsContext.RenderState.ScopeDynamic(scissorTest: false))
-        using (GraphicsContext.RenderState.Scope(depthTest: false, depthWrite: false, blend: false, colorWriteMask: RsColorWriteEnableBits.All))
+        using (GraphicsContext.RenderState.Scope(depthTest: false, depthWrite: false, blend: false, colorWriteMask: RsColorWriteEnableBits.All, framebufferSrgb: false))
         {
             shader.Use();
             shader.SetTexture(0, "g_tSource", source.Color);

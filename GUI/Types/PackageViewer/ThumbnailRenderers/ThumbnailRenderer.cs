@@ -181,7 +181,7 @@ internal abstract class ThumbnailRenderer : IDisposable
         RendererContext.MaxTextureSize = size;
         NativeWindow.ClientSize = new(size);
         NativeWindow.Size = new OpenTK.Mathematics.Vector2i(size, size);
-        GL.Viewport(0, 0, size, size);
+        GraphicsContext.RenderState.SetViewport(0, 0, size, size);
         framebuffer.Resize(size, size);
 
         NativeWindow.MakeCurrent();

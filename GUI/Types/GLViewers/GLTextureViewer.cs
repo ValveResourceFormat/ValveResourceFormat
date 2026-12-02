@@ -940,7 +940,7 @@ namespace GUI.Types.GLViewers
                 using var lockedGl = MakeCurrent();
 
                 // extract pixels from framebuffer
-                GL.Viewport(0, 0, bitmap.Width, bitmap.Height);
+                GraphicsContext.RenderState.SetViewport(0, 0, bitmap.Width, bitmap.Height);
 
                 var fboFormat = hdr ? GLTextureDecoder.HDRFormat : GLTextureDecoder.LDRFormat;
 
@@ -1663,7 +1663,7 @@ namespace GUI.Types.GLViewers
             Debug.Assert(Backbuffer is not null);
             Debug.Assert(GLControl is not null);
 
-            GL.Viewport(0, 0, GLControl.Width, GLControl.Height);
+            GraphicsContext.RenderState.SetViewport(0, 0, GLControl.Width, GLControl.Height);
             Backbuffer.BindAndClear();
             Draw(Backbuffer);
         }

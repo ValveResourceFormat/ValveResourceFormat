@@ -237,7 +237,7 @@ public class BloomRenderer
 
         // The output is free until the final upsample, its top left corner holds the horizontal pass
         Output!.Bind(FramebufferTarget.DrawFramebuffer);
-        GL.Viewport(0, 0, size.X, size.Y);
+        GraphicsContext.RenderState.SetViewport(0, 0, size.X, size.Y);
         GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
 
         verticalBlur.Use();
@@ -300,7 +300,7 @@ public class BloomRenderer
             finalUpsample.SetUniform("g_vCurrMipBlurTint", curMipBlurTint);
 
             Output!.Bind(FramebufferTarget.DrawFramebuffer);
-            GL.Viewport(0, 0, size.X, size.Y);
+            GraphicsContext.RenderState.SetViewport(0, 0, size.X, size.Y);
             GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
         }
     }
@@ -328,6 +328,6 @@ public class BloomRenderer
 
         framebuffer.Bind(FramebufferTarget.DrawFramebuffer);
         framebuffer.AttachColorMipLevel(level);
-        GL.Viewport(0, 0, size.X, size.Y);
+        GraphicsContext.RenderState.SetViewport(0, 0, size.X, size.Y);
     }
 }

@@ -233,7 +233,7 @@ internal sealed class RenderTestWindow : GameWindow
     {
         base.OnResize(e);
 
-        GL.Viewport(0, 0, e.Width, e.Height);
+        GraphicsContext.RenderState.SetViewport(0, 0, e.Width, e.Height);
         SceneRenderer?.Camera.SetViewportSize(e.Width, e.Height);
         framebuffer?.Resize(e.Width, e.Height);
         backbuffer?.Resize(e.Width, e.Height);

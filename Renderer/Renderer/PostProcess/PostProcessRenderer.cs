@@ -357,7 +357,7 @@ namespace ValveResourceFormat.Renderer.PostProcess
 
                 colorBufferDraw.Bind(FramebufferTarget.DrawFramebuffer);
                 postProcessShader.Use();
-                GL.Viewport(0, 0, colorBufferRead.Width, colorBufferRead.Height);
+                GraphicsContext.RenderState.SetViewport(0, 0, colorBufferRead.Width, colorBufferRead.Height);
 
                 postProcessShader.SetTexture(0, "g_tColorBuffer", resolvedScene);
                 postProcessShader.SetTexture(2, "g_tColorCorrectionLUT",

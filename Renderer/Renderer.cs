@@ -1507,7 +1507,7 @@ public class Renderer : ISceneHost
 
         var (w, h) = (renderContext.Framebuffer.Width, renderContext.Framebuffer.Height);
 
-        GL.Viewport(0, 0, w, h);
+        GraphicsContext.RenderState.SetViewport(0, 0, w, h);
         SetViewportConstants(w, h, Vector2.One);
 
         using var frameScope = GraphicsContext.RenderState.Scope(multisampleEnable: renderContext.Framebuffer.NumSamples > 1);
@@ -1768,7 +1768,7 @@ public class Renderer : ISceneHost
 
         using var shadowDepth = GraphicsContext.RenderState.ScopeDynamic(DepthRange.Full);
 
-        GL.Viewport(0, 0, ShadowDepthBuffer.Width, ShadowDepthBuffer.Height);
+        GraphicsContext.RenderState.SetViewport(0, 0, ShadowDepthBuffer.Width, ShadowDepthBuffer.Height);
         ShadowDepthBuffer.Bind(FramebufferTarget.Framebuffer);
 
         renderContext.Framebuffer = ShadowDepthBuffer;
@@ -1853,8 +1853,8 @@ public class Renderer : ISceneHost
             Textures.Add(new(ReservedTextureSlots.BarnLightShadowDepth, "g_tBarnLightShadowDepth", BarnLightShadowBuffer.Depth!));
         }
 
-        GL.Viewport(0, 0, BarnLightShadowBuffer.Width, BarnLightShadowBuffer.Height);
-        GL.Scissor(0, 0, BarnLightShadowBuffer.Width, BarnLightShadowBuffer.Height);
+        GraphicsContext.RenderState.SetViewport(0, 0, BarnLightShadowBuffer.Width, BarnLightShadowBuffer.Height);
+        GraphicsContext.RenderState.SetScissor(0, 0, BarnLightShadowBuffer.Width, BarnLightShadowBuffer.Height);
         GL.Clear(ClearBufferMask.DepthBufferBit);
 
         // The sun pass leaves the buffers of whichever scene cast last bound
@@ -1868,8 +1868,8 @@ public class Renderer : ISceneHost
 
             PerfStats.Active.Count(Counter.BarnShadowMap);
 
-            GL.Viewport(region.X, region.Y, region.Width, region.Height);
-            GL.Scissor(region.X, region.Y, region.Width, region.Height);
+            GraphicsContext.RenderState.SetViewport(region.X, region.Y, region.Width, region.Height);
+            GraphicsContext.RenderState.SetScissor(region.X, region.Y, region.Width, region.Height);
 
             ViewBuffer.Data.WorldToProjection = view.Camera.ViewProjectionMatrix;
             ViewBuffer.Update();
@@ -1925,8 +1925,8 @@ public class Renderer : ISceneHost
         {
             var region = face.Region;
 
-            GL.Viewport(region.X, region.Y, region.Width, region.Height);
-            GL.Scissor(region.X, region.Y, region.Width, region.Height);
+            GraphicsContext.RenderState.SetViewport(region.X, region.Y, region.Width, region.Height);
+            GraphicsContext.RenderState.SetScissor(region.X, region.Y, region.Width, region.Height);
             GL.Clear(ClearBufferMask.DepthBufferBit);
 
             fogShadowFrustum.Update(face.WorldToProjection);
@@ -1942,8 +1942,8 @@ public class Renderer : ISceneHost
         // Lights out of view at load get no maps, so prewarm draws every caster into the atlas once
         if (Prewarming)
         {
-            GL.Viewport(0, 0, FogShadowBuffer.Width, FogShadowBuffer.Height);
-            GL.Scissor(0, 0, FogShadowBuffer.Width, FogShadowBuffer.Height);
+            GraphicsContext.RenderState.SetViewport(0, 0, FogShadowBuffer.Width, FogShadowBuffer.Height);
+            GraphicsContext.RenderState.SetScissor(0, 0, FogShadowBuffer.Width, FogShadowBuffer.Height);
             GL.Clear(ClearBufferMask.DepthBufferBit);
 
             fogShadowState.CollectShadowCasters(noCullFrustum, includeStatic: true,
@@ -2119,7 +2119,7 @@ public class Renderer : ISceneHost
             if (!waterEffectsMapIsNeutral)
             {
                 ClearWaterEffectsMap();
-                GL.Viewport(0, 0, renderContext.Framebuffer.Width, renderContext.Framebuffer.Height);
+                GraphicsContext.RenderState.SetViewport(0, 0, renderContext.Framebuffer.Width, renderContext.Framebuffer.Height);
                 renderContext.Framebuffer.Bind(FramebufferTarget.Framebuffer);
             }
 
@@ -2152,7 +2152,7 @@ public class Renderer : ISceneHost
             SetupWaterEffectsTexture();
         }
 
-        GL.Viewport(0, 0, 1, 1);
+        GraphicsContext.RenderState.SetViewport(0, 0, 1, 1);
         WaterEffectsBuffer.BindAndClear();
         waterEffectsMapIsNeutral = true;
     }
@@ -2171,7 +2171,7 @@ public class Renderer : ISceneHost
         var viewRemap = GetPixelRemap(view);
         var targetRemap = new Vector4(viewRemap.X * downsample.X, viewRemap.Y * downsample.Y, viewRemap.Z, viewRemap.W);
 
-        GL.Viewport(0, 0, target.Width, target.Height);
+        GraphicsContext.RenderState.SetViewport(0, 0, target.Width, target.Height);
         target.BindAndClear();
 
         renderContext.Framebuffer = target;
@@ -2234,7 +2234,7 @@ public class Renderer : ISceneHost
             }
         }
 
-        GL.Viewport(0, 0, sceneFramebuffer.Width, sceneFramebuffer.Height);
+        GraphicsContext.RenderState.SetViewport(0, 0, sceneFramebuffer.Width, sceneFramebuffer.Height);
         sceneFramebuffer.Bind(FramebufferTarget.Framebuffer);
 
         SetViewportConstants(sceneFramebuffer.Width, sceneFramebuffer.Height, Vector2.One);
@@ -2406,7 +2406,7 @@ public class Renderer : ISceneHost
             Textures = Textures,
         };
 
-        GL.Viewport(0, 0, framebuffer.Width, framebuffer.Height);
+        GraphicsContext.RenderState.SetViewport(0, 0, framebuffer.Width, framebuffer.Height);
         SetViewportConstants(framebuffer.Width, framebuffer.Height, Vector2.One);
 
         var views = CollectViews(Camera);

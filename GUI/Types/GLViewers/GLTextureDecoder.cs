@@ -223,7 +223,7 @@ public class GLTextureDecoder : IHardwareTextureDecoder, IDisposable
             Framebuffer.Resize(blockWidth, blockHeight);
         }
 
-        GL.Viewport(0, 0, blockWidth, blockHeight);
+        GraphicsContext.RenderState.SetViewport(0, 0, blockWidth, blockHeight);
         Framebuffer.BindAndClear(FramebufferTarget.DrawFramebuffer);
         GL.DepthMask(false);
         GL.Disable(EnableCap.DepthTest);

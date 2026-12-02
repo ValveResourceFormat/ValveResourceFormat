@@ -81,9 +81,7 @@ public sealed class ToolsPass : IDisposable
             output.Bind(FramebufferTarget.Framebuffer);
 
             // Blending happens on linear colors, as the shader gives them
-            GL.Enable(EnableCap.FramebufferSrgb);
-
-            using (GraphicsContext.RenderState.Scope(multisampleEnable: output.NumSamples > 1))
+            using (GraphicsContext.RenderState.Scope(multisampleEnable: output.NumSamples > 1, framebufferSrgb: true))
             {
                 var state = (Pass: this, Renderer: renderer, Selection: selection, ExtraShapes: extraShapes, TextRenderer: textRenderer);
 
@@ -92,8 +90,6 @@ public sealed class ToolsPass : IDisposable
                     state.Pass.RenderScene(context.View!, state.Renderer, state.Selection, state.ExtraShapes, state.TextRenderer);
                 });
             }
-
-            GL.Disable(EnableCap.FramebufferSrgb);
 
             output.DetachDepth();
         }
@@ -106,7 +102,7 @@ public sealed class ToolsPass : IDisposable
         ArgumentNullException.ThrowIfNull(target);
 
         target.Bind(FramebufferTarget.Framebuffer);
-        GL.Viewport(0, 0, output.Width, output.Height);
+        GraphicsContext.RenderState.SetViewport(0, 0, output.Width, output.Height);
 
         // Drawn so the samples average as linear colors
         using (GraphicsContext.RenderState.Scope(depthTest: false, depthWrite: false, blend: false))

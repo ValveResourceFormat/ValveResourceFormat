@@ -95,7 +95,7 @@ internal sealed class SelectionOutline
         }
 
         target.Bind(FramebufferTarget.Framebuffer);
-        GL.Viewport(0, 0, target.Width, target.Height);
+        GraphicsContext.RenderState.SetViewport(0, 0, target.Width, target.Height);
 
         if (!drew)
         {

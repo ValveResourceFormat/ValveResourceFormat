@@ -231,7 +231,7 @@ namespace ValveResourceFormat.Renderer
                 blend: true, srcBlend: RsBlendMode.One, dstBlend: RsBlendMode.One);
 
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, frameBuffer);
-            GL.Viewport(0, 0, texture.Width, texture.Height);
+            GraphicsContext.RenderState.SetViewport(0, 0, texture.Width, texture.Height);
 
             if (clearAll)
             {

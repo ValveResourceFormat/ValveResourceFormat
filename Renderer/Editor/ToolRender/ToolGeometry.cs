@@ -288,19 +288,11 @@ public sealed class ToolGeometry
                 // The wireframe modes draw the edges of faces
                 var wireframe = (flags & ToolRenderModeFlags.Wireframe) != 0;
 
-                if (wireframe)
-                {
-                    GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Line);
-                }
+                using var fill = wireframe ? GraphicsContext.RenderState.Scope(fillMode: RsFillMode.Wireframe) : default;
 
                 var shader = shaders.Get(flags, thickLines: false);
                 shader.SetUniform("g_flPatternType", 0f);
                 Draw(shader, batch.TrianglesStart, batch.Triangles.Count, PrimitiveType.Triangles, objectId);
-
-                if (wireframe)
-                {
-                    GL.PolygonMode(TriangleFace.FrontAndBack, PolygonMode.Fill);
-                }
             }
 
             var pattern = (flags & ToolRenderModeFlags.Dashed) != 0 ? 1f : 0f;
