@@ -421,7 +421,7 @@ public sealed class GlobalsLayout
         values[1..constant.ComponentCount].Fill(values[0]);
     }
 
-    // Reads a shader source literal: true and false, hex, and an f suffix, which the keyvalue number parsers reject
+    // Reads a shader source literal: true and false, hex, and f and u suffixes, which the keyvalue number parsers reject
     private static double ParseScalar(GlobalsDeclaration declaration, ReadOnlySpan<char> text)
     {
         text = text.Trim();
@@ -441,6 +441,11 @@ public sealed class GlobalsLayout
         if (negative)
         {
             text = text[1..].TrimStart();
+        }
+
+        if (text.EndsWith("u", StringComparison.OrdinalIgnoreCase))
+        {
+            text = text[..^1];
         }
 
         if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))

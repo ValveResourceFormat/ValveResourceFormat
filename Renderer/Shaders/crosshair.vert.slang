@@ -5,9 +5,9 @@ in vec4 vCOLOR;
 
 out vec4 vtxColor;
 
-uniform mat4 transform;
+uniform mat4 g_matTransform;
 
 void main(void) {
-    gl_Position = transform * vec4(vPOSITION, 1.0);
+    gl_Position = g_matTransform * vec4(vPOSITION, 1.0);
     vtxColor = vCOLOR;
 }

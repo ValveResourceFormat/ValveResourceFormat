@@ -310,19 +310,19 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             // Only the two normal-aligned modes fade by view angle
             SetViewAngleFadeUniforms(NormalAligned && FadesByViewAngle);
 
-            Shader.SetUniform2("uCenterOffset", new Vector2(
+            Shader.SetUniform("g_vCenterOffset", new Vector2(
                 CenterXOffset.NextNumber(systemState),
                 CenterYOffset.NextNumber(systemState)));
 
-            Shader.SetUniform1("uOutline", outline);
-            Shader.SetUniform4("uOutlineColor", outlineColor);
-            Shader.SetUniform4("uOutlineRanges", outlineRanges);
+            Shader.SetUniform("g_bOutline", outline);
+            Shader.SetUniform("g_vOutlineColor", outlineColor);
+            Shader.SetUniform("g_vOutlineRanges", outlineRanges);
 
             // Distance alpha with soft edges renders an SDF texture through a smoothstep over the edge softness pair
             var edgeSoftness = distanceAlpha && softEdges
                 ? new Vector2(edgeSoftnessEnd, edgeSoftnessStart)
                 : NoEdgeSoftness;
-            Shader.SetUniform2("uEdgeSoftness", edgeSoftness);
+            Shader.SetUniform("g_vEdgeSoftness", edgeSoftness);
         }
     }
 }

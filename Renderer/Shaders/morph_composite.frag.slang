@@ -1,7 +1,7 @@
 #version 460
 
 uniform sampler2D g_tSourceMorphAtlas;
-uniform int bCompositeNormals;
+uniform int g_nCompositeNormals;
 
 in vec4 offsetsPositionSpeed;
 in vec4 rangesPositionSpeed;
@@ -21,7 +21,7 @@ void main()
     float speed = positionSpeed.w;
     float weight = mix(weights.x, weights.y, speed);
 
-    if (bCompositeNormals != 0)
+    if (g_nCompositeNormals != 0)
     {
         // rgb is the normal delta and a is the wrinkle weight
         vec4 normalWrinkle = (texture(g_tSourceMorphAtlas, texCoords.zw) * rangesNormalWrinkle) + offsetsNormalWrinkle;

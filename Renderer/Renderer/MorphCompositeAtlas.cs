@@ -240,7 +240,7 @@ namespace ValveResourceFormat.Renderer
             }
 
             shader.Use();
-            shader.SetUniform2("vAtlasFieldSize", new Vector2(fieldWidth, fieldHeight));
+            shader.SetUniform("g_vAtlasFieldSize", new Vector2(fieldWidth, fieldHeight));
 
             foreach (var composite in queued)
             {

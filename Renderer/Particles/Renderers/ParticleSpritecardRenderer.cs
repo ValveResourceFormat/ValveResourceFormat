@@ -225,6 +225,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         private readonly int clampSampler;
         private float diffuseAmount;
         private readonly ParticleSheetCache sheetCache;
+        private readonly UniformBuffer<ParticleTextureLayerArray> layerBuffer;
         private int vertexBufferHandle;
         private int vertexStride;
 
@@ -313,6 +314,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
 
             (Layers, MotionVectors, var textureName) = ParticleTextureLayer.Build(parse, rendererContext, defaultTextureName,
                 srgbRead: TexturesAreColor, baseSrgbRead: BaseTextureSrgbRead);
+            layerBuffer = ParticleTextureLayer.CreateBuffer(Layers);
             bufferLabel = $"{GetType().Name}: {System.IO.Path.GetFileName(textureName)}";
             clampSampler = rendererContext.MaterialLoader.GetOrCreateSampler(RsTextureAddressMode.Clamp, RsTextureAddressMode.Clamp);
             sheetCache = rendererContext.ParticleSheets;
@@ -413,23 +415,23 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             Shader.Use();
             VertexArray.Bind(VertexArrayHandle, Shader);
 
-            ParticleTextureLayer.Bind(Shader, Layers, systemState, sheetCache);
+            ParticleTextureLayer.Bind(Shader, Layers, layerBuffer, systemState, sheetCache);
             BindMotionVectors(systemState);
 
             // Bound once every sheet of this draw is in, since adding one can replace the texture
             Shader.SetTexture(SheetCacheTextureUnit, "uSheetCache", sheetCache.Texture);
 
             SetSharedUniforms(systemState);
-            Shader.SetUniform1("uBlendFrames", BlendFrames);
-            Shader.SetUniform1("uCropFrames", CropsFrames);
+            Shader.SetUniform("g_bBlendFrames", BlendFrames);
+            Shader.SetUniform("g_bCropFrames", CropsFrames);
 
             // A manually animated particle's age is already its place in the sequence
             var animationRate = AnimationType == ParticleAnimationType.ANIMATION_TYPE_MANUAL_FRAMES ? 1f : AnimationRate;
-            Shader.SetUniform1("uAnimationRate", animationRate);
-            Shader.SetUniform1("uAnimateInFps", AnimateInFps);
+            Shader.SetUniform("g_flAnimationRate", animationRate);
+            Shader.SetUniform("g_bAnimateInFps", AnimateInFps);
 
             // Set every draw: the program is shared with every other spritecard renderer, whatever their mode.
-            Shader.SetUniform1("uBlendMode", (int)BlendMode);
+            Shader.SetUniform("g_nBlendMode", (int)BlendMode);
 
             SetDrawUniforms(systemState);
 
@@ -460,8 +462,8 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             var rows = sheetCache.GetRows(MotionVectors);
 
             Shader.SetTexture(RenderMaterial.TextureUnitStart + ParticleTextureLayer.MaxLayers, "uMotionVectors", MotionVectors);
-            Shader.SetUniform2("uMotionVectorSheet", new Vector2(rows.FirstRow, rows.SequenceCount));
-            Shader.SetUniform2("uMotionVectorScale", new Vector2(
+            Shader.SetUniform("g_vMotionVectorSheet", new Vector2(rows.FirstRow, rows.SequenceCount));
+            Shader.SetUniform("g_vMotionVectorScale", new Vector2(
                 maxDistance * MotionVectorScaleU.NextNumber(systemState) / baseTexture.Width,
                 maxDistance * MotionVectorScaleV.NextNumber(systemState) / baseTexture.Height));
         }
@@ -474,8 +476,8 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         /// <summary>Sets the uniforms only this renderer's draws read. Turns the outline and soft edges off unless overridden.</summary>
         protected virtual void SetDrawUniforms(ParticleSystemState systemState)
         {
-            Shader.SetUniform1("uOutline", false);
-            Shader.SetUniform2("uEdgeSoftness", NoEdgeSoftness);
+            Shader.SetUniform("g_bOutline", false);
+            Shader.SetUniform("g_vEdgeSoftness", NoEdgeSoftness);
         }
 
         /// <summary>Draws the quads. Generates the four corners of each instance unless overridden.</summary>
@@ -489,6 +491,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         {
             VertexArray.Delete(VertexArrayHandle);
             GL.DeleteBuffer(vertexBufferHandle);
+            layerBuffer.Delete();
         }
 
         /// <summary>
@@ -588,61 +591,60 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         /// </summary>
         private void SetSharedUniforms(ParticleSystemState systemState)
         {
-            Shader.SetUniform1("uOverbrightFactor", OverbrightFactor.NextNumber(systemState));
+            Shader.SetUniform("g_flOverbrightFactor", OverbrightFactor.NextNumber(systemState));
             // A literal amount at or below zero turns add-self off, which leaves the colour unscaled
             var addSelfDisabled = AddSelfAmount is LiteralNumberProvider { Value: <= 0f };
-            Shader.SetUniform1("uAddSelfAmount", addSelfDisabled ? 1f : 1f + AddSelfAmount.NextNumber(systemState));
-            Shader.SetUniform1("uDiffuseAmount", diffuseAmount);
-            Shader.SetUniform1("uSelfIllumAmount", SelfIllumAmount.NextNumber(systemState));
-            Shader.SetUniform1("uDesaturation", MathUtils.Saturate(Desaturation.NextNumber(systemState)));
-            Shader.SetUniform3("uHsvShift", GetHsvShift(systemState));
-            Shader.SetUniform2("uAlphaRemap", GetAlphaRemap(systemState));
-            Shader.SetUniform1("uGammaCorrectVertexColors", GammaCorrectVertexColors);
-            Shader.SetUniform1("uDepthBias", -DepthBias.NextNumber(systemState));
-            Shader.SetUniform1("uMaxLuminanceFrameBlend", MaxLuminanceFrameBlend);
-            Shader.SetUniform1("uSaturateColor", SaturateColorPreAlphaBlend);
-            Shader.SetUniform1("uUnsignedBlendAlpha", UnsignedBlendAlpha);
-            Shader.SetUniform1("uClampLayers", ClampLayers);
-            Shader.SetUniform1("uLightingMode", (int)LightingMode);
-            Shader.SetUniform1("g_tSceneDepth", (int)ReservedTextureSlots.SceneDepth);
+            Shader.SetUniform("g_flAddSelfAmount", addSelfDisabled ? 1f : 1f + AddSelfAmount.NextNumber(systemState));
+            Shader.SetUniform("g_flDiffuseAmount", diffuseAmount);
+            Shader.SetUniform("g_flSelfIllumAmount", SelfIllumAmount.NextNumber(systemState));
+            Shader.SetUniform("g_flDesaturation", MathUtils.Saturate(Desaturation.NextNumber(systemState)));
+            Shader.SetUniform("g_vHsvShift", GetHsvShift(systemState));
+            Shader.SetUniform("g_vAlphaRemap", GetAlphaRemap(systemState));
+            Shader.SetUniform("g_bGammaCorrectVertexColors", GammaCorrectVertexColors);
+            Shader.SetUniform("g_flDepthBias", -DepthBias.NextNumber(systemState));
+            Shader.SetUniform("g_bMaxLuminanceFrameBlend", MaxLuminanceFrameBlend);
+            Shader.SetUniform("g_bSaturateColor", SaturateColorPreAlphaBlend);
+            Shader.SetUniform("g_bUnsignedBlendAlpha", UnsignedBlendAlpha);
+            Shader.SetUniform("g_bClampLayers", ClampLayers);
+            Shader.SetUniform("g_nLightingMode", (int)LightingMode);
 
             if (LitByProbes && OwnerNode != null)
             {
-                Shader.SetUniform1("uObjectIndex", OwnerNode.Id);
+                Shader.SetUniform("g_nSceneObjectIndex", OwnerNode.Id);
             }
 
-            Shader.SetUniform1("uFeathering", WantsSceneDepth);
+            Shader.SetUniform("g_bFeathering", WantsSceneDepth);
 
             if (WantsSceneDepth)
             {
-                Shader.SetUniform2("uFeatheringRange", new Vector2(FeatheringMinDist.NextNumber(systemState), FeatheringMaxDist.NextNumber(systemState)));
+                Shader.SetUniform("g_vFeatheringRange", new Vector2(FeatheringMinDist.NextNumber(systemState), FeatheringMaxDist.NextNumber(systemState)));
             }
 
-            Shader.SetUniform1("uFeatheringFilter", FeatheringFilter.NextNumber(systemState));
-            Shader.SetUniform1("uFogParticles", Fogged);
-            Shader.SetUniform1("uAlphaReference", AlphaTested);
-            Shader.SetUniform1("uAlphaReferenceMode", (int)PerParticleAlphaReference);
-            Shader.SetUniform1("uAlphaRefWindowMode", (int)PerParticleAlphaRefWindow);
+            Shader.SetUniform("g_flFeatheringFilter", FeatheringFilter.NextNumber(systemState));
+            Shader.SetUniform("g_bFogParticles", Fogged);
+            Shader.SetUniform("g_bAlphaReference", AlphaTested);
+            Shader.SetUniform("g_nAlphaReferenceMode", (int)PerParticleAlphaReference);
+            Shader.SetUniform("g_nAlphaRefWindowMode", (int)PerParticleAlphaRefWindow);
 
             if (AlphaTested)
             {
                 var softness = AlphaReferenceSoftness.NextNumber(systemState);
                 var windowed = PerParticleAlphaRefWindow != SpriteCardPerParticleScale.SPRITECARD_TEXTURE_PP_SCALE_NONE;
 
-                Shader.SetUniform2("uAlphaReferenceOpaque", new Vector2(
+                Shader.SetUniform("g_vAlphaReferenceOpaque", new Vector2(
                     AlphaReferenceType is ParticleAlphaReferenceType.PARTICLE_ALPHA_REFERENCE_OPAQUE_ALPHA or ParticleAlphaReferenceType.PARTICLE_ALPHA_REFERENCE_OPAQUE_OPAQUE ? 1f : 0f,
                     AlphaReferenceType is ParticleAlphaReferenceType.PARTICLE_ALPHA_REFERENCE_ALPHA_OPAQUE or ParticleAlphaReferenceType.PARTICLE_ALPHA_REFERENCE_OPAQUE_OPAQUE ? 1f : 0f));
-                Shader.SetUniform2("uAlphaReferenceSoftness", windowed
+                Shader.SetUniform("g_vAlphaReferenceSoftness", windowed
                     ? new Vector2(softness * 0.5f)
                     : new Vector2(0f, softness));
             }
 
             if (Refract)
             {
-                Shader.SetUniform1("uRefractAmount", RefractAmount.NextNumber(systemState));
-                Shader.SetUniform1("uRefractBlurRadius", RefractBlurRadius);
-                Shader.SetUniform1("uRefractBlurBox", RefractBlurType == BlurFilterType.BLURFILTER_BOX);
-                Shader.SetUniform1("uRefractSolid", RefractSolid);
+                Shader.SetUniform("g_flRefractAmount", RefractAmount.NextNumber(systemState));
+                Shader.SetUniform("g_nRefractBlurRadius", RefractBlurRadius);
+                Shader.SetUniform("g_bRefractBlurBox", RefractBlurType == BlurFilterType.BLURFILTER_BOX);
+                Shader.SetUniform("g_bRefractSolid", RefractSolid);
             }
         }
 
@@ -746,8 +748,8 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         /// <summary>Turns the shader's view angle fade on or off; when on, it fades over the start and end dots.</summary>
         protected void SetViewAngleFadeUniforms(bool active)
         {
-            Shader.SetUniform1("uViewAngleFade", active);
-            Shader.SetUniform2("uViewAngleFadeDots", new Vector2(StartFadeDot, EndFadeDot));
+            Shader.SetUniform("g_bViewAngleFade", active);
+            Shader.SetUniform("g_vViewAngleFadeDots", new Vector2(StartFadeDot, EndFadeDot));
         }
 
         /// <summary>
@@ -756,8 +758,8 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         /// </summary>
         protected void SetSizeClampAndFadeUniforms(bool active, float minSize, float startFadeSize, float endFadeSize, float maxSize)
         {
-            Shader.SetUniform1("uSizeClampAndFade", active);
-            Shader.SetUniform4("uSizeBounds", new Vector4(minSize, startFadeSize, endFadeSize, maxSize));
+            Shader.SetUniform("g_bSizeClampAndFade", active);
+            Shader.SetUniform("g_vSizeBounds", new Vector4(minSize, startFadeSize, endFadeSize, maxSize));
         }
 
         /// <summary>

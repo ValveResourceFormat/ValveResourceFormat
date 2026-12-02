@@ -470,7 +470,7 @@ namespace ValveResourceFormat.Renderer
             using var textState = GraphicsContext.RenderState.Scope(depthTest: false, blend: true);
 
             shader.Use();
-            shader.SetUniform4x4("transform", Matrix4x4.CreateOrthographicOffCenter(0f, camera.WindowSize.X, camera.WindowSize.Y, 0f, -100f, 100f));
+            shader.SetUniform("g_matTransform", Matrix4x4.CreateOrthographicOffCenter(0f, camera.WindowSize.X, camera.WindowSize.Y, 0f, -100f, 100f));
             shader.SetTexture(0, "msdf", fontTexture);
 
             if (sceneDepth != null)

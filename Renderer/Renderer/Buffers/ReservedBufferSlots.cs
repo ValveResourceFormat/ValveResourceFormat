@@ -21,6 +21,8 @@ public enum ReservedBufferSlots
     FrustumPlanes = 4,
     /// <summary>Shared constants for the tile and depth bin cull passes.</summary>
     CullParams = 5,
+    /// <summary>Texture layers of the spritecard renderer being drawn.</summary>
+    ParticleTextureLayers = 6,
     /// <summary>Packed material properties.</summary>
     Globals = 7,
 

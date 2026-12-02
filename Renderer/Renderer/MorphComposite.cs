@@ -143,19 +143,19 @@ namespace ValveResourceFormat.Renderer
 
             GL.NamedBufferSubData(bufferHandle, IntPtr.Zero, vertexCount * MorphRectVertex.InputLayout.Stride, usedVertices);
 
-            shader.SetUniform2("vAtlasOrigin", new Vector2(AtlasX, AtlasY));
+            shader.SetUniform("g_vAtlasOrigin", new Vector2(AtlasX, AtlasY));
             shader.SetTexture(0, "g_tSourceMorphAtlas", sourceAtlas);
 
             VertexArray.Bind(vao, shader);
 
             var indexCount = vertexCount / 4 * 6;
 
-            shader.SetUniform1("bCompositeNormals", 0);
+            shader.SetUniform("g_nCompositeNormals", 0);
             GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedShort, 0);
 
             if (hasNormalWrinkleBundle)
             {
-                shader.SetUniform1("bCompositeNormals", 1);
+                shader.SetUniform("g_nCompositeNormals", 1);
                 GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedShort, 0);
             }
         }

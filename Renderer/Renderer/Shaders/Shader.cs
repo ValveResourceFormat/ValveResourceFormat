@@ -419,10 +419,8 @@ namespace ValveResourceFormat.Renderer.Shaders
             or ActiveAttribType.FloatMat3x2 or ActiveAttribType.FloatMat3x4
             or ActiveAttribType.FloatMat4x2 or ActiveAttribType.FloatMat4x3;
 
-        private unsafe void StoreUniformLocations()
+        private void StoreUniformLocations()
         {
-            Span<float> floatVal = stackalloc float[16];
-
             var uniforms = GetAllUniformNames();
 
             foreach (var uniform in uniforms)
@@ -443,62 +441,21 @@ namespace ValveResourceFormat.Renderer.Shaders
 
                 var isTexture = type is >= ActiveUniformType.Sampler2D and <= ActiveUniformType.SamplerCube
                     or ActiveUniformType.Sampler1DArray or ActiveUniformType.Sampler2DArray;
-                var isVector = type is >= ActiveUniformType.FloatVec2 and <= ActiveUniformType.IntVec4;
-                var isScalar = type == ActiveUniformType.Float;
-                var isBoolean = type == ActiveUniformType.Bool;
-                var isInteger = type is ActiveUniformType.Int or ActiveUniformType.UnsignedInt;
-                var isMatrix = type is ActiveUniformType.FloatMat4;
 
-                if (isTexture && !Default.Textures.ContainsKey(name))
+                if (!isTexture || Default.Textures.ContainsKey(name) || MaterialLoader.IsReservedTexture(name))
                 {
-                    if (MaterialLoader.IsReservedTexture(name))
-                    {
-                        continue;
-                    }
+                    continue;
+                }
 
-                    Default.Textures[name] = type switch
-                    {
-                        ActiveUniformType.Sampler1DArray or ActiveUniformType.Sampler2DArray => MaterialLoader.GetDefaultTextureArray(),
-                        ActiveUniformType.Sampler3D => MaterialLoader.GetDefaultVolume(),
-                        _ when name.Contains("color", StringComparison.OrdinalIgnoreCase) => MaterialLoader.GetErrorTexture(),
-                        _ when name.Contains("normal", StringComparison.OrdinalIgnoreCase) => MaterialLoader.GetDefaultNormal(),
-                        _ when name.Contains("mask", StringComparison.OrdinalIgnoreCase) => MaterialLoader.GetDefaultMask(),
-                        _ => MaterialLoader.GetErrorTexture(),
-                    };
-                }
-                else if (isVector && !Default.VectorParams.ContainsKey(name))
+                Default.Textures[name] = type switch
                 {
-                    floatVal.Clear();
-                    fixed (float* ptr = floatVal)
-                    {
-                        GL.GetUniform(Program, GetUniformLocation(name), ptr);
-                    }
-                    Default.VectorParams[name] = new Vector4(floatVal);
-                }
-                else if (isScalar && !Default.FloatParams.ContainsKey(name))
-                {
-                    GL.GetUniform(Program, GetUniformLocation(name), out float flVal);
-                    Default.FloatParams[name] = flVal;
-                }
-                else if ((isBoolean || isInteger) && !Default.IntParams.ContainsKey(name))
-                {
-                    GL.GetUniform(Program, GetUniformLocation(name), out int intVal);
-                    Default.IntParams[name] = intVal;
-                }
-                else if (isMatrix && !Default.Matrices.ContainsKey(name))
-                {
-                    floatVal.Clear();
-                    fixed (float* ptr = floatVal)
-                    {
-                        GL.GetUniform(Program, GetUniformLocation(name), ptr);
-                    }
-                    Default.Matrices[name] = new Matrix4x4(
-                        floatVal[0], floatVal[4], floatVal[8], floatVal[12],
-                        floatVal[1], floatVal[5], floatVal[9], floatVal[13],
-                        floatVal[2], floatVal[6], floatVal[10], floatVal[14],
-                        floatVal[3], floatVal[7], floatVal[11], floatVal[15]
-                    );
-                }
+                    ActiveUniformType.Sampler1DArray or ActiveUniformType.Sampler2DArray => MaterialLoader.GetDefaultTextureArray(),
+                    ActiveUniformType.Sampler3D => MaterialLoader.GetDefaultVolume(),
+                    _ when name.Contains("color", StringComparison.OrdinalIgnoreCase) => MaterialLoader.GetErrorTexture(),
+                    _ when name.Contains("normal", StringComparison.OrdinalIgnoreCase) => MaterialLoader.GetDefaultNormal(),
+                    _ when name.Contains("mask", StringComparison.OrdinalIgnoreCase) => MaterialLoader.GetDefaultMask(),
+                    _ => MaterialLoader.GetErrorTexture(),
+                };
             }
 
             // Seeded from the source, where a sampler behind a combo the linker dropped still looks used.
@@ -540,9 +497,6 @@ namespace ValveResourceFormat.Renderer.Shaders
         public void SetUniform(string name, float value) => Default.SetUniform(name, value);
 
         /// <inheritdoc cref="SetUniform(string, float)"/>
-        public void SetUniform(string name, ReadOnlySpan<Vector4> values) => Default.SetUniform(name, values);
-
-        /// <inheritdoc cref="SetUniform(string, float)"/>
         public void SetUniform(string name, int value) => Default.SetUniform(name, value);
 
         /// <inheritdoc cref="SetUniform(string, float)"/>
@@ -559,6 +513,9 @@ namespace ValveResourceFormat.Renderer.Shaders
 
         /// <inheritdoc cref="SetUniform(string, float)"/>
         public void SetUniform(string name, Vector4 value) => Default.SetUniform(name, value);
+
+        /// <inheritdoc cref="SetUniform(string, float)"/>
+        public void SetUniform(string name, ReadOnlySpan<Vector4> values) => Default.SetUniform(name, values);
 
         /// <inheritdoc cref="SetUniform(string, float)"/>
         public void SetUniform(string name, Matrix4x4 value) => Default.SetUniform(name, value);
@@ -711,29 +668,6 @@ namespace ValveResourceFormat.Renderer.Shaders
             return Uniforms.TryGetValue(paramName, out var uniform) && uniform.Type == ActiveUniformType.Bool;
         }
 
-        /// <summary>Sets a scalar float uniform on this program.</summary>
-        public void SetUniform1(string name, float value)
-        {
-            var uniformLocation = GetUniformLocation(name);
-            if (uniformLocation > -1)
-            {
-                GL.ProgramUniform1(Program, uniformLocation, value);
-            }
-        }
-
-        /// <summary>Sets a scalar integer uniform on this program.</summary>
-        public void SetUniform1(string name, int value)
-        {
-            var uniformLocation = GetUniformLocation(name);
-            if (uniformLocation > -1)
-            {
-                GL.ProgramUniform1(Program, uniformLocation, value);
-            }
-        }
-
-        /// <summary>Sets a scalar boolean uniform on this program, encoded as 1u or 0u.</summary>
-        public void SetUniform1(string name, bool value) => SetUniform1(name, value ? 1u : 0u);
-
         /// <summary>Sets a scalar unsigned integer uniform on this program.</summary>
         public void SetUniform1(string name, uint value)
         {
@@ -744,76 +678,8 @@ namespace ValveResourceFormat.Renderer.Shaders
             }
         }
 
-        /// <summary>Sets a two-component float vector uniform on this program.</summary>
-        public void SetUniform2(string name, Vector2 value)
-        {
-            var uniformLocation = GetUniformLocation(name);
-            if (uniformLocation > -1)
-            {
-                GL.ProgramUniform2(Program, uniformLocation, value.X, value.Y);
-            }
-        }
-
-        /// <summary>Sets a three-component float vector uniform on this program.</summary>
-        public void SetUniform3(string name, Vector3 value)
-        {
-            var uniformLocation = GetUniformLocation(name);
-            if (uniformLocation > -1)
-            {
-                GL.ProgramUniform3(Program, uniformLocation, value.X, value.Y, value.Z);
-            }
-        }
-
-        /// <summary>Sets a four-component float vector uniform on this program.</summary>
-        public void SetUniform4(string name, Vector4 value)
-        {
-            var uniformLocation = GetUniformLocation(name);
-            if (uniformLocation > -1)
-            {
-                GL.ProgramUniform4(Program, uniformLocation, value.X, value.Y, value.Z, value.W);
-            }
-        }
-
         /// <summary>Gets this shader built for the given <see cref="MeshSkinning"/>, for passes that replace material shaders.</summary>
         public Shader WithSkinning(MeshSkinning skinning) => WithCombo("D_SKINNING", (byte)skinning);
-
-        /// <summary>Sets an array of four-component float vector uniforms on this program.</summary>
-        /// <param name="name">The uniform array name.</param>
-        /// <param name="count">Number of vec4 elements to upload.</param>
-        /// <param name="value">Flat array of float values (count * 4 elements).</param>
-        public void SetUniform4Array(string name, int count, float[] value)
-        {
-            var uniformLocation = GetUniformLocation(name);
-            if (uniformLocation > -1)
-            {
-                GL.ProgramUniform4(Program, uniformLocation, count, value);
-            }
-        }
-
-        /// <summary>Sets a 3x4 matrix uniform (converted from a <see cref="Matrix4x4"/> by transposing and dropping the last (M14/M24/M34/M44) column).</summary>
-        public void SetUniform3x4(string name, Matrix4x4 value)
-        {
-            var uniformLocation = GetUniformLocation(name);
-            if (uniformLocation > -1)
-            {
-                var matrix = value.To3x4();
-                GL.ProgramUniformMatrix3x4(Program, uniformLocation, false, ref matrix);
-            }
-        }
-
-        /// <summary>Sets a 4x4 matrix uniform on this program.</summary>
-        /// <param name="name">The uniform variable name.</param>
-        /// <param name="value">The matrix value.</param>
-        /// <param name="transpose">Whether to transpose the matrix before uploading.</param>
-        public void SetUniform4x4(string name, Matrix4x4 value, bool transpose = false)
-        {
-            var uniformLocation = GetUniformLocation(name);
-            if (uniformLocation > -1)
-            {
-                var matrix = value.ToOpenTK();
-                GL.ProgramUniformMatrix4(Program, uniformLocation, transpose, ref matrix);
-            }
-        }
 
         /// <summary>Binds a texture to the given texture unit and sets the named sampler uniform, returning <see langword="false"/> if the texture or uniform is absent.</summary>
         /// <param name="slot">The texture unit index.</param>

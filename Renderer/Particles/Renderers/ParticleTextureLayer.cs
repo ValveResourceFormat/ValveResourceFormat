@@ -12,19 +12,8 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         /// <summary>The most layers any spritecard renderer composites.</summary>
         public const int MaxLayers = 5;
 
-        // Uniform array elements need literal names, so they are built once, not per draw.
+        // Sampler names per layer, built once rather than per draw
         private static readonly string[] TextureNames = ["uTexture", "uTextureLayer1", "uTextureLayer2", "uTextureLayer3", "uTextureLayer4"];
-        private static readonly string[] ChannelNames = ["uLayerChannels[0]", "uLayerChannels[1]", "uLayerChannels[2]", "uLayerChannels[3]", "uLayerChannels[4]"];
-        private static readonly string[] BlendModeNames = ["uLayerBlendMode[0]", "uLayerBlendMode[1]", "uLayerBlendMode[2]", "uLayerBlendMode[3]", "uLayerBlendMode[4]"];
-        private static readonly string[] BlendNames = ["uLayerBlend[0]", "uLayerBlend[1]", "uLayerBlend[2]", "uLayerBlend[3]", "uLayerBlend[4]"];
-        private static readonly string[] EffectModeNames = ["uLayerEffectMode[0]", "uLayerEffectMode[1]", "uLayerEffectMode[2]", "uLayerEffectMode[3]", "uLayerEffectMode[4]"];
-        private static readonly string[] DistortionNames = ["uLayerDistortion[0]", "uLayerDistortion[1]", "uLayerDistortion[2]", "uLayerDistortion[3]", "uLayerDistortion[4]"];
-        private static readonly string[] ZoomScaleNames = ["uLayerZoomScale[0]", "uLayerZoomScale[1]", "uLayerZoomScale[2]", "uLayerZoomScale[3]", "uLayerZoomScale[4]"];
-        private static readonly string[] UvScaleOffsetNames = ["uLayerUvScaleOffset[0]", "uLayerUvScaleOffset[1]", "uLayerUvScaleOffset[2]", "uLayerUvScaleOffset[3]", "uLayerUvScaleOffset[4]"];
-        private static readonly string[] UvRotationNames = ["uLayerUvRotation[0]", "uLayerUvRotation[1]", "uLayerUvRotation[2]", "uLayerUvRotation[3]", "uLayerUvRotation[4]"];
-        private static readonly string[] SheetNames = ["uLayerSheet[0]", "uLayerSheet[1]", "uLayerSheet[2]", "uLayerSheet[3]", "uLayerSheet[4]"];
-        private static readonly string[] PerParticleModesNames = ["uLayerPerParticleModes[0]", "uLayerPerParticleModes[1]", "uLayerPerParticleModes[2]", "uLayerPerParticleModes[3]", "uLayerPerParticleModes[4]"];
-        private static readonly string[] LookupNames = ["uLayerLookup[0]", "uLayerLookup[1]", "uLayerLookup[2]", "uLayerLookup[3]", "uLayerLookup[4]"];
 
         /// <summary>The bit of the packed per particle modes that randomizes the layer's offsets.</summary>
         private const int RandomizeOffsetsBit = 28;
@@ -118,29 +107,55 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         }
 
         /// <summary>
-        /// Binds the chain's textures and sets the uniforms of every layer: blend, channels, effect mode,
-        /// distortion, zoom, uv scale, offset and rotation, the packed per particle modes, and the rows of
-        /// the layer's sheet in <paramref name="sheets"/>, where they are added the first time.
+        /// Creates the uniform buffer of a chain, with the channels, blend mode, effect mode, packed per
+        /// particle modes and lookup flag of every layer filled in.
         /// </summary>
-        public static void Bind(Shader shader, ParticleTextureLayer[] layers, ParticleSystemState systemState, ParticleSheetCache sheets)
+        public static UniformBuffer<ParticleTextureLayerArray> CreateBuffer(ParticleTextureLayer[] layers)
         {
-            shader.SetUniform1("uLayerCount", layers.Length);
-
-            var frameZoom = Vector2.One;
-            var anyLayerHasSheet = false;
+            var block = new ParticleTextureLayerArray();
 
             for (var layer = 0; layer < layers.Length; layer++)
             {
                 var source = layers[layer];
+                ref var data = ref block[layer];
+
+                data.Channels = (int)source.Channels;
+                data.BlendMode = (int)source.BlendMode;
+                data.EffectMode = (int)source.EffectMode;
+                data.PerParticleModes = source.PackPerParticleModes();
+                data.Lookup = source.EffectMode == SpriteCardTextureType.SPRITECARD_TEXTURE_1D_COLOR_LOOKUP ? 1u : 0u;
+            }
+
+            return new UniformBuffer<ParticleTextureLayerArray>(ReservedBufferSlots.ParticleTextureLayers)
+            {
+                Data = block,
+            };
+        }
+
+        /// <summary>
+        /// Binds the chain's textures and <paramref name="buffer"/>, after writing the per draw values of
+        /// every layer into it: blend, distortion, zoom, uv scale, offset and rotation, and the rows of the
+        /// layer's sheet in <paramref name="sheets"/>, where they are added the first time.
+        /// </summary>
+        public static void Bind(Shader shader, ParticleTextureLayer[] layers, UniformBuffer<ParticleTextureLayerArray> buffer,
+            ParticleSystemState systemState, ParticleSheetCache sheets)
+        {
+            shader.SetUniform("g_nLayerCount", layers.Length);
+
+            var frameZoom = Vector2.One;
+            var anyLayerHasSheet = false;
+            var block = buffer.Data;
+
+            for (var layer = 0; layer < layers.Length; layer++)
+            {
+                var source = layers[layer];
+                ref var data = ref block[layer];
                 var zoomScale = source.ZoomScale.NextNumber(systemState);
 
                 shader.SetTexture(RenderMaterial.TextureUnitStart + layer, TextureNames[layer], source.Texture);
-                shader.SetUniform1(ChannelNames[layer], (int)source.Channels);
-                shader.SetUniform1(BlendModeNames[layer], (int)source.BlendMode);
-                shader.SetUniform1(BlendNames[layer], source.Blend.NextNumber(systemState));
-                shader.SetUniform1(EffectModeNames[layer], (int)source.EffectMode);
-                shader.SetUniform1(DistortionNames[layer], source.Distortion.NextNumber(systemState));
-                shader.SetUniform1(ZoomScaleNames[layer], MathUtils.Wrap(zoomScale, 0f, 10f));
+                data.Blend = source.Blend.NextNumber(systemState);
+                data.Distortion = source.Distortion.NextNumber(systemState);
+                data.ZoomScale = MathUtils.Wrap(zoomScale, 0f, 10f);
 
                 // The first two layers zoom towards the card centre as they cross between sheet frames,
                 // by the unwrapped zoom scale
@@ -161,21 +176,20 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
                 var rotation = source.Rotation.NextNumber(systemState);
                 var uvRotation = hasSheet ? rotation : float.DegreesToRadians(rotation);
 
-                var scaleOffset = new Vector4(
+                data.UvScaleOffset = new Vector4(
                     source.ScaleU.NextNumber(systemState),
                     source.ScaleV.NextNumber(systemState),
                     source.OffsetU.NextNumber(systemState),
                     source.OffsetV.NextNumber(systemState));
-
-                shader.SetUniform4(UvScaleOffsetNames[layer], scaleOffset);
-                shader.SetUniform1(UvRotationNames[layer], uvRotation);
-                shader.SetUniform2(SheetNames[layer], new Vector2(rows.FirstRow, rows.SequenceCount));
-                shader.SetUniform1(PerParticleModesNames[layer], source.PackPerParticleModes());
-                shader.SetUniform1(LookupNames[layer], source.EffectMode == SpriteCardTextureType.SPRITECARD_TEXTURE_1D_COLOR_LOOKUP);
+                data.UvRotation = uvRotation;
+                data.Sheet = new Vector2(rows.FirstRow, rows.SequenceCount);
             }
 
-            shader.SetUniform2("uFrameZoom", frameZoom);
-            shader.SetUniform1("uAnyLayerHasSheet", anyLayerHasSheet);
+            buffer.Data = block;
+            buffer.BindBufferBase();
+
+            shader.SetUniform("g_vFrameZoom", frameZoom);
+            shader.SetUniform("g_bAnyLayerHasSheet", anyLayerHasSheet);
         }
 
         /// <summary>

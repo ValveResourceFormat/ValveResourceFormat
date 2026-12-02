@@ -12,7 +12,7 @@
 #define S_PARTICLE_INSTANCED 0
 
 // A sheet of motion vectors warps the first two layers toward the frames they blend between. It plays
-// the first layer's sequence, timing and placement from uMotionVectorSheet.
+// the first layer's sequence, timing and placement from g_vMotionVectorSheet.
 #define S_MOTION_VECTORS 0
 
 #if S_PARTICLE_INSTANCED == 2
@@ -51,8 +51,8 @@ in vec4 vAxisV;
 in vec2 vTrailUvCrop;
 
 // Each end's colour scale, the same for every particle of the system.
-uniform vec3 uTrailHeadColorScale = vec3(1.0);
-uniform vec3 uTrailTailColorScale = vec3(1.0);
+uniform vec3 g_vTrailHeadColorScale = vec3(1.0);
+uniform vec3 g_vTrailTailColorScale = vec3(1.0);
 #else
 // A card's unit axes, so a corner is centre + (u * x + v * y) * radius. For the buffer path, the unit
 // axis from the strip's centre line out to this corner.
@@ -71,84 +71,69 @@ in vec4 vTEXCOORD3;
 #include "common/view_constants.slang"
 #include "common/shared_combos.slang"
 #include "common/lighting_particle.slang"
+#include "common/particle_texture_layers.slang"
 
 #if (D_BAKED_LIGHTING_FROM_PROBE == 1)
-uniform uint uObjectIndex = 0u;
+uniform uint g_nSceneObjectIndex = 0u;
 #endif
 
 // m_bGammaCorrectVertexColors, which defaults on. Particle colours are authored in gamma space; without
 // this they are used as though they were already linear. Alpha is left alone.
-uniform bool uGammaCorrectVertexColors = true;
+uniform bool g_bGammaCorrectVertexColors = true;
 
 // m_flDepthBias negated, in world units along the view direction. The card keeps its drawn position and
 // only its depth is re-taken from a point moved toward the camera, so a positive bias makes the card win
 // the depth test against geometry just in front of it.
-uniform float uDepthBias = 0.0;
+uniform float g_flDepthBias = 0.0;
 
 // The size clamp and the distance fade, which take radii per unit of camera distance: the minimum size,
 // where the fade starts and ends, and the maximum size.
-uniform bool uSizeClampAndFade = false;
-uniform vec4 uSizeBounds = vec4(0.0, 1.0, 2.0, 1.0);
+uniform bool g_bSizeClampAndFade = false;
+uniform vec4 g_vSizeBounds = vec4(0.0, 1.0, 2.0, 1.0);
 
 // The absolute cosine between the facing axis and the direction to the camera over which the card
 // fades out by view angle.
-uniform bool uViewAngleFade = false;
-uniform vec2 uViewAngleFadeDots = vec2(1.0, 2.0);
+uniform bool g_bViewAngleFade = false;
+uniform vec2 g_vViewAngleFadeDots = vec2(1.0, 2.0);
 
 #if S_PARTICLE_INSTANCED == 1
 // m_flCenterXOffset and m_flCenterYOffset, in radii along the card's axes.
-uniform vec2 uCenterOffset = vec2(0.0);
+uniform vec2 g_vCenterOffset = vec2(0.0);
 #endif
 
 #if S_PARTICLE_INSTANCED == 0
 // While no layer has a sheet, the rope's V is offset by x and scaled by a positive y, then held to 0-1
 // when clamped.
-uniform vec2 uRopeVMapping = vec2(0.0, 1.0);
-uniform bool uClampV = false;
+uniform vec2 g_vRopeVMapping = vec2(0.0, 1.0);
+uniform bool g_bClampV = false;
 #endif
 
-// Per-layer uv controls: scale in xy, offset in zw, then the rotation. A layer without a sheet rotates by
-// the rotation, in radians. A layer with a sheet plays it at that multiple of the animation rate instead,
-// or at the animation rate when the rotation is 0.
-uniform vec4 uLayerUvScaleOffset[S_TEXTURE_LAYERS + 1];
-uniform float uLayerUvRotation[S_TEXTURE_LAYERS + 1];
-
-// Selects the per particle value (SpriteCardPerParticleScale_t) each control of each layer is multiplied by,
-// four bits per control in the order of PP_SCALE to PP_BLEND. Bit PP_RANDOMIZE_OFFSETS_BIT moves the
-// layer's offset by a random amount per particle.
-uniform uint uLayerPerParticleModes[S_TEXTURE_LAYERS + 1];
-
-// Whether each layer maps the colour beneath it through a ramp rather than placing its texture on the card.
-uniform bool uLayerLookup[S_TEXTURE_LAYERS + 1];
-
 // Whether any layer plays a sheet, which gives every layer without one the other set of keys.
-uniform bool uAnyLayerHasSheet = false;
+uniform bool g_bAnyLayerHasSheet = false;
 
 // The per particle values the alpha test threshold and window are taken from.
-uniform int uAlphaReferenceMode = 0;
-uniform int uAlphaRefWindowMode = 0;
+uniform int g_nAlphaReferenceMode = 0;
+uniform int g_nAlphaRefWindowMode = 0;
 
 // Whether the particle alpha test is on, which leaves a ribbon's U interpolated straight across it.
-uniform bool uAlphaReference = false;
+uniform bool g_bAlphaReference = false;
 
-// The sheet cache: per layer, the row its first sequence starts at and how many sequences it has, 0
-// for a layer without a sheet.
+// The sheet cache, whose rows ParticleTextureLayerData.Sheet points at
 uniform sampler2D uSheetCache;
-uniform vec2 uLayerSheet[S_TEXTURE_LAYERS + 1];
 #if S_MOTION_VECTORS
-uniform vec2 uMotionVectorSheet;
+uniform vec2 g_vMotionVectorSheet;
 #endif
 
 // How far the first and second layers zoom towards the card centre as they cross between frames, as
 // the share of the card that remains. Later layers do not zoom.
-uniform vec2 uFrameZoom = vec2(1.0);
+uniform vec2 g_vFrameZoom = vec2(1.0);
 
-// Passes through the sequence per second, or with uAnimateInFps sheet seconds per second.
-uniform float uAnimationRate = 1.0;
-uniform bool uAnimateInFps = false;
+// Passes through the sequence per second, or with g_bAnimateInFps sheet seconds per second.
+uniform float g_flAnimationRate = 1.0;
+uniform bool g_bAnimateInFps = false;
 
 // Whether a card whose first layer shows a sheet frame shrinks to the art of the frames it blends.
-uniform bool uCropFrames;
+uniform bool g_bCropFrames;
 
 #define SHEET_COLUMNS 512
 #define NO_FRAME_BLEND (-1.0)
@@ -244,8 +229,8 @@ SheetFrame FetchSheetFrame(vec2 sheet, float sequence, float rate)
     vec4 header = FetchSheetTexel(0, row);
 
     // The length is stored in sixteenths of a second, so a sequence shorter than that divides by zero
-    float lengthScale = uAnimateInFps ? ((16.0 / 65535.0) / header.y) : 1.0;
-    float position = lengthScale * float(SHEET_COLUMNS) * 0.5 * (vTEXCOORD.z * rate) * uAnimationRate;
+    float lengthScale = g_bAnimateInFps ? ((16.0 / 65535.0) / header.y) : 1.0;
+    float position = lengthScale * float(SHEET_COLUMNS) * 0.5 * (vTEXCOORD.z * rate) * g_flAnimationRate;
 
     // Each sample takes a pair of texels. A clamped sequence stops on its last pair, and a negative
     // position wraps around the row either way.
@@ -289,7 +274,7 @@ vec4 PlaceInSheet(vec2 cardUv, float blend, float zoom, vec4 scaleOffset)
 // scale and offset of the first layer, whichever layer the coordinate belongs to.
 vec4 CropPullDirection(vec4 placed)
 {
-    vec4 scaleOffset = uLayerUvScaleOffset[0];
+    vec4 scaleOffset = g_TextureLayers[0].UvScaleOffset;
 
     return ((scaleOffset.zwzw - placed) * 2.0) + scaleOffset.xyxy;
 }
@@ -321,7 +306,7 @@ float PerParticleValue(int mode, float key, ParticleInputs inputs)
     switch (mode)
     {
         case 1: return age + 1.0;
-        case 2: return (age * uAnimationRate) + 1.0;
+        case 2: return (age * g_flAnimationRate) + 1.0;
         case 3: return vTEXCOORD.y;
         case 4: return vTEXCOORD.w;
         case 5: return inputs.Alpha;
@@ -345,18 +330,18 @@ float PerParticleValue(int mode, float key, ParticleInputs inputs)
 
 bool LayerHasSheet(int layer)
 {
-    return uLayerSheet[layer].y > 0.0;
+    return g_TextureLayers[layer].Sheet.y > 0.0;
 }
 
 bool LayerRandomizesOffsets(int layer)
 {
-    return ((uLayerPerParticleModes[layer] >> uint(PP_RANDOMIZE_OFFSETS_BIT)) & 1u) != 0u;
+    return ((g_TextureLayers[layer].PerParticleModes >> uint(PP_RANDOMIZE_OFFSETS_BIT)) & 1u) != 0u;
 }
 
 // The key that spreads the particle's random value for one control of a layer without a sheet.
 float LayerKey(int layer, int control)
 {
-    float layerKey = uAnyLayerHasSheet ? PER_PARTICLE_SEQUENCE_LAYER_KEYS[layer] : PER_PARTICLE_LAYER_KEYS[layer];
+    float layerKey = g_bAnyLayerHasSheet ? PER_PARTICLE_SEQUENCE_LAYER_KEYS[layer] : PER_PARTICLE_LAYER_KEYS[layer];
 
     return layerKey * PER_PARTICLE_CONTROL_KEYS[control];
 }
@@ -364,7 +349,7 @@ float LayerKey(int layer, int control)
 // The value one control of a layer without a sheet is multiplied by for this particle.
 float LayerValue(int layer, int control, ParticleInputs inputs)
 {
-    int mode = int((uLayerPerParticleModes[layer] >> uint(control * 4)) & 15u);
+    int mode = int((g_TextureLayers[layer].PerParticleModes >> uint(control * 4)) & 15u);
 
     return PerParticleValue(mode, LayerKey(layer, control), inputs);
 }
@@ -372,8 +357,8 @@ float LayerValue(int layer, int control, ParticleInputs inputs)
 // How many times as fast as the animation rate a layer with a sheet plays it for this particle.
 float LayerSheetRate(int layer, ParticleInputs inputs)
 {
-    int mode = int((uLayerPerParticleModes[layer] >> uint(PP_ROTATION * 4)) & 15u);
-    float rate = uLayerUvRotation[layer] * PerParticleValue(mode, SHEET_RATE_KEYS[layer], inputs);
+    int mode = int((g_TextureLayers[layer].PerParticleModes >> uint(PP_ROTATION * 4)) & 15u);
+    float rate = g_TextureLayers[layer].UvRotation * PerParticleValue(mode, SHEET_RATE_KEYS[layer], inputs);
 
     return rate == 0.0 ? 1.0 : rate;
 }
@@ -394,10 +379,10 @@ vec2 LayerRandomOffset(int layer)
 // each multiplied by their per particle value.
 vec2 PlaceOffSheet(vec2 cardUv, int layer, ParticleInputs inputs)
 {
-    vec4 scaleOffset = uLayerUvScaleOffset[layer];
+    vec4 scaleOffset = g_TextureLayers[layer].UvScaleOffset;
     vec2 centred = cardUv - vec2(0.5);
 
-    float rotation = uLayerUvRotation[layer] * LayerValue(layer, PP_ROTATION, inputs);
+    float rotation = g_TextureLayers[layer].UvRotation * LayerValue(layer, PP_ROTATION, inputs);
     float sinRotation = sin(rotation);
     float cosRotation = cos(rotation);
 
@@ -416,7 +401,7 @@ vec2 PlaceOffSheet(vec2 cardUv, int layer, ParticleInputs inputs)
 // offset neither centres nor wraps, and it does not turn.
 vec4 LookupControls(int layer, ParticleInputs inputs)
 {
-    vec4 scaleOffset = uLayerUvScaleOffset[layer];
+    vec4 scaleOffset = g_TextureLayers[layer].UvScaleOffset;
 
     // TODO: What a lookup layer with a sheet reads for its ramp is not known; it takes its own scale and
     // offset, without per particle values
@@ -437,7 +422,7 @@ vec4 LookupControls(int layer, ParticleInputs inputs)
 // does not distort, so they read 1 there.
 vec4 LayerControls(int layer, ParticleInputs inputs)
 {
-    if (uLayerLookup[layer])
+    if (g_TextureLayers[layer].Lookup != 0u)
     {
         return LookupControls(layer, inputs);
     }
@@ -456,12 +441,12 @@ float LayerFrameZoom(int layer)
 {
     if (layer == 0)
     {
-        return uFrameZoom.x;
+        return g_vFrameZoom.x;
     }
 
     if (layer == 1)
     {
-        return uFrameZoom.y;
+        return g_vFrameZoom.y;
     }
 
     return 1.0;
@@ -473,32 +458,32 @@ float ViewAngleFade(vec3 facingAxis, vec3 position)
 {
     float facing = abs(dot(normalize(facingAxis), normalize(g_vCameraPositionWs - position)));
 
-    return 1.0 - smoothstep(uViewAngleFadeDots.x, uViewAngleFadeDots.y, facing);
+    return 1.0 - smoothstep(g_vViewAngleFadeDots.x, g_vViewAngleFadeDots.y, facing);
 }
 
 // Fades the whole colour out as the radius grows past the fade start at this distance, and takes it
 // away entirely past the fade end.
 vec4 DistanceFade(vec4 color, float radius, float distance)
 {
-    float fadeStart = uSizeBounds.y * distance;
+    float fadeStart = g_vSizeBounds.y * distance;
 
     if (radius <= fadeStart)
     {
         return color;
     }
 
-    if (radius > uSizeBounds.z * distance)
+    if (radius > g_vSizeBounds.z * distance)
     {
         return vec4(0.0);
     }
 
-    return color * (1.0 - ((radius - fadeStart) / (distance * (uSizeBounds.z - uSizeBounds.y))));
+    return color * (1.0 - ((radius - fadeStart) / (distance * (g_vSizeBounds.z - g_vSizeBounds.y))));
 }
 
 // Nested min and max rather than a clamp, so an inverted range resolves to the maximum.
 float ClampSize(float radius, float distance)
 {
-    return min(max(radius, uSizeBounds.x * distance), uSizeBounds.w * distance);
+    return min(max(radius, g_vSizeBounds.x * distance), g_vSizeBounds.w * distance);
 }
 
 vec2 CardCorner()
@@ -549,10 +534,10 @@ vec2 SheetlessCardUv(vec2 cardUv)
 #if S_PARTICLE_INSTANCED == 0
     // A rope with no sheet on any layer takes V from its length instead of the card coordinate. Once
     // any layer has a sheet, the layers without one keep the card coordinate too.
-    if (!uAnyLayerHasSheet && uRopeVMapping.y > 0.0)
+    if (!g_bAnyLayerHasSheet && g_vRopeVMapping.y > 0.0)
     {
-        float ropeV = (vTEXCOORD1.z + uRopeVMapping.x) * uRopeVMapping.y;
-        layerUv.y = uClampV ? saturate(ropeV) : ropeV;
+        float ropeV = (vTEXCOORD1.z + g_vRopeVMapping.x) * g_vRopeVMapping.y;
+        layerUv.y = g_bClampV ? saturate(ropeV) : ropeV;
     }
 #endif
 
@@ -604,10 +589,10 @@ FirstLayer PlaceFirstLayer(vec2 layerUv, vec2 cardUv, float sequence, float shee
         return first;
     }
 
-    SheetFrame frame = FetchSheetFrame(uLayerSheet[0], sequence, sheetRate);
-    vec4 placed = PlaceInSheet(cardUv, frame.Blend, LayerFrameZoom(0), uLayerUvScaleOffset[0]);
+    SheetFrame frame = FetchSheetFrame(g_TextureLayers[0].Sheet, sequence, sheetRate);
+    vec4 placed = PlaceInSheet(cardUv, frame.Blend, LayerFrameZoom(0), g_TextureLayers[0].UvScaleOffset);
 
-    if (uCropFrames)
+    if (g_bCropFrames)
     {
         // Each corner is pulled towards the card centre until its coordinate reaches the edge of
         // the art. The corner and its coordinate move by the same pull, so with a scale other
@@ -645,8 +630,8 @@ float WriteLaterLayerUvs(vec2 layerUv, vec2 cardUv, float laterSequence, vec2 cr
 
         if (LayerHasSheet(layer))
         {
-            SheetFrame frame = FetchSheetFrame(uLayerSheet[layer], laterSequence, LayerSheetRate(layer, inputs));
-            vec4 placed = PlaceInSheet(cardUv, frame.Blend, LayerFrameZoom(layer), uLayerUvScaleOffset[layer]);
+            SheetFrame frame = FetchSheetFrame(g_TextureLayers[layer].Sheet, laterSequence, LayerSheetRate(layer, inputs));
+            vec4 placed = PlaceInSheet(cardUv, frame.Blend, LayerFrameZoom(layer), g_TextureLayers[layer].UvScaleOffset);
 
             placed += CropPullDirection(placed) * cropPull.xyxy;
             uvs = ResolveInTiles(frame, placed);
@@ -664,17 +649,17 @@ float WriteLaterLayerUvs(vec2 layerUv, vec2 cardUv, float laterSequence, vec2 cr
     return secondBlend;
 }
 
-// The motion vectors play the first layer's sequence, rate, zoom and placement from uMotionVectorSheet
+// The motion vectors play the first layer's sequence, rate, zoom and placement from g_vMotionVectorSheet
 void WriteMotionVectorUvs(vec4 firstUvs, vec2 cardUv, float sequence, float firstSheetRate, vec2 cropPull)
 {
 #if S_MOTION_VECTORS
     vMotionVectorUvOut = firstUvs;
 
     // TODO: Which coordinates the motion vectors take when they have no sheet is not known; they follow the first layer
-    if (uMotionVectorSheet.y > 0.0)
+    if (g_vMotionVectorSheet.y > 0.0)
     {
-        SheetFrame frame = FetchSheetFrame(uMotionVectorSheet, sequence, firstSheetRate);
-        vec4 placed = PlaceInSheet(cardUv, frame.Blend, LayerFrameZoom(0), uLayerUvScaleOffset[0]);
+        SheetFrame frame = FetchSheetFrame(g_vMotionVectorSheet, sequence, firstSheetRate);
+        vec4 placed = PlaceInSheet(cardUv, frame.Blend, LayerFrameZoom(0), g_TextureLayers[0].UvScaleOffset);
 
         placed += CropPullDirection(placed) * cropPull.xyxy;
         vMotionVectorUvOut = ResolveInTiles(frame, placed);
@@ -689,14 +674,14 @@ vec4 CardColor(vec2 corner)
     // The head is the end the ribbon runs towards. The along axis points away from it
     bool isHead = corner.y < 0.0;
 
-    vec3 colorScale = isHead ? uTrailHeadColorScale : uTrailTailColorScale;
+    vec3 colorScale = isHead ? g_vTrailHeadColorScale : g_vTrailTailColorScale;
     float alpha = isHead ? vCOLOR.a : vPOSITION.w;
     vec4 color = vec4(saturate(vCOLOR.rgb * colorScale), alpha);
 #else
     vec4 color = vCOLOR;
 #endif
 
-    if (uGammaCorrectVertexColors)
+    if (g_bGammaCorrectVertexColors)
     {
         color.rgb = SrgbGammaToLinear(color.rgb);
     }
@@ -730,7 +715,7 @@ float WeightRibbonUvs(float radius)
     // A ribbon's ends can differ in width, down to a point where it tapers to nothing. Weighting U by
     // the half width at each end, before the size clamp, keeps every slice across the ribbon spanning
     // the whole of U rather than squeezing the texture towards the narrow end.
-    float weight = uAlphaReference ? 1.0 : radius;
+    float weight = g_bAlphaReference ? 1.0 : radius;
     vTexCoordOut.x *= weight;
     vTexCoordNextFrameOut.x *= weight;
 
@@ -748,12 +733,12 @@ float WeightRibbonUvs(float radius)
 // Applies the view angle fade, then the distance fade and size clamp, which resizes the radius.
 vec4 FadeCard(vec4 color, vec3 center, inout float radius)
 {
-    if (uViewAngleFade)
+    if (g_bViewAngleFade)
     {
         color.a *= ViewAngleFade(vNORMAL, center);
     }
 
-    if (uSizeClampAndFade)
+    if (g_bSizeClampAndFade)
     {
         float cameraDistance = length(g_vCameraPositionWs - center);
 
@@ -777,7 +762,7 @@ vec3 CardWorldPosition(vec2 corner, vec3 center, float radius, float alpha, vec2
     vec2 croppedCorner = corner * (vec2(1.0) - (cropPull * 2.0));
 
     return center
-        + (((vAxisU * (croppedCorner.x + uCenterOffset.x)) + (vAxisV * (croppedCorner.y + uCenterOffset.y))) * radius);
+        + (((vAxisU * (croppedCorner.x + g_vCenterOffset.x)) + (vAxisV * (croppedCorner.y + g_vCenterOffset.y))) * radius);
 #elif S_PARTICLE_INSTANCED == 2
     // The crop narrows the ribbon but keeps its length
     float across = corner.x * (1.0 - (cropPull.x * 2.0));
@@ -806,9 +791,9 @@ vec4 ProjectCard(vec3 positionWs)
 {
     vec4 position = g_matWorldToProjection * vec4(positionWs, 1.0);
 
-    if (uDepthBias != 0.0)
+    if (g_flDepthBias != 0.0)
     {
-        vec4 biased = g_matWorldToProjection * vec4(positionWs + (g_vCameraDirWs * uDepthBias), 1.0);
+        vec4 biased = g_matWorldToProjection * vec4(positionWs + (g_vCameraDirWs * g_flDepthBias), 1.0);
 
         // Rehomogenised against the unbiased w so only depth moves, then floored off the near plane
         position.z = max(position.w * (biased.z / biased.w), min(0.001, position.z));
@@ -861,13 +846,13 @@ void main(void) {
     vec3 positionWs = CardWorldPosition(corner, center, radius, vColor.a, first.CropPull);
 
     vAlphaReferenceOut = vec2(
-        1.0 - PerParticleValue(uAlphaReferenceMode, ALPHA_REFERENCE_KEY, inputs),
-        PerParticleValue(uAlphaRefWindowMode, ALPHA_REF_WINDOW_KEY, inputs));
+        1.0 - PerParticleValue(g_nAlphaReferenceMode, ALPHA_REFERENCE_KEY, inputs),
+        PerParticleValue(g_nAlphaRefWindowMode, ALPHA_REF_WINDOW_KEY, inputs));
     vCardUvOut = CroppedCardUv(corner, cardUv, first.CropPull);
     vFragPosition = positionWs;
 
 #if (D_BAKED_LIGHTING_FROM_PROBE == 1)
-    g_nObjectIndex = uObjectIndex;
+    g_nObjectIndex = g_nSceneObjectIndex;
 #endif
 
     // Every card, trail and rope is lit where each of its vertices is drawn, and the light is

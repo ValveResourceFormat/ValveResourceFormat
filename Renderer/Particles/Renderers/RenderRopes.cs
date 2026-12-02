@@ -663,11 +663,11 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             SetViewAngleFadeUniforms(FadesByViewAngle);
 
             // A rope does not zoom between sheet frames
-            Shader.SetUniform2("uFrameZoom", Vector2.One);
+            Shader.SetUniform("g_vFrameZoom", Vector2.One);
 
             // TODO: Where the V clamp applies is not known; it holds the mapped V to 0-1
-            Shader.SetUniform2("uRopeVMapping", vMapping);
-            Shader.SetUniform1("uClampV", clampV);
+            Shader.SetUniform("g_vRopeVMapping", vMapping);
+            Shader.SetUniform("g_bClampV", clampV);
 
             base.SetDrawUniforms(systemState);
         }

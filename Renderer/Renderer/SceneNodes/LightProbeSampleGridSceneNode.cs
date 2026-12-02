@@ -77,7 +77,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             }
 
             shader.Use();
-            shader.SetUniform1("uObjectIndex", Id);
+            shader.SetUniform("g_nSceneObjectIndex", Id);
             shader.SetUniform("g_flSampleSize", SampleSize);
             shader.SetUniform("g_flNearPlane", context.Camera.NearPlane);
             shader.SetUniform("g_vAlbedo", Albedo.ToLinearColor().AsVector3());

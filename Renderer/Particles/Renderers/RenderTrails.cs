@@ -327,10 +327,10 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             SetViewAngleFadeUniforms(FadesByViewAngle);
 
             // A trail does not zoom between sheet frames
-            Shader.SetUniform2("uFrameZoom", Vector2.One);
+            Shader.SetUniform("g_vFrameZoom", Vector2.One);
 
-            Shader.SetUniform3("uTrailHeadColorScale", headColor);
-            Shader.SetUniform3("uTrailTailColorScale", tailColor);
+            Shader.SetUniform("g_vTrailHeadColorScale", headColor);
+            Shader.SetUniform("g_vTrailTailColorScale", tailColor);
 
             base.SetDrawUniforms(systemState);
         }
