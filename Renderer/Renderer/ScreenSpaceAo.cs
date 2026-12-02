@@ -87,7 +87,7 @@ internal sealed class ScreenSpaceAo(RendererContext rendererContext)
         var pixelSize = new Vector2(1f / width, 1f / height);
 
         prefilterShader!.Use();
-        prefilterShader.SetTexture(0, "g_tSourceDepth", sceneDepth);
+        prefilterShader.SetTexture("g_tSourceDepth", sceneDepth);
 
         for (var mip = 0; mip < DepthMipCount; mip++)
         {
@@ -98,7 +98,7 @@ internal sealed class ScreenSpaceAo(RendererContext rendererContext)
         GL.MemoryBarrier(MemoryBarrierFlags.ShaderImageAccessBarrierBit | MemoryBarrierFlags.TextureFetchBarrierBit);
 
         mainShader!.Use();
-        mainShader.SetTexture(0, "g_tWorkingDepth", workingDepth!);
+        mainShader.SetTexture("g_tWorkingDepth", workingDepth!);
         mainShader.SetUniform("g_vPixelSize", pixelSize);
 
         GL.BindImageTexture(5, aoTerm!.Handle, 0, false, 0, TextureAccess.WriteOnly, SizedInternalFormat.R32f);
@@ -108,7 +108,7 @@ internal sealed class ScreenSpaceAo(RendererContext rendererContext)
         GL.MemoryBarrier(MemoryBarrierFlags.ShaderImageAccessBarrierBit | MemoryBarrierFlags.TextureFetchBarrierBit);
 
         denoiseShader!.Use();
-        denoiseShader.SetTexture(1, "g_tEdges", edges);
+        denoiseShader.SetTexture("g_tEdges", edges);
 
         // The passes alternate between the two textures, ending in the result
         var denoiseInput = aoTerm!;
@@ -118,7 +118,7 @@ internal sealed class ScreenSpaceAo(RendererContext rendererContext)
         {
             var isFinalPass = pass == DenoisePassCount - 1;
 
-            denoiseShader.SetTexture(0, "g_tAoTerm", denoiseInput);
+            denoiseShader.SetTexture("g_tAoTerm", denoiseInput);
             denoiseShader.SetUniform("g_flDenoiseBlurBeta", isFinalPass ? DenoiseBlurBeta : DenoiseBlurBeta * IntermediateDenoiseBlurFactor);
             denoiseShader.SetUniform("g_bFinalPass", isFinalPass);
 

@@ -2308,7 +2308,7 @@ public class Renderer : ISceneHost
         using (GraphicsContext.RenderState.Scope(depthTest: true, depthWrite: true, depthFunc: RsComparison.Always, blend: false, colorWriteMask: RsColorWriteEnableBits.None))
         {
             depthDownsampleShader.Use();
-            depthDownsampleShader.SetTexture(0, "g_tSceneDepth", ResolvedSceneDepth);
+            depthDownsampleShader.SetTexture("g_tSceneDepth", ResolvedSceneDepth);
             depthDownsampleShader.SetUniform("g_vDownsampleFactor", downsample);
             GL.BindVertexArray(RendererContext.MeshBufferCache.EmptyVAO);
             GL.DrawArrays(PrimitiveType.Triangles, 0, 3);

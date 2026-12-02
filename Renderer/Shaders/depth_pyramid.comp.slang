@@ -10,7 +10,7 @@ layout (local_size_x = TILE_SIZE, local_size_y = TILE_SIZE) in;
 #define D_NPOT_DOWNSAMPLE 0
 
 #if D_NPOT_DOWNSAMPLE == 1
-    layout(binding = 0) uniform sampler2D g_tSourceDepthNpot;
+    uniform sampler2D g_tSourceDepthNpot;
     uniform int g_nSourceDepthWidth;
     uniform int g_nSourceDepthHeight;
 #else

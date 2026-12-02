@@ -174,7 +174,7 @@ public class BloomRenderer
         var thresholdParams = new Vector2(-settings.BloomThreshold / thresholdWidth, 1f / thresholdWidth);
 
         shader.Use();
-        shader.SetTexture(0, "inputTexture", input);
+        shader.SetTexture("g_tInput", input);
         shader.SetUniform("g_flBloomScale", bloomScale);
         shader.SetUniform("g_flToneMapScalarLinear", PostProcessRenderer.TonemapScalar);
         shader.SetUniform("g_flExposureBiasScaleFactor", MathF.Pow(2f, PostProcessRenderer.State.TonemapSettings.ExposureBias));
@@ -190,14 +190,14 @@ public class BloomRenderer
 
         if (effectsBloom != null)
         {
-            shader.SetTexture(1, "g_tEffectsBloom", effectsBloom);
+            shader.SetTexture("g_tEffectsBloom", effectsBloom);
         }
 
         shader.SetUniform("g_bBloomAmount", bloomAmount != null);
 
         if (bloomAmount != null)
         {
-            shader.SetTexture(2, "g_tBloomAmount", bloomAmount);
+            shader.SetTexture("g_tBloomAmount", bloomAmount);
         }
 
         BindTarget(MipChain!, 0);
@@ -222,7 +222,7 @@ public class BloomRenderer
             var sourceSize = MipChain.GetMipSize(level - 1);
 
             downsample.Use();
-            downsample.SetTexture(0, "g_tSource", MipChain.Color!);
+            downsample.SetTexture("g_tSource", MipChain.Color!);
             downsample.SetUniform("g_nSourceMip", (float)(level - 1));
             downsample.SetUniform("g_vTexelSize", new Vector4(1f / sourceSize.X, 1f / sourceSize.Y, 0f, 0f));
 
@@ -231,7 +231,7 @@ public class BloomRenderer
         }
 
         horizontalBlur.Use();
-        horizontalBlur.SetTexture(0, "g_tSource", MipChain.Color!);
+        horizontalBlur.SetTexture("g_tSource", MipChain.Color!);
         horizontalBlur.SetUniform("g_nSourceMip", (float)level);
         horizontalBlur.SetUniform("g_vTexelSize", new Vector4(1f / size.X, 1f / size.Y, lastTexelCenter.X, lastTexelCenter.Y));
 
@@ -241,7 +241,7 @@ public class BloomRenderer
         GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
 
         verticalBlur.Use();
-        verticalBlur.SetTexture(0, "g_tSource", Output.Color!);
+        verticalBlur.SetTexture("g_tSource", Output.Color!);
         verticalBlur.SetUniform("g_nSourceMip", 0f);
         verticalBlur.SetUniform("g_vTexelSize", new Vector4(1f / Output.Width, 1f / Output.Height, lastTexelCenter.X, lastTexelCenter.Y));
 
@@ -273,7 +273,7 @@ public class BloomRenderer
                 }
 
                 upsampleShader.Use();
-                upsampleShader.SetTexture(0, "g_tSource", MipChain!.Color!);
+                upsampleShader.SetTexture("g_tSource", MipChain!.Color!);
                 upsampleShader.SetUniform("g_nSourceMip", (float)(level + 1));
                 upsampleShader.SetUniform("g_vCombineUVScaleAndClamp", GetCombineUVScaleAndClamp(level));
                 upsampleShader.SetUniform("g_flTentFilterRadius", TentFilterRadius);
@@ -292,7 +292,7 @@ public class BloomRenderer
             var curMipBlurTint = GetBlurTint(settings, 0) + GetBlurTint(settings, 1);
 
             finalUpsample.Use();
-            finalUpsample.SetTexture(0, "g_tSource", MipChain.Color!);
+            finalUpsample.SetTexture("g_tSource", MipChain.Color!);
             finalUpsample.SetUniform("g_nSourceMip", 1f);
             finalUpsample.SetUniform("g_nSource2Mip", 0f);
             finalUpsample.SetUniform("g_vCombineUVScaleAndClamp", GetCombineUVScaleAndClamp(0));

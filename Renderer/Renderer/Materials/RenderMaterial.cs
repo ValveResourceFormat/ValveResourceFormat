@@ -108,12 +108,6 @@ namespace ValveResourceFormat.Renderer.Materials
     [DebuggerDisplay("{Material.Name} ({Shader.Name})")]
     public class RenderMaterial
     {
-        /// <summary>
-        /// First non-reserved texture unit. Material (per-draw) textures bind here and above so the
-        /// globally bound <see cref="ReservedTextureSlots"/> textures stay intact.
-        /// </summary>
-        public const int TextureUnitStart = (int)ReservedTextureSlots.Last + 1;
-
         /// <summary>Gets a value used to bucket this material into draw-call sort bins; derived from the shader program handle and a random offset.</summary>
         public int SortId { get; }
 
@@ -228,12 +222,7 @@ namespace ValveResourceFormat.Renderer.Materials
         private bool hasDepthBias;
         private bool disableDepthTest;
         private bool translucentDepthWrite;
-        private int textureUnit;
         private readonly List<int> boundSamplerUnits = [];
-
-#if DEBUG
-        private static int maxCombinedTextureImageUnits;
-#endif
 
         /// <summary>Initializes a new instance of the <see cref="RenderMaterial"/> class from a parsed material resource, loading its shader and applying render state.</summary>
         /// <param name="material">The parsed Source 2 material data.</param>
@@ -667,8 +656,6 @@ namespace ValveResourceFormat.Renderer.Materials
         /// <param name="attributes">Node render attributes.</param>
         public void Render(Shader? shader = default, bool depthPass = false, RenderAttributes? attributes = null)
         {
-            textureUnit = TextureUnitStart;
-
             shader ??= Shader;
 
             if (shader.IgnoreMaterialData)
@@ -679,7 +666,7 @@ namespace ValveResourceFormat.Renderer.Materials
 
                     if (depthColorTexture != null)
                     {
-                        shader.SetTexture(textureUnit, "g_tColor", depthColorTexture);
+                        shader.SetTexture("g_tColor", depthColorTexture);
                     }
                 }
 
@@ -716,31 +703,22 @@ namespace ValveResourceFormat.Renderer.Materials
 
             foreach (var (name, defaultTexture) in shader.Default.Textures)
             {
-                var texture = Textures.GetValueOrDefault(name, defaultTexture);
+                var unit = shader.GetTextureUnit(name);
 
-                if (!shader.SetTexture(textureUnit, name, texture))
+                if (unit < 0)
                 {
                     continue;
                 }
 
+                var texture = Textures.GetValueOrDefault(name, defaultTexture);
+                GL.BindTextureUnit(unit, texture.Handle);
+
                 if (userConfigSampler != 0 && shader.SamplerUserConfigUniforms.Contains(name))
                 {
-                    GL.BindSampler(textureUnit, userConfigSampler);
-                    boundSamplerUnits.Add(textureUnit);
+                    GL.BindSampler(unit, userConfigSampler);
+                    boundSamplerUnits.Add(unit);
                 }
-
-                textureUnit++;
             }
-
-#if DEBUG
-            if (maxCombinedTextureImageUnits == 0)
-            {
-                GL.GetInteger(GetPName.MaxCombinedTextureImageUnits, out maxCombinedTextureImageUnits);
-            }
-
-            Debug.Assert(textureUnit <= maxCombinedTextureImageUnits,
-                $"'{shader.Name}' needs {textureUnit} texture units ({textureUnit - TextureUnitStart} of its own on top of {TextureUnitStart} reserved) but the driver only has {maxCombinedTextureImageUnits}.");
-#endif
 
             var renderState = GraphicsContext.RenderState;
             renderState.Apply(ComposeRenderState(renderState.CurrentPass, shader.IsInteriorVariant));

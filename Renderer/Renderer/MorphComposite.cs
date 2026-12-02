@@ -144,7 +144,7 @@ namespace ValveResourceFormat.Renderer
             GL.NamedBufferSubData(bufferHandle, IntPtr.Zero, vertexCount * MorphRectVertex.InputLayout.Stride, usedVertices);
 
             shader.SetUniform("g_vAtlasOrigin", new Vector2(AtlasX, AtlasY));
-            shader.SetTexture(0, "g_tSourceMorphAtlas", sourceAtlas);
+            shader.SetTexture("g_tSourceMorphAtlas", sourceAtlas);
 
             VertexArray.Bind(vao, shader);
 

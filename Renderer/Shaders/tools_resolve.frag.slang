@@ -5,7 +5,7 @@
 uniform int g_iSampleCount;
 
 // Final image with the tools drawn over it, read as linear colors
-layout (binding = 0) uniform sampler2DMS g_tSourceMsaa;
+uniform sampler2DMS g_tSourceMsaa;
 
 out vec4 outputColor;
 

@@ -8,7 +8,7 @@ uniform vec4 g_vOutlineColor;
 uniform vec4 g_vOccludedColor;
 
 // How much of each pixel the selection covers. Red: the selection wherever it is. Green: where the scene does not hide it.
-layout (binding = 0) uniform sampler2D g_tOutlineMask;
+uniform sampler2D g_tOutlineMask;
 
 out vec4 outputColor;
 

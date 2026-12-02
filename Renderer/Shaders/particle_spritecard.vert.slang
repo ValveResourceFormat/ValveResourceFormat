@@ -119,7 +119,7 @@ uniform int g_nAlphaRefWindowMode = 0;
 uniform bool g_bAlphaReference = false;
 
 // The sheet cache, whose rows ParticleTextureLayerData.Sheet points at
-uniform sampler2D uSheetCache;
+uniform sampler2D g_tSheetCache;
 #if S_MOTION_VECTORS
 uniform vec2 g_vMotionVectorSheet;
 #endif
@@ -200,7 +200,7 @@ struct SheetFrame
 
 vec4 FetchSheetTexel(int column, int row)
 {
-    return texelFetch(uSheetCache, ivec2(column, row), 0);
+    return texelFetch(g_tSheetCache, ivec2(column, row), 0);
 }
 
 // Rebuilds a frame's whole tile from the tile narrowed to the window and the window itself.
@@ -222,7 +222,7 @@ SheetFrame FetchSheetFrame(vec2 sheet, float sequence, float rate)
         sequence = 0.0;
     }
 
-    int cacheHeight = textureSize(uSheetCache, 0).y;
+    int cacheHeight = textureSize(g_tSheetCache, 0).y;
     int row = int(sheet.x) + (3 * int(sequence));
     row = int(mod(float(row), float(cacheHeight)));
 

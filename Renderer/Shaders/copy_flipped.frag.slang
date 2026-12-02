@@ -1,7 +1,7 @@
 #version 460
 
 // Single sample color target, top row first
-layout (binding = 0) uniform sampler2D g_tSource;
+uniform sampler2D g_tSource;
 
 out vec4 outputColor;
 

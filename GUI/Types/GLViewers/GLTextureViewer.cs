@@ -1700,7 +1700,7 @@ namespace GUI.Types.GLViewers
             shader.SetUniform("g_vViewportPosition", position);
             shader.SetUniform("g_flScale", scale);
 
-            shader.SetTexture(0, "g_tInputTexture", texture);
+            shader.SetTexture("g_tInputTexture", texture);
             shader.SetUniform("g_vInputTextureSize", new Vector4(OriginalWidth, OriginalHeight, texture.Depth, texture.NumMipLevels));
             shader.SetUniform("g_nSelectedMip", SelectedMip);
             shader.SetUniform("g_nSelectedDepth", SelectedDepth);

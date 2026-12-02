@@ -13,7 +13,7 @@
 uniform vec4 g_vTexelSize;
 uniform float g_nSourceMip;
 
-layout(binding = 0) uniform sampler2D g_tSource;
+uniform sampler2D g_tSource;
 
 #if D_BLUR_PASS == 3
     // Dual source blending scales the target mip by the second output and adds the first

@@ -1002,7 +1002,7 @@ public sealed class SceneViewState
 
         if (!enabled)
         {
-            shader.SetTexture(RenderMaterial.TextureUnitStart, "g_tDepthPyramid", Scene.RendererContext.MaterialLoader.GetDefaultMask());
+            shader.SetTexture("g_tDepthPyramid", Scene.RendererContext.MaterialLoader.GetDefaultMask());
             return false;
         }
 
@@ -1013,7 +1013,7 @@ public sealed class SceneViewState
         shader.SetUniform("g_nDepthPyramidHeight", pyramid.Height);
         shader.SetUniform("g_flDepthRangeMin", Renderer.DepthRange.Scene.Near);
         shader.SetUniform("g_flDepthRangeMax", Renderer.DepthRange.Scene.Far);
-        shader.SetTexture(RenderMaterial.TextureUnitStart, "g_tDepthPyramid", pyramid);
+        shader.SetTexture("g_tDepthPyramid", pyramid);
 
         return true;
     }

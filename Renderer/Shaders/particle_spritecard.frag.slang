@@ -27,18 +27,18 @@ const float OUTPUT_BLEND_MODE_ALPHA_FACTOR[7] = float[](1.0, 0.0, -1.0, 0.5, -0.
 // One more colour layer than the combo's value, matching Base + Layer1..Layer4.
 // A layer that clamps its uvs has a clamp-to-edge sampler object bound to its unit by the renderer.
 #define S_TEXTURE_LAYERS 0
-uniform sampler2D uTexture;
+uniform sampler2D g_tTexture;
 #if S_TEXTURE_LAYERS > 0
-uniform sampler2D uTextureLayer1;
+uniform sampler2D g_tTextureLayer1;
 #endif
 #if S_TEXTURE_LAYERS > 1
-uniform sampler2D uTextureLayer2;
+uniform sampler2D g_tTextureLayer2;
 #endif
 #if S_TEXTURE_LAYERS > 2
-uniform sampler2D uTextureLayer3;
+uniform sampler2D g_tTextureLayer3;
 #endif
 #if S_TEXTURE_LAYERS > 3
-uniform sampler2D uTextureLayer4;
+uniform sampler2D g_tTextureLayer4;
 #endif
 
 // A sheet of motion vectors, which is not a layer: it composites nothing, and only warps the first two layers
@@ -46,7 +46,7 @@ uniform sampler2D uTextureLayer4;
 // vector pushes by the scale, in units of the base texture.
 #define S_MOTION_VECTORS 0
 #if S_MOTION_VECTORS
-uniform sampler2D uMotionVectors;
+uniform sampler2D g_tMotionVectors;
 uniform vec2 g_vMotionVectorScale = vec2(0.0);
 in vec4 vMotionVectorUvOut;
 #endif
@@ -149,20 +149,20 @@ vec4 SampleLayer(int layer, vec2 uv)
     switch (layer)
     {
 #if S_TEXTURE_LAYERS > 0
-        case 1: return texture(uTextureLayer1, uv);
+        case 1: return texture(g_tTextureLayer1, uv);
 #endif
 #if S_TEXTURE_LAYERS > 1
-        case 2: return texture(uTextureLayer2, uv);
+        case 2: return texture(g_tTextureLayer2, uv);
 #endif
 #if S_TEXTURE_LAYERS > 2
-        case 3: return texture(uTextureLayer3, uv);
+        case 3: return texture(g_tTextureLayer3, uv);
 #endif
 #if S_TEXTURE_LAYERS > 3
-        case 4: return texture(uTextureLayer4, uv);
+        case 4: return texture(g_tTextureLayer4, uv);
 #endif
     }
 
-    return texture(uTexture, uv);
+    return texture(g_tTexture, uv);
 }
 
 // Indexing the flat controls with the loop counter can read zeros for later layers on some drivers, so
@@ -316,7 +316,7 @@ float LayerFrameBlend(int layer)
 // The motion vectors' push at a coordinate.
 vec2 SampleFlow(vec2 uv)
 {
-    return ((texture(uMotionVectors, uv).yw * 2.0) - vec2(1.0)) * g_vMotionVectorScale;
+    return ((texture(g_tMotionVectors, uv).yw * 2.0) - vec2(1.0)) * g_vMotionVectorScale;
 }
 #endif
 

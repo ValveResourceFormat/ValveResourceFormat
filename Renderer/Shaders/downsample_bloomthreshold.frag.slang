@@ -31,14 +31,14 @@ uniform bool g_bEffectsBloomEncoded;
     uniform bool g_bExposeScene = true;
 #endif
 
-layout(binding = 0) uniform sampler2D inputTexture;
+uniform sampler2D g_tInput;
 
 // Geometry drawn only to glow, at a lower resolution than the scene, bloomed without the threshold
-layout(binding = 1) uniform sampler2D g_tEffectsBloom;
+uniform sampler2D g_tEffectsBloom;
 
 #if D_THRESHOLD_MODE == 3
     // Per-pixel bloom amount at the resolution of the scene, read without filtering
-    layout(binding = 2) uniform sampler2D g_tBloomAmount;
+    uniform sampler2D g_tBloomAmount;
 #endif
 layout(location = 0) out vec4 outputColor;
 
@@ -64,8 +64,8 @@ vec3 ApplyThreshold(vec3 color) {
 // twice, once in the color and once in the luminance scale.
 vec3 FetchExposedEncoded(ivec2 coord, float exposure)
 {
-    ivec2 clampedCoord = clamp(coord, ivec2(0), textureSize(inputTexture, 0) - 1);
-    vec3 color = clamp(texelFetch(inputTexture, clampedCoord, 0).rgb, 0.0, 65504.0) * exposure;
+    ivec2 clampedCoord = clamp(coord, ivec2(0), textureSize(g_tInput, 0) - 1);
+    vec3 color = clamp(texelFetch(g_tInput, clampedCoord, 0).rgb, 0.0, 65504.0) * exposure;
 
     if (!g_bExposeScene)
     {
@@ -118,12 +118,12 @@ vec3 DownsampleThresholdJimenez()
 // Texels past the edge read as black, like the border of the sampler the scene is read through
 vec3 FetchKarisWeighted(ivec2 coord)
 {
-    if (any(lessThan(coord, ivec2(0))) || any(greaterThanEqual(coord, textureSize(inputTexture, 0))))
+    if (any(lessThan(coord, ivec2(0))) || any(greaterThanEqual(coord, textureSize(g_tInput, 0))))
     {
         return vec3(0.0);
     }
 
-    vec3 color = texelFetch(inputTexture, coord, 0).rgb;
+    vec3 color = texelFetch(g_tInput, coord, 0).rgb;
     return color / (Max3(color) + 1.0);
 }
 
@@ -152,8 +152,8 @@ vec3 DownsampleThresholdPointTaps()
 // Pixels of materials that override their bloom amount take it, in twentieths, in place of their luminance
 vec3 ThresholdBilinearTap(vec2 texelCoord)
 {
-    vec2 uv = texelCoord / vec2(textureSize(inputTexture, 0));
-    vec3 color = textureLod(inputTexture, uv, 0.0).rgb;
+    vec2 uv = texelCoord / vec2(textureSize(g_tInput, 0));
+    vec3 color = textureLod(g_tInput, uv, 0.0).rgb;
 
     float luminance = CalculateLuminance(color);
 
@@ -200,22 +200,22 @@ vec3 KarisAverage(vec3 a, vec3 b, vec3 c, vec3 d) {
 }
 
 vec3 DownsampleJimenez(vec2 uv) {
-    vec4 center = textureLod(inputTexture, uv, 0.0);
+    vec4 center = textureLod(g_tInput, uv, 0.0);
 
-    vec4 topLeft = textureLodOffset(inputTexture, uv, 0.0, ivec2(-1, -1));
-    vec4 topRight = textureLodOffset(inputTexture, uv, 0.0, ivec2(1, -1));
-    vec4 bottomLeft = textureLodOffset(inputTexture, uv, 0.0, ivec2(-1, 1));
-    vec4 bottomRight = textureLodOffset(inputTexture, uv, 0.0, ivec2(1, 1));
+    vec4 topLeft = textureLodOffset(g_tInput, uv, 0.0, ivec2(-1, -1));
+    vec4 topRight = textureLodOffset(g_tInput, uv, 0.0, ivec2(1, -1));
+    vec4 bottomLeft = textureLodOffset(g_tInput, uv, 0.0, ivec2(-1, 1));
+    vec4 bottomRight = textureLodOffset(g_tInput, uv, 0.0, ivec2(1, 1));
 
-    vec4 top = textureLodOffset(inputTexture, uv, 0.0, ivec2(0, -2));
-    vec4 left = textureLodOffset(inputTexture, uv, 0.0, ivec2(-2, 0));
-    vec4 right = textureLodOffset(inputTexture, uv, 0.0, ivec2(2, 0));
-    vec4 bottom = textureLodOffset(inputTexture, uv, 0.0, ivec2(0, 2));
+    vec4 top = textureLodOffset(g_tInput, uv, 0.0, ivec2(0, -2));
+    vec4 left = textureLodOffset(g_tInput, uv, 0.0, ivec2(-2, 0));
+    vec4 right = textureLodOffset(g_tInput, uv, 0.0, ivec2(2, 0));
+    vec4 bottom = textureLodOffset(g_tInput, uv, 0.0, ivec2(0, 2));
 
-    vec4 topLeftFar = textureLodOffset(inputTexture, uv, 0.0, ivec2(-2, -2));
-    vec4 topRightFar = textureLodOffset(inputTexture, uv, 0.0, ivec2(2, -2));
-    vec4 bottomLeftFar = textureLodOffset(inputTexture, uv, 0.0, ivec2(-2, 2));
-    vec4 bottomRightFar = textureLodOffset(inputTexture, uv, 0.0, ivec2(2, 2));
+    vec4 topLeftFar = textureLodOffset(g_tInput, uv, 0.0, ivec2(-2, -2));
+    vec4 topRightFar = textureLodOffset(g_tInput, uv, 0.0, ivec2(2, -2));
+    vec4 bottomLeftFar = textureLodOffset(g_tInput, uv, 0.0, ivec2(-2, 2));
+    vec4 bottomRightFar = textureLodOffset(g_tInput, uv, 0.0, ivec2(2, 2));
 
     vec3 centerBox = KarisAverage(topLeft.rgb, topRight.rgb, bottomLeft.rgb, bottomRight.rgb);
     vec3 topLeftBox = KarisAverage(topLeftFar.rgb, top.rgb, left.rgb, center.rgb);
@@ -230,7 +230,7 @@ vec3 DownsampleJimenez(vec2 uv) {
 
 void main() {
 
-    vec2 uv = gl_FragCoord.xy * 4.0 / vec2(textureSize(inputTexture, 0));
+    vec2 uv = gl_FragCoord.xy * 4.0 / vec2(textureSize(g_tInput, 0));
 
 #if D_THRESHOLD_MODE == 1
     vec3 bloomColor = DownsampleThresholdJimenez();

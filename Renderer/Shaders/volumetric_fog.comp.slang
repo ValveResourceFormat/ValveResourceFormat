@@ -31,10 +31,10 @@ layout(binding = 0, rgba16f) uniform writeonly image3D g_tFogVolumeOut;
 
 // The light of each froxel in rgb and its density in a, written by pass 0 and read by pass 1
 layout(binding = 1, rgba16f) uniform writeonly image3D g_tFogLightingOut;
-layout(binding = 28) uniform sampler3D g_tFogLighting;
+uniform sampler3D g_tFogLighting;
 
 // Baked light of the fog, over the box of the fog controller
-layout(binding = 30) uniform sampler3D g_tFogIrradiance;
+uniform sampler3D g_tFogIrradiance;
 
 uniform vec3 g_vFogGridSize;
 
@@ -103,7 +103,7 @@ layout(std430, binding = 11) readonly buffer FogLights
 };
 
 // Shadow maps of the fog lights, tiles of one atlas. A spot light has one face, a point light six: +X, -X, +Y, -Y, +Z, -Z
-layout(binding = 29) uniform sampler2DShadow g_tFogShadowDepth;
+uniform sampler2DShadow g_tFogShadowDepth;
 
 struct FogShadowFace_t
 {

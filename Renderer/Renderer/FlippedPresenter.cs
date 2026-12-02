@@ -31,7 +31,7 @@ public sealed class FlippedPresenter
         using (GraphicsContext.RenderState.Scope(depthTest: false, depthWrite: false, blend: false, colorWriteMask: RsColorWriteEnableBits.All, framebufferSrgb: false))
         {
             shader.Use();
-            shader.SetTexture(0, "g_tSource", source.Color);
+            shader.SetTexture("g_tSource", source.Color);
 
             GL.BindVertexArray(rendererContext.MeshBufferCache.EmptyVAO);
             GL.DrawArrays(PrimitiveType.Triangles, 0, 3);

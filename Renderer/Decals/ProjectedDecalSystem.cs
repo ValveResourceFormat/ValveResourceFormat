@@ -933,12 +933,11 @@ namespace ValveResourceFormat.Renderer.Decals
 
             scene.LightingInfo.BindLightmapTextures();
 
-            var textureUnit = RenderMaterial.TextureUnitStart;
-            passShader.SetTexture(textureUnit++, "g_tDecalColor", colorArray.ArrayTexture);
-            passShader.SetTexture(textureUnit++, "g_tDecalNormal", normalArray.ArrayTexture);
-            passShader.SetTexture(textureUnit++, "g_tDecalOcclusion", occlusionArray.ArrayTexture);
-            passShader.SetTexture(textureUnit++, "g_tDecalHeight", heightArray.ArrayTexture);
-            passShader.SetTexture(textureUnit, "g_tDecalSelfIllum", selfIllumArray.ArrayTexture);
+            passShader.SetTexture("g_tDecalColor", colorArray.ArrayTexture);
+            passShader.SetTexture("g_tDecalNormal", normalArray.ArrayTexture);
+            passShader.SetTexture("g_tDecalOcclusion", occlusionArray.ArrayTexture);
+            passShader.SetTexture("g_tDecalHeight", heightArray.ArrayTexture);
+            passShader.SetTexture("g_tDecalSelfIllum", selfIllumArray.ArrayTexture);
 
             decalBuffer?.BindBufferBase();
             materialBuffer?.BindBufferBase();

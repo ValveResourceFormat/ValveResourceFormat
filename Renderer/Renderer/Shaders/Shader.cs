@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Hashing;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -126,6 +127,16 @@ namespace ValveResourceFormat.Renderer.Shaders
         public bool ReadsSceneColor => ReservedTexturesUsed.Contains("g_tSceneColor");
 
         private readonly Dictionary<string, (ActiveUniformType Type, int Location, bool SrgbRead)> Uniforms = [];
+
+        // First texture unit after the reserved slots
+        private const int TextureUnitStart = (int)ReservedTextureSlots.Last + 1;
+
+        // Texture unit of each active sampler by name without the array suffix, fixed at link time
+        private readonly Dictionary<string, int> textureUnits = [];
+
+#if DEBUG
+        private static int maxCombinedTextureImageUnits;
+#endif
 
         /// <summary>Gets the default <see cref="RenderMaterial"/> whose values serve as fallbacks when a material omits a uniform.</summary>
         public RenderMaterial Default { get; init; }
@@ -266,7 +277,6 @@ namespace ValveResourceFormat.Renderer.Shaders
                 if (IsValid)
                 {
                     StoreUniformLocations();
-                    BindReservedTextureSlots();
                     StoreRequiredAttributes();
 
 #if DEBUG
@@ -422,12 +432,21 @@ namespace ValveResourceFormat.Renderer.Shaders
         private void StoreUniformLocations()
         {
             var uniforms = GetAllUniformNames();
+            var samplers = new List<(string Name, string DriverName, int Size)>();
 
             foreach (var uniform in uniforms)
             {
                 var name = uniform.Name;
                 var type = uniform.Type;
                 var size = uniform.Size;
+
+                if (IsSampler(type))
+                {
+                    // Arrays are reported as the name of element 0
+                    var isArray = name.EndsWith("[0]", StringComparison.Ordinal);
+                    var samplerName = isArray ? name[..^3] : name;
+                    samplers.Add((samplerName, name, size));
+                }
 
                 if (!name.StartsWith("g_", StringComparison.Ordinal) && !name.StartsWith("F_", StringComparison.Ordinal))
                 {
@@ -458,24 +477,60 @@ namespace ValveResourceFormat.Renderer.Shaders
                 };
             }
 
+            AssignTextureUnits(samplers);
+
             // Seeded from the source, where a sampler behind a combo the linker dropped still looks used.
             ReservedTexturesUsed.RemoveWhere(reserved => ActiveUniformLocation(reserved) == -1);
         }
 
-        /// <summary>Points every reserved texture sampler this program declares at its global texture unit.</summary>
-        private void BindReservedTextureSlots()
+        /// <summary>
+        /// Points every sampler of this program at a texture unit: reserved samplers at their global slot,
+        /// the rest after the reserved slots in name order.
+        /// </summary>
+        private void AssignTextureUnits(List<(string Name, string DriverName, int Size)> samplers)
         {
-            // Table driven: StoreUniformLocations does not classify array and shadow samplers.
-            foreach (var (name, slot) in MaterialLoader.ReservedTextureSlotByName)
-            {
-                var uniformLocation = ActiveUniformLocation(name);
+            samplers.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
 
-                if (uniformLocation > -1)
+            var nextUnit = TextureUnitStart;
+
+            foreach (var (name, driverName, size) in samplers)
+            {
+                var location = ActiveUniformLocation(driverName);
+
+                if (MaterialLoader.ReservedTextureSlotByName.TryGetValue(name, out var slot))
                 {
-                    GL.ProgramUniform1(Program, uniformLocation, (int)slot);
+                    GL.ProgramUniform1(Program, location, (int)slot);
+                    textureUnits[name] = (int)slot;
+                    continue;
                 }
+
+                var units = new int[size];
+
+                for (var i = 0; i < size; i++)
+                {
+                    units[i] = nextUnit + i;
+                }
+
+                GL.ProgramUniform1(Program, location, size, units);
+                textureUnits[name] = nextUnit;
+                nextUnit += size;
             }
+
+#if DEBUG
+            if (maxCombinedTextureImageUnits == 0)
+            {
+                GL.GetInteger(GetPName.MaxCombinedTextureImageUnits, out maxCombinedTextureImageUnits);
+            }
+
+            Debug.Assert(nextUnit <= maxCombinedTextureImageUnits,
+                $"'{Name}' needs {nextUnit} texture units ({nextUnit - TextureUnitStart} of its own on top of {TextureUnitStart} reserved) but the driver only has {maxCombinedTextureImageUnits}.");
+#endif
         }
+
+        private static bool IsSampler(ActiveUniformType type)
+            => type is ActiveUniformType.Sampler2D or ActiveUniformType.Sampler3D or ActiveUniformType.SamplerCube
+                or ActiveUniformType.Sampler2DShadow or ActiveUniformType.Sampler2DArray or ActiveUniformType.Sampler2DArrayShadow
+                or ActiveUniformType.Sampler2DMultisample or ActiveUniformType.SamplerCubeMapArray;
 
         private int ActiveUniformLocation(string name)
             => Uniforms.TryGetValue(name, out var uniform) ? uniform.Location : -1;
@@ -688,40 +743,35 @@ namespace ValveResourceFormat.Renderer.Shaders
         /// <summary>Gets this shader built for the given <see cref="MeshSkinning"/>, for passes that replace material shaders.</summary>
         public Shader WithSkinning(MeshSkinning skinning) => WithCombo("D_SKINNING", (byte)skinning);
 
-        /// <summary>Binds a texture to the given texture unit and sets the named sampler uniform, returning <see langword="false"/> if the texture or uniform is absent.</summary>
-        /// <param name="slot">The texture unit index.</param>
+        /// <summary>Gets the texture unit the named sampler uniform was given at link time.</summary>
         /// <param name="name">The sampler uniform name.</param>
-        /// <param name="texture">The texture to bind.</param>
-        /// <returns><see langword="true"/> if the texture was successfully bound; otherwise <see langword="false"/>.</returns>
-        public bool SetTexture(int slot, string name, RenderTexture? texture)
+        /// <returns>The texture unit, or -1 if the program has no such sampler.</returns>
+        public int GetTextureUnit(string name)
         {
-            if (texture == null)
-            {
-                return false;
-            }
+            EnsureLoaded();
 
-            var uniformLocation = GetUniformLocation(name);
-            if (uniformLocation < 0)
-            {
-                return false;
-            }
-
-            SetTexture(slot, uniformLocation, texture);
-            return true;
+            return textureUnits.GetValueOrDefault(name, -1);
         }
 
-        /// <summary>Binds a texture to the given texture unit and sets the sampler uniform by location.</summary>
-        /// <param name="slot">The texture unit index.</param>
-        /// <param name="uniformLocation">The pre-resolved sampler uniform location.</param>
+        /// <summary>Binds a texture to the unit of the named sampler uniform, returning <see langword="false"/> if the texture or sampler is absent.</summary>
+        /// <param name="name">The sampler uniform name.</param>
         /// <param name="texture">The texture to bind.</param>
-        public void SetTexture(int slot, int uniformLocation, RenderTexture? texture)
+        /// <returns><see langword="true"/> if the texture was bound; otherwise <see langword="false"/>.</returns>
+        public bool SetTexture(string name, RenderTexture? texture)
         {
             if (texture == null)
             {
-                return;
+                return false;
             }
-            GL.BindTextureUnit(slot, texture.Handle);
-            GL.ProgramUniform1(Program, uniformLocation, slot);
+
+            var unit = GetTextureUnit(name);
+            if (unit < 0)
+            {
+                return false;
+            }
+
+            GL.BindTextureUnit(unit, texture.Handle);
+            return true;
         }
 
 #if DEBUG
@@ -753,6 +803,7 @@ namespace ValveResourceFormat.Renderer.Shaders
             ReservedTexturesUsed.UnionWith(shader.ReservedTexturesUsed);
 
             Uniforms.Clear();
+            textureUnits.Clear();
         }
 #endif
     }

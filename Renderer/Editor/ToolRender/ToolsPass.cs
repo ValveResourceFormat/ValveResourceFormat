@@ -108,7 +108,7 @@ public sealed class ToolsPass : IDisposable
         using (GraphicsContext.RenderState.Scope(depthTest: false, depthWrite: false, blend: false))
         {
             resolveShader.Use();
-            resolveShader.SetTexture(0, "g_tSourceMsaa", output.Color);
+            resolveShader.SetTexture("g_tSourceMsaa", output.Color);
             resolveShader.SetUniform("g_iSampleCount", output.NumSamples);
 
             GL.BindVertexArray(rendererContext.MeshBufferCache.EmptyVAO);

@@ -17,9 +17,6 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
     {
         private const string ShaderName = "particle_spritecard";
 
-        /// <summary>The texture unit the sheet cache is bound to, after the layers and the motion vectors.</summary>
-        private const int SheetCacheTextureUnit = RenderMaterial.TextureUnitStart + ParticleTextureLayer.MaxLayers + 1;
-
         /// <summary>The largest share of a ribbon's direction that may lie along world Z for Z to serve as its fallback side axis.</summary>
         private const float MaxRibbonVerticalShare = 0.999f;
 
@@ -420,7 +417,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             BindMotionVectors(systemState);
 
             // Bound once every sheet of this draw is in, since adding one can replace the texture
-            Shader.SetTexture(SheetCacheTextureUnit, "uSheetCache", sheetCache.Texture);
+            Shader.SetTexture("g_tSheetCache", sheetCache.Texture);
 
             SetSharedUniforms(systemState);
             Shader.SetUniform("g_bBlendFrames", BlendFrames);
@@ -439,12 +436,12 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
 
             // The clamp samplers are bound for this draw only, so other draws keep their textures' own state
             var hasMotionVectors = MotionVectors != null;
-            ParticleTextureLayer.BindClampSamplers(Layers, hasMotionVectors, clampSampler);
+            ParticleTextureLayer.BindClampSamplers(Shader, Layers, hasMotionVectors, clampSampler);
 
             PerfStats.Active.Count(Counter.ParticleDraw);
             Draw();
 
-            ParticleTextureLayer.UnbindClampSamplers(Layers, hasMotionVectors);
+            ParticleTextureLayer.UnbindClampSamplers(Shader, Layers, hasMotionVectors);
         }
 
         /// <summary>
@@ -463,7 +460,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             var maxDistance = (float)MotionVectors.MotionVectorsMaxDistance;
             var rows = sheetCache.GetRows(MotionVectors);
 
-            Shader.SetTexture(RenderMaterial.TextureUnitStart + ParticleTextureLayer.MaxLayers, "uMotionVectors", MotionVectors);
+            Shader.SetTexture(ParticleTextureLayer.MotionVectorsName, MotionVectors);
             Shader.SetUniform("g_vMotionVectorSheet", new Vector2(rows.FirstRow, rows.SequenceCount));
             Shader.SetUniform("g_vMotionVectorScale", new Vector2(
                 maxDistance * MotionVectorScaleU.NextNumber(systemState) / baseTexture.Width,

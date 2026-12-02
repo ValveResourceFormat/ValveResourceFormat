@@ -62,7 +62,7 @@ internal sealed class DepthPyramid(RendererContext rendererContext)
 
         // Downsample from non power of two depth source
         npotDownsampleShader.Use();
-        npotDownsampleShader.SetTexture(0, "g_tSourceDepthNpot", depthSource);
+        npotDownsampleShader.SetTexture("g_tSourceDepthNpot", depthSource);
         npotDownsampleShader.SetUniform("g_nSourceDepthWidth", depthSource.Width);
         npotDownsampleShader.SetUniform("g_nSourceDepthHeight", depthSource.Height);
 

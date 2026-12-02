@@ -18,7 +18,7 @@ internal sealed class ToolShaders(RendererContext rendererContext)
         public void Use()
         {
             Shader.Use();
-            Shader.SetTexture(0, "g_tColor", Texture);
+            Shader.SetTexture("g_tColor", Texture);
             Shader.SetUniform("g_flAlphaTestReference", AlphaTestReference);
         }
     }

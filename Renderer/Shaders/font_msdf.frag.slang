@@ -11,7 +11,7 @@ in float vSceneDepth;
 
 out vec4 color;
 
-uniform sampler2D msdf;
+uniform sampler2D g_tMsdf;
 uniform sampler2D g_tSceneDepth; // reserved, resolved scene depth (reverse-Z window space)
 uniform float g_fRange; // distance field's pixel range
 
@@ -33,7 +33,7 @@ void main() {
         }
     }
 
-    vec3 tex = texture(msdf, vTexCoord).rgb;
+    vec3 tex = texture(g_tMsdf,vTexCoord).rgb;
     float distance = median(tex.r, tex.g, tex.b);
     float range = screenPxRange();
 

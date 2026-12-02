@@ -448,7 +448,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             renderShader.SetUniform("g_bNormalShaded", Shaded);
             SetToolTextureUniforms(renderShader);
 
-            renderShader.SetTexture(RenderMaterial.TextureUnitStart, "g_tColor", toolTexture ?? Scene.RendererContext.MaterialLoader.GetDefaultColor());
+            renderShader.SetTexture("g_tColor", toolTexture ?? Scene.RendererContext.MaterialLoader.GetDefaultColor());
 
             VertexArray.Bind(vao, renderShader);
 
@@ -536,7 +536,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
                 if (!ReferenceEquals(shapeTexture, boundTexture))
                 {
                     boundTexture = shapeTexture;
-                    fillShader.SetTexture(RenderMaterial.TextureUnitStart, "g_tColor", shapeTexture);
+                    fillShader.SetTexture("g_tColor", shapeTexture);
                 }
 
                 VertexArray.Bind(shape.vao, fillShader);

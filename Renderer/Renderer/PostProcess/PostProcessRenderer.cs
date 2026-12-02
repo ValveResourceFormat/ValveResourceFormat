@@ -173,7 +173,7 @@ namespace ValveResourceFormat.Renderer.PostProcess
             if (resolveColor)
             {
                 shaderMsaaResolve.Use();
-                shaderMsaaResolve.SetTexture(0, "g_tSourceMsaa", source.Color);
+                shaderMsaaResolve.SetTexture("g_tSourceMsaa", source.Color);
                 shaderMsaaResolve.SetUniform("g_iSampleCount", source.NumSamples);
                 GL.BindImageTexture(1, destColor.Handle, 0, false, 0,
                     TextureAccess.WriteOnly, SizedInternalFormat.Rgba16f);
@@ -183,7 +183,7 @@ namespace ValveResourceFormat.Renderer.PostProcess
             if (resolveDepth)
             {
                 shaderDepthResolve.Use();
-                shaderDepthResolve.SetTexture(0, "g_tSourceDepthMsaa", source.Depth);
+                shaderDepthResolve.SetTexture("g_tSourceDepthMsaa", source.Depth);
                 GL.BindImageTexture(1, destDepth.Handle, 0, false, 0,
                     TextureAccess.WriteOnly, SizedInternalFormat.R32f);
                 GL.DispatchCompute(groupsX, groupsY, 1);
@@ -244,7 +244,7 @@ namespace ValveResourceFormat.Renderer.PostProcess
 
                 weights[i] = weight;
                 totalWeight += weight;
-                shaderCombineLuts.SetTexture(i, LutSamplerNames[i], entry.Lut);
+                shaderCombineLuts.SetTexture(LutSamplerNames[i], entry.Lut);
             }
 
             shaderCombineLuts.SetUniform("g_vColorCorrectionWeights0", weights);
@@ -319,7 +319,7 @@ namespace ValveResourceFormat.Renderer.PostProcess
                 var msaaResolveShader = shaderMsaaResolve.WithCombo("D_DOF", dofCombo).WithCombo("D_HISTOGRAM", histogramCombo);
 
                 msaaResolveShader.Use();
-                msaaResolveShader.SetTexture(0, "g_tSourceMsaa", colorBufferRead.Color);
+                msaaResolveShader.SetTexture("g_tSourceMsaa", colorBufferRead.Color);
                 GL.BindImageTexture(1, resolveTarget.Handle, 0, false, 0,
                     TextureAccess.WriteOnly, SizedInternalFormat.Rgba16f);
                 msaaResolveShader.SetUniform("g_iSampleCount", colorBufferRead.NumSamples);
@@ -359,16 +359,16 @@ namespace ValveResourceFormat.Renderer.PostProcess
                 postProcessShader.Use();
                 GraphicsContext.RenderState.SetViewport(0, 0, colorBufferRead.Width, colorBufferRead.Height);
 
-                postProcessShader.SetTexture(0, "g_tColorBuffer", resolvedScene);
-                postProcessShader.SetTexture(2, "g_tColorCorrectionLUT",
+                postProcessShader.SetTexture("g_tColorBuffer", resolvedScene);
+                postProcessShader.SetTexture("g_tColorCorrectionLUT",
                     State.ColorCorrectionLUT ?? RendererContext.MaterialLoader.GetDefaultVolume());
 
                 // Bound here too, in case post processing runs before the scene binds it.
-                postProcessShader.SetTexture((int)ReservedTextureSlots.BlueNoise, "g_tBlueNoise", BlueNoise);
+                postProcessShader.SetTexture("g_tBlueNoise", BlueNoise);
 
                 if (runBloom)
                 {
-                    postProcessShader.SetTexture(4, "g_tBloom", Bloom.AccumulationResult);
+                    postProcessShader.SetTexture("g_tBloom", Bloom.AccumulationResult);
                     var bloomStrengths = new Vector3(bloomSettings.AddBloomStrength, bloomSettings.ScreenBloomStrength, bloomSettings.BlurBloomStrength);
                     var unnormalizedStrengths = Vector3.UnitX;
                     var normalizedStrengths = Vector3.UnitX;

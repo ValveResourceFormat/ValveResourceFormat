@@ -12,8 +12,11 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         /// <summary>The most layers any spritecard renderer composites.</summary>
         public const int MaxLayers = 5;
 
+        /// <summary>The sampler of the motion vector sheet.</summary>
+        public const string MotionVectorsName = "g_tMotionVectors";
+
         // Sampler names per layer, built once rather than per draw
-        private static readonly string[] TextureNames = ["uTexture", "uTextureLayer1", "uTextureLayer2", "uTextureLayer3", "uTextureLayer4"];
+        private static readonly string[] TextureNames = ["g_tTexture", "g_tTextureLayer1", "g_tTextureLayer2", "g_tTextureLayer3", "g_tTextureLayer4"];
 
         /// <summary>The bit of the packed per particle modes that randomizes the layer's offsets.</summary>
         private const int RandomizeOffsetsBit = 28;
@@ -152,7 +155,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
                 ref var data = ref block[layer];
                 var zoomScale = source.ZoomScale.NextNumber(systemState);
 
-                shader.SetTexture(RenderMaterial.TextureUnitStart + layer, TextureNames[layer], source.Texture);
+                shader.SetTexture(TextureNames[layer], source.Texture);
                 data.Blend = source.Blend.NextNumber(systemState);
                 data.Distortion = source.Distortion.NextNumber(systemState);
                 data.ZoomScale = MathUtils.Wrap(zoomScale, 0f, 10f);
@@ -196,31 +199,43 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         /// Binds <paramref name="sampler"/> over the texture units of the layers that clamp their uvs, and
         /// over the motion vectors' unit when the first layer does.
         /// </summary>
+        /// <param name="shader">The program the chain is composited with.</param>
         /// <param name="layers">The chain being composited.</param>
         /// <param name="hasMotionVectors">Whether a motion vector sheet is bound after the layers.</param>
         /// <param name="sampler">A clamp-to-edge sampler object.</param>
-        public static void BindClampSamplers(ParticleTextureLayer[] layers, bool hasMotionVectors, int sampler)
-            => SetClampSamplers(layers, hasMotionVectors, sampler);
+        public static void BindClampSamplers(Shader shader, ParticleTextureLayer[] layers, bool hasMotionVectors, int sampler)
+            => SetClampSamplers(shader, layers, hasMotionVectors, sampler);
 
         /// <summary>Removes the samplers <see cref="BindClampSamplers"/> bound, so the units fall back to their textures' own state.</summary>
+        /// <param name="shader">The program the chain is composited with.</param>
         /// <param name="layers">The chain being composited.</param>
         /// <param name="hasMotionVectors">Whether a motion vector sheet is bound after the layers.</param>
-        public static void UnbindClampSamplers(ParticleTextureLayer[] layers, bool hasMotionVectors)
-            => SetClampSamplers(layers, hasMotionVectors, 0);
+        public static void UnbindClampSamplers(Shader shader, ParticleTextureLayer[] layers, bool hasMotionVectors)
+            => SetClampSamplers(shader, layers, hasMotionVectors, 0);
 
-        private static void SetClampSamplers(ParticleTextureLayer[] layers, bool hasMotionVectors, int sampler)
+        private static void SetClampSamplers(Shader shader, ParticleTextureLayer[] layers, bool hasMotionVectors, int sampler)
         {
             for (var layer = 0; layer < layers.Length; layer++)
             {
                 if (layers[layer].ClampUVs)
                 {
-                    GL.BindSampler(RenderMaterial.TextureUnitStart + layer, sampler);
+                    BindSamplerOfTexture(shader, TextureNames[layer], sampler);
                 }
             }
 
             if (hasMotionVectors && layers[0].ClampUVs)
             {
-                GL.BindSampler(RenderMaterial.TextureUnitStart + MaxLayers, sampler);
+                BindSamplerOfTexture(shader, MotionVectorsName, sampler);
+            }
+        }
+
+        private static void BindSamplerOfTexture(Shader shader, string name, int sampler)
+        {
+            var unit = shader.GetTextureUnit(name);
+
+            if (unit >= 0)
+            {
+                GL.BindSampler(unit, sampler);
             }
         }
 

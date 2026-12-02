@@ -50,11 +50,6 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
         private const int CubeFaceCount = 6;
         private const float ShadowNearPlane = 1f;
 
-        // The texture units the baked light, the shadow atlas and the lit froxels of the fog are bound to while the fog is built
-        private const int IrradianceTextureUnit = 30;
-        private const int ShadowTextureUnit = 29;
-        private const int LightingTextureUnit = 28;
-
         // Cube face order of a point light's shadow faces: +X, -X, +Y, -Y, +Z, -Z
         private static readonly Vector3[] CubeFaceDirections = [Vector3.UnitX, -Vector3.UnitX, Vector3.UnitY, -Vector3.UnitY, Vector3.UnitZ, -Vector3.UnitZ];
 
@@ -493,7 +488,7 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
                 var scale = Vector3.One / (irradianceMaxs - irradianceMins);
                 shader.SetUniform("g_vFogIrradianceScale", scale);
                 shader.SetUniform("g_vFogIrradianceBias", -irradianceMins * scale);
-                GL.BindTextureUnit(IrradianceTextureUnit, irradiance.Handle);
+                shader.SetTexture("g_tFogIrradiance", irradiance);
             }
 
             volumeBuffer!.BindBufferBase();
@@ -528,7 +523,7 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
                 fogShadowAtlas = fogShadowDepth;
             }
 
-            GL.BindTextureUnit(ShadowTextureUnit, fogShadowAtlas.Handle);
+            shader.SetTexture("g_tFogShadowDepth", fogShadowAtlas);
 
             var groupsX = MathUtils.DivideRoundUp(GridWidth, 8);
             var groupsY = MathUtils.DivideRoundUp(GridHeight, 8);
@@ -540,7 +535,7 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
             integrateShader.Use();
             SetGridUniforms(integrateShader);
 
-            GL.BindTextureUnit(LightingTextureUnit, lighting.Handle);
+            integrateShader.SetTexture("g_tFogLighting", lighting);
             GL.BindImageTexture(0, volume.Handle, 0, true, 0, TextureAccess.WriteOnly, SizedInternalFormat.Rgba16f);
             GL.DispatchCompute(groupsX, groupsY, 1);
             GL.MemoryBarrier(MemoryBarrierFlags.TextureFetchBarrierBit);

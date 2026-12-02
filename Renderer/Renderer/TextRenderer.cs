@@ -471,11 +471,11 @@ namespace ValveResourceFormat.Renderer
 
             shader.Use();
             shader.SetUniform("g_matTransform", Matrix4x4.CreateOrthographicOffCenter(0f, camera.WindowSize.X, camera.WindowSize.Y, 0f, -100f, 100f));
-            shader.SetTexture(0, "msdf", fontTexture);
+            shader.SetTexture("g_tMsdf", fontTexture);
 
             if (sceneDepth != null)
             {
-                shader.SetTexture((int)ReservedTextureSlots.SceneDepth, "g_tSceneDepth", sceneDepth);
+                shader.SetTexture("g_tSceneDepth", sceneDepth);
             }
 
             shader.SetUniform("g_fRange", TextureRange);
