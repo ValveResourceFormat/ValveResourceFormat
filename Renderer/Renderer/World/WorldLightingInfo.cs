@@ -1306,6 +1306,10 @@ namespace ValveResourceFormat.Renderer.World
             var readFbo = GraphicsDevice.CreateFramebuffer("CookieAtlasBlitSrc");
             var drawFbo = GraphicsDevice.CreateFramebuffer("CookieAtlasBlitDst");
 
+            // Intel drivers let later glClear calls write into an attachment cleared through an unbound framebuffer
+            GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, readFbo);
+            GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer, drawFbo);
+
             GL.NamedFramebufferTextureLayer(drawFbo, FramebufferAttachment.ColorAttachment0, atlas.Handle, 0, 0);
             GL.ClearNamedFramebuffer(drawFbo, ClearBuffer.Color, 0, [1f, 1f, 1f, 1f]);
 
