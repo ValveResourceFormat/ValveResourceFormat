@@ -586,6 +586,18 @@ namespace ValveResourceFormat.Renderer.Materials
         public void SetUniform(string name, Vector2 value) => SetUniform(name, new Vector4(value, 0f, 0f));
 
         /// <inheritdoc cref="SetUniform(string, float)"/>
+        /// <remarks>Writes the first elements of a vec4 array member.</remarks>
+        public void SetUniform(string name, ReadOnlySpan<Vector4> values)
+        {
+            AssertGlobalsAreForThisShader();
+
+            if (Shader.GlobalsLayout.Members.TryGetValue(name, out var constant))
+            {
+                EnsureGlobals(Shader).SetVectorArray(constant, values);
+            }
+        }
+
+        /// <inheritdoc cref="SetUniform(string, float)"/>
         public void SetUniform(string name, Matrix4x4 value)
         {
             AssertGlobalsAreForThisShader();

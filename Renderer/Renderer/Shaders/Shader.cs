@@ -540,6 +540,9 @@ namespace ValveResourceFormat.Renderer.Shaders
         public void SetUniform(string name, float value) => Default.SetUniform(name, value);
 
         /// <inheritdoc cref="SetUniform(string, float)"/>
+        public void SetUniform(string name, ReadOnlySpan<Vector4> values) => Default.SetUniform(name, values);
+
+        /// <inheritdoc cref="SetUniform(string, float)"/>
         public void SetUniform(string name, int value) => Default.SetUniform(name, value);
 
         /// <inheritdoc cref="SetUniform(string, float)"/>
@@ -622,7 +625,8 @@ namespace ValveResourceFormat.Renderer.Shaders
 
             foreach (var (name, constant) in GlobalsLayout.Members)
             {
-                names[i] = name;
+                // The driver names an array by its first element
+                names[i] = constant.ArrayLength > 0 ? $"{name}[0]" : name;
                 expected[i] = constant.Offset;
                 i++;
             }

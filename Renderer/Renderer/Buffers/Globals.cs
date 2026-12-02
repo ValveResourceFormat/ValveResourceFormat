@@ -142,10 +142,21 @@ public sealed class Globals : Buffer
         Commit(constant, staged);
     }
 
+    /// <summary>Writes the first elements of a <see cref="GlobalsType.Vec4"/> array member.</summary>
+    /// <exception cref="ArgumentException"><paramref name="values"/> is longer than the member.</exception>
+    public void SetVectorArray(in GlobalsMember constant, ReadOnlySpan<Vector4> values)
+    {
+        if (values.Length > constant.ArrayLength)
+        {
+            throw new ArgumentException($"'{constant.Name}' holds {constant.ArrayLength} elements, got {values.Length}", nameof(values));
+        }
+
+        Commit(constant, MemoryMarshal.AsBytes(values));
+    }
+
     /// <summary>Writes a <see cref="GlobalsType.Mat4"/> member.</summary>
     /// <remarks>
-    /// Written in <see cref="Matrix4x4"/> memory order, which puts each of its rows in a column of the GLSL
-    /// matrix. That is the same transposition <c>glProgramUniformMatrix4</c> applied before these were packed.
+    /// Written in <see cref="Matrix4x4"/> memory order, which puts each of its rows in a column of the GLSL matrix.
     /// </remarks>
     public void SetMatrix(in GlobalsMember constant, Matrix4x4 value)
     {

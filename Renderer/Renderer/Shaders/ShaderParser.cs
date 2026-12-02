@@ -500,23 +500,60 @@ namespace ValveResourceFormat.Renderer.Shaders
                     parsedData.RepresentativeTexture = uniformName;
                 }
 
-                if (match.Groups["Array"].Success
-                || !IsPackableUniformName(uniformName)
+                var arrayText = match.Groups["Array"].Value;
+                var typeBracket = uniformType.IndexOf('[', StringComparison.Ordinal);
+
+                if (typeBracket >= 0)
+                {
+                    arrayText = uniformType[typeBracket..];
+                    uniformType = uniformType[..typeBracket];
+                }
+
+                if (!IsPackableUniformName(uniformName)
                 || !GlobalsLayout.TryGetType(uniformType, out var constantType))
                 {
                     return false;
                 }
 
                 var defaultGroup = match.Groups["Default"];
+                var arrayLength = 0;
+
+                if (arrayText.Length > 0)
+                {
+                    arrayLength = ParseArrayLength(uniformName, arrayText, constantType, defaultGroup.Success);
+                }
 
                 parsedData.GlobalsDeclarations.Add(new GlobalsDeclaration(uniformName, constantType,
-                    defaultGroup.Success ? defaultGroup.Value : null, match.Groups["SrgbRead"].Success));
+                    defaultGroup.Success ? defaultGroup.Value : null, match.Groups["SrgbRead"].Success, arrayLength));
 
                 builder.Append("// :VrfPacked ");
                 builder.Append(line);
                 builder.Append('\n');
 
                 return true;
+            }
+
+            private static int ParseArrayLength(string uniformName, string arrayText, GlobalsType type, bool hasInitializer)
+            {
+                // A vec4 element's std140 stride equals its size, so the array packs with no padding
+                if (type != GlobalsType.Vec4)
+                {
+                    throw new ShaderCompilerException($"Uniform array '{uniformName}' has element type '{GlobalsLayout.GetGlslName(type)}', only vec4 arrays can be packed");
+                }
+
+                if (hasInitializer)
+                {
+                    throw new ShaderCompilerException($"Uniform array '{uniformName}' cannot have an initializer");
+                }
+
+                var length = arrayText.AsSpan(1, arrayText.Length - 2).Trim();
+
+                if (!int.TryParse(length, NumberStyles.None, CultureInfo.InvariantCulture, out var arrayLength) || arrayLength <= 0)
+                {
+                    throw new ShaderCompilerException($"Uniform array '{uniformName}' needs a literal positive length, got '{arrayText}'");
+                }
+
+                return arrayLength;
             }
         }
 

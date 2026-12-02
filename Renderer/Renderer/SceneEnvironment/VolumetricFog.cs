@@ -243,7 +243,7 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
         private bool lightsPrepared;
 
         // x: slot in the barn light buffer, y: factor for the light's color, z: 1 when the fog shadows the light
-        private readonly float[] barnLightParams = new float[MaxBarnLights * 4];
+        private readonly Vector4[] barnLightParams = new Vector4[MaxBarnLights];
 
         /// <summary>Gets a value indicating whether the scene has a fog controller.</summary>
         public bool HasController { get; private set; }
@@ -510,7 +510,7 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
 
             if (barnLightCount > 0)
             {
-                shader.SetUniform4Array("g_vFogBarnLight", barnLightCount, barnLightParams);
+                shader.SetUniform("g_vFogBarnLight", barnLightParams.AsSpan(0, barnLightCount));
             }
 
             scene.LightingInfo.BindLightCookieVolume();
@@ -1324,10 +1324,8 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
                     continue;
                 }
 
-                var offset = count * 4;
-                barnLightParams[offset] = slot;
-                barnLightParams[offset + 1] = intensity;
-                barnLightParams[offset + 2] = light.BarnFogHasShadows ? 1f : 0f;
+                var hasShadows = light.BarnFogHasShadows ? 1f : 0f;
+                barnLightParams[count] = new Vector4(slot, intensity, hasShadows, 0f);
                 count++;
             }
 

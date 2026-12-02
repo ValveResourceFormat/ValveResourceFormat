@@ -116,10 +116,8 @@ layout(std430, binding = 15) readonly buffer FogShadowFaces
     FogShadowFace_t g_FogShadowFaces[];
 };
 
-const int MAX_FOG_BARN_LIGHTS = 64;
-
 uniform int g_nFogBarnLightCount;
-uniform vec4 g_vFogBarnLight[MAX_FOG_BARN_LIGHTS]; // x: index in the barn light buffer, y: factor for the light's color, z: 1 when the fog shadows the light
+uniform vec4 g_vFogBarnLight[64]; // x: index in the barn light buffer, y: factor for the light's color, z: 1 when the fog shadows the light
 
 // The fog density only exists inside a cube around the camera. With 8 bit storage the baked light also only exists
 // inside nested cubes. xyz: center of the cubes, w: half extent of the outermost one, zero or less for no limit

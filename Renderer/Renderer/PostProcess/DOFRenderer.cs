@@ -29,7 +29,7 @@ public class DOFRenderer
     /// <summary>Gets or sets the world-space focal distance from the camera.</summary>
     public float FocalDistance { get; set; } = 100f;
 
-    private readonly float[] Offsets = new float[MAX_DOF_SAMPLES * 4];
+    private readonly Vector4[] Offsets = new Vector4[MAX_DOF_SAMPLES];
 
     /// <summary>Gets or sets a value indicating whether depth-of-field is active.</summary>
     public bool Enabled { get; set; }
@@ -183,11 +183,7 @@ public class DOFRenderer
             var x = MathF.Cos(angle) * g_vInvRenderTargetDim.X * radius;
             var y = -MathF.Sin(angle) * g_vInvRenderTargetDim.Y * radius;
 
-            var currentSampleIndex = sample * 4;
-            Offsets[currentSampleIndex] = x;
-            Offsets[currentSampleIndex + 1] = y;
-            Offsets[currentSampleIndex + 2] = radius - 0.5f;
-            Offsets[currentSampleIndex + 3] = radius + 0.5f;
+            Offsets[sample] = new Vector4(x, y, radius - 0.5f, radius + 0.5f);
 
             angle += GOLDEN_ANGLE;
             radius += CurrentDofParams.RadScale / radius;
@@ -195,7 +191,7 @@ public class DOFRenderer
             sample++;
         }
 
-        DOF.SetUniform4Array("g_vSampleOffsetsRadMinMax", sample, Offsets);
+        DOF.SetUniform("g_vSampleOffsetsRadMinMax", Offsets.AsSpan(0, sample));
         DOF.SetUniform("g_nSamples", sample);
     }
 }
