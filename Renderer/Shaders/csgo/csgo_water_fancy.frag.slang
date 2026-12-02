@@ -115,7 +115,7 @@ uniform sampler2D g_tSceneColor; // reserved
 
 vec2 WaterEffectsUV(vec4 clipPos)
 {
-    return clipPos.w > 1e-4 ? NdcToScreenUv(clipPos.xy / clipPos.w) : vec2(-1.0);
+    return NdcToScreenUv(clipPos.xy / clipPos.w);
 }
 
 // The view of the water surface. The skybox copy is scaled up and is not offset by the view depth.

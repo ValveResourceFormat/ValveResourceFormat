@@ -908,7 +908,7 @@ public class Renderer : ISceneHost
         WaterEffectsBuffer.Initialize();
         WaterEffectsBuffer.ClearColor = WaterEffectsNeutral;
 
-        WaterEffectsBuffer.SetColorSamplerState(TextureMinFilter.Linear, TextureMagFilter.Linear, RsTextureAddressMode.Border);
+        WaterEffectsBuffer.SetColorSamplerState(TextureMinFilter.Linear, TextureMagFilter.Linear, RsTextureAddressMode.Clamp);
         SetupWaterEffectsTexture();
 
         EffectsBloomBuffer = Framebuffer.Prepare(nameof(EffectsBloomBuffer), 4, 4, 0,
@@ -1977,10 +1977,6 @@ public class Renderer : ISceneHost
     private void SetupWaterEffectsTexture()
     {
         Debug.Assert(WaterEffectsBuffer?.Color != null);
-
-        // Reprojections land off-screen at grazing angles; a neutral border reads as "no effect there".
-        GL.TextureParameter(WaterEffectsBuffer.Color.Handle, TextureParameterName.TextureBorderColor,
-            [WaterEffectsNeutral.R, WaterEffectsNeutral.G, WaterEffectsNeutral.B, WaterEffectsNeutral.A]);
 
         Textures.RemoveAll(static t => t.Slot == ReservedTextureSlots.WaterEffectsMap);
         Textures.Add(new(ReservedTextureSlots.WaterEffectsMap, "g_tWaterEffectsMap", WaterEffectsBuffer.Color));
