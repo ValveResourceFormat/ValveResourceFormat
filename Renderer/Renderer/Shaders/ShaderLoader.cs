@@ -49,7 +49,7 @@ namespace ValveResourceFormat.Renderer.Shaders
 
         /// <summary>
         /// Gets every reserved texture sampler declared by the loaded shaders. Read from the source, so it is known before
-        /// linking. Unlike <see cref="Shader.ReservedTexturesUsed"/>, it keeps samplers behind dropped combos. Only grows,
+        /// linking. Includes samplers behind combos no variant enables. Only grows,
         /// so a renderer can poll it for additions; see <see cref="MaterialLoader.ShaderTextures"/>.
         /// </summary>
         public HashSet<string> DeclaredReservedTextures { get; } = [];
@@ -70,6 +70,16 @@ namespace ValveResourceFormat.Renderer.Shaders
         /// <param name="File">The shader file the block is in.</param>
         /// <param name="Line">The line of the first statement.</param>
         public readonly record struct ExpressionBlock(string Source, string File, int Line);
+
+        /// <summary>A sampler uniform declared in a shader file, read through a <see cref="BindlessTable"/> row.</summary>
+        /// <param name="Name">The sampler uniform name.</param>
+        /// <param name="Type">The declared GLSL sampler type.</param>
+        /// <param name="SrgbRead">Whether the declaration is annotated with <c>// SrgbRead(true)</c>.</param>
+        /// <param name="SamplerUserConfig">Whether the declaration is annotated with <c>// Sampler(UserConfig)</c>.</param>
+        /// <param name="ReservedSlot">The reserved row the sampler reads, or <see langword="null"/> when its row is <paramref name="SlotMember"/>.</param>
+        /// <param name="SlotMember">The <c>Globals</c> member that holds the row of a sampler that is not reserved.</param>
+        public readonly record struct SamplerDeclaration(string Name, BindlessSamplerType Type, bool SrgbRead, bool SamplerUserConfig,
+            ReservedTextureSlots? ReservedSlot, string SlotMember);
 
         /// <summary>
         /// Preprocessed shader source with defines, uniforms, and compiled stage code.
@@ -118,17 +128,11 @@ namespace ValveResourceFormat.Renderer.Shaders
             /// <summary>Gets or sets the inputs the expressions blocks declare, never bound.</summary>
             public GlobalsLayout ExpressionInputs { get; set; } = GlobalsLayout.Empty;
 
-            /// <summary>Gets the set of sampler uniform names annotated with <c>// Sampler(UserConfig)</c>.</summary>
-            public HashSet<string> SamplerUserConfigUniforms { get; } = [];
+            /// <summary>Gets the sampler uniforms declared by every stage, by name.</summary>
+            public Dictionary<string, SamplerDeclaration> Samplers { get; } = [];
 
             /// <summary>Gets or sets the sampler uniform annotated with <c>// RepresentativeTexture</c>.</summary>
             public string? RepresentativeTexture { get; set; }
-
-            /// <summary>
-            /// Gets the reserved texture samplers declared in the shader source. A superset of what the linker
-            /// keeps, since the source is read before any combo is resolved; see <see cref="Shader.ReservedTexturesUsed"/>.
-            /// </summary>
-            public HashSet<string> ReservedTextures { get; } = [];
 
             /// <summary>Gets the preprocessed GLSL source text for each shader stage.</summary>
             public Dictionary<ShaderProgramType, string> Sources { get; } = [];
@@ -307,6 +311,12 @@ namespace ValveResourceFormat.Renderer.Shaders
                     sources.Remove(ShaderProgramType.Fragment);
                 }
 
+                // Create the table, which binds the handle buffer that samplers read
+                if (parsedData.Samplers.Count > 0)
+                {
+                    _ = RendererContext.BindlessTable;
+                }
+
                 var shaderObjects = new int[sources.Count];
                 var shaderSources = new string[sources.Count];
                 var s = 0;
@@ -323,7 +333,13 @@ namespace ValveResourceFormat.Renderer.Shaders
 
                 // Known before linking, as the renderer binds textures before the first draw that samples them.
                 // Only grows.
-                DeclaredReservedTextures.UnionWith(parsedData.ReservedTextures);
+                foreach (var sampler in parsedData.Samplers.Values)
+                {
+                    if (sampler.ReservedSlot != null)
+                    {
+                        DeclaredReservedTextures.Add(sampler.Name);
+                    }
+                }
 
                 var shader = new Shader(shaderName, RendererContext)
                 {
@@ -341,14 +357,10 @@ namespace ValveResourceFormat.Renderer.Shaders
                     IgnoreMaterialData = parsedData.IgnoreMaterialData,
                     UniformNames = parsedData.Uniforms,
                     SrgbUniforms = parsedData.SrgbUniforms,
-                    SamplerUserConfigUniforms = parsedData.SamplerUserConfigUniforms,
+                    Samplers = parsedData.Samplers,
+                    RepresentativeTexture = parsedData.RepresentativeTexture,
                     Expressions = parsedData.Expressions,
                     ExpressionInputs = parsedData.ExpressionInputs,
-                    RepresentativeTexture = parsedData.RepresentativeTexture,
-
-                    // Copied, because the parsed data is shared by every variant of this shader, and the
-                    // linker trims the set of each variant to the samplers its combos keep.
-                    ReservedTexturesUsed = [.. parsedData.ReservedTextures],
                 };
 
                 foreach (var shaderObj in shaderObjects)
@@ -433,6 +445,11 @@ namespace ValveResourceFormat.Renderer.Shaders
             }
 
             header.Append(parsedData.GlobalsLayout.BlockSource);
+
+            if (parsedData.Samplers.Count > 0)
+            {
+                header.Append(ShaderParser.BindlessHandlesBlockSource);
+            }
 
             var headerText = header.ToString();
 

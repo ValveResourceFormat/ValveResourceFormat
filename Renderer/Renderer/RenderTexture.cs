@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Runtime.CompilerServices;
 using OpenTK.Graphics.OpenGL;
 using ValveResourceFormat.ResourceTypes;
 
@@ -48,9 +47,13 @@ namespace ValveResourceFormat.Renderer
         /// </summary>
         public float[]? RadianceCoefficients { get; }
 
+        /// <summary>Label visible in graphics debuggers.</summary>
+        private string Label { get; } = "ExternalTexture";
+
         RenderTexture(TextureTarget target, string label)
         {
             Target = target;
+            Label = label;
             Handle = GraphicsDevice.CreateTexture(target, label);
         }
 
@@ -137,125 +140,115 @@ namespace ValveResourceFormat.Renderer
             return texture;
         }
 
-        /// <summary>Creates a texture view that reinterprets a subrange of this texture's storage.</summary>
-        /// <param name="format">The reinterpreted pixel format for the view.</param>
-        /// <param name="minLevel">First mip level visible through the view.</param>
-        /// <param name="numLevels">Number of mip levels visible through the view.</param>
-        /// <param name="minLayer">First array layer visible through the view.</param>
-        /// <param name="numLayers">Number of array layers visible through the view.</param>
-        /// <param name="label">Label string visible in graphics debuggers.</param>
-        /// <returns>A new <see cref="RenderTexture"/> wrapping the view.</returns>
-        public RenderTexture CreateView(ImageFormat format, string label, int minLevel = 0, int numLevels = 1, int minLayer = 0, int numLayers = 1)
+        /// <summary>Gets the sampler state reads use when the reader sets none of its own, the texture file's suggestion for a loaded texture.</summary>
+        public SamplerState DefaultSampler { get; set; } = new(TextureMinFilter.NearestMipmapLinear, TextureMagFilter.Linear, RsTextureAddressMode.Wrap);
+
+        /// <summary>The sRGB format of the sRGB view, or <see langword="null"/> when reads never decode sRGB.</summary>
+        internal SizedInternalFormat? SrgbFormat { get; set; }
+
+        /// <summary>Whether views read alpha as one. Set before the first read.</summary>
+        internal bool AlphaOne { get; set; }
+
+        // Views are created on first read and recreated when the visible mip range or the storage changes
+        private int view;
+        private int srgbView;
+        private int viewBaseLevel;
+
+        /// <summary>Rows of a <see cref="BindlessTable"/> that read this texture, or <see langword="null"/> when none do.</summary>
+        internal BindlessTable.TextureRows? BindlessRows { get; set; }
+
+        /// <summary>Gets the texture object reads go through: a view for an sRGB, alpha one or streamed read, otherwise the texture itself.</summary>
+        /// <param name="srgb">Whether reads decode sRGB, ignored for a format without an sRGB variant.</param>
+        internal int GetReadHandle(bool srgb)
         {
-            var handle = GraphicsDevice.CreateTextureView(Handle, Target, format, minLevel, numLevels, minLayer, numLayers, label);
-
-            return new RenderTexture(handle, Target);
-        }
-
-        // Sampler state set through the methods below is remembered, so ReplaceHandle can reapply it;
-        // parameters do not carry over to a replacement texture object
-        private (TextureMinFilter Min, TextureMagFilter Mag)? filtering;
-        private (RsTextureAddressMode S, RsTextureAddressMode T, RsTextureAddressMode R)? wrapMode;
-        private (int BaseLevel, int MaxLevel)? baseMaxLevel;
-        private float maxAnisotropy;
-
-        /// <summary>Sets one addressing mode for all relevant texture dimensions.</summary>
-        /// <param name="mode">The addressing mode to apply.</param>
-        public void SetWrapMode(RsTextureAddressMode mode) => SetWrapMode(mode, mode, mode);
-
-        /// <summary>Sets the addressing mode per texture dimension, skipping the ones this texture does not have.</summary>
-        /// <param name="s">Addressing mode across the width.</param>
-        /// <param name="t">Addressing mode across the height.</param>
-        /// <param name="r">Addressing mode across the depth.</param>
-        public void SetWrapMode(RsTextureAddressMode s, RsTextureAddressMode t, RsTextureAddressMode r)
-        {
-            wrapMode = (s, t, r);
-
-            SetParameter(TextureParameterName.TextureWrapS, (int)s.ToGLTextureWrapMode());
-
-            if (Height > 1)
+            if (srgb && SrgbFormat is { } srgbFormat)
             {
-                SetParameter(TextureParameterName.TextureWrapT, (int)t.ToGLTextureWrapMode());
+                return srgbView != 0 ? srgbView : srgbView = CreateView(srgbFormat);
             }
 
-            if (Depth > 1)
+            if (!AlphaOne && viewBaseLevel == 0)
             {
-                SetParameter(TextureParameterName.TextureWrapR, (int)r.ToGLTextureWrapMode());
+                return Handle;
             }
+
+            if (view == 0)
+            {
+                // Storage format, which no field holds
+                GL.GetTextureLevelParameter(Handle, 0, GetTextureParameter.TextureInternalFormat, out int internalFormat);
+                view = CreateView((SizedInternalFormat)internalFormat);
+            }
+
+            return view;
         }
 
-        /// <summary>Sets the minification and magnification filters.</summary>
-        /// <param name="min">Minification filter.</param>
-        /// <param name="mag">Magnification filter.</param>
-        public void SetFiltering(TextureMinFilter min, TextureMagFilter mag)
+        private int CreateView(SizedInternalFormat format)
         {
-            filtering = (min, mag);
+            var layers = Target switch
+            {
+                TextureTarget.TextureCubeMap => 6,
+                TextureTarget.TextureCubeMapArray => Depth * 6,
+                TextureTarget.Texture2DArray => Depth,
+                TextureTarget.Texture1DArray => Height,
+                _ => 1,
+            };
 
-            SetParameter(TextureParameterName.TextureMinFilter, (int)min);
-            SetParameter(TextureParameterName.TextureMagFilter, (int)mag);
+            // GL clamps the level count to the storage, which can hold fewer than NumMipLevels
+            var handle = GraphicsDevice.CreateTextureView(Handle, Target, format, viewBaseLevel, NumMipLevels - viewBaseLevel, 0, layers, Label);
+
+            if (AlphaOne)
+            {
+                GL.TextureParameter(handle, TextureParameterName.TextureSwizzleA, (int)All.One);
+            }
+
+            return handle;
         }
 
-        /// <summary>Sets the base and maximum mip level accessible through this texture.</summary>
-        /// <param name="baseLevel">Lowest mip level index.</param>
-        /// <param name="maxLevel">Highest mip level index.</param>
-        public void SetBaseMaxLevel(int baseLevel, int maxLevel)
+        /// <summary>
+        /// Moves reads onto the mip levels from <paramref name="baseLevel"/> on of <paramref name="handle"/>,
+        /// then deletes the texture objects reads went through before.
+        /// </summary>
+        /// <param name="handle">New storage, or <see cref="Handle"/> to keep the storage.</param>
+        /// <param name="numMipLevels">Number of mip levels of the storage.</param>
+        /// <param name="baseLevel">First mip level reads see.</param>
+        internal void SetStorage(int handle, int numMipLevels, int baseLevel)
         {
-            baseMaxLevel = (baseLevel, maxLevel);
+            if (handle == Handle && baseLevel == viewBaseLevel)
+            {
+                return;
+            }
 
-            SetParameter(TextureParameterName.TextureBaseLevel, baseLevel);
-            SetParameter(TextureParameterName.TextureMaxLevel, maxLevel);
-        }
+            var oldHandle = Handle;
+            var oldView = view;
+            var oldSrgbView = srgbView;
 
-        /// <summary>Sets the maximum anisotropic filtering level.</summary>
-        /// <param name="anisotropy">Maximum anisotropy, typically <see cref="GLEnvironment"/>'s supported maximum.</param>
-        public void SetMaxAnisotropy(float anisotropy)
-        {
-            maxAnisotropy = anisotropy;
-
-            GL.TextureParameter(Handle, (TextureParameterName)ExtTextureFilterAnisotropic.TextureMaxAnisotropyExt, anisotropy);
-        }
-
-        /// <summary>Sets a single integer texture parameter.</summary>
-        /// <param name="parameter">The parameter name to set.</param>
-        /// <param name="value">The integer value to assign.</param>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void SetParameter(TextureParameterName parameter, int value)
-            => GL.TextureParameter(Handle, parameter, value);
-
-        // Raw SetParameter writes are not remembered and do not survive the swap.
-        internal void ReplaceHandle(int newHandle, int numMipLevels)
-        {
-            GL.DeleteTexture(Handle);
-            Handle = newHandle;
+            Handle = handle;
             NumMipLevels = numMipLevels;
+            viewBaseLevel = baseLevel;
+            view = 0;
+            srgbView = 0;
 
-            if (filtering is { } filter)
-            {
-                SetParameter(TextureParameterName.TextureMinFilter, (int)filter.Min);
-                SetParameter(TextureParameterName.TextureMagFilter, (int)filter.Mag);
-            }
+            // Rows read the new texture objects before the old ones are deleted
+            BindlessRows?.Table.Repoint(this);
 
-            if (wrapMode is { } wrap)
-            {
-                SetWrapMode(wrap.S, wrap.T, wrap.R);
-            }
+            GL.DeleteTexture(oldView);
+            GL.DeleteTexture(oldSrgbView);
 
-            if (baseMaxLevel is { } levels)
+            if (oldHandle != handle)
             {
-                SetParameter(TextureParameterName.TextureBaseLevel, levels.BaseLevel);
-                SetParameter(TextureParameterName.TextureMaxLevel, levels.MaxLevel);
-            }
-
-            if (maxAnisotropy > 0f)
-            {
-                SetMaxAnisotropy(maxAnisotropy);
+                GL.DeleteTexture(oldHandle);
             }
         }
 
-        /// <summary>Deletes the underlying OpenGL texture object.</summary>
+        /// <summary>Deletes the underlying OpenGL texture object and its views.</summary>
         public void Delete()
         {
+            BindlessRows?.Table.Forget(this);
+
+            GL.DeleteTexture(view);
+            GL.DeleteTexture(srgbView);
             GL.DeleteTexture(Handle);
+            view = 0;
+            srgbView = 0;
             Handle = 0;
         }
 

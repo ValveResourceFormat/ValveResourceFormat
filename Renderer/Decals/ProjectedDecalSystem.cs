@@ -926,12 +926,7 @@ namespace ValveResourceFormat.Renderer.Decals
                 passShader.SetUniform("g_nLightProbeIndex", (uint)globalProbe.ShaderIndex);
             }
 
-            foreach (var (slot, _, texture) in context.Textures)
-            {
-                GL.BindTextureUnit((int)slot, texture.Handle);
-            }
-
-            scene.LightingInfo.BindLightmapTextures();
+            MeshBatchRenderer.SetReservedTextures(context);
 
             passShader.SetTexture("g_tDecalColor", colorArray.ArrayTexture);
             passShader.SetTexture("g_tDecalNormal", normalArray.ArrayTexture);

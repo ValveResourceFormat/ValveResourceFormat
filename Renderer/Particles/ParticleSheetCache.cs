@@ -117,7 +117,7 @@ namespace ValveResourceFormat.Renderer.Particles
 
             Texture?.Delete();
             Texture = RenderTexture.Create(Columns, newHeight, ImageFormat.RGBA16161616, "Particle sheet cache");
-            Texture.SetFiltering(TextureMinFilter.Nearest, TextureMagFilter.Nearest);
+            Texture.DefaultSampler = SamplerState.NearestWrap;
 
             return true;
         }

@@ -694,8 +694,8 @@ namespace GUI.Types.GLViewers
                     _ => throw new UnreachableException(),
                 };
 
-                texture.SetFiltering(min, mag);
-                texture.SetWrapMode(VisualizeTiling ? RsTextureAddressMode.Wrap : RsTextureAddressMode.Clamp);
+                var address = VisualizeTiling ? RsTextureAddressMode.Wrap : RsTextureAddressMode.Clamp;
+                texture.DefaultSampler = new SamplerState(min, mag, address);
             }
         }
 
@@ -1700,7 +1700,7 @@ namespace GUI.Types.GLViewers
             shader.SetUniform("g_vViewportPosition", position);
             shader.SetUniform("g_flScale", scale);
 
-            shader.SetTexture("g_tInputTexture", texture);
+            shader.SetTexture(GLTextureDecoder.GetInputTextureSampler(texture.Target), texture);
             shader.SetUniform("g_vInputTextureSize", new Vector4(OriginalWidth, OriginalHeight, texture.Depth, texture.NumMipLevels));
             shader.SetUniform("g_nSelectedMip", SelectedMip);
             shader.SetUniform("g_nSelectedDepth", SelectedDepth);

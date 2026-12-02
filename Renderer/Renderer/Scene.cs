@@ -94,7 +94,7 @@ namespace ValveResourceFormat.Renderer
             internal bool OrderIndependentTranslucency { get; set; }
 
             /// <summary>Gets the list of scene-level textures bound to reserved texture slots.</summary>
-            public required List<(ReservedTextureSlots Slot, string Name, RenderTexture Texture)> Textures { get; init; }
+            public required List<(ReservedTextureSlots Slot, string Name, TextureBinding Texture)> Textures { get; init; }
         }
 
         /// <summary>Gets the render attribute overrides applied to all draw calls in this scene.</summary>

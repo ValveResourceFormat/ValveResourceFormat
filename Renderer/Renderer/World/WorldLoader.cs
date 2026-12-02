@@ -550,17 +550,17 @@ namespace ValveResourceFormat.Renderer.World
                 var name = Path.GetFileNameWithoutExtension(lightmap);
                 if (LightmapNameToUniformName.TryGetValue(name, out var uniformName))
                 {
-                    var srgbRead = name == "irradiance";
-                    var renderTexture = RendererContext.MaterialLoader.GetTexture(lightmap, srgbRead);
-                    result.Lightmaps[uniformName] = renderTexture;
+                    var renderTexture = RendererContext.MaterialLoader.GetTexture(lightmap);
+                    var sampler = renderTexture.DefaultSampler.WithAddress(RsTextureAddressMode.Clamp);
 
                     if (name == "direct_light_indices")
                     {
                         // point sampling
-                        renderTexture.SetFiltering(TextureMinFilter.Nearest, TextureMagFilter.Nearest);
+                        sampler = sampler.WithFilter(TextureMinFilter.Nearest, TextureMagFilter.Nearest);
                     }
 
-                    renderTexture.SetWrapMode(RsTextureAddressMode.Clamp);
+                    var srgb = name == "irradiance";
+                    result.Lightmaps[uniformName] = new TextureBinding(renderTexture, sampler, srgb);
                 }
             }
 

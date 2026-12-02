@@ -205,8 +205,7 @@ namespace ValveResourceFormat.Renderer
             Texture?.Delete();
 
             var texture = RenderTexture.Create(fieldWidth * 2, fieldHeight, ImageFormat.RGBA16161616F, nameof(MorphCompositeAtlas));
-            texture.SetFiltering(TextureMinFilter.Nearest, TextureMagFilter.Nearest);
-            texture.SetWrapMode(RsTextureAddressMode.Clamp);
+            texture.DefaultSampler = SamplerState.NearestClamp;
             Texture = texture;
 
             if (frameBuffer == 0)

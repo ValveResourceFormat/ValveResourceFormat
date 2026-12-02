@@ -69,7 +69,7 @@ namespace ValveResourceFormat.Renderer
 
             // The atlas is addressed texel by texel, so the filtering the vtex flags asked for must not apply.
             // Every composite of the same morph shares it and sets the same filtering.
-            sourceAtlas.SetFiltering(TextureMinFilter.Nearest, TextureMagFilter.Nearest);
+            sourceAtlas.DefaultSampler = sourceAtlas.DefaultSampler.WithFilter(TextureMinFilter.Nearest, TextureMagFilter.Nearest);
 
             Width = morph.Data.GetInt32Property("m_nWidth");
             Height = morph.Data.GetInt32Property("m_nHeight");

@@ -153,8 +153,8 @@ public class SceneGradientFog(Scene scene) : SceneNode(scene)
 
         if (!string.IsNullOrEmpty(textureName))
         {
-            texture = scene.RendererContext.MaterialLoader.GetTexture(textureName, srgbRead: true);
-            texture.SetWrapMode(RsTextureAddressMode.Clamp);
+            texture = scene.RendererContext.MaterialLoader.GetTexture(textureName);
+            texture.DefaultSampler = texture.DefaultSampler.WithAddress(RsTextureAddressMode.Clamp);
         }
 
         return new SceneGradientFog(scene)

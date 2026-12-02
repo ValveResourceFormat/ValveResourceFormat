@@ -79,7 +79,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             // Forcefully clamp sprites so they don't render extra pixels on edges
             foreach (var texture in material.Textures.Values)
             {
-                texture.SetWrapMode(RsTextureAddressMode.Clamp);
+                texture.DefaultSampler = texture.DefaultSampler.WithAddress(RsTextureAddressMode.Clamp);
             }
 
             var label = $"{nameof(SpriteSceneNode)}: {System.IO.Path.GetFileName(resource.FileName)}";
@@ -136,8 +136,6 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             }
 
             GL.DrawArraysInstancedBaseInstance(PrimitiveType.TriangleStrip, 0, 4, 1, Id);
-
-            material.PostRender();
         }
     }
 }

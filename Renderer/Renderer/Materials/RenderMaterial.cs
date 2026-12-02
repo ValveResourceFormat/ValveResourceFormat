@@ -12,91 +12,107 @@ using ValveResourceFormat.Serialization.VfxEval;
 
 namespace ValveResourceFormat.Renderer.Materials
 {
-    /// <summary>Names the sampler uniforms bound to a <see cref="ReservedTextureSlots"/> member. Names may share a slot when their texture targets differ, since a unit holds one binding per target, or when no shader variant declares both.</summary>
-    /// <param name="names">The sampler uniform names bound to this slot.</param>
+    /// <summary>Names the sampler uniforms that read a <see cref="ReservedTextureSlots"/> row. Names share a row only when no shader variant reads both.</summary>
+    /// <param name="type">The sampler type every name of this row is declared with.</param>
+    /// <param name="names">The sampler uniform names that read this row.</param>
     [AttributeUsage(AttributeTargets.Field)]
-    public sealed class SamplerNameAttribute(params string[] names) : Attribute
+    public sealed class SamplerNameAttribute(BindlessSamplerType type, params string[] names) : Attribute
     {
-        /// <summary>Gets the sampler uniform names bound to this slot.</summary>
+        /// <summary>Gets the sampler type every name of this row is declared with.</summary>
+        public BindlessSamplerType Type { get; } = type;
+
+        /// <summary>Gets the sampler uniform names that read this row.</summary>
         public IReadOnlyList<string> Names { get; } = names;
     }
 
     /// <summary>
-    /// Reserved GPU texture unit slots for global textures.
+    /// Reserved <see cref="BindlessTable"/> rows for global textures.
     /// </summary>
     public enum ReservedTextureSlots
     {
         /// <summary>BRDF lookup texture for PBR shading.</summary>
-        [SamplerName("g_tBRDFLookup")]
+        [SamplerName(BindlessSamplerType.Sampler2DArray, "g_tBRDFLookup")]
         BRDFLookup = 0,
         /// <summary>Blue noise texture for dithering and randomization.</summary>
-        [SamplerName("g_tBlueNoise")]
+        [SamplerName(BindlessSamplerType.Sampler2D, "g_tBlueNoise")]
         BlueNoise,
         /// <summary>Fog cube texture for atmospheric fog rendering.</summary>
-        [SamplerName("g_tFogCubeTexture")]
+        [SamplerName(BindlessSamplerType.SamplerCube, "g_tFogCubeTexture")]
         FogCubeTexture,
-        /// <summary>Baked irradiance, from the lightmap or the light probe volume.</summary>
-        [SamplerName("g_tIrradiance", "g_tLPV_Irradiance")]
+        /// <summary>Baked lightmap irradiance.</summary>
+        [SamplerName(BindlessSamplerType.Sampler2DArray, "g_tIrradiance")]
         Lightmap1,
         /// <summary>Baked directional irradiance, whole, red split, or a luminance direction.</summary>
-        [SamplerName("g_tDirectionalIrradiance", "g_tDirectionalIrradianceR", "g_tDirectionalIrradianceLum")]
+        [SamplerName(BindlessSamplerType.Sampler2DArray, "g_tDirectionalIrradiance", "g_tDirectionalIrradianceR", "g_tDirectionalIrradianceLum")]
         Lightmap2,
         /// <summary>Baked direct light indices, or green split directional irradiance.</summary>
-        [SamplerName("g_tDirectLightIndices", "g_tLPV_Indices", "g_tDirectionalIrradianceG")]
+        [SamplerName(BindlessSamplerType.Sampler2DArray, "g_tDirectLightIndices", "g_tDirectionalIrradianceG")]
         Lightmap3,
         /// <summary>Baked direct light strengths, or blue split directional irradiance.</summary>
-        [SamplerName("g_tDirectLightStrengths", "g_tLPV_Scalars", "g_tDirectionalIrradianceB")]
+        [SamplerName(BindlessSamplerType.Sampler2DArray, "g_tDirectLightStrengths", "g_tDirectionalIrradianceB")]
         Lightmap4,
         /// <summary>Baked direct light shadows.</summary>
-        [SamplerName("g_tDirectLightShadows", "g_tLPV_Shadows")]
+        [SamplerName(BindlessSamplerType.Sampler2DArray, "g_tDirectLightShadows")]
         Lightmap5,
         /// <summary>Lightmap irradiance debug chart.</summary>
-        [SamplerName("g_tLightmapDebugCharts")]
+        [SamplerName(BindlessSamplerType.Sampler2DArray, "g_tLightmapDebugCharts")]
         Lightmap6,
+        /// <summary>Light probe volume irradiance.</summary>
+        [SamplerName(BindlessSamplerType.Sampler3D, "g_tLPV_Irradiance")]
+        LightProbeIrradiance,
+        /// <summary>Light probe volume direct light indices.</summary>
+        [SamplerName(BindlessSamplerType.Sampler3D, "g_tLPV_Indices")]
+        LightProbeIndices,
+        /// <summary>Light probe volume direct light strengths.</summary>
+        [SamplerName(BindlessSamplerType.Sampler3D, "g_tLPV_Scalars")]
+        LightProbeScalars,
+        /// <summary>Light probe volume direct light shadows.</summary>
+        [SamplerName(BindlessSamplerType.Sampler3D, "g_tLPV_Shadows")]
+        LightProbeShadows,
         /// <summary>Environment cubemap for reflections.</summary>
-        [SamplerName("g_tEnvironmentMap")]
+        [SamplerName(BindlessSamplerType.SamplerCubeArray, "g_tEnvironmentMap")]
         EnvironmentMap,
         /// <summary>Shadow depth buffer for primary shadow pass.</summary>
-        [SamplerName("g_tShadowDepthBufferDepth")]
+        [SamplerName(BindlessSamplerType.Sampler2DArrayShadow, "g_tShadowDepthBufferDepth")]
         ShadowDepthBufferDepth,
         /// <summary>Shadow depth buffer for barn lights.</summary>
-        [SamplerName("g_tBarnLightShadowDepth")]
+        [SamplerName(BindlessSamplerType.Sampler2DShadow, "g_tBarnLightShadowDepth")]
         BarnLightShadowDepth,
         /// <summary>Light cookie texture (clamped wrap mode).</summary>
-        [SamplerName("g_tLightCookieTexture")]
+        [SamplerName(BindlessSamplerType.Sampler2DArray, "g_tLightCookieTexture")]
         LightCookieTexture,
         /// <summary>Light cookie texture (repeat wrap mode).</summary>
-        [SamplerName("g_tLightCookieTextureWrap")]
+        [SamplerName(BindlessSamplerType.Sampler2DArray, "g_tLightCookieTextureWrap")]
         LightCookieTextureWrap,
         /// <summary>Scrolling wave normals and blotch mask.</summary>
-        [SamplerName("g_tWetnessWaves")]
+        [SamplerName(BindlessSamplerType.Sampler2D, "g_tWetnessWaves")]
         WetnessWaves,
         /// <summary>Resolved opaque scene color for refraction.</summary>
-        [SamplerName("g_tSceneColor")]
+        [SamplerName(BindlessSamplerType.Sampler2D, "g_tSceneColor")]
         SceneColor,
         /// <summary>Resolved scene depth buffer.</summary>
-        [SamplerName("g_tSceneDepth")]
+        [SamplerName(BindlessSamplerType.Sampler2D, "g_tSceneDepth")]
         SceneDepth,
         /// <summary>Nearest depth of the resolved scene and the translucent surfaces in front of it.</summary>
-        [SamplerName("g_tTranslucentSceneDepth")]
+        [SamplerName(BindlessSamplerType.Sampler2D, "g_tTranslucentSceneDepth")]
         TranslucentSceneDepth,
         /// <summary>Screen space water effects map written by the water effects layer.</summary>
-        [SamplerName("g_tWaterEffectsMap")]
+        [SamplerName(BindlessSamplerType.Sampler2D, "g_tWaterEffectsMap")]
         WaterEffectsMap,
         /// <summary>The scene's morph composite atlas, see <see cref="MorphCompositeAtlas"/>.</summary>
-        [SamplerName("g_tCompositeMorphTextureAtlas")]
+        [SamplerName(BindlessSamplerType.Sampler2D, "g_tCompositeMorphTextureAtlas")]
         MorphCompositeTexture,
         /// <summary>The volumetric fog volume of the view being drawn.</summary>
-        [SamplerName("g_tFogVolume")]
+        [SamplerName(BindlessSamplerType.Sampler3D, "g_tFogVolume")]
         FogVolume,
         /// <summary>The gradient fog texture of the view being drawn.</summary>
-        [SamplerName("g_tGradientFogTexture")]
+        [SamplerName(BindlessSamplerType.Sampler2D, "g_tGradientFogTexture")]
         GradientFogTexture,
         /// <summary>The volume texture whose slices are the cookies of per-pixel spot lights.</summary>
-        [SamplerName("g_tLightCookieVolume")]
+        [SamplerName(BindlessSamplerType.Sampler3D, "g_tLightCookieVolume")]
         LightCookieVolume,
         /// <summary>Screen space ambient occlusion of the opaque scene, 1 where nothing occludes.</summary>
-        [SamplerName("g_tSsao")]
+        [SamplerName(BindlessSamplerType.Sampler2D, "g_tSsao")]
         Ssao,
         /// <summary>Last reserved slot.</summary>
         Last = Ssao,
@@ -166,10 +182,8 @@ namespace ValveResourceFormat.Renderer.Materials
         public bool IsSkyOccluder { get; private set; }
 
         /// <summary>
-        /// Whether this material's shader samples the scene color texture, so it must be drawn after the framebuffer
-        /// grab in <see cref="RenderPass.OpaqueRefract"/> or <see cref="RenderPass.Water"/>. Queried live: shaders compile
-        /// without blocking, so this only becomes true once the program is linked and reflected, one frame after the
-        /// material is first collected.
+        /// Whether this material's shader declares the scene color texture, so it must be drawn after the framebuffer
+        /// grab in <see cref="RenderPass.OpaqueRefract"/> or <see cref="RenderPass.Water"/>.
         /// </summary>
         public bool ReadsSceneColor => Shader.ReadsSceneColor;
 
@@ -222,7 +236,12 @@ namespace ValveResourceFormat.Renderer.Materials
         private bool hasDepthBias;
         private bool disableDepthTest;
         private bool translucentDepthWrite;
-        private readonly List<int> boundSamplerUnits = [];
+
+        /// <summary><see cref="BindlessTable"/> row of each sampler with a texture, by sampler name.</summary>
+        private readonly Dictionary<string, BindlessRowLease> textureRows = [];
+
+        /// <summary>Bindings set through <see cref="SetTexture"/>, read over <see cref="Textures"/>, by sampler name.</summary>
+        private readonly Dictionary<string, TextureBinding> textureBindings = [];
 
         /// <summary>Initializes a new instance of the <see cref="RenderMaterial"/> class from a parsed material resource, loading its shader and applying render state.</summary>
         /// <param name="material">The parsed Source 2 material data.</param>
@@ -405,8 +424,11 @@ namespace ValveResourceFormat.Renderer.Materials
         /// <param name="attributes">Node render attributes to bake in, if any.</param>
         internal void BindGlobals(Shader shader, RenderAttributes? attributes = null)
         {
+            var table = shader.RendererContext.BindlessTable;
+
             if (shader.GlobalsLayout.Size == 0)
             {
+                table.Upload();
                 return;
             }
 
@@ -415,7 +437,11 @@ namespace ValveResourceFormat.Renderer.Materials
                 attributes = null;
             }
 
-            EnsureGlobals(shader, attributes).Bind();
+            var buffer = EnsureGlobals(shader, attributes);
+
+            // Rows the fill acquired are read by the next draw
+            table.Upload();
+            buffer.Bind();
         }
 
         /// <summary>A constant buffer and what it was last filled from.</summary>
@@ -519,6 +545,96 @@ namespace ValveResourceFormat.Renderer.Materials
                     buffer.SetMatrix(constant, value);
                 }
             }
+
+            SetTextureSlots(shader, buffer);
+        }
+
+        /// <summary>Writes the row of each texture into the slot of its sampler. A sampler without one keeps the default row of its declaration.</summary>
+        private void SetTextureSlots(Shader shader, Globals buffer)
+        {
+            var table = shader.RendererContext.BindlessTable;
+            var members = shader.GlobalsLayout.Members;
+            var userConfigSampler = GetUserConfigSampler();
+
+            foreach (var sampler in shader.Samplers.Values)
+            {
+                if (sampler.ReservedSlot != null)
+                {
+                    continue;
+                }
+
+                ref var row = ref CollectionsMarshal.GetValueRefOrAddDefault(textureRows, sampler.Name, out _);
+
+                if (GetTextureBinding(sampler, userConfigSampler) is { } binding)
+                {
+                    buffer.SetScalar(members[sampler.SlotMember], row.Set(table, binding));
+                }
+                else
+                {
+                    row.Release(table);
+                }
+            }
+        }
+
+        /// <summary>Gets the texture a sampler reads, or <see langword="null"/> when the material has none of the sampler type.</summary>
+        private TextureBinding? GetTextureBinding(ShaderLoader.SamplerDeclaration sampler, SamplerState? userConfigSampler)
+        {
+            if (textureBindings.TryGetValue(sampler.Name, out var setBinding))
+            {
+                return setBinding;
+            }
+
+            if (!Textures.TryGetValue(sampler.Name, out var texture))
+            {
+                return null;
+            }
+
+            var fileSampler = texture.DefaultSampler;
+            var samplerState = MaterialLoader.GetMaterialSampler(fileSampler.AddressS, fileSampler.AddressT, fileSampler.AddressR);
+
+            if (sampler.SamplerUserConfig && userConfigSampler is { } userConfig)
+            {
+                samplerState = userConfig;
+            }
+
+            var binding = new TextureBinding(texture, samplerState, sampler.SrgbRead);
+
+            // A handle read as another sampler type is undefined
+            if (BindlessTable.GetSamplerType(binding) != sampler.Type)
+            {
+                return null;
+            }
+
+            return binding;
+        }
+
+        /// <summary>Points a sampler at a binding, read over the texture of the same name in <see cref="Textures"/>.</summary>
+        internal void SetTexture(ShaderLoader.SamplerDeclaration sampler, in TextureBinding binding)
+        {
+            textureBindings[sampler.Name] = binding;
+
+            ref var row = ref CollectionsMarshal.GetValueRefOrAddDefault(textureRows, sampler.Name, out _);
+            SetUniform(sampler.SlotMember, row.Set(Shader.RendererContext.BindlessTable, binding));
+        }
+
+        /// <summary>Gets the sampler state of the <c>g_nTextureAddressMode</c> parameters, or <see langword="null"/> to keep the addressing of the texture file.</summary>
+        private SamplerState? GetUserConfigSampler()
+        {
+            var addressModeU = ToAddressMode(IntParams.GetValueOrDefault("g_nTextureAddressModeU"));
+            var addressModeV = ToAddressMode(IntParams.GetValueOrDefault("g_nTextureAddressModeV"));
+
+            // Wrap keeps the addressing the texture file suggests
+            if (addressModeU == RsTextureAddressMode.Wrap && addressModeV == RsTextureAddressMode.Wrap)
+            {
+                return null;
+            }
+
+            return MaterialLoader.GetMaterialSampler(addressModeU, addressModeV);
+
+            static RsTextureAddressMode ToAddressMode(long mode)
+                => mode is >= 0 and <= (long)RsTextureAddressMode.MirrorOnce
+                    ? (RsTextureAddressMode)mode
+                    : RsTextureAddressMode.Wrap;
         }
 
         [Conditional("DEBUG")]
@@ -609,12 +725,25 @@ namespace ValveResourceFormat.Renderer.Materials
             globals?.Buffer.Delete();
             globals = null;
 
+            if (textureRows.Count > 0)
+            {
+                var table = Shader.RendererContext.BindlessTable;
+
+                foreach (var name in textureRows.Keys)
+                {
+                    CollectionsMarshal.GetValueRefOrNullRef(textureRows, name).Release(table);
+                }
+
+                textureRows.Clear();
+            }
+
+            textureBindings.Clear();
+
             depthMaterial?.Delete();
             depthMaterial = null;
         }
 
         private RenderMaterial? depthMaterial;
-        private RenderTexture? depthColorTexture;
         private uint depthMaterialVersion;
 
         /// <summary>Gets the texture holding this material's color and opacity, under whichever name its shader gives it.</summary>
@@ -644,8 +773,15 @@ namespace ValveResourceFormat.Renderer.Materials
 
             depth.FloatParams["g_flAlphaTestReference"] = FloatParams.GetValueOrDefault("g_flAlphaTestReference", 0.5f);
 
-            // Without a color texture the alpha test would sample whatever the unit was left holding
-            depthColorTexture = GetColorTexture() ?? Context?.MaterialLoader.GetDefaultColor();
+            // Without a color texture the alpha test reads the default texture of its sampler
+            if (GetColorTexture() is { } colorTexture)
+            {
+                depth.Textures["g_tColor"] = colorTexture;
+            }
+            else
+            {
+                depth.Textures.Remove("g_tColor");
+            }
 
             return depth;
         }
@@ -663,11 +799,6 @@ namespace ValveResourceFormat.Renderer.Materials
                 if (shader.IsAlphaTestVariant)
                 {
                     GetDepthMaterial(shader).BindGlobals(shader);
-
-                    if (depthColorTexture != null)
-                    {
-                        shader.SetTexture("g_tColor", depthColorTexture);
-                    }
                 }
 
                 if (depthPass)
@@ -680,45 +811,6 @@ namespace ValveResourceFormat.Renderer.Materials
             }
 
             BindGlobals(shader, attributes);
-
-            boundSamplerUnits.Clear();
-
-            var userConfigSampler = 0;
-            if (shader.SamplerUserConfigUniforms.Count > 0)
-            {
-                var addressModeU = ToAddressMode(IntParams.GetValueOrDefault("g_nTextureAddressModeU"));
-                var addressModeV = ToAddressMode(IntParams.GetValueOrDefault("g_nTextureAddressModeV"));
-
-                // Wrapping on both axes is what the textures already do
-                if (addressModeU != RsTextureAddressMode.Wrap || addressModeV != RsTextureAddressMode.Wrap)
-                {
-                    userConfigSampler = MaterialLoader.GetMaterialSampler(addressModeU, addressModeV);
-                }
-
-                static RsTextureAddressMode ToAddressMode(long mode)
-                    => mode is >= 0 and <= (long)RsTextureAddressMode.MirrorOnce
-                        ? (RsTextureAddressMode)mode
-                        : RsTextureAddressMode.Wrap;
-            }
-
-            foreach (var (name, defaultTexture) in shader.Default.Textures)
-            {
-                var unit = shader.GetTextureUnit(name);
-
-                if (unit < 0)
-                {
-                    continue;
-                }
-
-                var texture = Textures.GetValueOrDefault(name, defaultTexture);
-                GL.BindTextureUnit(unit, texture.Handle);
-
-                if (userConfigSampler != 0 && shader.SamplerUserConfigUniforms.Contains(name))
-                {
-                    GL.BindSampler(unit, userConfigSampler);
-                    boundSamplerUnits.Add(unit);
-                }
-            }
 
             var renderState = GraphicsContext.RenderState;
             renderState.Apply(ComposeRenderState(renderState.CurrentPass, shader.IsInteriorVariant));
@@ -971,15 +1063,6 @@ namespace ValveResourceFormat.Renderer.Materials
             {
                 TryGetVariable(textureName, out var variable);
                 return material.Textures.TryGetValue(variable?.Name ?? textureName.Name, out texture);
-            }
-        }
-
-        /// <summary>Unbinds the samplers that were bound for this material's draw call.</summary>
-        public void PostRender()
-        {
-            foreach (var unit in boundSamplerUnits)
-            {
-                GL.BindSampler(unit, 0);
             }
         }
 

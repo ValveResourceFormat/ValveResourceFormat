@@ -225,8 +225,7 @@ namespace ValveResourceFormat.Renderer.PostProcess
             {
                 combinedLut?.Delete();
                 combinedLut = RenderTexture.Create3D(TextureTarget.Texture3D, dimensions, dimensions, dimensions, ImageFormat.RGBA8888, 1, "CombinedColorCorrectionLUT");
-                combinedLut.SetWrapMode(RsTextureAddressMode.Clamp);
-                combinedLut.SetFiltering(TextureMinFilter.Linear, TextureMagFilter.Linear);
+                combinedLut.DefaultSampler = SamplerState.LinearClamp;
             }
 
             var weights = Vector4.Zero;

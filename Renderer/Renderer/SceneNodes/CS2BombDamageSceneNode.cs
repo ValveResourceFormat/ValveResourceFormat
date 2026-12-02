@@ -89,8 +89,8 @@ public class CS2BombDamageSceneNode : SceneNode
         Debug.Assert(stream != null);
         resource.Read(stream);
 
-        var renderTexture = scene.RendererContext.MaterialLoader.LoadTexture(resource, srgbRead: true);
-        renderTexture.SetWrapMode(RsTextureAddressMode.Clamp);
+        var renderTexture = scene.RendererContext.MaterialLoader.LoadTexture(resource);
+        renderTexture.DefaultSampler = renderTexture.DefaultSampler.WithAddress(RsTextureAddressMode.Clamp);
         return renderTexture;
     }
 
@@ -200,8 +200,6 @@ public class CS2BombDamageSceneNode : SceneNode
         material.Render(renderShader);
 
         GL.DrawElementsInstancedBaseInstance(PrimitiveType.Triangles, indicesCount, DrawElementsType.UnsignedInt, 0, 1, Id);
-
-        material.PostRender();
     }
 
     private static string GetBombsiteDesignation(SceneNode bombTarget) => bombTarget.EntityData?.GetStringProperty("bomb_site_designation") switch

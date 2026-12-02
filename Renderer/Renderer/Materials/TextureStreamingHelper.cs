@@ -457,10 +457,12 @@ namespace ValveResourceFormat.Renderer.Materials
             // Made once for the whole way to the target, instead of growing a level at a time: every growth
             // is a new allocation, and the driver does not hand the old ones back
             var storageLevel = Math.Min(lastMip.ChainLevel, stream.TargetChainLevel);
+            var storage = texture.Handle;
 
             if (storageLevel < stream.AllocatedChainLevel)
             {
-                ReplaceStorage(stream, storageLevel);
+                storage = AllocateStorage(stream, storageLevel);
+                stream.AllocatedChainLevel = storageLevel;
             }
 
             var offset = 0;
@@ -469,25 +471,24 @@ namespace ValveResourceFormat.Renderer.Materials
             {
                 var mip = i == 0 ? bits.Mip : stream.Mips[stream.NextMip + i];
 
-                SubImageMip(stream, mip.ChainLevel - stream.AllocatedChainLevel, mip, source + offset);
+                SubImageMip(stream, storage, mip.ChainLevel - stream.AllocatedChainLevel, mip, source + offset);
                 offset += mip.BufferSize;
             }
 
+            // Samples only the levels whose data arrived
             stream.ResidentChainLevel = lastMip.ChainLevel;
-            UpdateBaseLevel(stream);
+            texture.SetStorage(storage, stream.ChainLevels - stream.AllocatedChainLevel, stream.ResidentChainLevel - stream.AllocatedChainLevel);
         }
 
-        private static void SubImageMip(StreamedTexture stream, int level, in PlannedMip mip, nint data)
+        private static void SubImageMip(StreamedTexture stream, int storage, int level, in PlannedMip mip, nint data)
         {
-            var texture = stream.Texture;
-
             if (stream.Format.IsBlockCompressed())
             {
-                GL.CompressedTextureSubImage2D(texture.Handle, level, 0, 0, mip.Width, mip.Height, (PixelFormat)stream.SizedInternalFormat, mip.BufferSize, data);
+                GL.CompressedTextureSubImage2D(storage, level, 0, 0, mip.Width, mip.Height, (PixelFormat)stream.SizedInternalFormat, mip.BufferSize, data);
             }
             else
             {
-                GL.TextureSubImage2D(texture.Handle, level, 0, 0, mip.Width, mip.Height, stream.Format.ToGLPixelFormat(), stream.Format.ToGLPixelType(), data);
+                GL.TextureSubImage2D(storage, level, 0, 0, mip.Width, mip.Height, stream.Format.ToGLPixelFormat(), stream.Format.ToGLPixelType(), data);
             }
         }
 
@@ -499,16 +500,24 @@ namespace ValveResourceFormat.Renderer.Materials
             }
         }
 
-        // Immutable storage cannot change size, so a different top level means a new texture object
         private static void ReplaceStorage(StreamedTexture stream, int chainLevel)
         {
-            var texture = stream.Texture;
+            var storage = AllocateStorage(stream, chainLevel);
+
+            stream.AllocatedChainLevel = chainLevel;
+            stream.ResidentChainLevel = Math.Max(stream.ResidentChainLevel, chainLevel);
+            stream.Texture.SetStorage(storage, stream.ChainLevels - chainLevel, stream.ResidentChainLevel - chainLevel);
+        }
+
+        // Immutable storage cannot change size, so a different top level means a new texture object
+        private static int AllocateStorage(StreamedTexture stream, int chainLevel)
+        {
             var levels = stream.ChainLevels - chainLevel;
             var width = MathUtils.MipLevelSize(stream.AllocWidth, chainLevel);
             var height = MathUtils.MipLevelSize(stream.AllocHeight, chainLevel);
 
-            var newHandle = GraphicsDevice.CreateTexture(TextureTarget.Texture2D, stream.Name);
-            GL.TextureStorage2D(newHandle, levels, stream.SizedInternalFormat, width, height);
+            var storage = GraphicsDevice.CreateTexture(TextureTarget.Texture2D, stream.Name);
+            GL.TextureStorage2D(storage, levels, stream.SizedInternalFormat, width, height);
 
             for (var c = Math.Max(stream.ResidentChainLevel, chainLevel); c < stream.ChainLevels; c++)
             {
@@ -516,22 +525,12 @@ namespace ValveResourceFormat.Renderer.Materials
                 var levelHeight = MathUtils.MipLevelSize(stream.AllocHeight, c);
 
                 GL.CopyImageSubData(
-                    texture.Handle, ImageTarget.Texture2D, c - stream.AllocatedChainLevel, 0, 0, 0,
-                    newHandle, ImageTarget.Texture2D, c - chainLevel, 0, 0, 0,
+                    stream.Texture.Handle, ImageTarget.Texture2D, c - stream.AllocatedChainLevel, 0, 0, 0,
+                    storage, ImageTarget.Texture2D, c - chainLevel, 0, 0, 0,
                     levelWidth, levelHeight, 1);
             }
 
-            texture.ReplaceHandle(newHandle, levels);
-            stream.AllocatedChainLevel = chainLevel;
-            stream.ResidentChainLevel = Math.Max(stream.ResidentChainLevel, chainLevel);
-            UpdateBaseLevel(stream);
-        }
-
-        // Samples only the levels whose data arrived
-        private static void UpdateBaseLevel(StreamedTexture stream)
-        {
-            var levels = stream.ChainLevels - stream.AllocatedChainLevel;
-            stream.Texture.SetBaseMaxLevel(stream.ResidentChainLevel - stream.AllocatedChainLevel, levels - 1);
+            return storage;
         }
 
         /// <summary>

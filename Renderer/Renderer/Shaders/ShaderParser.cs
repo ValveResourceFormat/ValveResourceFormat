@@ -94,6 +94,34 @@ namespace ValveResourceFormat.Renderer.Shaders
         private static bool IsPackableUniformName(string name)
             => name.StartsWith("g_", StringComparison.Ordinal) || name.StartsWith("F_", StringComparison.Ordinal);
 
+        /// <summary>Suffix of the <c>uint</c> <see cref="GlobalsLayout.BlockName"/> member that holds the <see cref="BindlessTable"/> row of a sampler.</summary>
+        public const string SlotSuffix = "_Slot";
+
+        /// <summary>
+        /// Suffix of the loose <c>uint</c> uniform that holds the row of a sampler with <see cref="HasRowUniform"/>.
+        /// The linker drops it from a variant that never reads the sampler, see <see cref="Shader.ReadsSceneColor"/>.
+        /// </summary>
+        public const string ReservedRowSuffix = "_Row";
+
+        /// <summary>Reserved sampler of the resolved scene color.</summary>
+        public const string SceneColorSampler = "g_tSceneColor";
+
+        /// <summary>Reserved sampler of the resolved scene depth.</summary>
+        public const string SceneDepthSampler = "g_tSceneDepth";
+
+        /// <summary>Reserved sampler of the screen space ambient occlusion.</summary>
+        public const string SsaoSampler = "g_tSsao";
+
+        /// <summary>Gets whether a reserved sampler reads its row through a loose uniform, whose use sets a flag of the drawing view.</summary>
+        /// <param name="name">The reserved sampler name.</param>
+        public static bool HasRowUniform(string name) => name is SceneColorSampler or SceneDepthSampler or SsaoSampler;
+
+        private const string BindlessTextureExtension = "#extension GL_ARB_bindless_texture : require";
+
+        /// <summary>The GLSL declaration of the <see cref="BindlessTable"/> handle buffer, prepended to every stage of a shader that declares samplers.</summary>
+        internal static readonly string BindlessHandlesBlockSource = string.Create(CultureInfo.InvariantCulture,
+            $"layout(std430, binding = {(int)ReservedBufferSlots.BindlessHandles}) readonly buffer BindlessHandles\n{{\n    uvec2 g_BindlessHandles[];\n}};\n");
+
         private readonly StringBuilder builder = new(1024);
 
         /// <summary>Clears the internal <see cref="StringBuilder"/> so it is ready for the next preprocessing pass.</summary>
@@ -477,27 +505,15 @@ namespace ValveResourceFormat.Renderer.Shaders
 
                 parsedData.Uniforms.Add(uniformName);
 
-                if (uniformType.StartsWith("sampler", StringComparison.Ordinal) && MaterialLoader.IsReservedTexture(uniformName))
-                {
-                    parsedData.ReservedTextures.Add(uniformName);
-                }
-
                 if (match.Groups["SrgbRead"].Success)
                 {
                     parsedData.SrgbUniforms.Add(uniformName);
                 }
-                if (match.Groups["SamplerUserConfig"].Success)
-                {
-                    parsedData.SamplerUserConfigUniforms.Add(uniformName);
-                }
-                if (match.Groups["RepresentativeTexture"].Success)
-                {
-                    if (parsedData.RepresentativeTexture != null && parsedData.RepresentativeTexture != uniformName)
-                    {
-                        throw new ShaderCompilerException($"Line {file.LineNumber} in '{file.Name}' marks '{uniformName}' as the representative texture, but '{parsedData.RepresentativeTexture}' already is");
-                    }
 
-                    parsedData.RepresentativeTexture = uniformName;
+                if (uniformType.Contains("sampler", StringComparison.Ordinal))
+                {
+                    AddSampler(file, match, uniformType, uniformName);
+                    return true;
                 }
 
                 var arrayText = match.Groups["Array"].Value;
@@ -531,6 +547,88 @@ namespace ValveResourceFormat.Renderer.Shaders
                 builder.Append('\n');
 
                 return true;
+            }
+
+            /// <summary>Replaces a sampler declaration with a define that constructs the sampler from its <see cref="BindlessTable"/> row.</summary>
+            private void AddSampler(SourceFile file, Match match, string glslType, string name)
+            {
+                if (match.Groups["Array"].Success || glslType.Contains('[', StringComparison.Ordinal))
+                {
+                    throw new ShaderCompilerException($"Line {file.LineNumber} in '{file.Name}' declares sampler array '{name}', declare one sampler per texture");
+                }
+
+                if (!BindlessTable.TryGetSamplerType(glslType, out var type))
+                {
+                    throw new ShaderCompilerException($"Line {file.LineNumber} in '{file.Name}' declares '{name}' as '{glslType}', which has no {nameof(BindlessSamplerType)}");
+                }
+
+                ReservedTextureSlots? reservedSlot = null;
+                var slotMember = string.Concat(name, SlotSuffix);
+                string row;
+
+                if (MaterialLoader.ReservedTextureSlotByName.TryGetValue(name, out var reserved))
+                {
+                    if (reserved.Type != type)
+                    {
+                        throw new ShaderCompilerException($"Line {file.LineNumber} in '{file.Name}' declares reserved sampler '{name}' as '{glslType}', but its row holds a {reserved.Type}");
+                    }
+
+                    reservedSlot = reserved.Slot;
+                    row = ((int)reserved.Slot).ToString(CultureInfo.InvariantCulture);
+
+                    if (HasRowUniform(name))
+                    {
+                        var rowUniform = string.Concat(name, ReservedRowSuffix);
+
+                        // Declared once per stage, as a stage can declare the sampler again
+                        builder.Append("#ifndef ");
+                        builder.Append(name);
+                        builder.Append("\nuniform uint ");
+                        builder.Append(rowUniform);
+                        builder.Append(" = ");
+                        builder.Append(row);
+                        builder.Append(";\n#endif\n");
+                        AppendLineNumber(file.LineNumber - 1, file.Number);
+
+                        row = rowUniform;
+                    }
+                }
+                else
+                {
+                    row = slotMember;
+
+                    // A material without this texture reads a default picked by sampler type and name
+                    var defaultRow = BindlessTable.GetDefaultRow(name, type).ToString(CultureInfo.InvariantCulture);
+                    parsedData.GlobalsDeclarations.Add(new GlobalsDeclaration(row, GlobalsType.Uint, defaultRow, SrgbRead: false));
+                }
+
+                if (match.Groups["RepresentativeTexture"].Success)
+                {
+                    if (parsedData.RepresentativeTexture != null && parsedData.RepresentativeTexture != name)
+                    {
+                        throw new ShaderCompilerException($"Line {file.LineNumber} in '{file.Name}' marks '{name}' as the representative texture, but '{parsedData.RepresentativeTexture}' already is");
+                    }
+
+                    parsedData.RepresentativeTexture = name;
+                }
+
+                // Both stages of a shader can declare the same sampler
+                if (parsedData.Samplers.TryGetValue(name, out var existing) && existing.Type != type)
+                {
+                    throw new ShaderCompilerException($"Line {file.LineNumber} in '{file.Name}' declares '{name}' as '{glslType}', but another stage declares it as a {existing.Type}");
+                }
+
+                parsedData.Samplers[name] = new SamplerDeclaration(name, type, match.Groups["SrgbRead"].Success, match.Groups["SamplerUserConfig"].Success,
+                    reservedSlot, slotMember);
+                parsedData.Extensions.Add(BindlessTextureExtension);
+
+                builder.Append("#define ");
+                builder.Append(name);
+                builder.Append(' ');
+                builder.Append(glslType);
+                builder.Append("(g_BindlessHandles[");
+                builder.Append(row);
+                builder.Append("])\n");
             }
 
             private static int ParseArrayLength(string uniformName, string arrayText, GlobalsType type, bool hasInitializer)

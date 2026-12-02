@@ -6,21 +6,26 @@
 #define S_TYPE_TEXTURECUBEMAP 0
 #define S_TYPE_TEXTURECUBEMAPARRAY 0
 
+uniform sampler2D g_tInputTexture2D;
+uniform sampler3D g_tInputTexture3D;
+uniform sampler2DArray g_tInputTexture2DArray;
+uniform samplerCube g_tInputTextureCube;
+uniform samplerCubeArray g_tInputTextureCubeArray;
+
 #if S_TYPE_TEXTURE2D == 1
-    #define TEXTURE_TYPE sampler2D
+    #define INPUT_TEXTURE g_tInputTexture2D
 #elif S_TYPE_TEXTURE3D == 1
-    #define TEXTURE_TYPE sampler3D
+    #define INPUT_TEXTURE g_tInputTexture3D
 #elif S_TYPE_TEXTURE2DARRAY == 1
-    #define TEXTURE_TYPE sampler2DArray
+    #define INPUT_TEXTURE g_tInputTexture2DArray
 #elif S_TYPE_TEXTURECUBEMAP == 1
-    #define TEXTURE_TYPE samplerCube
+    #define INPUT_TEXTURE g_tInputTextureCube
 #elif S_TYPE_TEXTURECUBEMAPARRAY == 1
-    #define TEXTURE_TYPE samplerCubeArray
+    #define INPUT_TEXTURE g_tInputTextureCubeArray
 #else
-    #error "Missing TEXTURE_TYPE"
+    #error "Missing INPUT_TEXTURE"
 #endif
 
-uniform TEXTURE_TYPE g_tInputTexture;
 uniform vec4 g_vInputTextureSize;
 
 #include "common/utils.slang"
@@ -160,7 +165,7 @@ void main()
     #if S_TYPE_TEXTURE2D == 1 || S_TYPE_TEXTURECUBEMAP == 1
         vec2 vTexCoord = vScreenCoords;
     #elif S_TYPE_TEXTURE3D == 1
-        vec3 vTexCoord = vec3(vScreenCoords, (g_nSelectedDepth + 0.5) / float(textureSize(g_tInputTexture, g_nSelectedMip).z));
+        vec3 vTexCoord = vec3(vScreenCoords, (g_nSelectedDepth + 0.5) / float(textureSize(INPUT_TEXTURE, g_nSelectedMip).z));
     #elif S_TYPE_TEXTURE2DARRAY == 1 || S_TYPE_TEXTURECUBEMAPARRAY == 1
         vec3 vTexCoord = vec3(vScreenCoords, g_nSelectedDepth);
     #else
@@ -233,7 +238,7 @@ void main()
         #define vSampleCoords vTexCoord
     #endif
 
-    vec4 vColor = textureLod(g_tInputTexture, vSampleCoords, float(g_nSelectedMip));
+    vec4 vColor = textureLod(INPUT_TEXTURE, vSampleCoords, float(g_nSelectedMip));
 
     // similar to a channel mapping value of 0x00020103
     if ((g_nDecodeFlags & Dxt5nm_AlphaGreen) != 0)

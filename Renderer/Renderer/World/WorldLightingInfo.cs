@@ -22,7 +22,7 @@ namespace ValveResourceFormat.Renderer.World
     public class WorldLightingInfo(Scene scene) : IParticleLighting
     {
         /// <summary>Gets the lightmap textures indexed by uniform name.</summary>
-        public Dictionary<string, RenderTexture> Lightmaps { get; } = [];
+        public Dictionary<string, TextureBinding> Lightmaps { get; } = [];
         /// <summary>Gets the list of scene light probes.</summary>
         public List<SceneLightProbe> LightProbes { get; } = [];
         /// <summary>Gets the atlas the light probes sample, once <see cref="BuildProbeAtlas"/> has run.</summary>
@@ -143,13 +143,15 @@ namespace ValveResourceFormat.Renderer.World
         private Dictionary<string, int> LightCookieSlices { get; } = new(StringComparer.OrdinalIgnoreCase);
         private RenderTexture? LightCookieVolume;
         private bool LightCookiesLoaded;
-        private static readonly SamplerState CookieSamplerClampBorder = new(RsTextureAddressMode.Border, RsTextureAddressMode.Border);
-        private static readonly SamplerState CookieSamplerWrap = new(RsTextureAddressMode.Wrap, RsTextureAddressMode.Wrap);
+        private static readonly SamplerState CookieSamplerClampBorder = new(TextureMinFilter.LinearMipmapLinear, TextureMagFilter.Linear,
+            RsTextureAddressMode.Border, RsTextureAddressMode.Border, RsTextureAddressMode.Wrap);
         private bool WarnedAboutTooManyLights;
 
-        /// <summary>Binds the scene's lightmap, light probe atlas, and barn light cookie textures to their reserved units.</summary>
-        public void BindLightmapTextures()
+        /// <summary>Points the reserved rows at the scene's lightmap, light probe atlas, and barn light cookie textures.</summary>
+        public void SetLightmapTextures()
         {
+            var table = scene.RendererContext.BindlessTable;
+
             foreach (var (name, texture) in Lightmaps)
             {
                 if (!MaterialLoader.ReservedTextureSlotByName.TryGetValue(name, out var lightmapSlot))
@@ -158,45 +160,38 @@ namespace ValveResourceFormat.Renderer.World
                     continue;
                 }
 
-                GL.BindTextureUnit((int)lightmapSlot, texture.Handle);
+                table.Rewrite(lightmapSlot.Slot, texture);
             }
 
             // Shaders always declare the array, and sample nothing from it in a scene without environment maps
             var envMapArray = EnvMapArray ?? scene.RendererContext.MaterialLoader.GetDefaultCubeArray();
-            GL.BindTextureUnit((int)ReservedTextureSlots.EnvironmentMap, envMapArray.Handle);
+            table.Rewrite(ReservedTextureSlots.EnvironmentMap, new TextureBinding(envMapArray, srgb: true));
 
             if (ProbeAtlas != null)
             {
                 // A texture no volume has is still sampled, and reads as no direct light and no shadow
                 var noDirectLight = scene.RendererContext.MaterialLoader.GetDefaultBlackVolume();
 
-                BindProbeTexture("g_tLPV_Irradiance", ProbeAtlas.Irradiance);
-                BindProbeTexture("g_tLPV_Indices", ProbeAtlas.DirectLightIndices ?? noDirectLight);
-                BindProbeTexture("g_tLPV_Scalars", ProbeAtlas.DirectLightScalars ?? noDirectLight);
-                BindProbeTexture("g_tLPV_Shadows", ProbeAtlas.DirectLightShadows ?? noDirectLight);
+                table.Rewrite(ReservedTextureSlots.LightProbeIrradiance, new TextureBinding(ProbeAtlas.Irradiance, srgb: true));
+                table.Rewrite(ReservedTextureSlots.LightProbeIndices, ProbeAtlas.DirectLightIndices ?? noDirectLight);
+                table.Rewrite(ReservedTextureSlots.LightProbeScalars, ProbeAtlas.DirectLightScalars ?? noDirectLight);
+                table.Rewrite(ReservedTextureSlots.LightProbeShadows, ProbeAtlas.DirectLightShadows ?? noDirectLight);
             }
 
-            // Always bind something, even when the scene has no cookies: the cookie samplers are 2D arrays,
-            // and leaving their reserved units empty makes shaders sample an incomplete texture.
             var cookieAtlas = BarnLightCookieAtlas ?? (DefaultCookieAtlas ??= CreateDefaultCookieAtlas());
 
-            GL.BindTextureUnit((int)ReservedTextureSlots.LightCookieTexture, cookieAtlas.Handle);
-            GL.BindSampler((int)ReservedTextureSlots.LightCookieTexture, GraphicsDevice.GetSampler(CookieSamplerClampBorder));
+            table.Rewrite(ReservedTextureSlots.LightCookieTexture, new TextureBinding(cookieAtlas, CookieSamplerClampBorder));
+            table.Rewrite(ReservedTextureSlots.LightCookieTextureWrap, new TextureBinding(cookieAtlas, SamplerState.TrilinearWrap));
 
-            GL.BindTextureUnit((int)ReservedTextureSlots.LightCookieTextureWrap, cookieAtlas.Handle);
-            GL.BindSampler((int)ReservedTextureSlots.LightCookieTextureWrap, GraphicsDevice.GetSampler(CookieSamplerWrap));
-
-            BindLightCookieVolume();
+            SetLightCookieVolume();
         }
 
-        /// <summary>Binds the light cookie volume of spot lights, or a black one when the scene has none.</summary>
-        public void BindLightCookieVolume()
+        /// <summary>Points the reserved row at the light cookie volume of spot lights, or a black one when the scene has none.</summary>
+        public void SetLightCookieVolume()
         {
-            // The light cookie volume is a 3D sampler, so it needs a texture of its own kind bound as well
             var cookieVolume = LightCookieVolume ?? scene.RendererContext.MaterialLoader.GetDefaultBlackVolume();
 
-            GL.BindTextureUnit((int)ReservedTextureSlots.LightCookieVolume, cookieVolume.Handle);
-            GL.BindSampler((int)ReservedTextureSlots.LightCookieVolume, GraphicsDevice.GetSampler(CookieSamplerClampBorder));
+            scene.RendererContext.BindlessTable.Rewrite(ReservedTextureSlots.LightCookieVolume, new TextureBinding(cookieVolume, CookieSamplerClampBorder, Srgb: true));
         }
 
         /// <summary>
@@ -296,18 +291,6 @@ namespace ValveResourceFormat.Renderer.World
         {
             ProbeAtlas?.Delete();
             ProbeAtlas = null;
-        }
-
-        /// <summary>Binds a light probe volume texture to the unit its sampler reads.</summary>
-        private static void BindProbeTexture(string samplerName, RenderTexture? texture)
-        {
-            if (texture == null)
-            {
-                return;
-            }
-
-            var slot = MaterialLoader.ReservedTextureSlotByName[samplerName];
-            GL.BindTextureUnit((int)slot, texture.Handle);
         }
 
         /// <summary>
@@ -1219,7 +1202,7 @@ namespace ValveResourceFormat.Renderer.World
                 return;
             }
 
-            var cookieVolume = scene.RendererContext.MaterialLoader.GetTexture(LightCookieTexturePath, srgbRead: true);
+            var cookieVolume = scene.RendererContext.MaterialLoader.GetTexture(LightCookieTexturePath);
 
             if (cookieVolume.Target != TextureTarget.Texture3D)
             {
@@ -1253,7 +1236,7 @@ namespace ValveResourceFormat.Renderer.World
             {
                 if (light.CookieTexturePath != null && BarnLightCookiePaths.TryAdd(light.CookieTexturePath, cookieTextures.Count + 1))
                 {
-                    var tex = scene.RendererContext.MaterialLoader.GetTexture(light.CookieTexturePath, true);
+                    var tex = scene.RendererContext.MaterialLoader.GetTexture(light.CookieTexturePath);
                     cookieTextures.Add(tex);
                 }
             }
@@ -1305,7 +1288,8 @@ namespace ValveResourceFormat.Renderer.World
             {
                 var tex = textures[i];
 
-                GL.NamedFramebufferTexture(readFbo, FramebufferAttachment.ColorAttachment0, tex.Handle, 0);
+                // Read through the sRGB view to match the atlas format
+                GL.NamedFramebufferTexture(readFbo, FramebufferAttachment.ColorAttachment0, tex.GetReadHandle(srgb: true), 0);
                 GL.NamedFramebufferTextureLayer(drawFbo, FramebufferAttachment.ColorAttachment0, atlas.Handle, 0, i + 1);
 
                 GL.BlitNamedFramebuffer(readFbo, drawFbo,

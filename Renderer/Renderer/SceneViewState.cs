@@ -470,9 +470,9 @@ public sealed class SceneViewState
         }
 
         // A draw before the grab reads the depth copy of the previous frame
-        var reservedTextures = request.Call.Material.Shader.ReservedTexturesUsed;
-        WantsSceneDepth = WantsSceneDepth || reservedTextures.Contains("g_tSceneDepth");
-        WantsSsao = WantsSsao || reservedTextures.Contains("g_tSsao");
+        var shader = request.Call.Material.Shader;
+        WantsSceneDepth = WantsSceneDepth || shader.ReadsSceneDepth;
+        WantsSsao = WantsSsao || shader.ReadsSsao;
 
         queueList.Add(request);
     }

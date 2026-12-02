@@ -601,8 +601,7 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
                 ColorCorrectionLutDimensions = resolution;
 
                 ColorCorrectionLUT = RenderTexture.Create3D(TextureTarget.Texture3D, resolution, resolution, resolution, ImageFormat.RGBA8888, 1, nameof(ColorCorrectionLUT));
-                ColorCorrectionLUT.SetWrapMode(RsTextureAddressMode.Clamp);
-                ColorCorrectionLUT.SetFiltering(TextureMinFilter.Linear, TextureMagFilter.Linear);
+                ColorCorrectionLUT.DefaultSampler = SamplerState.LinearClamp;
                 GL.TextureSubImage3D(ColorCorrectionLUT.Handle, 0, 0, 0, 0, resolution, resolution, resolution, PixelFormat.Rgba, PixelType.UnsignedByte, data);
             }
         }

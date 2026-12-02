@@ -188,7 +188,7 @@ public class GLTextureDecoder : IHardwareTextureDecoder, IDisposable
 
     private bool DrawAndReadBack(DecodeRequest request, RenderTexture inputTexture)
     {
-        inputTexture.SetFiltering(TextureMinFilter.NearestMipmapNearest, TextureMagFilter.Nearest);
+        inputTexture.DefaultSampler = inputTexture.DefaultSampler.WithFilter(TextureMinFilter.NearestMipmapNearest, TextureMagFilter.Nearest);
 
         var framebufferFormat = request.Bitmap.ColorType switch
         {
@@ -233,7 +233,7 @@ public class GLTextureDecoder : IHardwareTextureDecoder, IDisposable
 
         shader.Use();
 
-        shader.SetTexture("g_tInputTexture", inputTexture);
+        shader.SetTexture(GetInputTextureSampler(inputTexture.Target), inputTexture);
         shader.SetUniform("g_vViewportSize", new Vector2(blockWidth, blockHeight));
         shader.SetUniform("g_vInputTextureSize", new Vector4(
             blockWidth, blockHeight, inputTexture.Depth, inputTexture.NumMipLevels
@@ -267,7 +267,13 @@ public class GLTextureDecoder : IHardwareTextureDecoder, IDisposable
 
     private void Dispose_ThreadResources()
     {
-        GraphicsContext?.End();
+        if (GraphicsContext != null)
+        {
+            // Releases the bindless handles while the GL context is still current
+            RendererContext.Dispose();
+            GraphicsContext.End();
+        }
+
         NativeWindowFactory.Destroy(GLWindowContext);
     }
 
@@ -317,6 +323,17 @@ public class GLTextureDecoder : IHardwareTextureDecoder, IDisposable
         TextureTarget.Texture2DArray => "S_TYPE_TEXTURE2DARRAY",
         TextureTarget.TextureCubeMap => "S_TYPE_TEXTURECUBEMAP",
         TextureTarget.TextureCubeMapArray => "S_TYPE_TEXTURECUBEMAPARRAY",
+        _ => throw new UnexpectedMagicException("Unsupported texture type", (int)target, target.ToString())
+    };
+
+    /// <summary>Gets the <c>texture_decode</c> sampler of the type that reads <paramref name="target"/>.</summary>
+    public static string GetInputTextureSampler(TextureTarget target) => target switch
+    {
+        TextureTarget.Texture2D => "g_tInputTexture2D",
+        TextureTarget.Texture3D => "g_tInputTexture3D",
+        TextureTarget.Texture2DArray => "g_tInputTexture2DArray",
+        TextureTarget.TextureCubeMap => "g_tInputTextureCube",
+        TextureTarget.TextureCubeMapArray => "g_tInputTextureCubeArray",
         _ => throw new UnexpectedMagicException("Unsupported texture type", (int)target, target.ToString())
     };
 }

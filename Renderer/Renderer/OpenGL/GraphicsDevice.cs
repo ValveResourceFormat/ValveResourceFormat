@@ -59,7 +59,7 @@ public sealed class GraphicsDevice
     public static int CreateTexture(TextureTarget target, string name) => Current.CreateTextureCore(target, name);
 
     /// <summary>Creates a texture view over a subrange of another texture's storage.</summary>
-    public static int CreateTextureView(int texture, TextureTarget target, ImageFormat format, int minLevel, int numLevels, int minLayer, int numLayers, string name)
+    public static int CreateTextureView(int texture, TextureTarget target, SizedInternalFormat format, int minLevel, int numLevels, int minLayer, int numLayers, string name)
         => Current.CreateTextureViewCore(texture, target, format, minLevel, numLevels, minLayer, numLayers, name);
 
     /// <summary>Gets the sampler object of a sampler state, created on first use and kept until <see cref="DeleteSamplers"/>.</summary>
@@ -117,11 +117,11 @@ public sealed class GraphicsDevice
         return handle;
     }
 
-    private int CreateTextureViewCore(int texture, TextureTarget target, ImageFormat format, int minLevel, int numLevels, int minLayer, int numLayers, string name)
+    private int CreateTextureViewCore(int texture, TextureTarget target, SizedInternalFormat format, int minLevel, int numLevels, int minLayer, int numLayers, string name)
     {
         // A view needs a name without a target yet, which only the non-DSA path hands out.
         var handle = GL.GenTexture();
-        GL.TextureView(handle, target, texture, (PixelInternalFormat)format.ToGLSizedInternalFormat(), minLevel, numLevels, minLayer, numLayers);
+        GL.TextureView(handle, target, texture, (PixelInternalFormat)format, minLevel, numLevels, minLayer, numLayers);
         Label(ObjectLabelIdentifier.Texture, handle, name);
         return handle;
     }

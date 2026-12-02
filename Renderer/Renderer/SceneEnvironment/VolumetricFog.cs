@@ -404,8 +404,7 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
             indirectStrength = entity.GetFloatProperty("indirectstrength", 1f);
 
             irradiance = rendererContext.MaterialLoader.GetTexture(textureName);
-            irradiance.SetWrapMode(RsTextureAddressMode.Clamp);
-            irradiance.SetFiltering(TextureMinFilter.Linear, TextureMagFilter.Linear);
+            irradiance.DefaultSampler = SamplerState.LinearClamp;
         }
 
         /// <summary>Lights and accumulates the fog for the view that is bound.</summary>
@@ -508,11 +507,11 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
                 shader.SetUniform("g_vFogBarnLight", barnLightParams.AsSpan(0, barnLightCount));
             }
 
-            scene.LightingInfo.BindLightCookieVolume();
+            scene.LightingInfo.SetLightCookieVolume();
 
-            GL.BindTextureUnit((int)ReservedTextureSlots.BarnLightShadowDepth, shadowDepth.Handle);
+            shader.SetTexture("g_tBarnLightShadowDepth", shadowDepth);
 
-            // Bound even without fog shadows, so the shadow sampler never sees a material texture left on the unit
+            // Set even without fog shadows, so the row never keeps the atlas of an earlier frame
             var fogShadowAtlas = shadowDepth;
 
             if (fogShadowDepth != null && shadowSlotCount > 0)
@@ -544,8 +543,7 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
         private RenderTexture CreateFogTexture(string name)
         {
             var texture = RenderTexture.Create3D(TextureTarget.Texture3D, GridWidth, GridHeight, gridDepth, ImageFormat.RGBA16161616F, 1, name);
-            texture.SetWrapMode(RsTextureAddressMode.Clamp);
-            texture.SetFiltering(TextureMinFilter.Linear, TextureMagFilter.Linear);
+            texture.DefaultSampler = SamplerState.LinearClamp;
             return texture;
         }
 

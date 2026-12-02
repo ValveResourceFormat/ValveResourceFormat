@@ -1,4 +1,5 @@
 using OpenTK.Graphics.OpenGL;
+using ValveResourceFormat.Renderer.Buffers;
 using ValveResourceFormat.Renderer.SceneEnvironment;
 
 namespace ValveResourceFormat.Renderer.World
@@ -68,24 +69,24 @@ namespace ValveResourceFormat.Renderer.World
         }
 
         /// <summary>
-        /// Binds the volumetric fog volume to its texture unit, for the views that read it.
+        /// Points the reserved row at the volumetric fog volume, for the views that read it.
         /// </summary>
-        internal void BindVolumetricFog()
+        internal void SetVolumetricFog(BindlessTable table)
         {
             if (Volumetric?.Volume is { } volume)
             {
-                GL.BindTextureUnit((int)ReservedTextureSlots.FogVolume, volume.Handle);
+                table.Rewrite(ReservedTextureSlots.FogVolume, volume);
             }
         }
 
         /// <summary>
-        /// Binds the gradient fog texture to its texture unit, for the shaders that fog with one.
+        /// Points the reserved row at the gradient fog texture, for the shaders that fog with one.
         /// </summary>
-        internal void BindGradientFogTexture()
+        internal void SetGradientFogTexture(BindlessTable table)
         {
             if (GradientFogActive && GradientFog?.Texture is { } texture)
             {
-                GL.BindTextureUnit((int)ReservedTextureSlots.GradientFogTexture, texture.Handle);
+                table.Rewrite(ReservedTextureSlots.GradientFogTexture, new TextureBinding(texture, srgb: true));
             }
         }
 

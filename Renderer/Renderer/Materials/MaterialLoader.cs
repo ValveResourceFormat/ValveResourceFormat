@@ -23,7 +23,6 @@ namespace ValveResourceFormat.Renderer.Materials
         private readonly List<RenderMaterial> OwnedMaterials = [];
 
         private readonly Dictionary<string, RenderTexture> Textures = [];
-        private readonly Dictionary<string, RenderTexture> TexturesSrgb = [];
         private readonly RendererContext RendererContext;
         private RenderTexture? ErrorTexture;
         private RenderMaterial? ErrorMaterial;
@@ -32,8 +31,12 @@ namespace ValveResourceFormat.Renderer.Materials
         private RenderTexture? DefaultColor;
         private RenderTexture? DefaultVolume;
         private RenderTexture? DefaultBlackVolume;
+        private RenderTexture? DefaultCube;
         private RenderTexture? DefaultCubeArray;
         private RenderTexture? DefaultTextureArray;
+        private RenderTexture? DefaultMultisample;
+        private RenderTexture? DefaultShadow;
+        private RenderTexture? DefaultShadowArray;
         /// <summary>Gets or sets the maximum anisotropy level applied to newly loaded textures when anisotropic filtering is enabled.</summary>
         public static float MaxTextureMaxAnisotropy { get; set; }
 
@@ -69,13 +72,6 @@ namespace ValveResourceFormat.Renderer.Materials
             }
 
             Textures.Clear();
-
-            foreach (var item in TexturesSrgb)
-            {
-                item.Value.Delete();
-            }
-
-            TexturesSrgb.Clear();
 
             RendererContext.TextureStreaming.CancelAllStreaming();
             RendererContext.TextureStreaming.DeleteStaging();
@@ -151,8 +147,7 @@ namespace ValveResourceFormat.Renderer.Materials
                     continue;
                 }
 
-                var srgbRead = mat.Shader.SrgbUniforms.Contains(textureName);
-                mat.Textures[textureName] = GetCachedTexture(texturePath, srgbRead, anisotropicFiltering: true, streaming: true, sizedByMeshes: true);
+                mat.Textures[textureName] = GetCachedTexture(texturePath, streaming: true, sizedByMeshes: true);
             }
 
             return mat;
@@ -160,28 +155,18 @@ namespace ValveResourceFormat.Renderer.Materials
 
         /// <summary>Returns a cached <see cref="RenderTexture"/> for the given path, loading it on first access.</summary>
         /// <param name="name">The compiled texture resource path.</param>
-        /// <param name="srgbRead">Whether to interpret the texture data in sRGB color space.</param>
-        /// <param name="anisotropicFiltering">Whether to apply anisotropic filtering when <see cref="MaxTextureMaxAnisotropy"/> is sufficient.</param>
         /// <param name="streaming">Whether mips may arrive over later frames.</param>
-        public RenderTexture GetTexture(string name, bool srgbRead = false, bool anisotropicFiltering = false, bool streaming = false)
-            => GetCachedTexture(name, srgbRead, anisotropicFiltering, streaming, sizedByMeshes: false);
+        public RenderTexture GetTexture(string name, bool streaming = false)
+            => GetCachedTexture(name, streaming, sizedByMeshes: false);
 
         // A texture only materials use streams to the resolution the meshes drawing it need. Any other user,
         // such as a particle, has no mesh to measure, so it gets the whole chain.
-        private RenderTexture GetCachedTexture(string name, bool srgbRead, bool anisotropicFiltering, bool streaming, bool sizedByMeshes)
+        private RenderTexture GetCachedTexture(string name, bool streaming, bool sizedByMeshes)
         {
-            // TODO: Create texture view for srgb textures
-            var cache = srgbRead ? TexturesSrgb : Textures;
-
-            if (!cache.TryGetValue(name, out var tex))
+            if (!Textures.TryGetValue(name, out var tex))
             {
-                tex = LoadTexture(name, srgbRead, async: streaming);
-                cache.Add(name, tex);
-
-                if (anisotropicFiltering && MaxTextureMaxAnisotropy >= 4)
-                {
-                    tex.SetMaxAnisotropy(MaxTextureMaxAnisotropy);
-                }
+                tex = LoadTexture(name, async: streaming);
+                Textures.Add(name, tex);
             }
 
             // A non-streaming caller needs the texture complete, even when a material started it streaming
@@ -221,7 +206,7 @@ namespace ValveResourceFormat.Renderer.Materials
         /// Drops a texture from the cache and deletes it, for one whose contents were copied into another, such as a
         /// light probe volume packed into an atlas. A texture the cache does not hold is left alone.
         /// </summary>
-        /// <param name="texture">The texture, as <see cref="GetTexture(string, bool, bool, bool)"/> returned it.</param>
+        /// <param name="texture">The texture, as <see cref="GetTexture(string, bool)"/> returned it.</param>
         /// <returns>Whether the cache held the texture.</returns>
         public bool EvictTexture(RenderTexture texture)
         {
@@ -229,15 +214,12 @@ namespace ValveResourceFormat.Renderer.Materials
 
             var evicted = false;
 
-            foreach (var cache in (Dictionary<string, RenderTexture>[])[Textures, TexturesSrgb])
+            foreach (var (name, cached) in Textures)
             {
-                foreach (var (name, cached) in cache)
+                if (ReferenceEquals(cached, texture))
                 {
-                    if (ReferenceEquals(cached, texture))
-                    {
-                        cache.Remove(name);
-                        evicted = true;
-                    }
+                    Textures.Remove(name);
+                    evicted = true;
                 }
             }
 
@@ -249,17 +231,18 @@ namespace ValveResourceFormat.Renderer.Materials
             return evicted;
         }
 
-        /// <summary>Gets the sampler object of a material texture, anisotropic when the driver supports at least 4 samples.</summary>
+        /// <summary>Gets the trilinear sampler state of a material texture, anisotropic when the driver supports at least 4 samples.</summary>
         /// <param name="addressS">Addressing mode across the width.</param>
         /// <param name="addressT">Addressing mode across the height.</param>
-        public static int GetMaterialSampler(RsTextureAddressMode addressS, RsTextureAddressMode addressT)
+        /// <param name="addressR">Addressing mode across the depth.</param>
+        public static SamplerState GetMaterialSampler(RsTextureAddressMode addressS, RsTextureAddressMode addressT, RsTextureAddressMode addressR = RsTextureAddressMode.Wrap)
         {
             var anisotropy = MaxTextureMaxAnisotropy >= 4 ? MaxTextureMaxAnisotropy : 1f;
 
-            return GraphicsDevice.GetSampler(new SamplerState(addressS, addressT) { MaxAnisotropy = anisotropy });
+            return new SamplerState(TextureMinFilter.LinearMipmapLinear, TextureMagFilter.Linear, addressS, addressT, addressR) { MaxAnisotropy = anisotropy };
         }
 
-        private RenderTexture LoadTexture(string name, bool srgbRead = false, bool async = false)
+        private RenderTexture LoadTexture(string name, bool async)
         {
             var textureResource = RendererContext.FileLoader.LoadFileCompiled(name);
 
@@ -268,15 +251,17 @@ namespace ValveResourceFormat.Renderer.Materials
                 return GetErrorTexture();
             }
 
-            return LoadTexture(textureResource, srgbRead, async);
+            return LoadTexture(textureResource, async);
         }
 
 #pragma warning disable CA1822 // Mark members as static
-        /// <summary>Uploads a texture resource to the GPU and returns the resulting <see cref="RenderTexture"/>.</summary>
+        /// <summary>
+        /// Uploads a texture resource to the GPU and returns the resulting <see cref="RenderTexture"/>.
+        /// Storage is linear; <see cref="TextureBinding.Srgb"/> picks the sRGB view at read time.
+        /// </summary>
         /// <param name="textureResource">The loaded texture resource.</param>
-        /// <param name="srgbRead">Whether to use the sRGB internal format when available.</param>
         /// <param name="async">When <see langword="true"/>, mip data is loaded on background jobs and hooked up later by <see cref="TextureStreamingHelper.Timeslice"/>, smallest mips first.</param>
-        public RenderTexture LoadTexture(Resource textureResource, bool srgbRead = false, bool async = false)
+        public RenderTexture LoadTexture(Resource textureResource, bool async = false)
 #pragma warning restore CA1822 // Mark members as static
         {
             var data = (Texture?)textureResource.DataBlock
@@ -311,7 +296,9 @@ namespace ValveResourceFormat.Renderer.Materials
             var textureName = System.IO.Path.GetFileName(textureResource.FileName) ?? "UnnamedTexture";
             var tex = new RenderTexture(target, data, textureName);
             var format = GetTextureFormat(data.Format);
-            var srgb = srgbRead && format.HasSrgbVariant();
+
+            // Decided by the file format, so an uncompressed fallback of a linear format stays linear
+            var hasSrgbVariant = format.HasSrgbVariant();
 
             // todo: BC7 and BC6H are also problematic on pre-RDNA AMD GPUs, when using immutable storage
             // see https://github.com/ValveResourceFormat/ValveResourceFormat/issues/721
@@ -322,7 +309,7 @@ namespace ValveResourceFormat.Renderer.Materials
                 format = ImageFormat.RGBA8888;
             }
 
-            var sizedInternalFormat = format.ToGLSizedInternalFormat(srgb);
+            var sizedInternalFormat = format.ToGLSizedInternalFormat();
 
             var texDepth = data.Depth;
 
@@ -369,8 +356,12 @@ namespace ValveResourceFormat.Renderer.Materials
                 CreateStorageForTarget(tex.Handle, target, chainLevels, sizedInternalFormat, texWidth, texHeight, texDepth);
             }
 
-            tex.SetFiltering(TextureMinFilter.LinearMipmapLinear, TextureMagFilter.Linear);
-            tex.SetWrapMode(clampModeS, clampModeT, clampModeU);
+            tex.DefaultSampler = new SamplerState(TextureMinFilter.LinearMipmapLinear, TextureMagFilter.Linear, clampModeS, clampModeT, clampModeU);
+
+            if (hasSrgbVariant)
+            {
+                tex.SrgbFormat = format.ToGLSizedInternalFormat(srgb: true);
+            }
 
             if (streamable)
             {
@@ -575,12 +566,12 @@ namespace ValveResourceFormat.Renderer.Materials
             _ => throw new NotImplementedException($"Unsupported texture format {vformat}")
         };
 
-        /// <summary>Gets the texture unit each reserved sampler uniform is bound to.</summary>
-        public static readonly FrozenDictionary<string, ReservedTextureSlots> ReservedTextureSlotByName = BuildReservedTextureSlotByName();
+        /// <summary>Gets the reserved row and the declared sampler type of each reserved sampler uniform.</summary>
+        public static readonly FrozenDictionary<string, (ReservedTextureSlots Slot, BindlessSamplerType Type)> ReservedTextureSlotByName = BuildReservedTextureSlotByName();
 
-        private static FrozenDictionary<string, ReservedTextureSlots> BuildReservedTextureSlotByName()
+        private static FrozenDictionary<string, (ReservedTextureSlots Slot, BindlessSamplerType Type)> BuildReservedTextureSlotByName()
         {
-            var slotByName = new Dictionary<string, ReservedTextureSlots>(StringComparer.Ordinal);
+            var slotByName = new Dictionary<string, (ReservedTextureSlots Slot, BindlessSamplerType Type)>(StringComparer.Ordinal);
 
             foreach (var field in typeof(ReservedTextureSlots).GetFields(BindingFlags.Public | BindingFlags.Static))
             {
@@ -596,15 +587,12 @@ namespace ValveResourceFormat.Renderer.Materials
                 foreach (var name in attribute.Names)
                 {
                     // Add, not assign: two slots claiming one sampler name is a mistake worth failing on.
-                    slotByName.Add(name, slot);
+                    slotByName.Add(name, (slot, attribute.Type));
                 }
             }
 
             return slotByName.ToFrozenDictionary(StringComparer.Ordinal);
         }
-
-        /// <summary>Returns whether a uniform name is bound to one of the <see cref="ReservedTextureSlots"/>.</summary>
-        public static bool IsReservedTexture(string uniformName) => ReservedTextureSlotByName.ContainsKey(uniformName);
 
         /// <summary>
         /// Material invariant textures, requested by shaders. They become scene-wide textures.
@@ -670,7 +658,7 @@ namespace ValveResourceFormat.Renderer.Materials
         public RenderTexture GetLabelTexture(ToolsMaterials.TextureLabel label, float backgroundOpacity)
         {
             // The key is not a resource path, so it cannot collide with a loaded texture
-            if (TexturesSrgb.TryGetValue(label.Key, out var cached))
+            if (Textures.TryGetValue(label.Key, out var cached))
             {
                 return cached;
             }
@@ -679,9 +667,10 @@ namespace ValveResourceFormat.Renderer.Materials
 
             // Generated textures are not resources, so they are uploaded here with a full mip chain to tile across shapes
             var levels = 1 + BitOperations.Log2((uint)Math.Max(bitmap.Width, bitmap.Height));
-            var texture = new RenderTexture(TextureTarget.Texture2D, bitmap.Width, bitmap.Height, 1, levels, label.Key);
-            texture.SetFiltering(TextureMinFilter.LinearMipmapLinear, TextureMagFilter.Linear);
-            texture.SetWrapMode(RsTextureAddressMode.Wrap);
+            var texture = new RenderTexture(TextureTarget.Texture2D, bitmap.Width, bitmap.Height, 1, levels, label.Key)
+            {
+                DefaultSampler = SamplerState.TrilinearWrap,
+            };
 
             // Edge lines take the background color, which the shader reads from the reflectivity
             texture.Reflectivity = label.Background.ToLinearColor();
@@ -692,7 +681,7 @@ namespace ValveResourceFormat.Renderer.Materials
             GL.TextureSubImage2D(texture.Handle, 0, 0, 0, bitmap.Width, bitmap.Height, pixelFormat, PixelType.UnsignedByte, bitmap.GetPixels());
             GL.GenerateTextureMipmap(texture.Handle);
 
-            TexturesSrgb[label.Key] = texture;
+            Textures[label.Key] = texture;
             return texture;
         }
 
@@ -704,8 +693,7 @@ namespace ValveResourceFormat.Renderer.Materials
             if (DefaultTextureArray == null)
             {
                 DefaultTextureArray = RenderTexture.Create3D(TextureTarget.Texture2DArray, 1, 1, 1, ImageFormat.RGBA8888, 1, "DefaultTextureArray");
-                DefaultTextureArray.SetFiltering(TextureMinFilter.Nearest, TextureMagFilter.Nearest);
-                DefaultTextureArray.SetWrapMode(RsTextureAddressMode.Clamp);
+                DefaultTextureArray.DefaultSampler = SamplerState.NearestClamp;
                 GL.TextureSubImage3D(DefaultTextureArray.Handle, 0, 0, 0, 0, 1, 1, 1, PixelFormat.Rgb, PixelType.UnsignedByte, WhiteTexel);
             }
 
@@ -729,19 +717,90 @@ namespace ValveResourceFormat.Renderer.Materials
         {
             if (DefaultCubeArray == null)
             {
-                DefaultCubeArray = RenderTexture.Create3D(TextureTarget.TextureCubeMapArray, 1, 1, 6, ImageFormat.RGBA8888, 1, "DefaultCubeArray");
-                DefaultCubeArray.SetFiltering(TextureMinFilter.Nearest, TextureMagFilter.Nearest);
+                DefaultCubeArray = new RenderTexture(TextureTarget.TextureCubeMapArray, 1, 1, 1, 1, "DefaultCubeArray")
+                {
+                    DefaultSampler = SamplerState.NearestWrap,
+                };
+                GL.TextureStorage3D(DefaultCubeArray.Handle, 1, SizedInternalFormat.Rgba8, 1, 1, 6);
                 GL.ClearTexImage(DefaultCubeArray.Handle, 0, PixelFormat.Rgba, PixelType.UnsignedByte, IntPtr.Zero);
             }
 
             return DefaultCubeArray;
         }
 
+        /// <summary>
+        /// Returns a lazily created 1x1 black cube map.
+        /// </summary>
+        public RenderTexture GetDefaultCube()
+        {
+            if (DefaultCube == null)
+            {
+                DefaultCube = new RenderTexture(TextureTarget.TextureCubeMap, 1, 1, 1, 1, "DefaultCube")
+                {
+                    DefaultSampler = SamplerState.NearestClamp,
+                };
+                GL.TextureStorage2D(DefaultCube.Handle, 1, SizedInternalFormat.Rgba8, 1, 1);
+                GL.ClearTexImage(DefaultCube.Handle, 0, PixelFormat.Rgba, PixelType.UnsignedByte, IntPtr.Zero);
+            }
+
+            return DefaultCube;
+        }
+
+        /// <summary>
+        /// Returns a lazily created 1x1 black multisample texture.
+        /// </summary>
+        public RenderTexture GetDefaultMultisample()
+        {
+            if (DefaultMultisample == null)
+            {
+                DefaultMultisample = new RenderTexture(TextureTarget.Texture2DMultisample, 1, 1, 1, 1, "DefaultMultisample")
+                {
+                    DefaultSampler = SamplerState.NearestClamp,
+                };
+                GL.TextureStorage2DMultisample(DefaultMultisample.Handle, 2, SizedInternalFormat.Rgba8, 1, 1, fixedsamplelocations: true);
+                GL.ClearTexImage(DefaultMultisample.Handle, 0, PixelFormat.Rgba, PixelType.UnsignedByte, IntPtr.Zero);
+            }
+
+            return DefaultMultisample;
+        }
+
+        // Depth 0 with a greater or equal compare reads fully lit
+        private static readonly SamplerState DefaultShadowSampler = SamplerState.LinearClamp with { CompareFunction = DepthFunction.Gequal };
+
+        /// <summary>
+        /// Returns a lazily created 1x1 shadow map that reads fully lit.
+        /// </summary>
+        public RenderTexture GetDefaultShadow()
+        {
+            if (DefaultShadow == null)
+            {
+                DefaultShadow = RenderTexture.Create(1, 1, ImageFormat.D32, "DefaultShadow");
+                DefaultShadow.DefaultSampler = DefaultShadowSampler;
+                GL.ClearTexImage(DefaultShadow.Handle, 0, PixelFormat.DepthComponent, PixelType.Float, IntPtr.Zero);
+            }
+
+            return DefaultShadow;
+        }
+
+        /// <summary>
+        /// Returns a lazily created 1x1 single layer shadow map array that reads fully lit.
+        /// </summary>
+        public RenderTexture GetDefaultShadowArray()
+        {
+            if (DefaultShadowArray == null)
+            {
+                DefaultShadowArray = RenderTexture.Create3D(TextureTarget.Texture2DArray, 1, 1, 1, ImageFormat.D32, 1, "DefaultShadowArray");
+                DefaultShadowArray.DefaultSampler = DefaultShadowSampler;
+                GL.ClearTexImage(DefaultShadowArray.Handle, 0, PixelFormat.DepthComponent, PixelType.Float, IntPtr.Zero);
+            }
+
+            return DefaultShadowArray;
+        }
+
         private static RenderTexture CreateSolidVolume(string label, byte[] texel)
         {
             var volume = RenderTexture.Create3D(TextureTarget.Texture3D, 1, 1, 1, ImageFormat.RGBA8888, 1, label);
-            volume.SetFiltering(TextureMinFilter.Nearest, TextureMagFilter.Nearest);
-            volume.SetWrapMode(RsTextureAddressMode.Clamp);
+            volume.DefaultSampler = SamplerState.NearestClamp;
             GL.TextureSubImage3D(volume.Handle, 0, 0, 0, 0, 1, 1, 1, PixelFormat.Rgb, PixelType.UnsignedByte, texel);
 
             return volume;
@@ -778,7 +837,7 @@ namespace ValveResourceFormat.Renderer.Materials
             if (bitmap.ColorType == SKColorType.Rgb888x)
             {
                 // DXGI has no RGBX storage; swizzle alpha to always read as 1.
-                texture.SetParameter(TextureParameterName.TextureSwizzleA, (int)All.One);
+                texture.AlphaOne = true;
             }
 
             return texture;
@@ -827,8 +886,8 @@ namespace ValveResourceFormat.Renderer.Materials
 
             var texture = new RenderTexture(TextureTarget.Texture2D, Width, 1, 1, 1, "GeneratedGradient");
 
-            texture.SetFiltering(TextureMinFilter.Linear, TextureMagFilter.Linear);
-            texture.SetWrapMode(clamp ? RsTextureAddressMode.Clamp : RsTextureAddressMode.Wrap);
+            var address = clamp ? RsTextureAddressMode.Clamp : RsTextureAddressMode.Wrap;
+            texture.DefaultSampler = new SamplerState(TextureMinFilter.Linear, TextureMagFilter.Linear, address);
 
             // sRGB storage, so a sample is converted to linear space.
             GL.TextureStorage2D(texture.Handle, 1, SizedInternalFormat.Srgb8Alpha8, Width, 1);
@@ -932,8 +991,7 @@ namespace ValveResourceFormat.Renderer.Materials
             var levels = 1 + BitOperations.Log2((uint)Math.Max(width, height));
 
             var texture = new RenderTexture(TextureTarget.Texture2D, width, height, 1, levels, width > 1 ? "ErrorTexture" : "ColorTexture");
-            texture.SetFiltering(TextureMinFilter.Nearest, TextureMagFilter.Nearest);
-            texture.SetWrapMode(RsTextureAddressMode.Wrap);
+            texture.DefaultSampler = SamplerState.NearestWrap;
 
             var color32 = new Color32(color[0], color[1], color[2]);
             texture.Reflectivity = color32.ToLinearColor();

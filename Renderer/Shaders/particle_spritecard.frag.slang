@@ -23,23 +23,8 @@ const vec3 MOD2X_BASE_BIAS = vec3(1.5, 2.5, 1.5) / 256.0;
 // The share of the destination each output blend mode covers, per unit of alpha, indexed by mode.
 const float OUTPUT_BLEND_MODE_ALPHA_FACTOR[7] = float[](1.0, 0.0, -1.0, 0.5, -0.5, 1.0, 1.0);
 
-// One sampler per texture layer. Layer 0 is the base texture and keeps the plain name.
 // One more colour layer than the combo's value, matching Base + Layer1..Layer4.
-// A layer that clamps its uvs has a clamp-to-edge sampler object bound to its unit by the renderer.
 #define S_TEXTURE_LAYERS 0
-uniform sampler2D g_tTexture;
-#if S_TEXTURE_LAYERS > 0
-uniform sampler2D g_tTextureLayer1;
-#endif
-#if S_TEXTURE_LAYERS > 1
-uniform sampler2D g_tTextureLayer2;
-#endif
-#if S_TEXTURE_LAYERS > 2
-uniform sampler2D g_tTextureLayer3;
-#endif
-#if S_TEXTURE_LAYERS > 3
-uniform sampler2D g_tTextureLayer4;
-#endif
 
 // A sheet of motion vectors, which is not a layer: it composites nothing, and only warps the first two layers
 // toward the frames they blend between. The vectors ride green and alpha, signed about a half, and a full
@@ -143,26 +128,10 @@ in vec3 vLightOut;
 
 out vec4 fragColor;
 
-// GLSL cannot return an opaque texture, so the per-layer choice happens at the fetch itself.
+// Layer 0 is the base texture. A layer that clamps its uvs has a clamp-to-edge sampler in its row.
 vec4 SampleLayer(int layer, vec2 uv)
 {
-    switch (layer)
-    {
-#if S_TEXTURE_LAYERS > 0
-        case 1: return texture(g_tTextureLayer1, uv);
-#endif
-#if S_TEXTURE_LAYERS > 1
-        case 2: return texture(g_tTextureLayer2, uv);
-#endif
-#if S_TEXTURE_LAYERS > 2
-        case 3: return texture(g_tTextureLayer3, uv);
-#endif
-#if S_TEXTURE_LAYERS > 3
-        case 4: return texture(g_tTextureLayer4, uv);
-#endif
-    }
-
-    return texture(g_tTexture, uv);
+    return texture(sampler2D(g_BindlessHandles[g_TextureLayers[layer].TextureRow]), uv);
 }
 
 // Indexing the flat controls with the loop counter can read zeros for later layers on some drivers, so

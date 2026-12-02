@@ -345,12 +345,10 @@ public class Framebuffer
             GL.TextureStorage2D(attachment.Handle, mipCount, format.ToGLSizedInternalFormat(srgb), width, height);
         }
 
-        attachment.SetBaseMaxLevel(0, mipCount - 1);
-
         if (Target != TextureTarget.Texture2DMultisample && !format.IsBlockCompressed() && IsIntegerFormat(format.ToGLPixelFormat()))
         {
             // Sampling an integer texture with the default linear filtering is undefined.
-            attachment.SetFiltering(TextureMinFilter.Nearest, TextureMagFilter.Nearest);
+            attachment.DefaultSampler = attachment.DefaultSampler.WithFilter(TextureMinFilter.Nearest, TextureMagFilter.Nearest);
         }
 
         return attachment;
@@ -424,15 +422,8 @@ public class Framebuffer
     {
         GL.DeleteFramebuffer(FboHandle);
 
-        if (Color != null)
-        {
-            GL.DeleteTexture(Color.Handle);
-        }
-
-        if (Depth != null)
-        {
-            GL.DeleteTexture(Depth.Handle);
-        }
+        Color?.Delete();
+        Depth?.Delete();
     }
 
     /// <summary>
@@ -454,10 +445,8 @@ public class Framebuffer
             return;
         }
 
-        Depth.SetParameter(TextureParameterName.TextureCompareMode, (int)TextureCompareMode.CompareRToTexture);
-        Depth.SetParameter(TextureParameterName.TextureCompareFunc, (int)(lEqualCompare ? DepthFunction.Lequal : DepthFunction.Gequal));
-        Depth.SetFiltering(TextureMinFilter.Linear, TextureMagFilter.Linear);
-        Depth.SetWrapMode(RsTextureAddressMode.Clamp);
+        var compareFunction = lEqualCompare ? DepthFunction.Lequal : DepthFunction.Gequal;
+        Depth.DefaultSampler = SamplerState.LinearClamp with { CompareFunction = compareFunction };
     }
 
     /// <summary>
@@ -480,12 +469,12 @@ public class Framebuffer
 
         if (colorFiltering.HasValue)
         {
-            Color.SetFiltering(colorFiltering.Value.Min, colorFiltering.Value.Mag);
+            Color.DefaultSampler = Color.DefaultSampler.WithFilter(colorFiltering.Value.Min, colorFiltering.Value.Mag);
         }
 
         if (colorWrapMode is RsTextureAddressMode wrapMode)
         {
-            Color.SetWrapMode(wrapMode);
+            Color.DefaultSampler = Color.DefaultSampler.WithAddress(wrapMode);
         }
     }
 }

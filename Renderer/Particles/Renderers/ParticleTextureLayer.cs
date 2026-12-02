@@ -1,5 +1,6 @@
 using OpenTK.Graphics.OpenGL;
 using ValveResourceFormat.Particles;
+using ValveResourceFormat.Renderer.Buffers;
 using ValveResourceFormat.Serialization.KeyValues;
 
 namespace ValveResourceFormat.Renderer.Particles.Renderers
@@ -12,12 +13,6 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         /// <summary>The most layers any spritecard renderer composites.</summary>
         public const int MaxLayers = 5;
 
-        /// <summary>The sampler of the motion vector sheet.</summary>
-        public const string MotionVectorsName = "g_tMotionVectors";
-
-        // Sampler names per layer, built once rather than per draw
-        private static readonly string[] TextureNames = ["g_tTexture", "g_tTextureLayer1", "g_tTextureLayer2", "g_tTextureLayer3", "g_tTextureLayer4"];
-
         /// <summary>The bit of the packed per particle modes that randomizes the layer's offsets.</summary>
         private const int RandomizeOffsetsBit = 28;
 
@@ -25,6 +20,12 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         private static readonly INumberProvider Zero = new LiteralNumberProvider(0f);
 
         public RenderTexture Texture { get; set; } = texture;
+
+        /// <summary>The <see cref="BindlessTable"/> row of the layer texture.</summary>
+        private BindlessRowLease textureRow;
+
+        /// <summary>Whether <see cref="Texture"/> is decoded from sRGB.</summary>
+        public bool Srgb { get; init; }
         public SpriteCardTextureChannel Channels { get; init; } = SpriteCardTextureChannel.SPRITECARD_TEXTURE_CHANNEL_MIX_RGBA;
         public SpriteCardTextureType EffectMode { get; init; } = SpriteCardTextureType.SPRITECARD_TEXTURE_DIFFUSE;
         public ParticleTextureLayerBlendType BlendMode { get; init; } = ParticleTextureLayerBlendType.SPRITECARD_TEXTURE_BLEND_MULTIPLY;
@@ -136,15 +137,17 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         }
 
         /// <summary>
-        /// Binds the chain's textures and <paramref name="buffer"/>, after writing the per draw values of
-        /// every layer into it: blend, distortion, zoom, uv scale, offset and rotation, and the rows of the
-        /// layer's sheet in <paramref name="sheets"/>, where they are added the first time.
+        /// Binds <paramref name="buffer"/>, after writing the per draw values of every layer into it: the table
+        /// row of the texture, blend, distortion, zoom, uv scale, offset and rotation, and the rows of the
+        /// layer's sheet in <paramref name="sheets"/>, where they are added the first time. A layer that clamps
+        /// its uvs reads with <paramref name="clampSampler"/>.
         /// </summary>
         public static void Bind(Shader shader, ParticleTextureLayer[] layers, UniformBuffer<ParticleTextureLayerArray> buffer,
-            ParticleSystemState systemState, ParticleSheetCache sheets)
+            ParticleSystemState systemState, ParticleSheetCache sheets, SamplerState clampSampler)
         {
             shader.SetUniform("g_nLayerCount", layers.Length);
 
+            var table = shader.RendererContext.BindlessTable;
             var frameZoom = Vector2.One;
             var anyLayerHasSheet = false;
             var block = buffer.Data;
@@ -155,7 +158,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
                 ref var data = ref block[layer];
                 var zoomScale = source.ZoomScale.NextNumber(systemState);
 
-                shader.SetTexture(TextureNames[layer], source.Texture);
+                data.TextureRow = (uint)source.GetTextureRow(table, clampSampler);
                 data.Blend = source.Blend.NextNumber(systemState);
                 data.Distortion = source.Distortion.NextNumber(systemState);
                 data.ZoomScale = MathUtils.Wrap(zoomScale, 0f, 10f);
@@ -193,51 +196,20 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
 
             shader.SetUniform("g_vFrameZoom", frameZoom);
             shader.SetUniform("g_bAnyLayerHasSheet", anyLayerHasSheet);
+            table.Upload();
         }
 
-        /// <summary>
-        /// Binds <paramref name="sampler"/> over the texture units of the layers that clamp their uvs, and
-        /// over the motion vectors' unit when the first layer does.
-        /// </summary>
-        /// <param name="shader">The program the chain is composited with.</param>
-        /// <param name="layers">The chain being composited.</param>
-        /// <param name="hasMotionVectors">Whether a motion vector sheet is bound after the layers.</param>
-        /// <param name="sampler">A clamp-to-edge sampler object.</param>
-        public static void BindClampSamplers(Shader shader, ParticleTextureLayer[] layers, bool hasMotionVectors, int sampler)
-            => SetClampSamplers(shader, layers, hasMotionVectors, sampler);
-
-        /// <summary>Removes the samplers <see cref="BindClampSamplers"/> bound, so the units fall back to their textures' own state.</summary>
-        /// <param name="shader">The program the chain is composited with.</param>
-        /// <param name="layers">The chain being composited.</param>
-        /// <param name="hasMotionVectors">Whether a motion vector sheet is bound after the layers.</param>
-        public static void UnbindClampSamplers(Shader shader, ParticleTextureLayer[] layers, bool hasMotionVectors)
-            => SetClampSamplers(shader, layers, hasMotionVectors, 0);
-
-        private static void SetClampSamplers(Shader shader, ParticleTextureLayer[] layers, bool hasMotionVectors, int sampler)
+        /// <summary>Gets the table row of this layer's texture with the sampler state and color space it is read with.</summary>
+        /// <param name="table">The table holding the row.</param>
+        /// <param name="clampSampler">The sampler state of a layer that clamps its uvs.</param>
+        private int GetTextureRow(BindlessTable table, SamplerState clampSampler)
         {
-            for (var layer = 0; layer < layers.Length; layer++)
-            {
-                if (layers[layer].ClampUVs)
-                {
-                    BindSamplerOfTexture(shader, TextureNames[layer], sampler);
-                }
-            }
-
-            if (hasMotionVectors && layers[0].ClampUVs)
-            {
-                BindSamplerOfTexture(shader, MotionVectorsName, sampler);
-            }
+            var binding = ClampUVs ? new TextureBinding(Texture, clampSampler, Srgb) : new TextureBinding(Texture, Srgb);
+            return textureRow.Set(table, binding);
         }
 
-        private static void BindSamplerOfTexture(Shader shader, string name, int sampler)
-        {
-            var unit = shader.GetTextureUnit(name);
-
-            if (unit >= 0)
-            {
-                GL.BindSampler(unit, sampler);
-            }
-        }
+        /// <summary>Releases the table row of the layer texture, if a draw acquired one.</summary>
+        public void ReleaseTextureRow(BindlessTable table) => textureRow.Release(table);
 
         /// <summary>Whether this layer's texture carries a sheet with any sequences.</summary>
         public bool HasSheet => Texture.SpriteSheetData is { Sequences.Length: > 0 };
@@ -278,7 +250,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
                 {
                     if (motionVectors == null && GetTextureName(textureInput) is { } motionVectorsName)
                     {
-                        motionVectors = rendererContext.MaterialLoader.GetTexture(motionVectorsName, srgbRead: false, streaming: true);
+                        motionVectors = rendererContext.MaterialLoader.GetTexture(motionVectorsName, streaming: true);
                     }
 
                     continue;
@@ -314,14 +286,13 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
                         continue;
                     }
 
-                    var layerSrgbRead = parsed.Count == 0 ? baseSrgbRead : srgbRead;
-
                     firstTextureName ??= layerTextureName;
-                    layerTexture = rendererContext.MaterialLoader.GetTexture(layerTextureName, layerSrgbRead, streaming: true);
+                    layerTexture = rendererContext.MaterialLoader.GetTexture(layerTextureName, streaming: true);
                 }
 
                 parsed.Add(new ParticleTextureLayer(layerTexture)
                 {
+                    Srgb = parsed.Count == 0 ? baseSrgbRead : srgbRead,
                     Channels = textureInput.Enum("m_nTextureChannels", SpriteCardTextureChannel.SPRITECARD_TEXTURE_CHANNEL_MIX_RGBA),
                     BlendMode = textureInput.Enum("m_nTextureBlendMode", ParticleTextureLayerBlendType.SPRITECARD_TEXTURE_BLEND_MULTIPLY),
                     Blend = textureInput.NumberProvider("m_flTextureBlend", One),
@@ -347,7 +318,10 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
 
             if (parsed.Count == 0)
             {
-                parsed.Add(new ParticleTextureLayer(rendererContext.MaterialLoader.GetTexture(defaultTextureName, baseSrgbRead, streaming: true)));
+                parsed.Add(new ParticleTextureLayer(rendererContext.MaterialLoader.GetTexture(defaultTextureName, streaming: true))
+                {
+                    Srgb = baseSrgbRead,
+                });
 
                 // Without a colour layer the motion vectors have no texture size to scale by, so they push nothing
                 motionVectors = null;

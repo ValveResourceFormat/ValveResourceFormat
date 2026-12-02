@@ -184,7 +184,7 @@ public class Renderer : ISceneHost
     /// <summary>
     /// Named textures bound to reserved slots for all render passes.
     /// </summary>
-    public List<(ReservedTextureSlots Slot, string Name, RenderTexture Texture)> Textures { get; } = [];
+    public List<(ReservedTextureSlots Slot, string Name, TextureBinding Texture)> Textures { get; } = [];
 
     internal Shader depthOnlyShader = null!;
     /// <summary>
@@ -831,7 +831,7 @@ public class Renderer : ISceneHost
     /// </summary>
     public static void LoadDefaultLighting(Scene scene, Resource ibl)
     {
-        var texture = scene.RendererContext.MaterialLoader.LoadTexture(ibl, true);
+        var texture = scene.RendererContext.MaterialLoader.LoadTexture(ibl);
         var environmentMap = new SceneEnvMap(scene, new AABB(new Vector3(float.MinValue), new Vector3(float.MaxValue)))
         {
             Transform = Matrix4x4.Identity,
@@ -887,8 +887,7 @@ public class Renderer : ISceneHost
         orderIndependentCompositeShader = Scene.RendererContext.ShaderLoader.LoadShader("oit_composite");
 
         ResolvedSceneColor = RenderTexture.Create(4, 4, ImageFormat.RGBA16161616F, nameof(ResolvedSceneColor));
-        ResolvedSceneColor.SetFiltering(TextureMinFilter.Linear, TextureMagFilter.Linear);
-        ResolvedSceneColor.SetWrapMode(RsTextureAddressMode.Clamp);
+        ResolvedSceneColor.DefaultSampler = SamplerState.LinearClamp;
 
         ResolvedSceneDepth = RenderTexture.Create(4, 4, ImageFormat.R32F, nameof(ResolvedSceneDepth));
 
@@ -975,7 +974,7 @@ public class Renderer : ISceneHost
         brdfLutResource.Read(brdfStream);
 
         var brdfLutTexture = Scene.RendererContext.MaterialLoader.LoadTexture(brdfLutResource);
-        brdfLutTexture.SetWrapMode(RsTextureAddressMode.Clamp);
+        brdfLutTexture.DefaultSampler = brdfLutTexture.DefaultSampler.WithAddress(RsTextureAddressMode.Clamp);
         Textures.Add(new(ReservedTextureSlots.BRDFLookup, "g_tBRDFLookup", brdfLutTexture));
 
         using var cubeFogStream = rendererAssembly.GetManifestResourceStream("Renderer.Resources.sky_furnace.vtex_c") ?? throw new InvalidOperationException("Failed to load embedded cube fog texture.");
@@ -1024,8 +1023,8 @@ public class Renderer : ISceneHost
     {
         BindView(view, state);
         SetFogVolumeTexture(view.Fog.Volumetric?.Volume);
-        view.Fog.BindVolumetricFog();
-        view.Fog.BindGradientFogTexture();
+        view.Fog.SetVolumetricFog(RendererContext.BindlessTable);
+        view.Fog.SetGradientFogTexture(RendererContext.BindlessTable);
         state.Scene.SetSceneBuffers();
         state.LightBinner.Bind();
 
@@ -2322,8 +2321,7 @@ public class Renderer : ISceneHost
         {
             ResolvedSceneColor.Delete();
             ResolvedSceneColor = RenderTexture.Create(width, height, ImageFormat.RGBA16161616F, nameof(ResolvedSceneColor));
-            ResolvedSceneColor.SetFiltering(TextureMinFilter.Linear, TextureMagFilter.Linear);
-            ResolvedSceneColor.SetWrapMode(RsTextureAddressMode.Clamp);
+            ResolvedSceneColor.DefaultSampler = SamplerState.LinearClamp;
 
             ResolvedSceneDepth!.Delete();
             ResolvedSceneDepth = RenderTexture.Create(width, height, ImageFormat.R32F, nameof(ResolvedSceneDepth));

@@ -117,13 +117,7 @@ namespace ValveResourceFormat.Renderer.Decals
             levels = 1 + int.Log2(Math.Max(width, height));
 
             ArrayTexture = RenderTexture.Create3D(TextureTarget.Texture2DArray, width, height, layerCapacity, imageFormat, levels, label, srgb);
-            ArrayTexture.SetFiltering(TextureMinFilter.LinearMipmapLinear, TextureMagFilter.Linear);
-            ArrayTexture.SetWrapMode(RsTextureAddressMode.Clamp);
-
-            if (MaterialLoader.MaxTextureMaxAnisotropy >= 4)
-            {
-                ArrayTexture.SetMaxAnisotropy(MaterialLoader.MaxTextureMaxAnisotropy);
-            }
+            ArrayTexture.DefaultSampler = MaterialLoader.GetMaterialSampler(RsTextureAddressMode.Clamp, RsTextureAddressMode.Clamp, RsTextureAddressMode.Clamp);
 
             for (var i = 0; i < layerPaths.Count; i++)
             {

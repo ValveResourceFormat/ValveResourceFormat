@@ -59,7 +59,7 @@ public static class SceneLightingVolume
         }
 
         var volume = ReadVolume(entity, isSphere);
-        var envMapTexture = scene.RendererContext.MaterialLoader.GetTexture(cubemapTextureName, true);
+        var envMapTexture = scene.RendererContext.MaterialLoader.GetTexture(cubemapTextureName);
         var arrayIndex = entity.GetInt32Property("array_index");
 
         AABB? projectionBounds = null;
@@ -107,15 +107,14 @@ public static class SceneLightingVolume
         var volume = ReadVolume(entity, isSphere);
         var materialLoader = scene.RendererContext.MaterialLoader;
 
-        RenderTexture? LoadTexture(string key, bool srgbRead = false)
-            => entity.GetStringProperty(key) is { Length: > 0 } name ? materialLoader.GetTexture(name, srgbRead) : null;
-
+        RenderTexture? LoadTexture(string key)
+            => entity.GetStringProperty(key) is { Length: > 0 } name ? materialLoader.GetTexture(name) : null;
         var lightProbe = new SceneLightProbe(scene, volume.Bounds)
         {
             Layers = layers,
             Transform = transform,
             HandShake = volume.HandShake,
-            Irradiance = LoadTexture("lightprobetexture", srgbRead: true),
+            Irradiance = LoadTexture("lightprobetexture"),
             IndoorOutdoorLevel = volume.IndoorOutdoorLevel,
             EdgeFadeDists = fadesAtEdges ? volume.EdgeFadeDists : Vector3.Zero,
             VoxelSize = entity.GetFloatProperty("voxel_size"),
@@ -134,7 +133,7 @@ public static class SceneLightingVolume
         if (LoadTexture("lightprobetexture_dls") is { } scalars)
         {
             lightProbe.DirectLightScalars = scalars;
-            scalars.SetWrapMode(RsTextureAddressMode.Clamp);
+            scalars.DefaultSampler = scalars.DefaultSampler.WithAddress(RsTextureAddressMode.Clamp);
         }
         else
         {
@@ -144,8 +143,7 @@ public static class SceneLightingVolume
         if (LoadTexture("lightprobetexture_dli") is { } indices)
         {
             lightProbe.DirectLightIndices = indices;
-            indices.SetFiltering(TextureMinFilter.Nearest, TextureMagFilter.Nearest);
-            indices.SetWrapMode(RsTextureAddressMode.Clamp);
+            indices.DefaultSampler = SamplerState.NearestClamp;
         }
         else
         {
@@ -155,7 +153,7 @@ public static class SceneLightingVolume
         if (LoadTexture("lightprobetexture_dlshd") is { } shadows)
         {
             lightProbe.DirectLightShadows = shadows;
-            shadows.SetWrapMode(RsTextureAddressMode.Clamp);
+            shadows.DefaultSampler = shadows.DefaultSampler.WithAddress(RsTextureAddressMode.Clamp);
         }
         else
         {

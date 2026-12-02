@@ -51,19 +51,16 @@ internal sealed class ScreenSpaceAo(RendererContext rendererContext)
         Delete();
 
         workingDepth = RenderTexture.Create(width, height, ImageFormat.R32F, DepthMipCount, nameof(workingDepth));
-        workingDepth.SetFiltering(TextureMinFilter.NearestMipmapNearest, TextureMagFilter.Nearest);
-        workingDepth.SetWrapMode(RsTextureAddressMode.Clamp);
-        workingDepth.SetBaseMaxLevel(0, DepthMipCount - 1);
+        workingDepth.DefaultSampler = new(TextureMinFilter.NearestMipmapNearest, TextureMagFilter.Nearest, RsTextureAddressMode.Clamp);
 
         aoTerm = RenderTexture.Create(width, height, ImageFormat.R32F, nameof(aoTerm));
-        aoTerm.SetFiltering(TextureMinFilter.Nearest, TextureMagFilter.Nearest);
+        aoTerm.DefaultSampler = SamplerState.NearestWrap;
 
         edges = RenderTexture.Create(width, height, ImageFormat.RGBA16161616F, nameof(edges));
-        edges.SetFiltering(TextureMinFilter.Nearest, TextureMagFilter.Nearest);
+        edges.DefaultSampler = SamplerState.NearestWrap;
 
         Result = RenderTexture.Create(width, height, ImageFormat.R32F, nameof(Result));
-        Result.SetFiltering(TextureMinFilter.Nearest, TextureMagFilter.Nearest);
-        Result.SetWrapMode(RsTextureAddressMode.Clamp);
+        Result.DefaultSampler = SamplerState.NearestClamp;
     }
 
     /// <summary>Computes the occlusion of the depth, filling <see cref="Result"/>. The view constants are those of the view the depth was drawn with.</summary>

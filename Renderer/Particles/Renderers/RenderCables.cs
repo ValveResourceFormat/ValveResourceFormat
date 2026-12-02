@@ -485,8 +485,6 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             PerfStats.Active.Count(Counter.ParticleDraw);
 
             GL.DrawElementsInstancedBaseInstance(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0, 1, OwnerNode?.Id ?? 0);
-
-            material.PostRender();
         }
 
         /// <inheritdoc/>

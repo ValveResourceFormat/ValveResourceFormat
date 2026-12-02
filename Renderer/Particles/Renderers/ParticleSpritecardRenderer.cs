@@ -3,6 +3,7 @@ using OpenTK.Graphics.OpenGL;
 using ValveResourceFormat.IO;
 using ValveResourceFormat.Particles;
 using ValveResourceFormat.Particles.Utils;
+using ValveResourceFormat.Renderer.Materials;
 using ValveResourceFormat.ResourceTypes;
 
 namespace ValveResourceFormat.Renderer.Particles.Renderers
@@ -219,10 +220,12 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
 
         private readonly string bufferLabel;
         private readonly Scene scene;
-        private readonly int clampSampler;
         private float diffuseAmount;
         private readonly ParticleSheetCache sheetCache;
         private readonly UniformBuffer<ParticleTextureLayerArray> layerBuffer;
+
+        /// <summary>Sampler state of a layer that clamps its uvs, and of the motion vectors when the first layer does.</summary>
+        private readonly SamplerState clampSampler = MaterialLoader.GetMaterialSampler(RsTextureAddressMode.Clamp, RsTextureAddressMode.Clamp);
         private int vertexBufferHandle;
         private int vertexStride;
 
@@ -313,7 +316,6 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
                 srgbRead: TexturesAreColor, baseSrgbRead: BaseTextureSrgbRead);
             layerBuffer = ParticleTextureLayer.CreateBuffer(Layers);
             bufferLabel = $"{GetType().Name}: {System.IO.Path.GetFileName(textureName)}";
-            clampSampler = MaterialLoader.GetMaterialSampler(RsTextureAddressMode.Clamp, RsTextureAddressMode.Clamp);
             sheetCache = rendererContext.ParticleSheets;
             this.scene = scene;
             CropsFrames = ReadCropsFrames(parse);
@@ -354,7 +356,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         /// <remarks>The texture is decoded from sRGB when <see cref="BaseTextureSrgbRead"/> is set, like the base texture it replaces.</remarks>
         public override void SetTextureOverride(string textureName)
         {
-            SetTextureOverride(scene.RendererContext.MaterialLoader.GetTexture(textureName, BaseTextureSrgbRead, streaming: true));
+            SetTextureOverride(scene.RendererContext.MaterialLoader.GetTexture(textureName, streaming: true));
         }
 
         /// <inheritdoc/>
@@ -413,7 +415,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             Shader.BeginUniformUpdate();
             VertexArray.Bind(VertexArrayHandle, Shader);
 
-            ParticleTextureLayer.Bind(Shader, Layers, layerBuffer, systemState, sheetCache);
+            ParticleTextureLayer.Bind(Shader, Layers, layerBuffer, systemState, sheetCache, clampSampler);
             BindMotionVectors(systemState);
 
             // Bound once every sheet of this draw is in, since adding one can replace the texture
@@ -434,14 +436,8 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             SetDrawUniforms(systemState);
             Shader.EndUniformUpdate();
 
-            // The clamp samplers are bound for this draw only, so other draws keep their textures' own state
-            var hasMotionVectors = MotionVectors != null;
-            ParticleTextureLayer.BindClampSamplers(Shader, Layers, hasMotionVectors, clampSampler);
-
             PerfStats.Active.Count(Counter.ParticleDraw);
             Draw();
-
-            ParticleTextureLayer.UnbindClampSamplers(Shader, Layers, hasMotionVectors);
         }
 
         /// <summary>
@@ -460,7 +456,14 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             var maxDistance = (float)MotionVectors.MotionVectorsMaxDistance;
             var rows = sheetCache.GetRows(MotionVectors);
 
-            Shader.SetTexture(ParticleTextureLayer.MotionVectorsName, MotionVectors);
+            var motionVectors = new TextureBinding(MotionVectors);
+
+            if (Layers[0].ClampUVs)
+            {
+                motionVectors = motionVectors with { Sampler = clampSampler };
+            }
+
+            Shader.SetTexture("g_tMotionVectors", motionVectors);
             Shader.SetUniform("g_vMotionVectorSheet", new Vector2(rows.FirstRow, rows.SequenceCount));
             Shader.SetUniform("g_vMotionVectorScale", new Vector2(
                 maxDistance * MotionVectorScaleU.NextNumber(systemState) / baseTexture.Width,
@@ -491,6 +494,11 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             VertexArray.Delete(VertexArrayHandle);
             GL.DeleteBuffer(vertexBufferHandle);
             layerBuffer.Delete();
+
+            foreach (var layer in Layers)
+            {
+                layer.ReleaseTextureRow(scene.RendererContext.BindlessTable);
+            }
         }
 
         /// <summary>

@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using Microsoft.Extensions.Logging;
 using ValveResourceFormat.IO;
+using ValveResourceFormat.Renderer.Buffers;
 using ValveResourceFormat.Renderer.Materials;
 using ValveResourceFormat.ResourceTypes.ModelAnimation;
 
@@ -77,6 +78,13 @@ public class RendererContext : IDisposable
     /// </summary>
     public MorphCompositeAtlas MorphAtlas { get; }
 
+    private BindlessTable? bindlessTable;
+
+    /// <summary>
+    /// Holds the bindless texture handles shaders of this context read, created on first use with the GL context current.
+    /// </summary>
+    public BindlessTable BindlessTable => bindlessTable ??= new BindlessTable(MaterialLoader);
+
     /// <summary>
     /// Holds the sheet sequences of every texture the particle renderers of this context draw.
     /// </summary>
@@ -139,6 +147,7 @@ public class RendererContext : IDisposable
         TextureStreaming.CancelAllStreaming();
 
         ShaderLoader?.Dispose();
+        bindlessTable?.Delete();
         MorphAtlas.Dispose();
         Device.DeleteSamplers();
     }

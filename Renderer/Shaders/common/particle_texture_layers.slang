@@ -32,7 +32,8 @@ struct ParticleTextureLayerData
     // Nonzero when the layer maps the colour beneath it through a ramp
     uint Lookup;
 
-    uint _padding;
+    // Bindless table row of the layer texture
+    uint TextureRow;
 };
 
 #define MAX_PARTICLE_TEXTURE_LAYERS 5

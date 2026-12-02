@@ -41,8 +41,8 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         /// <summary>1 when the layer maps the colour beneath it through a ramp, otherwise 0.</summary>
         public uint Lookup;
 
-        /// <summary>Padding to the 16 byte std140 array stride.</summary>
-        public uint Padding;
+        /// <summary>The <see cref="Buffers.BindlessTable"/> row of the layer texture.</summary>
+        public uint TextureRow;
     }
 
     /// <summary>The spritecard shader's ParticleTextureLayers uniform block, the layers in composite order.</summary>

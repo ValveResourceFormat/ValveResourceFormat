@@ -138,20 +138,22 @@ namespace ValveResourceFormat.Renderer
                 span[staticCount..].Sort(CompareCameraDistance);
             }
 
-            BindReservedTextures(context);
+            SetReservedTextures(context);
 
             DrawBatch(requests, context);
         }
 
-        /// <summary>Binds the scene-wide textures to their reserved texture units for this pass.</summary>
-        private static void BindReservedTextures(Scene.RenderContext context)
+        /// <summary>Points the reserved rows at the scene-wide textures of this pass.</summary>
+        internal static void SetReservedTextures(Scene.RenderContext context)
         {
+            var table = context.Scene.RendererContext.BindlessTable;
+
             foreach (var (slot, _, texture) in context.Textures)
             {
-                GL.BindTextureUnit((int)slot, texture.Handle);
+                table.Rewrite(slot, texture);
             }
 
-            context.Scene.LightingInfo.BindLightmapTextures();
+            context.Scene.LightingInfo.SetLightmapTextures();
         }
 
         private ref struct Uniforms
@@ -216,8 +218,6 @@ namespace ValveResourceFormat.Renderer
                 {
                     if (context.RenderPass is RenderPass.Opaque or RenderPass.Translucent or RenderPass.All or RenderPass.DepthOnly)
                     {
-                        material?.PostRender();
-
                         // Custom nodes render themselves and may issue several draws internally; count them as one draw call.
                         counters.Count(Counter.DrawCall);
                         request.Node.Render(context);
@@ -252,11 +252,6 @@ namespace ValveResourceFormat.Renderer
                 {
                     counters.Count(Counter.MaterialChange);
 
-                    if (context.ReplacementShader?.IgnoreMaterialData != true)
-                    {
-                        material?.PostRender();
-                    }
-
                     if (shader != requestShader)
                     {
                         shader = requestShader;
@@ -282,7 +277,7 @@ namespace ValveResourceFormat.Renderer
 
                 var requestVao = request.Call.GetVertexArrayObject();
 
-                VertexArray.Validate(requestVao, shader!);
+                VertexArray.Validate(requestVao, shader);
 
                 if (vao != requestVao)
                 {
@@ -304,16 +299,11 @@ namespace ValveResourceFormat.Renderer
                     depthOnlyState.ColorWriteMask = RsColorWriteEnableBits.None;
 
                     renderState.Apply(in depthOnlyState);
-                    Draw(shader!, ref uniforms, ref config, batchRequest);
+                    Draw(shader, ref uniforms, ref config, batchRequest);
                     renderState.Apply(in materialState);
                 }
 
-                Draw(shader!, ref uniforms, ref config, batchRequest);
-            }
-
-            if (vao > -1)
-            {
-                material!.PostRender();
+                Draw(shader, ref uniforms, ref config, batchRequest);
             }
         }
 

@@ -44,7 +44,6 @@ internal sealed class DepthPyramid(RendererContext rendererContext)
         var maxMipLevel = int.Log2(Math.Max(targetWidth, targetHeight));
 
         Texture = RenderTexture.Create(targetWidth, targetHeight, ImageFormat.R32F, maxMipLevel + 1, "DepthPyramid");
-        Texture.SetBaseMaxLevel(0, maxMipLevel);
     }
 
     public void Generate(RenderTexture depthSource)

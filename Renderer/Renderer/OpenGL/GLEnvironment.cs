@@ -67,7 +67,7 @@ public static class GLEnvironment
     /// Initializes the OpenGL environment and queries capabilities.
     /// </summary>
     /// <param name="logger">Logger for diagnostic output.</param>
-    /// <exception cref="NotSupportedException">Thrown if the OpenGL version is too old.</exception>
+    /// <exception cref="NotSupportedException">Thrown if the OpenGL version is too old or bindless textures are not supported.</exception>
     public static void Initialize(ILogger logger)
     {
         // Pixel store state belongs to the context, and uploads pack rows tightly
@@ -102,6 +102,11 @@ public static class GLEnvironment
         {
             var extension = GL.GetString(StringNameIndexed.Extensions, i);
             extensions.Add(extension);
+        }
+
+        if (!extensions.Contains("GL_ARB_bindless_texture"))
+        {
+            throw new NotSupportedException($"Source 2 Viewer requires the GL_ARB_bindless_texture extension, which {renderer} does not support. Try updating your graphics driver.");
         }
 
         // not supported on Intel integrated drivers

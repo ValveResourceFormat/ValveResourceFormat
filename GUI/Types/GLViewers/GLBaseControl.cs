@@ -501,9 +501,10 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
 
         GLNativeWindow?.MouseMove -= OnNativeMouseMove;
 
+        RendererContext.Dispose();
+
         NativeWindowFactory.Destroy(GLNativeWindow);
         GraphicsContext = null;
-        RendererContext.Dispose();
     }
 
     private void OnMouseLeave(object? sender, EventArgs e)

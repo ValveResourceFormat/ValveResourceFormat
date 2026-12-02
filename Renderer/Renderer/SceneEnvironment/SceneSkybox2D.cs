@@ -112,7 +112,6 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
 
             GL.BindVertexArray(vao);
             GL.DrawArrays(PrimitiveType.Triangles, 0, 36);
-            Material.PostRender();
         }
 
         private void SetFogUniforms(LinearFog? fog, Camera? camera)

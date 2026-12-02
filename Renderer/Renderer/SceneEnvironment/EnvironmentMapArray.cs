@@ -67,8 +67,8 @@ public static class EnvironmentMapArray
 
         var array = new RenderTexture(TextureTarget.TextureCubeMapArray, size, size, packed.Count, levels, "EnvironmentMapArray");
         GL.TextureStorage3D(array.Handle, levels, format, size, size, packed.Count * CubeFaces);
-        array.SetFiltering(TextureMinFilter.LinearMipmapLinear, TextureMagFilter.Linear);
-        array.SetWrapMode(RsTextureAddressMode.Clamp);
+        array.DefaultSampler = SamplerState.TrilinearClamp;
+        array.SrgbFormat = packed[0].EnvMap.EnvMapTexture.SrgbFormat;
 
         var copied = new HashSet<RenderTexture>();
 

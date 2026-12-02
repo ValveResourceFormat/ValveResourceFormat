@@ -121,6 +121,8 @@ public sealed class LightProbeAtlas
         }
 
         var irradianceAtlas = CreateTexture(atlasFormat, atlasSize.Width, atlasSize.Height, atlasSize.Depth * IrradianceFaces, "LightProbeAtlasIrradiance");
+        irradianceAtlas.SrgbFormat = placed[0].Volume.Irradiance!.SrgbFormat;
+
         var copied = new HashSet<RenderTexture>();
 
         foreach (var placement in placed)
@@ -148,7 +150,10 @@ public sealed class LightProbeAtlas
         };
 
         // Indices are light IDs and must not be filtered
-        atlas.DirectLightIndices?.SetFiltering(TextureMinFilter.Nearest, TextureMagFilter.Nearest);
+        if (atlas.DirectLightIndices != null)
+        {
+            atlas.DirectLightIndices.DefaultSampler = SamplerState.NearestClamp;
+        }
 
         foreach (var (volume, grid, slot) in placed)
         {
@@ -225,8 +230,7 @@ public sealed class LightProbeAtlas
         // Single mip: probes are sampled at level 0, and lower mips would not stay block aligned
         var texture = new RenderTexture(TextureTarget.Texture3D, width, height, depth, 1, label);
         GL.TextureStorage3D(texture.Handle, 1, format, width, height, depth);
-        texture.SetFiltering(TextureMinFilter.Linear, TextureMagFilter.Linear);
-        texture.SetWrapMode(RsTextureAddressMode.Clamp);
+        texture.DefaultSampler = SamplerState.LinearClamp;
 
         return texture;
     }
