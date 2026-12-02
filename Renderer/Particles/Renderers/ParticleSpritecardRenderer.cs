@@ -413,6 +413,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             using var _ = SpritecardStateScope(BlendMode, Pass == RenderPass.Opaque);
 
             Shader.Use();
+            Shader.BeginUniformUpdate();
             VertexArray.Bind(VertexArrayHandle, Shader);
 
             ParticleTextureLayer.Bind(Shader, Layers, layerBuffer, systemState, sheetCache);
@@ -434,6 +435,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             Shader.SetUniform("g_nBlendMode", (int)BlendMode);
 
             SetDrawUniforms(systemState);
+            Shader.EndUniformUpdate();
 
             // The clamp samplers are bound for this draw only, so other draws keep their textures' own state
             var hasMotionVectors = MotionVectors != null;

@@ -520,6 +520,13 @@ namespace ValveResourceFormat.Renderer.Shaders
         /// <inheritdoc cref="SetUniform(string, float)"/>
         public void SetUniform(string name, Matrix4x4 value) => Default.SetUniform(name, value);
 
+        /// <summary>Holds back the uploads of <see cref="SetUniform(string, float)"/> writes until <see cref="EndUniformUpdate"/>.</summary>
+        /// <remarks>Call after <see cref="Use"/>, so the writes of one draw cost a single upload.</remarks>
+        public void BeginUniformUpdate() => Default.BeginUniformUpdate();
+
+        /// <summary>Uploads the writes held back since <see cref="BeginUniformUpdate"/> as one range.</summary>
+        public void EndUniformUpdate() => Default.EndUniformUpdate();
+
         /// <summary>Enumerates active uniforms outside uniform blocks, populating the uniform location cache.</summary>
         /// <returns>A sequence of tuples with each uniform's name, index, type, and array size.</returns>
         public IEnumerable<(string Name, int Index, ActiveUniformType Type, int Size)> GetAllUniformNames()

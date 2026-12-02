@@ -539,6 +539,12 @@ namespace ValveResourceFormat.Renderer.Materials
                 $"'{Material.Name}' was last filled for a different shader's layout.");
         }
 
+        /// <summary>Holds back the uploads of <see cref="SetUniform(string, float)"/> writes until <see cref="EndUniformUpdate"/>.</summary>
+        internal void BeginUniformUpdate() => EnsureGlobals(Shader).BeginUpdate();
+
+        /// <summary>Uploads the writes held back since <see cref="BeginUniformUpdate"/> as one range.</summary>
+        internal void EndUniformUpdate() => EnsureGlobals(Shader).EndFill();
+
         /// <summary>Sets a packed global uniform in this material's constant buffer.</summary>
         /// <remarks>
         /// The value survives until the buffer is refilled: when an input of the buffer changes, a shader reload
