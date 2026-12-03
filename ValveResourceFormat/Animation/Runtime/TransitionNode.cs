@@ -13,26 +13,6 @@ namespace ValveResourceFormat.Animation
             OffState,
         }
 
-        // Set of options for this transition, they are stored as flag since we want to save space
-        // Note: not all options can be used together, the tools node will provide validation of the options
-        [Flags]
-        public enum TransitionOptions_t : byte
-        {
-            ClampDuration,
-
-            Synchronized, // Sync time control mode, none when neither mode is set
-            MatchSourceTime, // Match time control mode
-
-            MatchSyncEventIndex, // Only checked if MatchSourceTime is set
-            MatchSyncEventID, // Only checked if MatchSourceTime is set
-            MatchSyncEventPercentage, // Only checked if MatchSourceTime is set
-
-            PreferClosestSyncEventID, // Only checked if MatchSyncEventID is set, will prefer the closest matching sync event rather than the first found
-
-            MatchTimeInSeconds, // Only checked if MatchSourceTime is set
-            OffsetTimeInSeconds, // Only checked if MatchSourceTime is not set
-        };
-
         public struct StartOptions(GraphPoseNodeResult sourceNodeResult)
         {
             public GraphPoseNodeResult SourceNodeResult = sourceNodeResult;
@@ -130,13 +110,13 @@ namespace ValveResourceFormat.Animation
             Blender.BlendMasked(sourcePose, targetPose, poseBlendWeight, startBoneMaskWeights, resultPose);
         }
 
-        public bool GetOption(TransitionOptions_t option)
+        public bool GetOption(TransitionOptionsType option)
         {
             // The options enum stores bit indices, not masks
             return TransitionOptions.IsFlagSet(1u << (int)option);
         }
 
-        public bool IsSynchronized => GetOption(TransitionOptions_t.Synchronized);
+        public bool IsSynchronized => GetOption(TransitionOptionsType.Synchronized);
 
         public StateNode GetSourceStateNode()
         {
@@ -443,7 +423,7 @@ namespace ValveResourceFormat.Animation
                     sourceSyncTrack.GetTime(SourceNode.PreviousTime),
                     sourceSyncTrack.GetTime(SourceNode.CurrentTime));
 
-                if (GetOption(TransitionOptions_t.ClampDuration))
+                if (GetOption(TransitionOptionsType.ClampDuration))
                 {
                     // Calculate the delta between the current position and the real end of the source
                     var sourceRealEndTime = sourceSyncTrack.GetPercentageThrough(sourceSyncTrack.EndTime);
@@ -493,14 +473,14 @@ namespace ValveResourceFormat.Animation
 
                 // Should we clamp how long the transition is active for?
                 var sourceDuration = SourceNode.Duration;
-                if (GetOption(TransitionOptions_t.ClampDuration) && sourceDuration > 0f)
+                if (GetOption(TransitionOptionsType.ClampDuration) && sourceDuration > 0f)
                 {
                     var remainingNodeTime = (1f - SourceNode.CurrentTime) * sourceDuration;
                     TransitionDuration = Math.Min(TransitionDuration, remainingNodeTime);
                 }
 
                 // If we have a sync offset or need to match the source state time, seed the target time
-                var shouldMatchSourceTime = GetOption(TransitionOptions_t.MatchSourceTime);
+                var shouldMatchSourceTime = GetOption(TransitionOptionsType.MatchSourceTime);
                 if (shouldMatchSourceTime || Math.Abs(SyncEventOffset) > 1e-5f)
                 {
                     var sourceCurrentTimeForMatch = SourceNode.CurrentTime;
@@ -509,8 +489,8 @@ namespace ValveResourceFormat.Animation
 
                     var targetStartEventSyncTime = new SyncTrackTime(0, 0f);
 
-                    var shouldMatchInSeconds = GetOption(TransitionOptions_t.MatchTimeInSeconds);
-                    if (shouldMatchInSeconds || GetOption(TransitionOptions_t.OffsetTimeInSeconds))
+                    var shouldMatchInSeconds = GetOption(TransitionOptionsType.MatchTimeInSeconds);
+                    if (shouldMatchInSeconds || GetOption(TransitionOptionsType.OffsetTimeInSeconds))
                     {
                         var sourceCurrentTimeSeconds = shouldMatchInSeconds ? sourceDuration * sourceCurrentTimeForMatch : 0f;
                         var targetDesiredTimeSeconds = sourceCurrentTimeSeconds + SyncEventOffset;
@@ -530,11 +510,11 @@ namespace ValveResourceFormat.Animation
 
                         if (shouldMatchSourceTime)
                         {
-                            if (GetOption(TransitionOptions_t.MatchSyncEventIndex))
+                            if (GetOption(TransitionOptionsType.MatchSyncEventIndex))
                             {
                                 eventIdx = sourceFromSyncTime.EventIdx;
                             }
-                            else if (GetOption(TransitionOptions_t.MatchSyncEventID))
+                            else if (GetOption(TransitionOptionsType.MatchSyncEventID))
                             {
                                 // Get the sync event ID to match; the value node is only alive for the read
                                 StringToken eventIDToMatch;
@@ -554,14 +534,14 @@ namespace ValveResourceFormat.Animation
                                     // Transiently initialize the target to read its sync track
                                     TargetStateNode.Initialize(ctx, targetStartEventSyncTime);
                                     var targetSyncTrack = TargetStateNode.SyncTrack;
-                                    eventIdx = GetOption(TransitionOptions_t.PreferClosestSyncEventID)
+                                    eventIdx = GetOption(TransitionOptionsType.PreferClosestSyncEventID)
                                         ? targetSyncTrack.GetClosestEventIndexForID(sourceFromSyncTime, eventIDToMatch)
                                         : targetSyncTrack.GetEventIndexForID(eventIDToMatch);
                                     TargetStateNode.Shutdown(ctx);
                                 }
                             }
 
-                            if (GetOption(TransitionOptions_t.MatchSyncEventPercentage))
+                            if (GetOption(TransitionOptionsType.MatchSyncEventPercentage))
                             {
                                 percentageThrough = sourceFromSyncTime.PercentageThrough.Value;
                             }
@@ -691,7 +671,7 @@ namespace ValveResourceFormat.Animation
             }
 
             // With clamping in a synced update the progress advances by the covered sync distance
-            if (syncedRange != null && GetOption(TransitionOptions_t.ClampDuration) && blendedSyncTrack != null)
+            if (syncedRange != null && GetOption(TransitionOptionsType.ClampDuration) && blendedSyncTrack != null)
             {
                 var eventDistance = blendedSyncTrack.CalculatePercentageCovered(syncedRange.Value);
                 TransitionProgress += eventDistance / TransitionDuration;
@@ -744,7 +724,7 @@ namespace ValveResourceFormat.Animation
                     var sourceEnd = new SyncTrackTime(syncedRangeValue.EndTime.EventIdx - offset, syncedRangeValue.EndTime.PercentageThrough.Value);
 
                     // Ensure the end time is clamped to the end of the source node
-                    if (GetOption(TransitionOptions_t.ClampDuration) && TransitionProgress >= 1f)
+                    if (GetOption(TransitionOptionsType.ClampDuration) && TransitionProgress >= 1f)
                     {
                         sourceEnd = new SyncTrackTime(sourceStart.EventIdx, 1f);
                     }

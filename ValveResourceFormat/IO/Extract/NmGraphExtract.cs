@@ -2097,7 +2097,6 @@ public sealed partial class NmGraphExtract : IDisposable
     private KVObject CreateTransitionResultNode(string className, int transitionNodeIndex, bool canBeForced, string? stateId)
     {
         var transition = GetDefinition<TransitionNode>(transitionNodeIndex);
-        var transitionFlags = transition.TransitionOptions.Flags;
 
         var node = CreateBaseNode(className, MakeGuid(), GetNodeName(transitionNodeIndex));
         node.Add("m_inputPins", MakePins([
@@ -2110,11 +2109,11 @@ public sealed partial class NmGraphExtract : IDisposable
         node.Add("m_outputPins", KVObject.Array());
         node.Add("m_resultType", "Special");
         node.Add("m_flDurationSeconds", transition.DurationSeconds);
-        node.Add("m_bClampDurationToSource", IsTransitionFlagSet(transitionFlags, 1));
+        node.Add("m_bClampDurationToSource", transition.GetOption(TransitionNode.TransitionOptionsType.ClampDuration));
         node.Add("m_rootMotionBlend", transition.RootMotionBlend.ToString());
         node.Add("m_blendWeightEasing", transition.BlendWeightEasing.ToString());
         node.Add("m_flBoneMaskBlendInTimePercentage", transition.BoneMaskBlendInTimePercentage.Value);
-        node.Add("m_timeMatchMode", GetTimeMatchMode(transitionFlags));
+        node.Add("m_timeMatchMode", GetTimeMatchMode(transition));
         node.Add("m_flTimeOffset", transition.TimeOffset);
         node.Add("m_bCanBeForced", canBeForced);
 
@@ -2126,19 +2125,16 @@ public sealed partial class NmGraphExtract : IDisposable
         return node;
     }
 
-    private static bool IsTransitionFlagSet(uint flags, int flagBit)
-        => (flags & (1u << flagBit)) != 0;
-
-    private static string GetTimeMatchMode(uint flags)
+    private static string GetTimeMatchMode(TransitionNode transition)
     {
-        var isSynchronized = IsTransitionFlagSet(flags, 2);
-        var matchSourceTime = IsTransitionFlagSet(flags, 3);
-        var matchSyncEventIndex = IsTransitionFlagSet(flags, 4);
-        var matchSyncEventId = IsTransitionFlagSet(flags, 5);
-        var matchSyncEventPercentage = IsTransitionFlagSet(flags, 6);
-        var preferClosestSyncEventId = IsTransitionFlagSet(flags, 7);
-        var matchTimeInSeconds = IsTransitionFlagSet(flags, 8);
-        var offsetTimeInSeconds = IsTransitionFlagSet(flags, 9);
+        var isSynchronized = transition.GetOption(TransitionNode.TransitionOptionsType.Synchronized);
+        var matchSourceTime = transition.GetOption(TransitionNode.TransitionOptionsType.MatchSourceTime);
+        var matchSyncEventIndex = transition.GetOption(TransitionNode.TransitionOptionsType.MatchSyncEventIndex);
+        var matchSyncEventId = transition.GetOption(TransitionNode.TransitionOptionsType.MatchSyncEventID);
+        var matchSyncEventPercentage = transition.GetOption(TransitionNode.TransitionOptionsType.MatchSyncEventPercentage);
+        var preferClosestSyncEventId = transition.GetOption(TransitionNode.TransitionOptionsType.PreferClosestSyncEventID);
+        var matchTimeInSeconds = transition.GetOption(TransitionNode.TransitionOptionsType.MatchTimeInSeconds);
+        var offsetTimeInSeconds = transition.GetOption(TransitionNode.TransitionOptionsType.OffsetTimeInSeconds);
 
         if (matchTimeInSeconds)
         {
