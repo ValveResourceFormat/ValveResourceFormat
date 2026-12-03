@@ -1491,7 +1491,7 @@ public sealed partial class MapExtract
 
         var fadeStartDistance = sceneObject.GetDoubleProperty("m_flFadeStartDistance");
         var fadeEndDistance = sceneObject.GetDoubleProperty("m_flFadeEndDistance");
-        if (fadeStartDistance > 0)
+        if (fadeEndDistance > 0)
         {
             propStatic.EntityProperties["fademindist"] = fadeStartDistance.ToString(CultureInfo.InvariantCulture);
             propStatic.EntityProperties["fademaxdist"] = fadeEndDistance.ToString(CultureInfo.InvariantCulture);

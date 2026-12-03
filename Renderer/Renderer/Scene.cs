@@ -655,6 +655,9 @@ namespace ValveResourceFormat.Renderer
             }
         }
 
+        /// <summary>Gets the position of the scene camera, which every view measures <see cref="SceneNode.FadeEndDistanceSquared"/> from.</summary>
+        internal Vector3 FadeOrigin { get; private set; }
+
         /// <summary>
         /// Updates all scene nodes for the current frame, advancing animations and rebuilding spatial sets and GPU buffers if the scene changed.
         /// </summary>
@@ -662,6 +665,8 @@ namespace ValveResourceFormat.Renderer
         public void Update(Scene.UpdateContext updateContext)
         {
             LightingDebug.Update(updateContext);
+
+            FadeOrigin = updateContext.Camera.Location;
 
             updating = true;
 

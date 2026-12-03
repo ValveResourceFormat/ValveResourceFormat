@@ -161,6 +161,12 @@ namespace ValveResourceFormat.Renderer
         public ObjectTypeFlags Flags { get; set; }
 
         /// <summary>
+        /// Gets or sets the squared distance from the scene camera to the closest point of <see cref="BoundingBox"/>
+        /// at which the node stops being drawn. <see cref="float.MaxValue"/> never culls.
+        /// </summary>
+        public float FadeEndDistanceSquared { get; set; } = float.MaxValue;
+
+        /// <summary>
         /// Gets or sets additional non-standard flags.
         /// </summary>
         public SceneNodeFlags AdditionalFlags { get; set; }

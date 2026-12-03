@@ -98,6 +98,10 @@ namespace ValveResourceFormat.Renderer.World
                 // Per-placement forced LoD baked by the compiler (-1 = automatic).
                 var lodOverride = sceneObject.GetInt32Property("m_nLODOverride", -1);
 
+                // An end distance of 0 or less never culls
+                var fadeEndDistance = sceneObject.GetFloatProperty("m_flFadeEndDistance");
+                var fadeEndDistanceSquared = fadeEndDistance > 0f ? fadeEndDistance * fadeEndDistance : float.MaxValue;
+
                 var tintColor = sceneObject.GetSubCollection("m_vTintColor").ToVector4();
                 if (tintColor.W == 0)
                 {
@@ -130,6 +134,7 @@ namespace ValveResourceFormat.Renderer.World
                         LightGroup = lightGroup,
                         Flags = flags,
                         PrecomputedVisClusters = visClusters,
+                        FadeEndDistanceSquared = fadeEndDistanceSquared,
                     };
 
                     if (lodOverride >= 0)
@@ -166,6 +171,7 @@ namespace ValveResourceFormat.Renderer.World
                         LightGroup = lightGroup,
                         Flags = flags,
                         PrecomputedVisClusters = visClusters,
+                        FadeEndDistanceSquared = fadeEndDistanceSquared,
                     };
 
                     scene.Add(meshNode, !isStatic);

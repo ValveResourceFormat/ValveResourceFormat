@@ -295,6 +295,12 @@ public sealed class SceneViewState
             return NodeCull.Hidden;
         }
 
+        if (node.FadeEndDistanceSquared != float.MaxValue
+            && node.BoundingBox.DistanceSquared(Scene.FadeOrigin) >= node.FadeEndDistanceSquared)
+        {
+            return NodeCull.Hidden;
+        }
+
         if (!Scene.IsNodeInPvs(node, pvs))
         {
             return NodeCull.Pvs;
