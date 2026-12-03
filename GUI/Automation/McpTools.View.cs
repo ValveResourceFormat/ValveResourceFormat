@@ -492,13 +492,21 @@ internal sealed partial class McpTools
 
     [Tool("Recompile the shaders of every open tab from the source tree. Saving a shader file already reloads the shown tab. A compile or link error is returned, and the shaders that failed keep their previous programs.", Redraws = true)]
     private static Task<object> ReloadShaders(
-        [Description("Only the shaders built from this file, such as complex.frag.slang. A file without a stage in its name is an include, and reloads every shader.")] string? name = null,
+        [Description("Only the shaders built from this file, such as csgo_complex.frag.slang. An include reloads every shader that includes it.")] string? name = null,
         CancellationToken cancellationToken = default)
     {
-        if (name != null && ShaderParser.ShaderSourceDirectory is { } sources
-            && !Directory.EnumerateFiles(sources, Path.GetFileName(name), SearchOption.AllDirectories).Any())
+        List<string?> changedFiles = [name];
+
+        if (name != null && ShaderParser.ShaderSourceDirectory is { } sources)
         {
-            throw new ArgumentException($"No shader source file '{name}' in {sources}.");
+            // Shaders list their source files by path relative to the source directory
+            changedFiles = [.. Directory.EnumerateFiles(sources, Path.GetFileName(name), SearchOption.AllDirectories)
+                .Select(path => Path.GetRelativePath(sources, path))];
+
+            if (changedFiles.Count == 0)
+            {
+                throw new ArgumentException($"No shader source file '{name}' in {sources}.");
+            }
         }
 
         // The reload rebuilds the render mode list, so it holds the UI thread for as long as it takes
@@ -517,7 +525,10 @@ internal sealed partial class McpTools
 
                 try
                 {
-                    viewer.ShaderHotReload.ReloadShaders(name);
+                    foreach (var changedFile in changedFiles)
+                    {
+                        viewer.ShaderHotReload.ReloadShaders(changedFile);
+                    }
                 }
                 catch (ShaderLoader.ShaderCompilerException e)
                 {
