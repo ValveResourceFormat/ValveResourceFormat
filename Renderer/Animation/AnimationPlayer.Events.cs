@@ -100,11 +100,12 @@ namespace ValveResourceFormat.Renderer
             }
         }
 
+        private static bool IsPlaySoundEvent(AnimationEvent sequenceEvent)
+            => sequenceEvent.Name is "AE_CL_PLAYSOUND" or "AE_CL_PLAYSOUND_ATTACHMENT" or "AE_CL_PLAYSOUND_POSITION";
+
         private void PlayEventSound(AnimationEvent sequenceEvent)
         {
-            var isAttachment = sequenceEvent.Name == "AE_CL_PLAYSOUND_ATTACHMENT";
-
-            if (!isAttachment && sequenceEvent.Name != "AE_CL_PLAYSOUND")
+            if (!IsPlaySoundEvent(sequenceEvent))
             {
                 return;
             }
@@ -117,6 +118,7 @@ namespace ValveResourceFormat.Renderer
                 return;
             }
 
+            var isAttachment = sequenceEvent.Name == "AE_CL_PLAYSOUND_ATTACHMENT";
             var attachmentName = isAttachment ? sequenceEvent.EventData!.GetStringProperty("attachment") : string.Empty;
 
             Sound.Play(soundName, ResolvePosition?.Invoke(attachmentName));
@@ -191,7 +193,7 @@ namespace ValveResourceFormat.Renderer
 
             foreach (var sequenceEvent in sequence.Events)
             {
-                if (sequenceEvent.Name is not ("AE_CL_PLAYSOUND" or "AE_CL_PLAYSOUND_ATTACHMENT"))
+                if (!IsPlaySoundEvent(sequenceEvent))
                 {
                     continue;
                 }
