@@ -32,8 +32,7 @@
 				"snd_opvar_set_aabb",
 				"snd_opvar_set_obb:570",
 				"snd_opvar_set_path_corner",
-				"snd_opvar_set_path_helper",
-				"snd_opvar_set_enclosure",
+				"snd_opvar_set_mesh",
 				"snd_opvar_set_auto_room",
 				"snd_opvar_set_dome",
 				"snd_opvar_set_wind_obb",
@@ -283,6 +282,12 @@
 				"commentary_auto",
 				"point_commentary_node",
 				"point_nav_walkable",
+				"path_node_mover",
+				"path_mover",
+				"path_mover_entity_spawner",
+				"func_mover_router",
+				"point_mover_path_transition_helper",
+				"func_mover",
 				"worldspawn",
 				"ent_dota_game_events",
 				"dota_displacement_visibility",
@@ -3840,9 +3845,6 @@
 			helpers = 
 			[
 				{
-					name = "sphere"
-				},
-				{
 					name = "box_oriented"
 					metadata = 
 					{
@@ -4410,6 +4412,37 @@
 				},
 			]
 			id = "func_movelinear:570"
+		},
+		{
+			name = "func_mover"
+			kind = "solid"
+			helpers = 
+			[
+				{
+					name = "drawangles_local"
+					metadata = 
+					{
+						angles_key = "movedir"
+					}
+				},
+				{
+					name = "mover_helper"
+				},
+				{
+					name = "vecline_local"
+					arguments = 
+					[
+						"offset_from_path",
+						"255",
+						"255",
+						"128",
+						"hideifzero",
+					]
+				},
+			]
+		},
+		{
+			name = "func_mover_router"
 		},
 		{
 			name = "func_nav_blocker"
@@ -10291,12 +10324,92 @@
 			kind = "path"
 		},
 		{
+			name = "path_mover"
+			kind = "path"
+		},
+		{
+			name = "path_mover_entity_spawner"
+			helpers = 
+			[
+				{
+					name = "selected_line"
+					arguments = 
+					[
+						"255",
+						"255",
+						"255",
+						"targetname",
+						"entity_template01",
+					]
+				},
+				{
+					name = "selected_line"
+					arguments = 
+					[
+						"255",
+						"255",
+						"255",
+						"targetname",
+						"entity_template02",
+					]
+				},
+				{
+					name = "selected_line"
+					arguments = 
+					[
+						"255",
+						"255",
+						"255",
+						"targetname",
+						"entity_template03",
+					]
+				},
+				{
+					name = "selected_line"
+					arguments = 
+					[
+						"255",
+						"255",
+						"255",
+						"targetname",
+						"entity_template04",
+					]
+				},
+				{
+					name = "selected_line"
+					arguments = 
+					[
+						"255",
+						"255",
+						"255",
+						"targetname",
+						"path_mover_name",
+					]
+				},
+			]
+		},
+		{
 			name = "path_node_cable"
 			kind = "path_node"
 		},
 		{
 			name = "path_node_generic"
 			kind = "path_node"
+		},
+		{
+			name = "path_node_mover"
+			kind = "path_node"
+			helpers = 
+			[
+				{
+					name = "editormodel"
+					arguments = 
+					[
+						"models/editor/axis_helper_thick",
+						"hideininactiveinstance",
+					]
+				},
+			]
 		},
 		{
 			name = "path_node_particle_rope"
@@ -11171,6 +11284,9 @@
 			name = "point_message"
 			mins = [ -8.0, -8.0, -8.0 ]
 			maxs = [ 8.0, 8.0, 8.0 ]
+		},
+		{
+			name = "point_mover_path_transition_helper"
 		},
 		{
 			name = "point_nav_walkable"
@@ -13577,7 +13693,7 @@
 			]
 		},
 		{
-			name = "snd_opvar_set_enclosure"
+			name = "snd_opvar_set_mesh"
 			helpers = 
 			[
 				{
@@ -13588,12 +13704,6 @@
 					]
 				},
 				{
-					name = "drawangles"
-					metadata = 
-					{
-					}
-				},
-				{
 					name = "line"
 					arguments = 
 					[
@@ -13601,27 +13711,7 @@
 						"255",
 						"255",
 						"targetname",
-						"pathHelperEntityName",
-					]
-				},
-				{
-					name = "vecline_local"
-					arguments = 
-					[
-						"heightTop",
-						"200",
-						"255",
-						"200",
-					]
-				},
-				{
-					name = "vecline_local"
-					arguments = 
-					[
-						"heightBottom",
-						"255",
-						"200",
-						"200",
+						"meshEntityName",
 					]
 				},
 			]
@@ -13697,30 +13787,6 @@
 					arguments = 
 					[
 						"editor/snd_opvar_set.vmat",
-					]
-				},
-			]
-		},
-		{
-			name = "snd_opvar_set_path_helper"
-			helpers = 
-			[
-				{
-					name = "iconsprite"
-					arguments = 
-					[
-						"editor/snd_opvar_set.vmat",
-					]
-				},
-				{
-					name = "line"
-					arguments = 
-					[
-						"255",
-						"255",
-						"255",
-						"targetname",
-						"target",
 					]
 				},
 			]
