@@ -305,14 +305,11 @@ namespace ValveResourceFormat.ResourceTypes
                 return false;
             }
 
-            var soundClass = obj.Data.Root.GetStringProperty("_class");
-
-            if (soundClass is not "CVoiceContainerDefault" and not "CVoiceContainerEnvelope")
+            // Containers that only reference or generate audio have no m_vSound
+            if (!obj.Data.Root.TryGetValue("m_vSound", out var sound))
             {
                 return false;
             }
-
-            var sound = obj.Data.Root.GetSubCollection("m_vSound");
 
             switch (sound.GetStringProperty("m_nFormat"))
             {
