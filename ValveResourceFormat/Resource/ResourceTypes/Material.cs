@@ -131,22 +131,22 @@ namespace ValveResourceFormat.ResourceTypes
 
             foreach (var kvp in Data.GetArray("m_intParams"))
             {
-                IntParams[kvp.GetStringProperty("m_name")] = kvp.GetIntegerProperty("m_nValue");
+                IntParams.TryAdd(kvp.GetStringProperty("m_name"), kvp.GetIntegerProperty("m_nValue"));
             }
 
             foreach (var kvp in Data.GetArray("m_floatParams"))
             {
-                FloatParams[kvp.GetStringProperty("m_name")] = kvp.GetFloatProperty("m_flValue");
+                FloatParams.TryAdd(kvp.GetStringProperty("m_name"), kvp.GetFloatProperty("m_flValue"));
             }
 
             foreach (var kvp in Data.GetArray("m_vectorParams"))
             {
-                VectorParams[kvp.GetStringProperty("m_name")] = kvp.GetSubCollection("m_value").ToVector4();
+                VectorParams.TryAdd(kvp.GetStringProperty("m_name"), kvp.GetSubCollection("m_value").ToVector4());
             }
 
             foreach (var kvp in Data.GetArray("m_textureParams"))
             {
-                TextureParams[kvp.GetStringProperty("m_name")] = kvp.GetStringProperty("m_pValue");
+                TextureParams.TryAdd(kvp.GetStringProperty("m_name"), kvp.GetStringProperty("m_pValue"));
             }
 
             foreach (var kvp in Data.GetArray("m_intAttributes"))
