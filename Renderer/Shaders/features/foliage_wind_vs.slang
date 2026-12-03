@@ -8,9 +8,11 @@
 
 uniform sampler3D g_tNoiseMap;
 
-// Fixed wind, not driven by the environment
-const vec4 g_vWindDirection = vec4(0.0, -1.0, 0.0, 0.0);
-const vec4 g_vWindStrengthFreqMulHighStrength = vec4(0.5);
+// World wind at its default settings, without wind volumes
+const vec4 g_vWindDirection = vec4(0.70710677, 0.70710677, 0.0, 0.0);
+
+// Strength, grass frequency, tree frequency, high strength (strength raised to at least 0.125)
+const vec4 g_vWindStrengthFreqMulHighStrength = vec4(0.4, 0.03, 0.003, 0.4);
 
 vec4 ClampFoliageParams(vec4 foliageParams)
 {
