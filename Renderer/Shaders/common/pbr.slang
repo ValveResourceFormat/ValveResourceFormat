@@ -22,6 +22,13 @@
 #ifndef GLASS_BACKLIGHT
     #define GLASS_BACKLIGHT 0 // Light from behind the geometric normal passes through, filtered by mat.TransmissiveColor
 #endif
+#ifndef NORMAL_SELF_SHADOW
+    #define NORMAL_SELF_SHADOW 0 // Direct light blends mat.Normal towards mat.GeometricNormal near the light's terminator
+#endif
+
+#if (NORMAL_SELF_SHADOW)
+uniform float g_flLightRangeForSelfShadowNormals = 0.707;
+#endif
 
 #if (DIFFUSE_WRAP)
 uniform float g_flDiffuseExponent = 1.0;
@@ -445,6 +452,12 @@ void AddTransmissiveLight(inout LightingTerms_t lighting, vec3 lightVector, vec3
 // Calculate PBR shading for a light
 void CalculateShading(inout LightingTerms_t lighting, vec3 lightVector, vec3 lightColor, MaterialProperties_t mat, bool roughnessShapedDiffuse)
 {
+#if (NORMAL_SELF_SHADOW)
+    // Fade the normal map out as the light approaches the geometric surface plane
+    float selfShadowFade = saturate(dot(lightVector, mat.GeometricNormal) / g_flLightRangeForSelfShadowNormals);
+    mat.Normal = normalize(mix(mat.GeometricNormal, mat.Normal, selfShadowFade));
+#endif
+
     vec3 diffuseLight = GetBaseDiffuse(mat, GetDiffuseNormal(mat), lightVector, roughnessShapedDiffuse);
     diffuseLight = GetSubsurfaceDiffuse(mat, lightVector, diffuseLight);
 
