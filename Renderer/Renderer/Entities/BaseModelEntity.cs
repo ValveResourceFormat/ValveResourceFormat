@@ -6,6 +6,7 @@ using ValveResourceFormat.Renderer.Utils;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.ResourceTypes.ModelData;
 using ValveResourceFormat.Serialization.KeyValues;
+using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.Renderer.Entities;
 
@@ -120,6 +121,7 @@ public abstract partial class BaseModelEntity : BaseEntity
         }
 
         modelNode.FixupLightingOriginToViewer = Data?.GetBooleanProperty("fixup_lighting_origin_to_player_side") == true;
+        modelNode.LightGroup = StringToken.Get(Data?.GetStringProperty("lightgroup"));
 
         // Model-referenced particles spawn regardless of meshes
         var particleNodes = ParticleSceneNode.CreateModelParticles(Scene, model, modelNode);

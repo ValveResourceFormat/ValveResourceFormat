@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.Renderer.SceneEnvironment;
 
@@ -13,6 +14,9 @@ public class SceneLightProbe : SceneNode
 
     /// <summary>Gets or sets the handshake value used to match this probe to scene nodes during precomputation.</summary>
     public int HandShake { get; set; }
+
+    /// <summary>Gets the light group tokens of the nodes this volume can light, where 0 is the default group.</summary>
+    public uint[] LightGroups { get; init; } = [0];
 
     /// <summary>Gets or sets the irradiance probe texture (lighting version 6 and 8.x).</summary>
     public RenderTexture? Irradiance { get; set; }
@@ -47,6 +51,28 @@ public class SceneLightProbe : SceneNode
     public int ShaderIndex { get; set; }
 
     internal Matrix4x4 WorldToLocal = Matrix4x4.Identity;
+
+    // Split a lightgroup key at semicolons into tokens, with an empty name or "default" as group 0
+    internal static uint[] ParseLightGroups(string? lightGroups)
+    {
+        if (string.IsNullOrEmpty(lightGroups))
+        {
+            return [0];
+        }
+
+        var names = lightGroups.Split(';');
+        var tokens = new uint[names.Length];
+
+        for (var i = 0; i < names.Length; i++)
+        {
+            if (!names[i].Equals("default", StringComparison.OrdinalIgnoreCase))
+            {
+                tokens[i] = StringToken.Get(names[i]);
+            }
+        }
+
+        return tokens;
+    }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SceneLightProbe"/> class with the given local-space bounds.

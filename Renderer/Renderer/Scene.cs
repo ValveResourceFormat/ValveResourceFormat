@@ -1095,7 +1095,7 @@ namespace ValveResourceFormat.Renderer
 
             if (rebindProbes && !lightingCache.Handshakes.HasLightProbeVolume && !BindsByHandshake(node))
             {
-                lightingCache.LightProbe = ChooseLightProbeVolume(lightingPosition, node.BoundingBox);
+                lightingCache.LightProbe = ChooseLightProbeVolume(lightingPosition, node.BoundingBox, node.LightGroup);
             }
 
             if (rebindEnvMaps && !lightingCache.Handshakes.HasCubeMap && !BindsByHandshake(node))
@@ -1726,7 +1726,7 @@ namespace ValveResourceFormat.Renderer
                 }
                 else if (lightingCache.LightProbe == null || !boundSet.Contains(lightingCache.LightProbe))
                 {
-                    lightingCache.LightProbe = ChooseLightProbeVolume(LightingPosition(node), node.BoundingBox);
+                    lightingCache.LightProbe = ChooseLightProbeVolume(LightingPosition(node), node.BoundingBox, node.LightGroup);
                 }
             }
         }
@@ -1851,8 +1851,9 @@ namespace ValveResourceFormat.Renderer
         /// The bounds of the object lit at the position. A volume that does not contain the position is only chosen
         /// when it is within half the diagonal of the bounds from their center, or always when this is <see langword="null"/>.
         /// </param>
+        /// <param name="lightGroup">The light group token of the object, which only volumes listing it can be chosen for.</param>
         /// <returns>The probe volume, or <see langword="null"/> when the scene has none.</returns>
-        public SceneLightProbe? ChooseLightProbeVolume(Vector3 position, AABB? objectBounds = null)
+        public SceneLightProbe? ChooseLightProbeVolume(Vector3 position, AABB? objectBounds = null, uint lightGroup = 0)
         {
             if (boundLightProbes == null)
             {
@@ -1869,6 +1870,11 @@ namespace ValveResourceFormat.Renderer
 
             foreach (var probe in CollectionsMarshal.AsSpan(boundLightProbes))
             {
+                if (!probe.LightGroups.Contains(lightGroup))
+                {
+                    continue;
+                }
+
                 // The world box contains the oriented one, so a probe it neither contains nor reaches is out of reach
                 if (!probe.BoundingBox.Contains(position) && probe.BoundingBox.DistanceSquared(boundsCenter) > maxReachSquared)
                 {

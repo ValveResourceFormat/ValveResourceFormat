@@ -327,6 +327,11 @@ namespace ValveResourceFormat.Renderer
         public Vector3? LightingOrigin { get; set; }
 
         /// <summary>
+        /// Gets or sets the token of the light group that picks which light probe volumes can light this node, 0 for the default group.
+        /// </summary>
+        public uint LightGroup { get; set; }
+
+        /// <summary>
         /// Gets or sets the render order for overlay nodes.
         /// </summary>
         public int OverlayRenderOrder { get; set; }

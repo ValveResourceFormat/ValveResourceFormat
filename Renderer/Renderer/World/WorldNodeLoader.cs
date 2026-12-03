@@ -85,6 +85,7 @@ namespace ValveResourceFormat.Renderer.World
                 var handshakes = new PrecomputedLightingHandshakes(
                     sceneObject.GetInt32Property("m_nCubeMapPrecomputedHandshake"),
                     sceneObject.GetInt32Property("m_nLightProbeVolumePrecomputedHandshake"));
+                var lightGroup = sceneObject.GetUInt32Property("m_nLightGroup");
 
                 // sceneObject is SceneObject_t
                 var renderableModel = sceneObject.GetStringProperty("m_renderableModel");
@@ -126,6 +127,7 @@ namespace ValveResourceFormat.Renderer.World
                         LightingOrigin = lightingOrigin == defaultLightingOrigin ? null : Vector3.Transform(lightingOrigin, root),
                         OverlayRenderOrder = overlayRenderOrder,
                         LightingCache = SceneNodeLightingCache.FromHandshakes(handshakes),
+                        LightGroup = lightGroup,
                         Flags = flags,
                         PrecomputedVisClusters = visClusters,
                     };
@@ -161,6 +163,7 @@ namespace ValveResourceFormat.Renderer.World
                         Layers = layerIndex > -1 ? SingleLayerLists[layerIndex] : NoLayerList,
                         Name = renderable,
                         LightingCache = SceneNodeLightingCache.FromHandshakes(handshakes),
+                        LightGroup = lightGroup,
                         Flags = flags,
                         PrecomputedVisClusters = visClusters,
                     };

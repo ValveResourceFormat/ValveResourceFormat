@@ -115,6 +115,7 @@ public static class SceneLightingVolume
             Layers = layers,
             Transform = transform,
             HandShake = volume.HandShake,
+            LightGroups = SceneLightProbe.ParseLightGroups(entity.GetStringProperty("lightgroup")),
             Irradiance = LoadTexture("lightprobetexture", srgbRead: true),
             IndoorOutdoorLevel = volume.IndoorOutdoorLevel,
             EdgeFadeDists = fadesAtEdges ? volume.EdgeFadeDists : Vector3.Zero,
