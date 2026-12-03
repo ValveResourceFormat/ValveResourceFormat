@@ -55,8 +55,8 @@ public sealed partial class NmGraphExtract
         public string GetResourcePath(int dataSlotIndex)
             => NmGraphExtract.GetResourcePath(Definition, dataSlotIndex);
 
-        public string GetReferencedGraphPath(int referencedGraphIndex)
-            => NmGraphExtract.GetReferencedGraphPath(Definition, referencedGraphIndex);
+        public string GetReferencedGraphPath(int nodeIndex)
+            => NmGraphExtract.GetReferencedGraphPath(Definition, nodeIndex);
 
         public void Dispose()
             => Resource.Dispose();
@@ -167,11 +167,11 @@ public sealed partial class NmGraphExtract
     private static bool VariationDataEquals(KVObject left, KVObject right)
         => left.ToKV3String() == right.ToKV3String();
 
-    private static KVObject CreateReferencedGraphVariationData(ReferencedGraphNode definition, Func<int, string> getReferencedGraphPath)
+    private static KVObject CreateReferencedGraphVariationData(int nodeIndex, Func<int, string> getReferencedGraphPath)
     {
         var variationData = KVObject.Collection();
         variationData.Add("_class", "CNmGraphDocReferencedGraphNode::CData");
-        variationData.Add("m_variation", getReferencedGraphPath(definition.ReferencedGraphIdx));
+        variationData.Add("m_variation", getReferencedGraphPath(nodeIndex));
         return variationData;
     }
 

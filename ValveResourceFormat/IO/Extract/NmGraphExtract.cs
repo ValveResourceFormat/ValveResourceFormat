@@ -678,7 +678,7 @@ public sealed partial class NmGraphExtract : IDisposable
         return compiledClass.Stem switch
         {
             "StateMachine" => BuildStateMachineNode(nodeIndex),
-            "ReferencedGraph" => CreateReferencedGraphNode(nodeIndex, GetDefinition<ReferencedGraphNode>(nodeIndex)),
+            "ReferencedGraph" => CreateReferencedGraphNode(nodeIndex),
             "Selector" when GetDefinition<SelectorNode>(nodeIndex) is var selector
                 => CreateSelectorNode("CNmGraphDocSelectorNode", nodeIndex, selector.OptionNodeIndices, selector.ConditionNodeIndices),
             "ClipSelector" or "AnimationClipSelector" when GetDefinition<ClipSelectorNode>(nodeIndex) is var selector
@@ -1095,16 +1095,16 @@ public sealed partial class NmGraphExtract : IDisposable
         return node;
     }
 
-    private KVObject CreateReferencedGraphNode(int nodeIndex, ReferencedGraphNode definition)
+    private KVObject CreateReferencedGraphNode(int nodeIndex)
     {
-        var variationData = CreateReferencedGraphVariationData(definition, GetReferencedGraphPath);
+        var variationData = CreateReferencedGraphVariationData(nodeIndex, GetReferencedGraphPath);
 
         var node = CreateBaseNode("CNmGraphDocReferencedGraphNode", MakeGuid(), GetNodeName(nodeIndex));
         node.Add("m_inputPins", MakePins([new PinDef("Fallback", "Pose")]));
         node.Add("m_outputPins", MakePins([new PinDef("Pose", "Pose")]));
         node.Add("m_pDefaultVariationData", variationData);
         node.Add("m_overrides", CreateVariationOverrides(variationData, variationGraph
-            => variationGraph.GetDefinition(nodeIndex) is ReferencedGraphNode variationNode ? CreateReferencedGraphVariationData(variationNode, variationGraph.GetReferencedGraphPath) : null));
+            => variationGraph.GetDefinition(nodeIndex) is ReferencedGraphNode ? CreateReferencedGraphVariationData(nodeIndex, variationGraph.GetReferencedGraphPath) : null));
         node.Add("m_defaultResourceName", string.Empty);
         return node;
     }
@@ -1857,6 +1857,7 @@ public sealed partial class NmGraphExtract : IDisposable
             => variationGraph.GetDefinition(nodeIndex) is FollowBoneNode variationNode ? CreateFollowBoneVariationData(variationNode) : null));
         node.Add("m_defaultResourceName", string.Empty);
         node.Add("m_mode", definition.Mode.ToString());
+        node.Add("m_flBlendTimeSeconds", definition.BlendTimeSeconds);
         return node;
     }
 
@@ -1950,7 +1951,6 @@ public sealed partial class NmGraphExtract : IDisposable
         node.Add("m_offsetType", definition.IsOffsetNode
             ? (definition.IsOffsetRelativeToCharacter ? "RelativeToCharacter" : "RelativeToOriginalRootMotion")
             : "RelativeToCharacter");
-        node.Add("m_samplingMode", definition.SamplingMode.ToString());
         node.Add("m_alignmentMode", definition.AlignmentMode.ToString());
         node.Add("m_bWarpTranslation", definition.WarpTranslation);
         return node;
@@ -2112,7 +2112,8 @@ public sealed partial class NmGraphExtract : IDisposable
         node.Add("m_bClampDurationToSource", transition.GetOption(TransitionNode.TransitionOptionsType.ClampDuration));
         node.Add("m_rootMotionBlend", transition.RootMotionBlend.ToString());
         node.Add("m_blendWeightEasing", transition.BlendWeightEasing.ToString());
-        node.Add("m_flBoneMaskBlendInTimePercentage", transition.BoneMaskBlendInTimePercentage.Value);
+        node.Add("m_maskMode", GetMaskMode(transition));
+        node.Add("m_flMaskHoldTimePercentage", GetMaskHoldTimePercentage(transition));
         node.Add("m_timeMatchMode", GetTimeMatchMode(transition));
         node.Add("m_flTimeOffset", transition.TimeOffset);
         node.Add("m_bCanBeForced", canBeForced);
@@ -2123,6 +2124,31 @@ public sealed partial class NmGraphExtract : IDisposable
         }
 
         return node;
+    }
+
+    private static string GetMaskMode(TransitionNode transition)
+    {
+        if (transition.StartBoneMaskNodeIdx < 0)
+        {
+            return "None";
+        }
+
+        if (transition.GetOption(TransitionNode.TransitionOptionsType.MaskModeIsSnapToTargetPose))
+        {
+            return "SnapToTargetPose";
+        }
+
+        return "HoldSourcePose";
+    }
+
+    private static float GetMaskHoldTimePercentage(TransitionNode transition)
+    {
+        if (transition.HasMaskHoldTime)
+        {
+            return transition.MaskHoldTimePercentage.Value;
+        }
+
+        return transition.BoneMaskBlendInTimePercentage.Value;
     }
 
     private static string GetTimeMatchMode(TransitionNode transition)
@@ -2190,7 +2216,8 @@ public sealed partial class NmGraphExtract : IDisposable
         node.Add("m_bClampDurationToSource", false);
         node.Add("m_rootMotionBlend", "Blend");
         node.Add("m_blendWeightEasing", "Linear");
-        node.Add("m_flBoneMaskBlendInTimePercentage", 0.33f);
+        node.Add("m_maskMode", "None");
+        node.Add("m_flMaskHoldTimePercentage", 0.33f);
         node.Add("m_timeMatchMode", "None");
         node.Add("m_flTimeOffset", 0.0f);
         node.Add("m_bCanBeForced", false);
@@ -2591,18 +2618,11 @@ public sealed partial class NmGraphExtract : IDisposable
     private static string GetResourcePath(GraphDefinition definition, int dataSlotIndex)
         => dataSlotIndex >= 0 && dataSlotIndex < definition.Resources.Length ? definition.Resources[dataSlotIndex] : string.Empty;
 
-    private string GetReferencedGraphPath(int referencedGraphIndex)
-        => GetReferencedGraphPath(_definition, referencedGraphIndex);
+    private string GetReferencedGraphPath(int nodeIndex)
+        => GetReferencedGraphPath(_definition, nodeIndex);
 
-    private static string GetReferencedGraphPath(GraphDefinition definition, int referencedGraphIndex)
-    {
-        if (referencedGraphIndex < 0 || referencedGraphIndex >= definition.ReferencedGraphSlots.Length)
-        {
-            return string.Empty;
-        }
-
-        return GetResourcePath(definition, definition.ReferencedGraphSlots[referencedGraphIndex].DataSlotIdx);
-    }
+    private static string GetReferencedGraphPath(GraphDefinition definition, int nodeIndex)
+        => GetResourcePath(definition, definition.GetInternalGraphDataSlotIdx(nodeIndex));
 
     private string GetExternalGraphSlotId(int nodeIndex)
         => Array.Find(_definition.ExternalGraphSlots, slot => slot.NodeIdx == nodeIndex)?.SlotID.Name ?? string.Empty;

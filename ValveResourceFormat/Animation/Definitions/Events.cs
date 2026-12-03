@@ -55,6 +55,16 @@ public partial class ContactEvent : Event
 }
 
 [KV3Transfer]
+public partial class DestructiblePartDestroyEvent : Event
+{
+    public EventTargetEntity Target { get; }
+    public string HitGroup { get; }
+    public int DamageLevel { get; }
+    public float Force { get; }
+    public float ForceRadius { get; } = 24f;
+}
+
+[KV3Transfer]
 public partial class EntityAttributeEventBase : Event
 {
     public EventTargetEntity Target { get; }
@@ -157,6 +167,24 @@ public partial class ParticleEvent
     {
         Create = 0,
         Create_CFG = 1,
+    }
+}
+
+[KV3Transfer]
+public partial class PlayResponseEvent : Event
+{
+    public EventTargetEntity Target { get; }
+    public string Concept { get; }
+    public PlayResponseEvent.ResponseCriteria[] VecCriteria { get; } = [];
+}
+
+public partial class PlayResponseEvent
+{
+    [KV3Transfer]
+    public partial class ResponseCriteria
+    {
+        public string Criteria { get; }
+        public string Value { get; }
     }
 }
 

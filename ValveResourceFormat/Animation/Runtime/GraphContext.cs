@@ -367,16 +367,10 @@ namespace ValveResourceFormat.Animation
             cachedPoseBufferInUse[id] = false;
         }
 
-        /// <summary>Resolves a referenced graph slot index to the instantiated child graph, if any.</summary>
-        public AnimationGraph? GetReferencedGraph(short referencedGraphIdx)
+        /// <summary>Resolves a referenced graph node index to the instantiated child graph, if any.</summary>
+        public AnimationGraph? GetReferencedGraph(short nodeIdx)
         {
-            var slots = graphDefinition.ReferencedGraphSlots;
-            if (referencedGraphIdx < 0 || referencedGraphIdx >= slots.Length)
-            {
-                return null;
-            }
-
-            var dataSlotIdx = slots[referencedGraphIdx].DataSlotIdx;
+            var dataSlotIdx = graphDefinition.GetInternalGraphDataSlotIdx(nodeIdx);
             if (dataSlotIdx < 0 || dataSlotIdx >= Graph.ChildGraphs.Length)
             {
                 return null;

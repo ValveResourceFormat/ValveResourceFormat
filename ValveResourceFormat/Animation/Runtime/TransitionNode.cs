@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using ValveKeyValue;
 using Transform = ValveResourceFormat.ResourceTypes.ModelAnimation.FrameBone;
 
 namespace ValveResourceFormat.Animation
@@ -40,6 +41,14 @@ namespace ValveResourceFormat.Animation
         float[] startBoneMaskWeights = [];
         int cachedPoseBufferID = -1;
 
+        // Whether the file stores the mask hold time rather than the bone mask blend in time
+        internal bool HasMaskHoldTime { get; private set; }
+
+        partial void OnLoaded(KVObject data)
+        {
+            HasMaskHoldTime = data.ContainsKey("m_maskHoldTimePercentage");
+        }
+
         // Scratch layer context for the target state
         readonly LayerContext targetLayerContext = new();
 
@@ -71,8 +80,8 @@ namespace ValveResourceFormat.Animation
             }
         }
 
-        // With a start bone mask the masked bones blend in first, over the first part of the transition,
-        // and the mask then blends out to a full weight
+        // With m_maskHoldTimePercentage the mask holds the source pose, then blends out.
+        // Without it the masked bones blend in first, then the mask blends out.
         void BlendPoses(GraphContext ctx, ReadOnlySpan<Transform> sourcePose, ReadOnlySpan<Transform> targetPose, Span<Transform> resultPose)
         {
             if (StartBoneMaskNode == null)
@@ -81,26 +90,52 @@ namespace ValveResourceFormat.Animation
                 return;
             }
 
-            var blendInPercentage = BoneMaskBlendInTimePercentage.Value;
-
             float poseBlendWeight;
             float boneMaskBlendWeight;
-            if (TransitionProgress >= blendInPercentage)
+            if (!HasMaskHoldTime)
+            {
+                var blendInPercentage = BoneMaskBlendInTimePercentage.Value;
+
+                if (TransitionProgress >= blendInPercentage)
+                {
+                    poseBlendWeight = 1f;
+                    boneMaskBlendWeight = (TransitionProgress - blendInPercentage) / (1f - blendInPercentage);
+                }
+                else
+                {
+                    poseBlendWeight = TransitionProgress / blendInPercentage;
+                    boneMaskBlendWeight = 0f;
+                }
+
+                // A full pose weight takes the target regardless of the mask
+                if (poseBlendWeight >= 1f)
+                {
+                    Blender.Blend(sourcePose, targetPose, 1f, resultPose);
+                    return;
+                }
+            }
+            else if (GetOption(TransitionOptionsType.MaskModeIsSnapToTargetPose))
             {
                 poseBlendWeight = 1f;
-                boneMaskBlendWeight = (TransitionProgress - blendInPercentage) / (1f - blendInPercentage);
+                boneMaskBlendWeight = BlendWeight;
             }
             else
             {
-                poseBlendWeight = TransitionProgress / blendInPercentage;
-                boneMaskBlendWeight = 0f;
-            }
+                var holdTime = MaskHoldTimePercentage.Value;
+                poseBlendWeight = BlendWeight;
 
-            // A full pose weight takes the target regardless of the mask
-            if (poseBlendWeight >= 1f)
-            {
-                Blender.Blend(sourcePose, targetPose, 1f, resultPose);
-                return;
+                if (TransitionProgress < holdTime)
+                {
+                    boneMaskBlendWeight = 0f;
+                }
+                else if (holdTime >= 1f)
+                {
+                    boneMaskBlendWeight = 1f;
+                }
+                else
+                {
+                    boneMaskBlendWeight = (TransitionProgress - holdTime) / (1f - holdTime);
+                }
             }
 
             BoneMaskTaskList.CopyFrom(StartBoneMaskNode.GetValue(ctx));

@@ -941,7 +941,7 @@ internal sealed class NmGraphBuilder(KVObject graphDefinition)
 
                 case ReferencedGraphNode referencedGraph:
                 {
-                    var dataSlotIdx = graph.ReferencedGraphSlots[referencedGraph.ReferencedGraphIdx].DataSlotIdx;
+                    var dataSlotIdx = graph.GetInternalGraphDataSlotIdx(referencedGraph.NodeIdx);
 
                     if (referencedGraph.FallbackNodeIdx != -1)
                     {

@@ -21,7 +21,10 @@ namespace ValveResourceFormat.Animation
             base.Instantiate(ctx);
             ctx.SetOptionalNodeFromIndex(FallbackNodeIdx, ref FallbackNode);
 
-            childGraph = ctx.GetReferencedGraph(ReferencedGraphIdx);
+            if (IsInternalGraphSlot)
+            {
+                childGraph = ctx.GetReferencedGraph(NodeIdx);
+            }
 
             if (childGraph == null)
             {
