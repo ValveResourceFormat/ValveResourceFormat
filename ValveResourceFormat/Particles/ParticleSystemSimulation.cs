@@ -538,6 +538,7 @@ namespace ValveResourceFormat.Particles
             }
 
             systemState.Random.Start(ChildSeed(seed, childSlotCount - 1), counter);
+            systemState.ThreadRandom = new();
             particleIdCounter = 0;
         }
 

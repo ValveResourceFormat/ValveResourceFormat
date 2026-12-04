@@ -79,7 +79,7 @@ namespace ValveResourceFormat.Particles
         /// The generator the functions of this system draw from when they do not use the shared
         /// random table.
         /// </summary>
-        internal ThreadRandom ThreadRandom { get; } = new();
+        internal ThreadRandom ThreadRandom { get; set; } = new();
 
         /// <summary>
         /// Whether the system is running its initializers over new particles. Inputs that read a
