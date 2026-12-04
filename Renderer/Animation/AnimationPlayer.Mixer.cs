@@ -742,7 +742,7 @@ namespace ValveResourceFormat.Renderer
                 };
                 clips[animName] = newClip;
 
-                PrewarmAnimationSounds(animation);
+                PrewarmAnimationSounds(animation, TaggedSounds);
             }
             else
             {

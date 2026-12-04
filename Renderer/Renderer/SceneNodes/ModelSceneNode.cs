@@ -5,6 +5,7 @@ using ValveResourceFormat.Particles;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.ResourceTypes.ModelAnimation;
 using ValveResourceFormat.ResourceTypes.ModelAnimation2;
+using ValveResourceFormat.Serialization.KeyValues;
 
 namespace ValveResourceFormat.Renderer.SceneNodes
 {
@@ -76,6 +77,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             LoadMeshes(model);
 
             AnimationController = new(model.Skeleton, model.FlexControllers, model.ClothRootPins);
+            AnimationController.TaggedSounds = LoadTaggedSounds(model);
 
             foreach (var skeletonName in model.NmSkeletonRefs)
             {
@@ -470,6 +472,46 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             }
         }
 
+        private Dictionary<string, string>? LoadTaggedSounds(Model model)
+        {
+            var settings = model.KeyValues.GetSubCollection("TaggedSoundSettings_t");
+
+            if (settings == null)
+            {
+                return null;
+            }
+
+            var taggedSounds = new Dictionary<string, string>();
+
+            foreach (var vdataName in settings.GetArray<string>("m_taggedSounds") ?? [])
+            {
+                using var resource = Scene.RendererContext.FileLoader.LoadFileCompiled(vdataName);
+
+                if (resource?.DataBlock is not BinaryKV3 vdata)
+                {
+                    continue;
+                }
+
+                // Each entry of the vdata is one tag, the key being the tag name
+                foreach (var (tag, taggedSound) in vdata.Data.Root)
+                {
+                    if (taggedSound.ValueType != KVValueType.Collection)
+                    {
+                        continue;
+                    }
+
+                    var soundEventName = taggedSound.GetNonEmptyStringProperty("m_soundEvent");
+
+                    if (soundEventName != null)
+                    {
+                        taggedSounds.TryAdd(tag, soundEventName);
+                    }
+                }
+            }
+
+            return taggedSounds;
+        }
+
         private void LoadAnimations(Model model, bool embeddedAnimationsOnly)
         {
             var animations = (embeddedAnimationsOnly
@@ -513,7 +555,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             foreach (var anim in animations)
             {
                 Animations[anim.Name] = anim;
-                AnimationPlayer.PrewarmAnimationSounds(anim);
+                AnimationPlayer.PrewarmAnimationSounds(anim, AnimationController.TaggedSounds);
             }
         }
 
@@ -524,7 +566,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         {
             var anim = new ClipAnimation(clip);
             Animations[anim.Name] = anim;
-            AnimationPlayer.PrewarmAnimationSounds(anim);
+            AnimationPlayer.PrewarmAnimationSounds(anim, AnimationController.TaggedSounds);
             SetupSkinning();
         }
 

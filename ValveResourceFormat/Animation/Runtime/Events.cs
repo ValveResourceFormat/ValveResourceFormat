@@ -54,6 +54,7 @@ partial class Event : IAnimationEvent
             "CNmPlayResponseEvent" => new PlayResponseEvent(data),
             "CNmRootMotionEvent" => new RootMotionEvent(data),
             "CNmSoundEvent" => new SoundEvent(data),
+            "CNmTaggedSoundEvent" => new TaggedSoundEvent(data),
             "CNmTargetWarpEvent" => new TargetWarpEvent(data),
             "CNmTransitionEvent" => new TransitionEvent(data),
             _ => new Event(data),

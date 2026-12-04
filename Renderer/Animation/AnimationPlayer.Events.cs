@@ -65,6 +65,9 @@ namespace ValveResourceFormat.Renderer
         /// <summary>Gets or sets the resolver from an attachment name to a world position, an empty name being the model itself.</summary>
         public Func<string, Vector3?>? ResolvePosition { get; set; }
 
+        /// <summary>Gets or sets the sound event name of each tag that tagged sound events of the animations refer to.</summary>
+        public IReadOnlyDictionary<string, string>? TaggedSounds { get; set; }
+
         private readonly record struct ActiveClipSound(
             Audio.SoundHandle Handle,
             PlaybackClip Clip,
@@ -76,6 +79,13 @@ namespace ValveResourceFormat.Renderer
         private void PlayEventSound(PlaybackClip clip, Animation.Event clipEvent, float newTime, bool finished)
         {
             if (clipEvent is not Animation.SoundEvent soundEvent || soundEvent.Relevance == Animation.EventRelevance.ServerOnly)
+            {
+                return;
+            }
+
+            var soundName = ResolveSoundName(soundEvent, TaggedSounds);
+
+            if (soundName == null)
             {
                 return;
             }
@@ -92,12 +102,22 @@ namespace ValveResourceFormat.Renderer
                 ? ResolvePosition?.Invoke(soundEvent.AttachmentName)
                 : null;
 
-            var handle = Sound.Play(soundEvent.Name, position);
+            var handle = Sound.Play(soundName, position);
 
             if (handle.IsValid && soundEvent.DurationSeconds > 0f)
             {
                 activeClipSounds.Add(new ActiveClipSound(handle, clip, soundEvent, fireTime));
             }
+        }
+
+        private static string? ResolveSoundName(Animation.SoundEvent soundEvent, IReadOnlyDictionary<string, string>? taggedSounds)
+        {
+            if (soundEvent is not Animation.TaggedSoundEvent)
+            {
+                return soundEvent.Name;
+            }
+
+            return taggedSounds?.GetValueOrDefault(soundEvent.Name);
         }
 
         private static bool IsPlaySoundEvent(AnimationEvent sequenceEvent)
@@ -162,13 +182,13 @@ namespace ValveResourceFormat.Renderer
         }
 
         /// <summary>Pre-decodes every sound the animation's events can play. Call when the animation is loaded.</summary>
-        public static void PrewarmAnimationSounds(AnimationBase animation)
+        public static void PrewarmAnimationSounds(AnimationBase animation, IReadOnlyDictionary<string, string>? taggedSounds)
         {
-            PrewarmClipSounds(animation);
+            PrewarmClipSounds(animation, taggedSounds);
             PrewarmLegacyAnimationEventSounds(animation);
         }
 
-        private static void PrewarmClipSounds(AnimationBase animation)
+        private static void PrewarmClipSounds(AnimationBase animation, IReadOnlyDictionary<string, string>? taggedSounds)
         {
             if (animation is not ClipAnimation clipAnimation)
             {
@@ -177,9 +197,16 @@ namespace ValveResourceFormat.Renderer
 
             foreach (var clipEvent in clipAnimation.Events)
             {
-                if (clipEvent is Animation.SoundEvent soundEvent)
+                if (clipEvent is not Animation.SoundEvent soundEvent)
                 {
-                    Sound.Cache(soundEvent.Name);
+                    continue;
+                }
+
+                var soundName = ResolveSoundName(soundEvent, taggedSounds);
+
+                if (soundName != null)
+                {
+                    Sound.Cache(soundName);
                 }
             }
         }

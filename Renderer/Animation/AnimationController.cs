@@ -90,6 +90,21 @@ namespace ValveResourceFormat.Renderer
             }
         }
 
+        /// <summary>Gets or sets the sound event name of each tag that tagged sound events of the animations refer to.</summary>
+        public IReadOnlyDictionary<string, string>? TaggedSounds
+        {
+            get => modelPlayer.TaggedSounds;
+            set
+            {
+                modelPlayer.TaggedSounds = value;
+
+                foreach (var external in externalSkeletons.Values)
+                {
+                    external.Player.TaggedSounds = value;
+                }
+            }
+        }
+
         /// <summary>Gets or sets whether animations should loop when reaching the end.</summary>
         public bool Looping { get; set; } = true;
 
@@ -456,6 +471,7 @@ namespace ValveResourceFormat.Renderer
             var externalPlayer = new AnimationPlayer(skeleton, [], bindPose, [.. bindPose])
             {
                 ResolvePosition = ResolvePosition,
+                TaggedSounds = TaggedSounds,
                 AnimationLookup = AnimationLookup,
             };
 

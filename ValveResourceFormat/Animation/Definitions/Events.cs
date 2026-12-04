@@ -218,6 +218,15 @@ public partial class SoundEvent
     }
 }
 
+/// <summary>
+/// A sound event whose <see cref="SoundEvent.Name"/> is a tag that the model's tagged sound settings map to a sound event name.
+/// </summary>
+/// <seealso href="https://s2v.app/SchemaExplorer/deadlock/animlib/CNmTaggedSoundEvent">CNmTaggedSoundEvent</seealso>
+[KV3Transfer]
+public partial class TaggedSoundEvent : SoundEvent
+{
+}
+
 [KV3Transfer]
 public partial class TargetWarpEvent : Event
 {
