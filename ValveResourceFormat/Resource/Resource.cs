@@ -299,21 +299,7 @@ namespace ValveResourceFormat
                     {
                         block.EnsureRead();
 
-                        foreach (var specialDep in editInfo.SpecialDependencies)
-                        {
-                            ResourceType = DetermineResourceTypeByCompilerIdentifier(specialDep);
-
-                            if (ResourceType != ResourceType.Unknown)
-                            {
-                                break;
-                            }
-                        }
-
-                        // Try to determine resource type by looking at the input dependency if there is only one
-                        if (ResourceType == ResourceType.Unknown && editInfo.InputDependencies.Count == 1)
-                        {
-                            ResourceType = ResourceTypeExtensions.DetermineByFileExtension(Path.GetExtension(editInfo.InputDependencies[0].ContentRelativeFilename));
-                        }
+                        ResourceType = DetermineResourceTypeByEditInfo(editInfo);
                     }
                 }
 
@@ -645,6 +631,49 @@ namespace ValveResourceFormat
                 or ResourceType.AnimationGraph
                 or ResourceType.NmClip
                 or ResourceType.PostProcessing;
+        }
+
+        private static ResourceType DetermineResourceTypeByEditInfo(ResourceEditInfo editInfo)
+        {
+            var firstCompilerType = ResourceType.Unknown;
+
+            // Prefer the compiler of an input file over those of embedded resources
+            foreach (var specialDep in editInfo.SpecialDependencies)
+            {
+                var compilerType = DetermineResourceTypeByCompilerIdentifier(specialDep);
+
+                if (compilerType == ResourceType.Unknown)
+                {
+                    continue;
+                }
+
+                if (firstCompilerType == ResourceType.Unknown)
+                {
+                    firstCompilerType = compilerType;
+                }
+
+                foreach (var inputDep in editInfo.InputDependencies)
+                {
+                    var inputType = ResourceTypeExtensions.DetermineByFileExtension(Path.GetExtension(inputDep.ContentRelativeFilename));
+
+                    if (inputType == compilerType)
+                    {
+                        return compilerType;
+                    }
+                }
+            }
+
+            if (firstCompilerType != ResourceType.Unknown)
+            {
+                return firstCompilerType;
+            }
+
+            if (editInfo.InputDependencies.Count == 1)
+            {
+                return ResourceTypeExtensions.DetermineByFileExtension(Path.GetExtension(editInfo.InputDependencies[0].ContentRelativeFilename));
+            }
+
+            return ResourceType.Unknown;
         }
 
         private static ResourceType DetermineResourceTypeByCompilerIdentifier(SpecialDependency input)
