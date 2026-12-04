@@ -1126,7 +1126,7 @@ public sealed class SceneViewState
         requests.BindBufferBase();
 
         var aggregateCount = requests.Size / sizeof(uint) / 2; // 2 uints per aggregate
-        var workGroups = MathUtils.DivideRoundUp(aggregateCount, 4); // 4 requests per workgroup (local_size_x = 4)
+        var workGroups = MathUtils.DivideRoundUp(aggregateCount, 4); // 4 requests per workgroup (local_size_y = 4)
         GL.DispatchCompute(workGroups, 1, 1);
     }
 
