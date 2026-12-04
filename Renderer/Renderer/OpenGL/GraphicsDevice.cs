@@ -14,6 +14,8 @@ public sealed class GraphicsDevice
 
     private readonly Dictionary<SamplerState, int> samplers = [];
 
+    internal VertexArray.DeviceState VertexArrays { get; } = new();
+
     /// <summary>
     /// Creates a device. Called once per set of GPU objects that can be used with each other.
     /// </summary>

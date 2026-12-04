@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Threading;
 using Microsoft.Extensions.Logging;
 using OpenTK.Graphics.OpenGL;
 
@@ -15,45 +14,33 @@ namespace ValveResourceFormat.Renderer
         /// <summary>Attribute location bitmasks of a VAO, and the attribute names when the geometry declares them.</summary>
         private record struct Supplies(int Locations, int AsInteger, string[]? Names);
 
-        private static readonly Dictionary<int, Supplies> SuppliesByVao = [];
-        private static readonly HashSet<(int Program, int Missing, int WrongKind)> Reported = [];
-
-        // Every GL context has its own render loop thread, and they all create geometry through here
-        private static readonly Lock StateLock = new();
-
-        // Draws are batched by material, so this pair rarely changes. Without it every draw costs two hash lookups.
-        private static int lastVao = -1;
-        private static int lastProgram = -1;
-
-        /// <summary>Forgets a deleted VAO, whose handle OpenGL hands out again.</summary>
-        [Conditional("DEBUG")]
-        private static void Forget(int vao)
+        /// <summary>Attribute records of the VAOs created on one <see cref="GraphicsDevice"/>.</summary>
+        internal sealed class DeviceState
         {
-            lock (StateLock)
+            private readonly Dictionary<int, Supplies> suppliesByVao = [];
+            private readonly HashSet<(int Program, int Missing, int WrongKind)> reported = [];
+
+            // Draws are batched by material, so this pair rarely changes. Without it every draw costs two hash lookups.
+            private int lastVao = -1;
+            private int lastProgram = -1;
+
+            /// <summary>Forgets a deleted VAO, whose handle OpenGL hands out again.</summary>
+            public void Forget(int vao)
             {
-                SuppliesByVao.Remove(vao);
+                suppliesByVao.Remove(vao);
                 lastVao = -1;
             }
-        }
 
-        /// <summary>Starts recording a newly created VAO. The handle may have belonged to a deleted one.
-        /// Handbuilt geometry also passes the names it declares, which locate its custom attributes.</summary>
-        [Conditional("DEBUG")]
-        internal static void StartRecording(int vao, string[]? names = null)
-        {
-            lock (StateLock)
+            /// <summary>Starts recording a newly created VAO, whose handle may have belonged to a deleted one.</summary>
+            public void StartRecording(int vao, string[]? names)
             {
-                SuppliesByVao[vao] = new Supplies(0, 0, names);
+                suppliesByVao[vao] = new Supplies(0, 0, names);
                 lastVao = -1;
             }
-        }
 
-        [Conditional("DEBUG")]
-        private static void Record(int vao, int location, bool integer)
-        {
-            lock (StateLock)
+            public void Record(int vao, int location, bool integer)
             {
-                ref var supplies = ref CollectionsMarshal.GetValueRefOrAddDefault(SuppliesByVao, vao, out _);
+                ref var supplies = ref CollectionsMarshal.GetValueRefOrAddDefault(suppliesByVao, vao, out _);
 
                 supplies.Locations |= 1 << location;
 
@@ -62,16 +49,10 @@ namespace ValveResourceFormat.Renderer
                     supplies.AsInteger |= 1 << location;
                 }
             }
-        }
 
-        /// <summary>Reports a shader and VAO that disagree about attributes. Once per shader and problem,
-        /// since every mesh drawn with that shader repeats it.</summary>
-        [Conditional("DEBUG")]
-        public static void Validate(int vao, Shader shader)
-        {
-            Supplies supplies;
-
-            lock (StateLock)
+            /// <summary>Reports a shader and VAO that disagree about attributes. Once per shader and problem,
+            /// since every mesh drawn with that shader repeats it.</summary>
+            public void Validate(int vao, Shader shader)
             {
                 if (vao == lastVao && shader.Program == lastProgram)
                 {
@@ -81,61 +62,73 @@ namespace ValveResourceFormat.Renderer
                 lastVao = vao;
                 lastProgram = shader.Program;
 
-                if (!SuppliesByVao.TryGetValue(vao, out supplies))
+                if (!suppliesByVao.TryGetValue(vao, out var supplies))
                 {
                     return;
                 }
-            }
 
-            if (!shader.EnsureLoaded())
-            {
-                return;
-            }
-
-            var missing = shader.RequiredAttributes & ~supplies.Locations;
-
-            // Undefined per spec, and Nvidia patches the shader for it: "recompiled based on GL state"
-            var wrongKind = (shader.IntegerAttributes ^ supplies.AsInteger) & shader.RequiredAttributes & supplies.Locations;
-
-            if ((missing | wrongKind) == 0)
-            {
-                return;
-            }
-
-            lock (StateLock)
-            {
-                if (!Reported.Add((shader.Program, missing, wrongKind)))
+                if (!shader.EnsureLoaded())
                 {
                     return;
                 }
-            }
 
-            var geometry = DescribeVertexArray(vao);
+                var missing = shader.RequiredAttributes & ~supplies.Locations;
 
-            if (missing != 0)
-            {
-                shader.Logger.LogDebug("{Attributes} ({ShaderName}) missing from mesh {Geometry}",
-                    shader.DescribeAttributes(missing), shader.Name, geometry);
+                // Undefined per spec, and Nvidia patches the shader for it: "recompiled based on GL state"
+                var wrongKind = (shader.IntegerAttributes ^ supplies.AsInteger) & shader.RequiredAttributes & supplies.Locations;
 
-                // An unknown name shifts the slots of the custom attributes sorted after it,
-                // so their locations are wrong too
-                foreach (var name in shader.DescribeAttributes(missing).Split(", "))
+                if ((missing | wrongKind) == 0)
                 {
-                    if (supplies.Names != null && !supplies.Names.Contains(name))
+                    return;
+                }
+
+                if (!reported.Add((shader.Program, missing, wrongKind)))
+                {
+                    return;
+                }
+
+                var geometry = DescribeVertexArray(vao);
+
+                if (missing != 0)
+                {
+                    shader.Logger.LogDebug("{Attributes} ({ShaderName}) missing from mesh {Geometry}",
+                        shader.DescribeAttributes(missing), shader.Name, geometry);
+
+                    // An unknown name shifts the slots of the custom attributes sorted after it,
+                    // so their locations are wrong too
+                    foreach (var name in shader.DescribeAttributes(missing).Split(", "))
                     {
-                        shader.Logger.LogDebug("{Geometry} declares {Names}, so every custom attribute after {Attribute} sits at a different location than {ShaderName} expects",
-                            geometry, string.Join(", ", supplies.Names), name, shader.Name);
+                        if (supplies.Names != null && !supplies.Names.Contains(name))
+                        {
+                            shader.Logger.LogDebug("{Geometry} declares {Names}, so every custom attribute after {Attribute} sits at a different location than {ShaderName} expects",
+                                geometry, string.Join(", ", supplies.Names), name, shader.Name);
+                        }
                     }
                 }
-            }
 
-            if (wrongKind != 0)
-            {
-                shader.Logger.LogDebug("Shader {ShaderName} declares {Attributes} as {Declared}, but {Geometry} supplies {Supplied} data",
-                    shader.Name, shader.DescribeAttributes(wrongKind), (shader.IntegerAttributes & wrongKind) != 0 ? "integer" : "float",
-                    geometry, (supplies.AsInteger & wrongKind) != 0 ? "integer" : "float");
+                if (wrongKind != 0)
+                {
+                    shader.Logger.LogDebug("Shader {ShaderName} declares {Attributes} as {Declared}, but {Geometry} supplies {Supplied} data",
+                        shader.Name, shader.DescribeAttributes(wrongKind), (shader.IntegerAttributes & wrongKind) != 0 ? "integer" : "float",
+                        geometry, (supplies.AsInteger & wrongKind) != 0 ? "integer" : "float");
+                }
             }
         }
+
+        /// <summary>Starts recording a newly created VAO. Handbuilt geometry also passes the names it declares,
+        /// which locate its custom attributes.</summary>
+        [Conditional("DEBUG")]
+        internal static void StartRecording(int vao, string[]? names = null) => GraphicsDevice.Current.VertexArrays.StartRecording(vao, names);
+
+        /// <summary>Reports a shader and VAO that disagree about attributes.</summary>
+        [Conditional("DEBUG")]
+        public static void Validate(int vao, Shader shader) => GraphicsDevice.Current.VertexArrays.Validate(vao, shader);
+
+        [Conditional("DEBUG")]
+        private static void Record(int vao, int location, bool integer) => GraphicsDevice.Current.VertexArrays.Record(vao, location, integer);
+
+        [Conditional("DEBUG")]
+        private static void Forget(int vao) => GraphicsDevice.Current.VertexArrays.Forget(vao);
 
         /// <summary>Names a VAO by the debug label of its geometry.</summary>
         private static string DescribeVertexArray(int vao)
