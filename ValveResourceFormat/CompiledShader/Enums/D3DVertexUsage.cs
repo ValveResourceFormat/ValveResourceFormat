@@ -2,9 +2,8 @@ namespace ValveResourceFormat.CompiledShader;
 
 /// <summary>
 /// Vertex attribute usage, as packed into <see cref="VfxShaderFileVulkan.AttribMap"/> to identify vertex
-/// shader inputs. These follow the legacy <c>D3DDECLUSAGE</c> values, except that <c>POSITIONT</c>, which is
-/// fixed function only, is absent. That shifts everything from <see cref="Color"/> onwards down by one.
-/// Only the usages up to and including <see cref="Color"/> have been observed in shipped shaders.
+/// shader inputs. The values follow the legacy <c>D3DDECLUSAGE</c> order up to <see cref="Binormal"/>, then
+/// <see cref="PositionT"/> and <see cref="Color"/>, with <see cref="TessFactor"/> last.
 /// </summary>
 public enum D3DVertexUsage
 {
@@ -17,11 +16,9 @@ public enum D3DVertexUsage
     TexCoord,
     Tangent,
     Binormal,
-    TessFactor,
+    PositionT,
     Color,
-    Fog,
-    Depth,
-    Sample,
+    TessFactor,
 #pragma warning restore CS1591
 }
 
@@ -45,11 +42,9 @@ internal static class D3DVertexUsageExtensions
         D3DVertexUsage.TexCoord => "TEXCOORD",
         D3DVertexUsage.Tangent => "TANGENT",
         D3DVertexUsage.Binormal => "BINORMAL",
-        D3DVertexUsage.TessFactor => "TESSFACTOR",
+        D3DVertexUsage.PositionT => "POSITIONT",
         D3DVertexUsage.Color => "COLOR",
-        D3DVertexUsage.Fog => "FOG",
-        D3DVertexUsage.Depth => "DEPTH",
-        D3DVertexUsage.Sample => "SAMPLE",
+        D3DVertexUsage.TessFactor => "TESSFACTOR",
         _ => string.Empty,
     };
 }
