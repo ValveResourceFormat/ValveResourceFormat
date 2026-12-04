@@ -12,14 +12,14 @@ namespace ValveResourceFormat.IO;
 /// </summary>
 public partial class GltfModelExporter
 {
-    private static (Node? skeletonNode, Node[]? joints) CreateGltfSkeleton(Scene scene, Skeleton skeleton, string modelName)
+    private static (Node? skeletonNode, Node[]? joints) CreateGltfSkeleton(IVisualNodeContainer parent, Skeleton skeleton, string modelName)
     {
         if (skeleton.Bones.Length == 0)
         {
             return (null, null);
         }
 
-        var skeletonNode = scene.CreateNode(modelName);
+        var skeletonNode = parent.CreateNode(modelName);
         var joints = new Node[skeleton.Bones.Length];
         foreach (var root in skeleton.Roots)
         {

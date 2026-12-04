@@ -508,15 +508,13 @@ namespace ValveResourceFormat.IO
 
             var meshes = LoadModelMeshes(model, name).ToList();
 
-            // Animation frames are sized from flex controllers, so read them before writing animations.
-            // Morph data in the model wins. When the model has none, it is loaded from the separate vmorf of each mesh.
-            if (model.FlexControllers.Length == 0)
+            // Animation frames are sized from flex controllers and secondary skeletons are placed on attachments,
+            // so read them before writing animations. Morph data in the model wins. When the model has none, it is
+            // loaded from the separate vmorf of each mesh.
+            foreach (var m in meshes)
             {
-                foreach (var m in meshes)
-                {
-                    m.Mesh.LoadExternalMorphData(FileLoader);
-                    model.SetExternalMorphData(m.Mesh.MorphData, m.MeshIndex);
-                }
+                m.Mesh.LoadExternalMorphData(FileLoader);
+                model.SetExternalMeshData(m.Mesh, m.MeshIndex);
             }
 
             var (skeletonNode, joints) = CreateGltfSkeleton(scene, model.Skeleton, name);

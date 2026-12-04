@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json.Nodes;
 using SharpGLTF.Schema2;
 using ValveResourceFormat.ResourceTypes.ModelAnimation;
+using ValveResourceFormat.ResourceTypes.ModelData.Attachments;
 using ValveResourceFormat.ResourceTypes.ModelFlex;
 using VAnim = ValveResourceFormat.ResourceTypes.ModelAnimation.AnimationBase;
 using VMesh = ValveResourceFormat.ResourceTypes.Mesh;
@@ -447,10 +448,30 @@ public partial class GltfModelExporter
             (AnimationWriter Writer, Node[] Joints)? created = null;
             if (Skeleton.FromSkeletonResource(FileLoader, skeletonName) is { } skeleton)
             {
+                // A secondary skeleton is posed in the space of the model attachment named after its root bone
+                IVisualNodeContainer parent = scene;
+                Attachment.Influence? influence = null;
+
+                if (model.Attachments.TryGetValue(skeleton.Bones[0].Name, out var attachment)
+                    && model.Skeleton.GetBoneIndex(attachment[0].Name) is >= 0 and var boneIndex
+                    && joints[boneIndex] is { } attachmentJoint)
+                {
+                    parent = attachmentJoint;
+                    influence = attachment[0];
+                }
+
                 var skeletonNodeName = Path.GetFileNameWithoutExtension(skeletonName);
-                var (skeletonNode, secondaryJoints) = CreateGltfSkeleton(scene, skeleton, skeletonNodeName);
+                var (skeletonNode, secondaryJoints) = CreateGltfSkeleton(parent, skeleton, skeletonNodeName);
                 if (skeletonNode != null && secondaryJoints != null)
                 {
+                    if (influence is { } offset)
+                    {
+                        // The skeleton roots carry the axis conversion, which the attachment joint already has.
+                        skeletonNode.LocalTransform = skeletonNode.LocalTransform
+                            .WithTranslation(offset.Offset * SourceToGltfScale)
+                            .WithRotation(offset.Rotation * Quaternion.Conjugate(SourceToGltfRotation));
+                    }
+
                     CreateSkeletonVisualizationMesh(exportedModel, scene, skeleton, secondaryJoints, skeletonNodeName);
                     var writer = new AnimationWriter(skeleton, [], []) { ComposeAdditive = ComposeAdditiveAnimations, ReduceKeyframes = ReduceAnimationKeyframes };
                     created = (writer, secondaryJoints);
