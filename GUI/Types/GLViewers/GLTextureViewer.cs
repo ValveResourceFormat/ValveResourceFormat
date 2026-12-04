@@ -393,6 +393,8 @@ namespace GUI.Types.GLViewers
 
                         TextureScaleChangeTime = 0f;
                         TextureScaleOld = TextureScale;
+                        FitTextureScale();
+                        UpdateZoomLabel();
 
                         PositionOld = Position;
                         CenterPosition();
@@ -1531,32 +1533,40 @@ namespace GUI.Types.GLViewers
             Debug.Assert(GLControl != null);
             Debug.Assert(UiControl != null);
 
-            if (GLControl.Width < ActualTextureSize.X || GLControl.Height < ActualTextureSize.Y || Svg != null)
-            {
-                // Initially scale image to fit if it's bigger than the viewport
-                TextureScale = Math.Min(
-                    GLControl.Width / ActualTextureSize.X,
-                    GLControl.Height / ActualTextureSize.Y
-                );
+            FitTextureScale();
 
-                if (Svg != null)
-                {
-                    SetupTexture(false);
-                }
-            }
-            else
+            if (Svg != null)
             {
-                // Initially scale image to the minimum scale if it's very small
-                TextureScale = Math.Max(
-                    1f,
-                    0.1f * 256f / MathF.Max(ActualTextureSize.X, ActualTextureSize.Y)
-                );
+                SetupTexture(false);
             }
 
             UiControl.BeginInvoke(UpdateZoomLabel);
 
             // This will call CenterPosition since it could not have been moved by user on first paint yet
             ClampPosition();
+        }
+
+        /// <summary>
+        /// Scales the image down to fit the viewport if it is bigger, or up to the minimum scale if it is very small.
+        /// </summary>
+        private void FitTextureScale()
+        {
+            Debug.Assert(GLControl != null);
+
+            if (GLControl.Width < ActualTextureSize.X || GLControl.Height < ActualTextureSize.Y || Svg != null)
+            {
+                TextureScale = Math.Min(
+                    GLControl.Width / ActualTextureSize.X,
+                    GLControl.Height / ActualTextureSize.Y
+                );
+            }
+            else
+            {
+                TextureScale = Math.Max(
+                    1f,
+                    0.1f * 256f / MathF.Max(ActualTextureSize.X, ActualTextureSize.Y)
+                );
+            }
         }
 
         protected override void OnUpdate(float deltaTime)

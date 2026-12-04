@@ -169,6 +169,7 @@ void main()
     #endif
 
     vec3 vBackgroundColor = vec3(0.0);
+    bool bOutsideCubeFaces = false;
     int nColorSliceBoundsIndex = 0;
     vec2 vSheetBoundsCoord = vec2(0.0);
 
@@ -225,6 +226,7 @@ void main()
         {
             vTexCoord.xy /= vec2(4, 3);
             vSampleCoords.xyz = CubicProjection(vTexCoord.xy);
+            bOutsideCubeFaces = dot(vSampleCoords.xyz, vSampleCoords.xyz) == 0.0;
         }
         else
         {
@@ -318,6 +320,11 @@ void main()
             {
                 vColorOutput.a = 0.0;
             }
+        }
+
+        if (bOutsideCubeFaces)
+        {
+            vColorOutput.a = 0.0;
         }
 
         const float flMaxUv = g_bVisualizeTiling ? 2.0 : 1.0;

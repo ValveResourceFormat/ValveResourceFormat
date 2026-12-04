@@ -463,7 +463,7 @@ partial class GraphView
         }
 
         var cached = EnsureWirePath(wire);
-        var path = cached.Path;
+        var path = cached.Path!;
 
         var width = GraphMetrics.WireWidth * Math.Max(1f, 1f / zoom);
 
@@ -510,14 +510,20 @@ partial class GraphView
 
         if (wire.Label != null && zoom >= 0.4f)
         {
-            DrawWireLabel(canvas, wire.Label, from, to);
+            DrawWireLabel(canvas, wire.Label, path);
         }
     }
 
-    private void DrawWireLabel(SKCanvas canvas, string label, SKPoint from, SKPoint to)
+    /// <summary>
+    /// Draws the label a quarter of the way along the wire, where wires that share a socket have
+    /// spread apart and wires running both ways between two nodes have not crossed yet.
+    /// </summary>
+    private void DrawWireLabel(SKCanvas canvas, string label, SKPath path)
     {
-        var midX = (from.X + to.X) / 2f;
-        var midY = (from.Y + to.Y) / 2f;
+        using var measure = new SKPathMeasure(path);
+        measure.GetPosition(measure.Length / 4f, out var center);
+        var midX = center.X;
+        var midY = center.Y;
 
         var textWidth = GraphMetrics.WireLabelFont.MeasureText(label);
         var metrics = GraphMetrics.WireLabelFont.Metrics;
