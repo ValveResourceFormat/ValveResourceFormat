@@ -137,7 +137,7 @@ public sealed class EntitySystem
     private readonly Dictionary<string, List<BaseEntity>> entitiesByName = [];
     private static readonly List<BaseEntity> NoEntities = [];
 
-    private readonly List<QueuedInput> inputQueue = [];
+    private readonly PriorityQueue<QueuedInput, (float FireTime, long Sequence)> inputQueue = new();
     private bool warnedAboutRunawayInputs;
     private readonly Dictionary<EntityLump.Connection, int> firedCounts = [];
     private readonly HashSet<BaseEntity> playerImpacts = [];
@@ -818,29 +818,40 @@ public sealed class EntitySystem
     /// entity's to cancel.
     /// </summary>
     public void CancelQueuedInputsFrom(BaseEntity caller)
-        => inputQueue.RemoveAll(input => input.Caller == caller);
-
-    private void Enqueue(QueuedInput input)
     {
-        // Kept in fire order, ties by queue order. Inserting into an almost-sorted list beats sorting at
-        // dispatch, and keeps connections with different delays from inverting inside one tick.
-        var index = inputQueue.Count;
+        var hasInputFromCaller = false;
 
-        while (index > 0)
+        foreach (var (input, _) in inputQueue.UnorderedItems)
         {
-            var previous = inputQueue[index - 1];
-
-            if (previous.FireTime < input.FireTime
-                || (previous.FireTime == input.FireTime && previous.Sequence < input.Sequence))
+            if (input.Caller == caller)
             {
+                hasInputFromCaller = true;
                 break;
             }
-
-            index--;
         }
 
-        inputQueue.Insert(index, input);
+        if (!hasInputFromCaller)
+        {
+            return;
+        }
+
+        var kept = new List<(QueuedInput Input, (float FireTime, long Sequence) Priority)>(inputQueue.Count);
+
+        foreach (var item in inputQueue.UnorderedItems)
+        {
+            if (item.Element.Caller != caller)
+            {
+                kept.Add(item);
+            }
+        }
+
+        inputQueue.Clear();
+        inputQueue.EnqueueRange(kept);
     }
+
+    // Fire order, ties by queue order
+    private void Enqueue(QueuedInput input)
+        => inputQueue.Enqueue(input, (input.FireTime, input.Sequence));
 
     /// <summary>
     /// Fires an entity's authored output on every connection with that name. The value is what the output
@@ -988,11 +999,9 @@ public sealed class EntitySystem
         // See MaxInputsPerTick
         var budget = MaxInputsPerTick;
 
-        while (inputQueue.Count > 0 && inputQueue[0].FireTime <= CurrentTime)
+        while (inputQueue.TryPeek(out _, out var priority) && priority.FireTime <= CurrentTime)
         {
-            var input = inputQueue[0];
-
-            inputQueue.RemoveAt(0);
+            var input = inputQueue.Dequeue();
 
             if (--budget < 0)
             {
