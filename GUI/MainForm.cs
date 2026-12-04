@@ -1020,7 +1020,7 @@ namespace GUI
                 {
                     // Contents first: disposing them cancels loading and waits for loading to finish.
                     // The context disposes resources that loading may still be reading, so it is disposed after the contents
-                    exportData.DisposableContents?.Dispose();
+                    exportData.DisposeContents();
                     exportData.VrfGuiContext.Dispose();
                 }
             }

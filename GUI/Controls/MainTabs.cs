@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
+using GUI.Types.Exporter;
 using GUI.Types.GLViewers;
 using GUI.Utils;
 
@@ -178,6 +179,9 @@ internal class MainTabs : ThemedTabControl
         Log.Info(nameof(MainForm), $"Closing {tab.Text}");
 
         RenderLoopThread.UnsetIfInside(tab);
+
+        // Release the viewer's GL objects while its window is intact, before the tab is hidden and removed
+        (tab.Tag as ExportData)?.DisposeContents();
 
         if (isClosingCurrentTab && tabIndex > 0)
         {

@@ -523,10 +523,27 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
             return;
         }
 
-        using (MakeCurrent())
+        try
+        {
+            GraphicsContext.Begin();
+        }
+        catch (OpenTK.Windowing.GraphicsLibraryFramework.GLFWException e)
+        {
+            // 'The handle is invalid.' when closing a tab, the context dies with the window anyway
+            Log.Debug(nameof(GLBaseControl), $"Releasing graphics without a current context: {e.Message}");
+            RendererContext.Dispose();
+            GraphicsContext = null;
+            return;
+        }
+
+        try
         {
             DisposeGraphics();
             RendererContext.Dispose();
+        }
+        finally
+        {
+            GraphicsContext.End();
         }
 
         GraphicsContext = null;

@@ -23,6 +23,13 @@ namespace GUI.Types.Exporter
         public IFileLoader FileLoader => BypassResourceCache ? VrfGuiContext.FileLoaderNoCache : VrfGuiContext;
         public IDisposable? DisposableContents { get; set; }
 
+        /// <summary>Disposes the contents, before their tab's windows are destroyed.</summary>
+        public void DisposeContents()
+        {
+            DisposableContents?.Dispose();
+            DisposableContents = null;
+        }
+
         /// <summary>Completes once the tab showing this has finished loading, with the exception that stopped it or null.</summary>
         public Task<Exception?> Loaded => loaded.Task;
 
