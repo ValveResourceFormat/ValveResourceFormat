@@ -91,6 +91,85 @@ namespace ValveResourceFormat.Renderer.Shaders
             /// </summary>
             public bool IgnoreMaterialData { get; set; }
 
+            private readonly Lock bentoGate = new();
+            private int bentoUsers;
+            private bool bentoDropped;
+
+            /// <summary>
+            /// Gets whether the source is a Bento file, <c>.bento</c> in place of the GLSL one, which
+            /// compiles to SPIR-V through the shokado shim.
+            /// </summary>
+            public bool IsBento => BentoModule != null;
+
+            /// <summary>Gets the compiled module of a Bento source, which this data owns.</summary>
+            internal ShokadoModule? BentoModule { get; set; }
+
+            /// <summary>Gets the full path of the Bento file.</summary>
+            internal string BentoPath { get; set; } = string.Empty;
+
+            /// <summary>Gets the source text of the Bento file.</summary>
+            internal string BentoSource { get; set; } = string.Empty;
+
+            /// <summary>Gets the name of the entry point of each stage of a Bento source.</summary>
+            internal Dictionary<ShaderProgramType, string> BentoEntries { get; } = [];
+
+            /// <summary>Gets the feature fields a Bento source declares.</summary>
+            internal BentoFeatureField[] BentoFeatures { get; set; } = [];
+
+            /// <summary>Holds the Bento module until <see cref="ReleaseBentoModule"/>, so it outlives a drop of this data.</summary>
+            internal ShokadoModule AcquireBentoModule()
+            {
+                lock (bentoGate)
+                {
+                    ObjectDisposedException.ThrowIf(bentoDropped, this);
+                    bentoUsers++;
+
+                    return BentoModule!;
+                }
+            }
+
+            internal void ReleaseBentoModule()
+            {
+                lock (bentoGate)
+                {
+                    bentoUsers--;
+                    FreeBentoModuleIfUnused();
+                }
+            }
+
+            /// <summary>Frees the Bento module once the variants compiling from it have finished.</summary>
+            internal void DropBentoModule()
+            {
+                lock (bentoGate)
+                {
+                    bentoDropped = true;
+                    FreeBentoModuleIfUnused();
+                }
+            }
+
+            private void FreeBentoModuleIfUnused()
+            {
+                if (bentoDropped && bentoUsers == 0)
+                {
+                    BentoModule?.Dispose();
+                }
+            }
+
+            /// <summary>Gets the vertex input names of a Bento source by location.</summary>
+            internal Dictionary<int, string> BentoAttributes { get; } = [];
+
+            /// <summary>Gets the sampler names of a Bento source by binding.</summary>
+            internal Dictionary<int, string> BentoSamplers { get; } = [];
+
+            /// <summary>Gets the sampler names of a Bento source, in name order.</summary>
+            internal SortedSet<string> BentoTextures { get; } = new(StringComparer.Ordinal);
+
+            /// <summary>Gets the <c>Default</c> annotation value of each Bento member and combo, by name.</summary>
+            internal Dictionary<string, string> BentoDefaults { get; } = [];
+
+            /// <summary>Gets the source text of the Bento modules the renderer generates, by module name.</summary>
+            internal Dictionary<string, string> BentoModules { get; } = [];
+
             /// <summary>
             /// Gets the <c>#extension</c> directives hoisted out of the shader source. They have to precede
             /// every non-preprocessor token, and the packed uniform block is one, so the header emits them.
@@ -197,6 +276,12 @@ namespace ValveResourceFormat.Renderer.Shaders
         private Shader LoadShaderFile(string shaderName, string shaderFileName, Game game, IReadOnlyDictionary<string, byte> arguments, bool blocking)
         {
             var parsedData = GetOrParseShader(shaderFileName);
+
+            if (parsedData.IsBento)
+            {
+                arguments = ClampBentoArguments(parsedData, arguments);
+            }
+
             var shaderCacheHash = CalculateShaderCacheHash(shaderName, shaderFileName, game, parsedData.Defines, arguments);
 
             if (CachedShaders.TryGetValue(shaderCacheHash, out var cachedShader))
@@ -234,9 +319,22 @@ namespace ValveResourceFormat.Renderer.Shaders
         {
             using var _ = ParserLock.EnterScope();
 
+            foreach (var parsed in ParsedCache.Values)
+            {
+                DropParsedShader(parsed);
+            }
+
             ParsedCache.Clear();
             Parser.ClearBuilder();
             Parser.RefreshAvailableShaders();
+        }
+
+        private static void DropParsedShader(Lazy<ParsedShaderData> parsed)
+        {
+            if (parsed.IsValueCreated)
+            {
+                parsed.Value.DropBentoModule();
+            }
         }
 
         private static ParsedShaderData GetOrParseShader(string shaderFileName)
@@ -249,19 +347,42 @@ namespace ValveResourceFormat.Renderer.Shaders
                 {
                     var availableStages = Parser.AvailableShaders.GetValueOrDefault(shaderFileName)
                         ?? throw new FileNotFoundException($"Shader '{shaderFileName}' does not exist.");
+                    var isBento = Parser.BentoShaders.Contains(shaderFileName);
 
-                    // Not caching a failure, so the next load parses again
-                    parsed = new(() => ParseShader(shaderFileName, availableStages), LazyThreadSafetyMode.PublicationOnly);
+                    // One thread parses each shader
+                    parsed = new(() => ParseShader(shaderFileName, availableStages, isBento), LazyThreadSafetyMode.ExecutionAndPublication);
                     ParsedCache[shaderFileName] = parsed;
                 }
             }
 
-            return parsed.Value;
+            try
+            {
+                return parsed.Value;
+            }
+            catch
+            {
+                // Not caching a failure, so the next load parses again
+                using (ParserLock.EnterScope())
+                {
+                    if (ParsedCache.TryGetValue(shaderFileName, out var cached) && cached == parsed)
+                    {
+                        ParsedCache.Remove(shaderFileName);
+                    }
+                }
+
+                throw;
+            }
         }
 
-        private static ParsedShaderData ParseShader(string shaderFileName, bool[] availableStages)
+        private static ParsedShaderData ParseShader(string shaderFileName, bool[] availableStages, bool isBento)
         {
             var parsedData = new ParsedShaderData();
+
+            if (isBento)
+            {
+                return ParseBentoShader(shaderFileName, parsedData);
+            }
+
             var parser = threadParser ??= new();
 
             if (availableStages.Length == 0
@@ -296,6 +417,71 @@ namespace ValveResourceFormat.Renderer.Shaders
             return parsedData;
         }
 
+        private static ParsedShaderData ParseBentoShader(string shaderFileName, ParsedShaderData parsedData)
+        {
+            try
+            {
+                ParseBentoFile(shaderFileName, parsedData);
+                parsedData.GlobalsLayout = ShaderParser.BuildBentoGlobalsLayout(parsedData, parsedData.BentoModule!.Reflect());
+                ShaderParser.CompileExpressions(parsedData);
+            }
+            catch
+            {
+                parsedData.DropBentoModule();
+                throw;
+            }
+
+            return parsedData;
+        }
+
+        // Reads the Bento file, whose entry points give the stages
+        private static void ParseBentoFile(string shaderFileName, ParsedShaderData parsedData)
+        {
+            var bento = ShaderParser.PreprocessBento($"{shaderFileName}{ShaderParser.BentoExtension}", parsedData)
+                ?? throw new FileNotFoundException($"Shader '{shaderFileName}' does not exist.");
+
+            parsedData.BentoPath = bento.Path;
+            parsedData.BentoSource = bento.Source;
+            parsedData.IgnoreMaterialData = bento.Source.Contains(ShaderParser.BentoIgnoreMaterialDataComment, StringComparison.Ordinal);
+
+            ShaderParser.AddBentoAttributes(bento.Source, parsedData);
+            ShaderParser.AddBentoModules(parsedData);
+
+            var module = ShokadoModule.Compile(bento.Path, bento.Source, GetBentoIncludeDirectories(bento.Path), parsedData.BentoModules);
+
+            parsedData.BentoModule = module;
+            parsedData.BentoFeatures = module.Features;
+
+            ShaderParser.AddBentoModuleDefaults(parsedData, module.Dependencies);
+
+            foreach (var field in module.Features)
+            {
+                var comboDefault = ShaderParser.GetBentoComboDefault(parsedData, field);
+
+                if (!parsedData.Defines.TryAdd(field.Combo, comboDefault))
+                {
+                    throw new ShaderCompilerException($"Shader '{shaderFileName}' declares the combo '{field.Combo}' in more than one feature block");
+                }
+            }
+
+            AddBentoSourceFiles(module, parsedData);
+
+            foreach (var entry in module.Entries)
+            {
+                if (!parsedData.BentoEntries.TryAdd(entry.Stage, entry.Name))
+                {
+                    throw new ShaderCompilerException($"Shader '{shaderFileName}' has the entry points '{parsedData.BentoEntries[entry.Stage]}' and '{entry.Name}' for the {entry.Stage} stage");
+                }
+
+                parsedData.Sources[entry.Stage] = bento.Source;
+            }
+
+            if (!parsedData.Sources.ContainsKey(ShaderProgramType.Vertex) && !parsedData.Sources.ContainsKey(ShaderProgramType.Compute))
+            {
+                throw new InvalidDataException($"Shader '{shaderFileName}' does not have a vertex or compute stage.");
+            }
+        }
+
         private Shader CompileAndLinkShader(string shaderName, string shaderFileName, ParsedShaderData parsedData, IReadOnlyDictionary<string, byte> arguments, bool blocking = true)
         {
             {
@@ -308,16 +494,27 @@ namespace ValveResourceFormat.Renderer.Shaders
                 }
 
                 var shaderObjects = new int[sources.Count];
+                var shaderStages = new ShaderProgramType[sources.Count];
                 var shaderSources = new string[sources.Count];
                 var s = 0;
                 foreach (var (stage, source) in sources)
                 {
                     shaderObjects[s] = GraphicsDevice.CreateShader(stage, shaderFileName);
+                    shaderStages[s] = stage;
                     shaderSources[s] = source;
                     s++;
                 }
 
-                CompileShaderObjects(shaderObjects, shaderSources, shaderName, arguments, parsedData);
+                BentoInterface? bentoInterface = null;
+
+                if (parsedData.IsBento)
+                {
+                    bentoInterface = CompileBentoObjects(shaderObjects, shaderStages, shaderName, shaderFileName, arguments, parsedData);
+                }
+                else
+                {
+                    CompileShaderObjects(shaderObjects, shaderSources, shaderName, arguments, parsedData);
+                }
 
                 var shaderProgram = GraphicsDevice.CreateProgram(shaderFileName);
 
@@ -337,6 +534,7 @@ namespace ValveResourceFormat.Renderer.Shaders
                     GlobalsLayout = parsedData.GlobalsLayout,
                     Program = shaderProgram,
                     ShaderObjects = shaderObjects,
+                    BentoInterface = bentoInterface,
                     RenderModes = parsedData.RenderModes,
                     IgnoreMaterialData = parsedData.IgnoreMaterialData,
                     UniformNames = parsedData.Uniforms,
@@ -476,7 +674,7 @@ namespace ValveResourceFormat.Renderer.Shaders
                 errorSourceFile = int.Parse(errorMatch.Groups["SourceFile"].Value, CultureInfo.InvariantCulture);
                 errorLine = int.Parse(errorMatch.Groups["Line"].Value, CultureInfo.InvariantCulture);
 
-                if (errorSourceFile >= 0 && errorSourceFile < parsedData.SourceFiles.Count)
+                if (!parsedData.IsBento && errorSourceFile >= 0 && errorSourceFile < parsedData.SourceFiles.Count)
                 {
                     sourceFile = parsedData.SourceFiles[errorSourceFile];
                 }
@@ -764,7 +962,10 @@ namespace ValveResourceFormat.Renderer.Shaders
 
             foreach (var shaderFileName in staleShaders)
             {
-                ParsedCache.Remove(shaderFileName);
+                if (ParsedCache.Remove(shaderFileName, out var staleParsed))
+                {
+                    DropParsedShader(staleParsed);
+                }
             }
 
             List<(Shader Shader, Shader Replacement)> compiled = [];

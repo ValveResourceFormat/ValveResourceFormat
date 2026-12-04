@@ -1,0 +1,35 @@
+module particle_texture_layers;
+
+export const MAX_PARTICLE_TEXTURE_LAYERS: u32 = 5;
+
+// One texture layer of a spritecard renderer, where layer 0 is the base texture
+[[layout(.Std140)]]
+export struct ParticleTextureLayerData {
+	// Uv scale in xy, offset in zw
+	UvScaleOffset: f32x4,
+	// First sheet cache row and sequence count, 0 sequences for a layer without a sheet
+	Sheet: f32x2,
+	// The strength the layer composites at
+	Blend: f32,
+	Distortion: f32,
+	// Wrapped to 0-10
+	ZoomScale: f32,
+	// Rotation in radians. A layer with a sheet plays at this multiple of the animation rate instead,
+	// or at the animation rate when it is 0.
+	UvRotation: f32,
+	// The mask mode
+	Channels: i32,
+	BlendMode: i32,
+	EffectMode: i32,
+	// Per particle value selectors, four bits per control in the order of PP_SCALE to PP_BLEND.
+	// Bit PP_RANDOMIZE_OFFSETS_BIT moves the offset by a random amount per particle.
+	PerParticleModes: u32,
+	// Nonzero when the layer maps the colour beneath it through a ramp
+	Lookup: u32,
+	_padding: u32,
+}
+
+[[layout(.Std140)]]
+export struct ParticleTextureLayers {
+	g_TextureLayers: [array; MAX_PARTICLE_TEXTURE_LAYERS]ParticleTextureLayerData,
+}

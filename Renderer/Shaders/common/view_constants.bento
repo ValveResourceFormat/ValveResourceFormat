@@ -1,0 +1,79 @@
+module view_constants;
+
+[[layout(.Std140)]]
+export struct ViewConstants {
+	g_matWorldToProjection: f32x4x4,
+	g_matProjectionToWorld: f32x4x4,
+	g_matWorldToView: f32x4x4,
+	g_matViewToProjection: f32x4x4,
+	g_vInvProjRow3: f32x4,
+	g_vInvViewportSize: f32x2,
+	g_vViewportSize: f32x2,
+	g_vCameraPositionWs: f32x3,
+	g_flViewportMinZ: f32,
+	g_vCameraDirWs: f32x3,
+	g_flViewportMaxZ: f32,
+	g_vCameraUpDirWs: f32x3,
+	g_flTime: f32,
+	// One per sun shadow cascade
+	g_matWorldToShadow: [array; 3]f32x4x4,
+	// Among the renderer's scenes, for picking
+	g_nSceneIndex: u32,
+	g_bIsSkybox: b32,
+	g_flSunShadowBias: f32,
+	g_bSunShadowsEnabled: b32,
+
+	g_bFogTypeEnabled: b32x3,
+	g_iRenderMode: i32,
+	g_vGradientFogBiasAndScale: f32x4,
+	g_vGradientFogColor_Opacity: f32x4,
+	m_vGradientFogExponents: f32x2,
+	g_vGradientFogCullingParams: f32x2,
+	g_vCubeFog_Offset_Scale_Bias_Exponent: f32x4,
+	g_vCubeFog_Height_Offset_Scale_Exponent_Log2Mip: f32x4,
+	g_matvCubeFogSkyWsToOs: f32x4x4,
+	g_vCubeFogCullingParams_ExposureBias_MaxOpacity: f32x4,
+
+	g_matPrevWorldToProjection: f32x4x4,
+
+	g_vEnvWetness: f32x4,
+	g_vEnvWetnessRipple: f32x4,
+
+	// Scene depth texels per pixel of the target being drawn
+	g_vSceneDepthFetchScale: f32x2,
+	g_vVolumetricFogNearRange: f32x2,
+	// Slice depth warp, and one over its log2; a zero warp spaces slices by the square root of the depth
+	g_vVolumetricFogDepthWarp: f32x2,
+	g_bMultisampled: b32,
+	_multisampledPadding: f32,
+
+	// Metadata for the tile light culling system
+	g_nLightTileBase: u32,
+	g_nLightSliceBase: u32,
+	g_nLightCullWords: u32,
+	g_nLightTileShift: u32,
+
+	g_nLightTileCols: u32,
+	g_nLightTileRows: u32,
+	g_nLightSliceCount: u32,
+	g_nEnvMapTileBase: u32,
+
+	g_nEnvMapBinBase: u32,
+	g_nEnvMapCullWords: u32,
+	g_nEnvMapCount: u32,
+	_lightCullPadding0: u32,
+
+	g_nLightProbeTileBase: u32,
+	g_nLightProbeBinBase: u32,
+	g_nLightProbeCullWords: u32,
+	g_nLightProbeCount: u32,
+
+	g_vLightDepthSliceParams: f32x4,
+	g_vLightCullPixelRemap: f32x4,
+
+	g_vLightCullCameraPositionWs: f32x3,
+	_lightCullPadding1: f32,
+
+	g_vLightCullCameraDirWs: f32x3,
+	_lightCullPadding2: f32,
+}

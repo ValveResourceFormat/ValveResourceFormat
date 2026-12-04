@@ -137,6 +137,8 @@ public sealed class SceneViewState
 
     private readonly HashSet<SceneAggregate> aggregatesWithVisibleFragments = [];
 
+    private const string BentoDepthOnlyShader = "depth_only_bento";
+
     private readonly Dictionary<DepthOnlyBucket, List<MeshBatchRenderer.Request>> depthOnlyDraws = CreateDepthOnlyBuckets();
 
     // A bit per node ID instead of draw lists, as there can be hundreds of barn light faces
@@ -957,7 +959,8 @@ public sealed class SceneViewState
         });
     }
 
-    // The shared depth only shader has no material data, so no vertex animation or render attributes
+    // The shared depth only shader has no material data, so no vertex animation or render attributes.
+    // Bento materials use their own shared depth shader, which computes positions with the code of their vertex shader.
     private static DepthOnlyBucket GetDepthOnlyBucket(DrawCall opaqueCall, SceneNode node)
         => opaqueCall.Material switch
         {
@@ -967,7 +970,16 @@ public sealed class SceneViewState
             { IsAlphaTest: true } material => material.Shader.DepthMode != null
                 ? DepthOnlyBucket.MaterialDepthMode
                 : DepthOnlyBucket.AlphaTest,
+            { Shader.IsBento: true } => DepthOnlyBucket.SpecializedBento,
             _ => DepthOnlyBucket.Specialized,
+        };
+
+    private static Shader? GetBucketShader(Scene.RenderContext renderContext, DepthOnlyBucket bucket, Shader depthOnlyShader)
+        => bucket switch
+        {
+            DepthOnlyBucket.Specialized => depthOnlyShader,
+            DepthOnlyBucket.SpecializedBento => renderContext.Scene.RendererContext.ShaderLoader.LoadShader(BentoDepthOnlyShader),
+            _ => null,
         };
 
     internal void BindIndirectDrawBuffers()
@@ -1226,7 +1238,7 @@ public sealed class SceneViewState
 
         foreach (var (bucket, calls) in draws)
         {
-            renderContext.ReplacementShader = bucket == DepthOnlyBucket.Specialized ? depthOnlyShader : null;
+            renderContext.ReplacementShader = GetBucketShader(renderContext, bucket, depthOnlyShader);
             MeshBatchRenderer.Render(calls, renderContext);
         }
 
@@ -1427,7 +1439,7 @@ public sealed class SceneViewState
                 continue;
             }
 
-            renderContext.ReplacementShader = bucket == DepthOnlyBucket.Specialized ? depthOnlyShader : null;
+            renderContext.ReplacementShader = GetBucketShader(renderContext, bucket, depthOnlyShader);
 
             MeshBatchRenderer.Render(calls, renderContext);
             calls.Clear();

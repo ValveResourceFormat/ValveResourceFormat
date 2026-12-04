@@ -43,7 +43,8 @@ layout(std140, binding = 0) uniform ViewConstants
     vec2 g_vSceneDepthFetchScale; // scene depth texels per pixel of the target being drawn
     vec2 g_vVolumetricFogNearRange;
     vec2 g_vVolumetricFogDepthWarp; // slice depth warp, and one over its log2; a zero warp spaces slices by the square root of the depth
-    vec2 _volumetricFogPadding;
+    bool g_bMultisampled;
+    float _multisampledPadding;
 
     // metadata for the tile light culling system
     uint g_nLightTileBase;

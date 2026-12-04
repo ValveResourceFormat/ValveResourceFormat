@@ -1,0 +1,99 @@
+module instancing;
+
+[[layout(.Std430)]]
+export struct InstanceDataStandard {
+	TintAlpha: u32,
+	TransformIndex: u32,
+	Identification: u32,
+	MeshBoneData: u32,
+	MorphVertexIdOffset: i32,
+	MorphAtlasOrigin: u32,
+	MorphAtlasStride: u32,
+	LightingData: u32,
+	MeshIndex: u32,
+}
+
+// Rows of a 3x4 matrix as stored by the renderer
+[[layout(.Std430)]]
+export struct Transform {
+	rows: [array; 3]f32x4,
+}
+
+export fn IdentityTransform() -> Transform {
+	return Transform {
+		[array; 3]f32x4 {
+			f32x4 { 1.0, 0.0, 0.0, 0.0 },
+			f32x4 { 0.0, 1.0, 0.0, 0.0 },
+			f32x4 { 0.0, 0.0, 1.0, 0.0 },
+		},
+	};
+}
+
+// The direction multiplied by the matrix as a row vector, with no translation
+export fn TransformDirection(transform: Transform, d: f32x3) -> f32x3 {
+	let t = transform.rows;
+
+	return f32x3 {
+		t[0].x * d.x + t[0].y * d.y + t[0].z * d.z,
+		t[1].x * d.x + t[1].y * d.y + t[1].z * d.z,
+		t[2].x * d.x + t[2].y * d.y + t[2].z * d.z,
+	};
+}
+
+// Applies first, then second
+export fn ConcatTransforms(first: Transform, second: Transform) -> Transform {
+	let f = first.rows;
+	let s = second.rows;
+
+	let row0 = f[0] * s[0].x + f[1] * s[0].y + f[2] * s[0].z;
+	let row1 = f[0] * s[1].x + f[1] * s[1].y + f[2] * s[1].z;
+	let row2 = f[0] * s[2].x + f[1] * s[2].y + f[2] * s[2].z;
+
+	row0.w = row0.w + s[0].w;
+	row1.w = row1.w + s[1].w;
+	row2.w = row2.w + s[2].w;
+
+	return Transform { [array; 3]f32x4 { row0, row1, row2 } };
+}
+
+export fn ScaleTransform(t: Transform, w: f32) -> Transform {
+	return Transform { [array; 3]f32x4 { t.rows[0] * w, t.rows[1] * w, t.rows[2] * w } };
+}
+
+export fn AddTransforms(a: Transform, b: Transform) -> Transform {
+	return Transform { [array; 3]f32x4 { a.rows[0] + b.rows[0], a.rows[1] + b.rows[1], a.rows[2] + b.rows[2] } };
+}
+
+export fn UnpackColor32(color: u32) -> f32x4 {
+	let r = ((color >> 0) & 0xff) as f32;
+	let g = ((color >> 8) & 0xff) as f32;
+	let b = ((color >> 16) & 0xff) as f32;
+	let a = ((color >> 24) & 0xff) as f32;
+
+	return f32x4 { r, g, b, a } * (1.0 / 255.0);
+}
+
+// The first bone of the mesh, in bits 0-15 of the mesh bone data
+export fn MeshBoneOffset(meshBoneData: u32) -> u32 {
+	return meshBoneData & 0xFFFF;
+}
+
+// The bone count of the mesh, in bits 16-30 of the mesh bone data
+export fn MeshBoneCount(meshBoneData: u32) -> u32 {
+	return (meshBoneData >> 16) & 0x7FFF;
+}
+
+// The skinned flag, in bit 31 of the mesh bone data
+export fn IsAnimated(meshBoneData: u32) -> b32 {
+	return (meshBoneData & 0x80000000) != 0;
+}
+
+export fn TransformPosition(transform: Transform, p: f32x3) -> f32x3 {
+	let t = transform.rows;
+
+	return f32x3 {
+		t[0].x * p.x + t[0].y * p.y + t[0].z * p.z + t[0].w,
+		t[1].x * p.x + t[1].y * p.y + t[1].z * p.z + t[1].w,
+		t[2].x * p.x + t[2].y * p.y + t[2].z * p.z + t[2].w,
+	};
+}

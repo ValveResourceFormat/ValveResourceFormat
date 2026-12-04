@@ -1,0 +1,234 @@
+module utils;
+
+import std;
+
+export fn Splat2(x: f32) -> f32x2 {
+	return f32x2 { x, x };
+}
+
+export fn Splat3(x: f32) -> f32x3 {
+	return f32x3 { x, x, x };
+}
+
+export fn Splat4(x: f32) -> f32x4 {
+	return f32x4 { x, x, x, x };
+}
+
+export fn Min3(v: f32x3) -> f32 {
+	return std::min(std::min(v.x, v.y), v.z);
+}
+
+export fn FloorMod(x: f32, y: f32) -> f32 {
+	return x - y * std::floor(x / y);
+}
+
+// The base is kept off zero so a zero exponent cannot give NaN
+export fn SafePow(base: f32, exponent: f32) -> f32 {
+	return std::pow(std::max(base, 0.000000001), exponent);
+}
+
+// Remap a value in the range [A,B] to [C,D]. Values <A map to C, and >B maps to D.
+export fn RemapValClamped(oldValue: f32, oldMin: f32, oldMax: f32, newMin: f32, newMax: f32) -> f32 {
+	let normalized = std::saturate((oldValue - oldMin) / (oldMax - oldMin));
+
+	return (normalized * (newMax - newMin)) + newMin;
+}
+
+export fn QuaternionMultiplication(q1: f32x4, q2: f32x4) -> f32x4 {
+	return f32x4 {
+		(q2.xyz * q1.w) + (q1.xyz * q2.w) + std::cross(q1.xyz, q2.xyz),
+		(q1.w * q2.w) - std::dot(q1.xyz, q2.xyz),
+	};
+}
+
+export fn QuaternionRotation(v: f32x3, q: f32x4) -> f32x3 {
+	let conjugate = f32x4 { -q.x, -q.y, -q.z, q.w };
+
+	return QuaternionMultiplication(q, QuaternionMultiplication(f32x4 { v, 0.0 }, conjugate)).xyz;
+}
+
+// BT.709-1
+export const LumaWeights: f32x3 = f32x3 { 0.2125, 0.7154, 0.0721 };
+
+export fn GetLuma(color: f32x3) -> f32 {
+	return std::dot(color, LumaWeights);
+}
+
+export fn SrgbGammaToLinear(color: f32x3) -> f32x3 {
+	let linearSegment = color / 12.92;
+	let expSegment = std::pow((color / 1.055) + Splat3(0.0521327), Splat3(2.4));
+	return std::mix(expSegment, linearSegment, std::step(color, Splat3(0.04045)));
+}
+
+export fn SrgbLinearToGamma(linearColor: f32x3) -> f32x3 {
+	let linearSegment = linearColor * 12.92;
+	let expSegment = (std::pow(linearColor, Splat3(1.0 / 2.4)) * 1.055) - Splat3(0.055);
+
+	return std::select(linearColor <= Splat3(0.0031308), linearSegment, expSegment);
+}
+
+export fn Max3(v: f32x3) -> f32 {
+	return std::max(std::max(v.x, v.y), v.z);
+}
+
+export fn LengthSquared(v: f32x2) -> f32 {
+	return std::dot(v, v);
+}
+
+export fn LengthSquared(v: f32x3) -> f32 {
+	return std::dot(v, v);
+}
+
+export fn LengthSquared(v: f32x4) -> f32 {
+	return std::dot(v, v);
+}
+
+export fn Pow2(x: f32) -> f32 {
+	return x * x;
+}
+
+export fn Pow2(x: f32x2) -> f32x2 {
+	return x * x;
+}
+
+export fn Pow2(x: f32x3) -> f32x3 {
+	return x * x;
+}
+
+export fn Pow2(x: f32x4) -> f32x4 {
+	return x * x;
+}
+
+export fn ClampToPositive(x: f32) -> f32 {
+	return std::max(0.0, x);
+}
+
+export fn ClampToPositive(x: f32x2) -> f32x2 {
+	return std::max(x, Splat2(0.0));
+}
+
+export fn ClampToPositive(x: f32x3) -> f32x3 {
+	return std::max(x, Splat3(0.0));
+}
+
+export fn ClampToPositive(x: f32x4) -> f32x4 {
+	return std::max(x, Splat4(0.0));
+}
+
+export fn PackToColor(x: f32) -> f32 {
+	return x * 0.5 + 0.5;
+}
+
+export fn PackToColor(x: f32x2) -> f32x2 {
+	return x * 0.5 + Splat2(0.5);
+}
+
+export fn PackToColor(x: f32x3) -> f32x3 {
+	return x * 0.5 + Splat3(0.5);
+}
+
+export fn PackToColor(x: f32x4) -> f32x4 {
+	return x * 0.5 + Splat4(0.5);
+}
+
+export fn UnpackFromColor(x: f32) -> f32 {
+	return x * 2.0 - 1.0;
+}
+
+export fn UnpackFromColor(x: f32x2) -> f32x2 {
+	return x * 2.0 - Splat2(1.0);
+}
+
+export fn UnpackFromColor(x: f32x3) -> f32x3 {
+	return x * 2.0 - Splat3(1.0);
+}
+
+export fn UnpackFromColor(x: f32x4) -> f32x4 {
+	return x * 2.0 - Splat4(1.0);
+}
+
+// The bitangent of a tangent that carries the bitangent sign in w
+export fn GetBitangent(normal: f32x3, tangent: f32x4) -> f32x3 {
+	let sign = -1.0;
+
+	if tangent.w > 0.0 {
+		sign = 1.0;
+	}
+
+	return std::cross(normal, tangent.xyz) * sign;
+}
+
+// Safe normalize that handles degenerate normals from zero-scaled bones
+export fn SafeNormalize(v: f32x3) -> f32x3 {
+	let len2 = LengthSquared(v);
+
+	if len2 < 0.00000001 {
+		return f32x3 { 0.0, 0.0, 1.0 };
+	}
+
+	return v * std::inverse_sqrt(len2);
+}
+
+fn HemiOctToFloat32x3(e: f32x2) -> f32x3 {
+	return std::normalize(f32x3 { e, 1.0 - std::abs(e.x) - std::abs(e.y) });
+}
+
+// Unpack HemiOct normal map
+export fn DecodeHemiOctahedronNormal(vHemiOct: f32x2) -> f32x3 {
+	let temp = f32x2 { vHemiOct.x + vHemiOct.y - 1.003922, vHemiOct.x - vHemiOct.y };
+	let tangentNormal = HemiOctToFloat32x3(temp);
+	tangentNormal.y = -tangentNormal.y;
+
+	return tangentNormal;
+}
+
+export fn DecodeRgbm(color: f32x4) -> f32x3 {
+	return color.xyz * (color.w * 6.0);
+}
+
+export fn DecodeBakedLightRgbm(color: f32x4) -> f32x3 {
+	return Pow2(DecodeRgbm(color));
+}
+
+// Normalized device coordinates to the uv of a rendered target, whose row 0 is the top of the picture
+export fn NdcToScreenUv(ndc: f32x2) -> f32x2 {
+	return f32x2 { ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5 };
+}
+
+export fn RotateVector2D(v: f32x2, rotationDegrees: f32) -> f32x2 {
+	let rotation = std::radians(rotationDegrees);
+	let sinRot = std::sin(rotation);
+	let cosRot = std::cos(rotation);
+
+	return f32x2 { std::dot(f32x2 { cosRot, -sinRot }, v), std::dot(f32x2 { sinRot, cosRot }, v) };
+}
+
+export fn RotateVector2D(v: f32x2, rotationDegrees: f32, scale: f32x2, offset: f32x2) -> f32x2 {
+	return scale * RotateVector2D(v - Splat2(0.5), rotationDegrees) + Splat2(0.5) + offset;
+}
+
+// Texture coordinate transform rows, each (u factor, v factor, unused, offset)
+export fn ApplyTexCoordXform(texCoord: f32x2, xform0: f32x4, xform1: f32x4) -> f32x2 {
+	return f32x2 { std::dot(xform0.xy, texCoord) + xform0.w, std::dot(xform1.xy, texCoord) + xform1.w };
+}
+
+export fn Random2D(seed: f32x2) -> f32 {
+	return std::fract(std::sin(std::dot(seed, f32x2 { 12.9898, 78.233 })) * 43758.5469);
+}
+
+// Transform rows that scale about the origin and rotate about the center
+export fn TexCoordXform0(rotation: f32, scale: f32x2, center: f32x2, offset: f32x2) -> f32x4 {
+	let r = std::radians(rotation);
+	let c = std::cos(r);
+	let s = std::sin(r);
+
+	return f32x4 { c * scale.x, -s * scale.y, 0.0, center.x + offset.x + s * center.y - c * center.x };
+}
+
+export fn TexCoordXform1(rotation: f32, scale: f32x2, center: f32x2, offset: f32x2) -> f32x4 {
+	let r = std::radians(rotation);
+	let c = std::cos(r);
+	let s = std::sin(r);
+
+	return f32x4 { s * scale.x, c * scale.y, 0.0, center.y + offset.y - (s * center.x + c * center.y) };
+}

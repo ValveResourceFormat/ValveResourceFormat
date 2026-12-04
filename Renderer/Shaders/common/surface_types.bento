@@ -1,0 +1,45 @@
+module surface_types;
+
+export struct MaterialProperties {
+	PositionWs: f32x3,
+	GeometricNormal: f32x3,
+	Tangent: f32x3,
+	Bitangent: f32x3,
+	ViewDir: f32x3,
+	Albedo: f32x3,
+	Opacity: f32,
+	Metalness: f32,
+	Normal: f32x3,
+	NormalMap: f32x3,
+	Roughness: f32x2,
+	IsometricRoughness: f32,
+	AmbientOcclusion: f32,
+	// A scalar, where the GLSL material holds a vec3
+	DiffuseAO: f32,
+	SpecularAO: f32,
+	DiffuseColor: f32x3,
+	SpecularColor: f32x3,
+	TransmissiveColor: f32x3,
+	IllumColor: f32x3,
+	AnisotropicTangent: f32x3,
+	AnisotropicBitangent: f32x3,
+}
+
+export struct LightingTerms {
+	DiffuseDirect: f32x3,
+	DiffuseIndirect: f32x3,
+	SpecularDirect: f32x3,
+	SpecularIndirect: f32x3,
+	TransmissiveDirect: f32x3,
+}
+
+export struct LightContribution {
+	Diffuse: f32x3,
+	Specular: f32x3,
+	Transmissive: f32x3,
+}
+
+export struct SurfaceFlags {
+	Anisotropic: b32,
+	Transmissive: b32,
+}

@@ -38,7 +38,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         [VertexAttribute("vSegmentAlphaRadius")] public Vector2 SegmentAlphaRadius;
 
         /// <summary>
-        /// Every attribute name <c>particle_spritecard.vert.slang</c> declares, across all of its combos.
+        /// Every attribute name the vertex entry of <c>particle_spritecard.bento</c> declares, across all of its combos.
         /// Keep in step with that file: both sides allocate locations over the whole set.
         /// </summary>
         public static readonly string[] DeclaredAttributeNames =

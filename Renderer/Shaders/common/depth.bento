@@ -1,0 +1,40 @@
+module depth;
+
+import std;
+import utils;
+import view_constants;
+
+using module utils;
+using view_constants::ViewConstants;
+
+// The furthest scene depth of the texels in a block, clamped to the texture
+export fn GetFurthestSceneDepth(depth: [texture; 2]f32, origin: i32x2, scale: i32x2) -> f32 {
+	let size = depth.dimensions(0);
+	let maxTexel = i32x2 { (size.x as i32) - 1, (size.y as i32) - 1 };
+
+	let furthestDepth = 1.0;
+
+	for let y: i32 = 0; y < scale.y; y += 1 {
+		for let x: i32 = 0; x < scale.x; x += 1 {
+			let texel = std::min(origin + i32x2 { x, y }, maxTexel);
+			furthestDepth = std::min(furthestDepth, depth[...texel].x);
+		}
+	}
+
+	return furthestDepth;
+}
+
+// Reconstructs the world position the scene depth holds under a pixel
+export fn GetWorldPositionFromDepth(view: &constant ViewConstants, depth: [texture; 2]f32, screenPosition: i32x2, cameraRay: f32x3) -> f32x3 {
+	let scale = view.g_vSceneDepthFetchScale as i32x2;
+	let furthestDepth = GetFurthestSceneDepth(depth, screenPosition * scale, scale);
+
+	let normalizedDepth = RemapValClamped(furthestDepth, view.g_flViewportMinZ, view.g_flViewportMaxZ, 0.0, 1.0);
+	let invProjTerm = std::fma(normalizedDepth, view.g_vInvProjRow3.z, view.g_vInvProjRow3.w);
+
+	// The ray is not the view direction, so its length along the view axis has to be divided out
+	let perspectiveCorrection = std::dot(view.g_vCameraDirWs, cameraRay);
+	let rayScale = 1.0 / (invProjTerm * perspectiveCorrection);
+
+	return view.g_vCameraPositionWs + (cameraRay * rayScale);
+}

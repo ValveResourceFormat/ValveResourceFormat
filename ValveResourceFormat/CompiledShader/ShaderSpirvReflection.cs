@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using ValveResourceFormat.ResourceTypes;
 using Vortice.SPIRV;
@@ -184,6 +185,24 @@ public static partial class ShaderSpirvReflection
         [SamplerDefinition.UserConfig] = "g_sUserConfigAllowGlobalMipBias",
     };
 
+    // The Vortice wrappers of these return strings through a vectorized search that reads past the terminator,
+    // which faults when the string ends near an unmapped page.
+    [LibraryImport("spirv-cross", EntryPoint = "spvc_compiler_get_name")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static unsafe partial byte* GetNamePointer(nint compiler, uint id);
+
+    [LibraryImport("spirv-cross", EntryPoint = "spvc_context_get_last_error_string")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static unsafe partial byte* GetLastErrorPointer(nint context);
+
+    /// <summary>Gets the name of a SPIR-V id, or an empty string when it has none.</summary>
+    internal static unsafe string GetName(spvc_compiler compiler, uint id)
+        => Marshal.PtrToStringUTF8((nint)GetNamePointer(compiler.Handle, id)) ?? string.Empty;
+
+    /// <summary>Gets the message of the last error of a SPIRV-Cross context.</summary>
+    internal static unsafe string GetLastError(spvc_context context)
+        => Marshal.PtrToStringUTF8((nint)GetLastErrorPointer(context.Handle)) ?? string.Empty;
+
     /// <summary>
     /// Reflects and decompiles SPIR-V bytecode to a target shader language.
     /// </summary>
@@ -195,8 +214,7 @@ public static partial class ShaderSpirvReflection
     {
         static bool Error(out string code, spvc_context context)
         {
-            var lastError = SpirvCrossApi.spvc_context_get_last_error_string(context);
-            code = lastError ?? string.Empty;
+            code = GetLastError(context);
             return false;
         }
 
@@ -493,7 +511,7 @@ public static partial class ShaderSpirvReflection
         foreach (var resource in reflectedResources)
         {
             // Some shaders keep their original names, which are better than anything matched by binding
-            if (!string.IsNullOrEmpty(SpirvCrossApi.spvc_compiler_get_name(compiler, resource.id)))
+            if (GetName(compiler, resource.id).Length > 0)
             {
                 continue;
             }

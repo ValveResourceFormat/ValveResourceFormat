@@ -1,0 +1,28 @@
+module light_cookie;
+
+import std;
+import lighting_constants;
+import utils;
+
+using module utils;
+using lighting_constants::LightingConstants;
+
+export fn CalculateDynamicLightCookie(lighting: &constant LightingConstants, cookieVolume: [sampled; 3]f32, lightIndex: u32, lightPositionWs: f32x3, positionWs: f32x3, cookieSlice: f32) -> f32x3 {
+	let lightToWorld = lighting.g_matLightToWorld[lightIndex];
+	let delta = positionWs - lightPositionWs;
+
+	let depth = std::dot(delta, std::normalize(lightToWorld[0].xyz));
+
+	if depth <= 0.0 {
+		return Splat3(0.0);
+	}
+
+	let side = f32x2 { std::dot(delta, std::normalize(lightToWorld[1].xyz)), std::dot(delta, std::normalize(lightToWorld[2].xyz)) };
+	let invTanOuterAngle = lighting.g_vLightShadowParams[lightIndex].z;
+	let cookieUv = (side * (-0.5 * invTanOuterAngle / depth)) + Splat2(0.5);
+
+	let sliceCount = cookieVolume.dimensions(0).z as f32;
+	let sliceCoordinate = (cookieSlice + 0.5) / sliceCount;
+
+	return cookieVolume.sample(f32x3 { cookieUv, sliceCoordinate }, std::Level { 0.0 }).xyz;
+}

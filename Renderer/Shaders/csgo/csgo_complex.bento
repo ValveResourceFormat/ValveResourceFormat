@@ -1,0 +1,483 @@
+import std;
+import barn_lights;
+import buffer_slots;
+import compression;
+import envmap;
+import fog;
+import instancing;
+import light_cull;
+import light_probes;
+import lighting_constants;
+import lighting_direct;
+import lighting_indirect;
+import lighting_profile;
+import material;
+import pbr;
+import quad_overdraw;
+import render_modes;
+import surface_constants;
+import surface_shading;
+import surface_types;
+import surface_vs;
+import texture_slots;
+import texturing;
+import utils;
+import vertex_attributes;
+import view_constants;
+
+using module instancing;
+using module lighting_profile;
+using module material;
+using module render_modes;
+using module surface_shading;
+using module surface_types;
+using module surface_vs;
+using module utils;
+using lighting_constants::LightingConstants;
+using surface_constants::SurfaceConstants;
+using view_constants::ViewConstants;
+
+domain Translucent : u32 { 0..=2 }
+domain DetailTexture : u32 { 0..=4 }
+domain DepthMode : u32 { 0..=3 }
+domain Skinning : u32 { 0..=4 }
+domain Compression : u32 { 0..=2 }
+
+// The combos of the whole program, with the ones of lighting_profile
+feature Combo {
+	F_ALPHA_TEST: b32,
+	F_TRANSLUCENT: Translucent,
+	F_ADDITIVE_BLEND: b32,
+	F_TINT_MASK: b32,
+	F_METALNESS_TEXTURE: b32,
+	F_SELF_ILLUM: b32,
+	F_PAINT_VERTEX_COLORS: b32,
+	F_SECONDARY_UV: b32,
+	F_DECAL_TEXTURE: b32,
+	F_DETAIL_TEXTURE: DetailTexture,
+	F_ANISOTROPIC_GLOSS: b32,
+	F_TRANSMISSIVE_BACKFACE_NDOTL: b32,
+	S_MODE_DEPTH: DepthMode,
+	D_SKINNING: Skinning,
+	D_MORPH: b32,
+	D_COMPRESSED_NORMALS_AND_TANGENTS: Compression,
+	D_BAKED_LIGHTING_FROM_LIGHTMAP: b32,
+	D_BAKED_LIGHTING_FROM_VERTEX_STREAM: b32,
+}
+
+// The varyings of the stages, 11 locations of 16 with the position
+struct Surface {
+	[[location(0), interpolate(.Smooth, .Centroid)]] vVertexColorOut: f32x4,
+	[[location(1)]] vFragPosition: f32x3,
+	[[location(2)]] vNormalOut: f32x3,
+	[[location(3)]] vTangentOut: f32x4,
+	[[location(4), interpolate(.Smooth, .Centroid)]] vCentroidNormalOut: f32x3,
+	[[location(5)]] vTexCoordOut: f32x2,
+	[[location(6)]] vTexCoord2: f32x2,
+	[[location(7)]] vDetailTexCoords: f32x2,
+	[[location(8), interpolate(.Smooth, .Centroid)]] vLightmapUVScaled: f32x4,
+	[[location(9)]] vPerVertexLightingOut: f32x3,
+	[[location(10), interpolate(.Flat)]] g_nObjectIndex: u32,
+}
+
+struct Out {
+	[[position]] position: f32x4,
+	...Surface,
+}
+
+// Attributes are declared at their widest type, GL fills the missing components. A packed vNORMAL
+// (D_COMPRESSED_NORMALS_AND_TANGENTS 2) is read from the four bytes of the stream bound as unorm8x4.
+// TODO: replace this with two [[requires]]-guarded attribute fields (f32x4 and u32) once shokado supports requires on struct fields
+struct Inputs {
+	[[constant(buffer_slots::View)]] view: ViewConstants,
+	[[constant(buffer_slots::Lighting)]] lighting: LightingConstants,
+	[[constant(buffer_slots::Globals)]] material: SurfaceConstants,
+	[[storage(buffer_slots::Instances)]] g_instanceBuffer: [array; _]InstanceDataStandard,
+	[[storage(buffer_slots::Transforms)]] g_transformBuffer: [array; _]Transform,
+	[[texture(texture_slots::g_tCompositeMorphTextureAtlas)]] g_tCompositeMorphTextureAtlas: [texture; 2]f32,
+	[[attribute(vertex_attributes::vPOSITION)]] vPOSITION: f32x3,
+	[[attribute(vertex_attributes::vTEXCOORD)]] vTEXCOORD: f32x2,
+	[[attribute(vertex_attributes::vNORMAL)]] vNORMAL: f32x4,
+	[[attribute(vertex_attributes::vTANGENT)]] vTANGENT: f32x4,
+	[[attribute(vertex_attributes::vCOLOR)]] vCOLOR: f32x4,
+	[[attribute(vertex_attributes::vTEXCOORD1)]] vTEXCOORD1: f32x4,
+	[[attribute(vertex_attributes::vLightmapUV)]] vLightmapUV: f32x2,
+	[[attribute(vertex_attributes::vPerVertexLighting)]] vPerVertexLighting: f32x4,
+	[[attribute(vertex_attributes::vBLENDINDICES)]] vBLENDINDICES: u32x4,
+	[[attribute(vertex_attributes::vBLENDWEIGHT)]] vBLENDWEIGHT: f32x4,
+	[[attribute(vertex_attributes::vBLENDINDICES2)]] vBLENDINDICES2: u32x4,
+	[[attribute(vertex_attributes::vBLENDWEIGHT2)]] vBLENDWEIGHT2: f32x4,
+}
+
+struct Pixel {
+	...Surface,
+	[[constant(buffer_slots::View)]] view: ViewConstants,
+	[[constant(buffer_slots::Lighting)]] lighting: LightingConstants,
+	[[constant(buffer_slots::Globals)]] material: SurfaceConstants,
+	[[constant(buffer_slots::LightProbe)]] lightProbes: light_probes::LightProbeVolumeArray,
+	[[constant(buffer_slots::EnvironmentMap)]] envMaps: light_probes::EnvMapArray,
+	[[storage(buffer_slots::Instances)]] g_instanceBuffer: [array; _]InstanceDataStandard,
+	[[storage(buffer_slots::BarnLights)]] g_BarnLights: [array; _]barn_lights::BarnLight,
+	[[storage(buffer_slots::CullBits)]] g_CullBits: [array; _]u32,
+	[[storage(buffer_slots::QuadOverdraw)]] g_quadOverdraw: [array; _]u32,
+	[[texture(texture_slots::g_tColor)]] g_tColor: [sampled; 2]f32, // SrgbRead(true) Sampler(UserConfig) RepresentativeTexture
+	[[texture(texture_slots::g_tNormal)]] g_tNormal: [sampled; 2]f32, // Sampler(UserConfig)
+	[[texture(texture_slots::g_tAmbientOcclusion)]] g_tAmbientOcclusion: [sampled; 2]f32,
+	[[texture(texture_slots::g_tMetalness)]] g_tMetalness: [sampled; 2]f32,
+	[[texture(texture_slots::g_tAnisoGloss)]] g_tAnisoGloss: [sampled; 2]f32,
+	[[texture(texture_slots::g_tTransmissiveColor)]] g_tTransmissiveColor: [sampled; 2]f32, // SrgbRead(true)
+	[[texture(texture_slots::g_tTintMask)]] g_tTintMask: [sampled; 2]f32,
+	[[texture(texture_slots::g_tDecal)]] g_tDecal: [sampled; 2]f32, // SrgbRead(true)
+	[[texture(texture_slots::g_tDetailMask)]] g_tDetailMask: [sampled; 2]f32,
+	[[texture(texture_slots::g_tDetail)]] g_tDetail: [sampled; 2]f32,
+	[[texture(texture_slots::g_tNormalDetail)]] g_tNormalDetail: [sampled; 2]f32,
+	[[texture(texture_slots::g_tSelfIllumMask)]] g_tSelfIllumMask: [sampled; 2]f32, // SrgbRead(true)
+	[[texture(texture_slots::g_tBlueNoise)]] g_tBlueNoise: [texture; 2]f32,
+	[[texture(texture_slots::g_tBRDFLookup)]] g_tBRDFLookup: [layer; _][sampled; 2]f32,
+	[[texture(texture_slots::g_tEnvironmentMap)]] g_tEnvironmentMap: [layer; _][sampled; 6]f32, // SrgbRead(true)
+	[[texture(texture_slots::g_tShadowDepthBufferDepth)]] g_tShadowDepthBufferDepth: [layer; _][sampled; 2]f32,
+	[[texture(texture_slots::g_tBarnLightShadowDepth)]] g_tBarnLightShadowDepth: [sampled; 2]f32,
+	[[texture(texture_slots::g_tLightCookieTexture)]] g_tLightCookieTexture: [layer; _][sampled; 2]f32,
+	[[texture(texture_slots::g_tLightCookieTextureWrap)]] g_tLightCookieTextureWrap: [layer; _][sampled; 2]f32,
+	[[texture(texture_slots::g_tLightCookieVolume)]] g_tLightCookieVolume: [sampled; 3]f32,
+	[[texture(texture_slots::g_tIrradiance)]] g_tIrradiance: [layer; _][sampled; 2]f32,
+	[[texture(texture_slots::g_tDirectionalIrradiance)]] g_tDirectionalIrradiance: [layer; _][sampled; 2]f32,
+	[[texture(texture_slots::g_tDirectLightShadows)]] g_tDirectLightShadows: [layer; _][sampled; 2]f32,
+	[[texture(texture_slots::g_tLightmapDebugCharts)]] g_tLightmapDebugCharts: [layer; _][sampled; 2]f32,
+	[[texture(texture_slots::g_tLPV_Irradiance)]] g_tLPV_Irradiance: [sampled; 3]f32, // SrgbRead(true)
+	[[texture(texture_slots::g_tLPV_Shadows)]] g_tLPV_Shadows: [sampled; 3]f32,
+	[[texture(texture_slots::g_tFogCubeTexture)]] g_tFogCubeTexture: [sampled; 6]f32,
+	[[texture(texture_slots::g_tFogVolume)]] g_tFogVolume: [sampled; 3]f32,
+}
+
+struct Color {
+	[[color(0)]] color: f32x4,
+}
+
+// The four bytes of a packed tangent frame stream bound as unorm8x4, as the uint they were stored as
+fn PackedFrameFromBytes(bytes: f32x4) -> u32 {
+	let b = (bytes * 255.0 + Splat4(0.5)) as u32x4;
+
+	return b.x | (b.y << 8) | (b.z << 16) | (b.w << 24);
+}
+
+[[stage(.Vertex)]]
+fn vertex_main(vs: Inputs) -> Out with (v: std::Vertex) {
+	let instance = vs.g_instanceBuffer[v.base_instance as u32];
+	// v.instance counts from the base instance, gl_InstanceID does not
+	let drawInstance = (v.instance - v.base_instance) as u32;
+
+	let position = GetSkinnedPosition(&vs.view, &vs.g_instanceBuffer, &vs.g_transformBuffer, vs.g_tCompositeMorphTextureAtlas, v.base_instance as u32, drawInstance, v.index, Combo.D_SKINNING as u32, Combo.D_MORPH, vs.vPOSITION, vs.vBLENDINDICES, vs.vBLENDWEIGHT, vs.vBLENDINDICES2, vs.vBLENDWEIGHT2);
+	let skinTransform = position.Transform;
+	let fragPosition = position.World;
+	let morphNormal = position.MorphNormal;
+	let isMorphed = position.IsMorphed;
+
+	let normal = vs.vNORMAL.xyz;
+	let tangent = vs.vTANGENT;
+
+	const if (Combo.D_COMPRESSED_NORMALS_AND_TANGENTS as u32) > 0 {
+		let frame = compression::GetNormalTangent(Combo.D_COMPRESSED_NORMALS_AND_TANGENTS as u32, vs.vNORMAL, PackedFrameFromBytes(vs.vNORMAL));
+		normal = frame.Normal;
+		tangent = frame.Tangent;
+	}
+
+	if isMorphed {
+		normal = std::normalize(normal + morphNormal);
+	}
+
+	let normalOut = SafeNormalize(TransformDirection(skinTransform, normal));
+	let tangentOut = f32x4 { SafeNormalize(TransformDirection(skinTransform, tangent.xyz)), tangent.w };
+
+	let clip = position.Clip;
+
+	if vs.material.g_bFirstpersonLegsDistortion {
+		let legs = ApplyFirstpersonLegsDistortion(vs.vPOSITION, clip, normalOut, vs.view.g_vCameraDirWs.z);
+		clip = legs.Clip;
+		normalOut = legs.Normal;
+	}
+
+	let xform0 = TexCoordXform0(vs.material.g_flTexCoordRotation, vs.material.g_vTexCoordScale, vs.material.g_vTexCoordCenter, vs.material.g_vTexCoordOffset);
+	let xform1 = TexCoordXform1(vs.material.g_flTexCoordRotation, vs.material.g_vTexCoordScale, vs.material.g_vTexCoordCenter, vs.material.g_vTexCoordOffset);
+	let texCoord = ApplyTextureAnimation(&vs.view, &vs.material, ApplyTexCoordXform(vs.vTEXCOORD, xform0, xform1), true);
+
+	let lightmapUvScaled = Splat4(0.0);
+	let perVertexLighting = Splat3(0.0);
+
+	const if Combo.D_BAKED_LIGHTING_FROM_LIGHTMAP {
+		lightmapUvScaled = GetLightmapCoordinates(&vs.lighting, vs.vLightmapUV);
+	}
+
+	const if Combo.D_BAKED_LIGHTING_FROM_VERTEX_STREAM {
+		perVertexLighting = GetPerVertexLighting(vs.vPerVertexLighting);
+	}
+
+	let vertexColor = GetTintColorLinear(&vs.material, UnpackColor32(instance.TintAlpha), vs.material.g_flModelTintAmount, vs.material.g_flFadeExponent);
+
+	const if Combo.F_PAINT_VERTEX_COLORS {
+		vertexColor = vertexColor * GetUndecodedVertexPaint(vs.vCOLOR);
+	}
+
+	let texCoord2 = Splat2(0.0);
+	let detailSource = vs.vTEXCOORD;
+
+	const if Combo.F_SECONDARY_UV {
+		texCoord2 = vs.vTEXCOORD1.xy;
+
+		if vs.material.g_bUseSecondaryUvForDetailTexture {
+			detailSource = texCoord2;
+		}
+	}
+
+	let detailTexCoords = RotateDetailCoords(detailSource, vs.material.g_flDetailTexCoordRotation, vs.material.g_vDetailTexCoordScale, vs.material.g_vDetailTexCoordOffset);
+
+	return {
+		clip,
+		vertexColor,
+		fragPosition,
+		normalOut,
+		tangentOut,
+		normalOut,
+		texCoord,
+		texCoord2,
+		detailTexCoords,
+		lightmapUvScaled,
+		perVertexLighting,
+		instance.Identification,
+	};
+}
+
+[[stage(.Fragment)]]
+fn fragment_main(fs: Pixel) -> Color with (f: std::Fragment) {
+	let flags = SurfaceFlags { Combo.F_ANISOTROPIC_GLOSS, Combo.F_TRANSMISSIVE_BACKFACE_NDOTL };
+	let uv = fs.vTexCoordOut;
+	let translucent = (Combo.F_TRANSLUCENT as u32) == 1;
+
+	let color = fs.g_tColor.sample(uv);
+
+	const if (Combo.S_MODE_DEPTH as u32) != 0 {
+		let depthColor = f32x4 { 0.0, 0.0, 0.0, 1.0 };
+
+		// Only the bloom pass and alpha tested materials read the material and its discards
+		const if (Combo.S_MODE_DEPTH as u32) == 3 || Combo.F_ALPHA_TEST {
+			let depthOpacity = InitOpacity(&fs.material, fs.vVertexColorOut.w, f.coord.xy, uv, color.w, translucent, Combo.F_ALPHA_TEST, translucent, fs.g_tBlueNoise, fs.view.g_bMultisampled);
+
+			const if (Combo.S_MODE_DEPTH as u32) != 3 {
+				depthColor.w = depthOpacity;
+			}
+		}
+
+		// Mode 2 has no early_depth_test, so it also counts fragments the depth test would reject
+		const if (Combo.S_MODE_DEPTH as u32) == 2 {
+			quad_overdraw::CountQuadOverdraw(&fs.view, &fs.g_quadOverdraw, f.coord.xy, f.primitive_id);
+		}
+
+		return { depthColor };
+	}
+
+	// Only translucency fades by the vertex alpha, not the alpha test
+	let opacity = InitOpacity(&fs.material, fs.vVertexColorOut.w, f.coord.xy, uv, color.w, translucent, Combo.F_ALPHA_TEST, translucent, fs.g_tBlueNoise, fs.view.g_bMultisampled);
+
+	let normalTexture = fs.g_tNormal.sample(uv);
+	let roughnessTex = f32x2 { normalTexture.z, normalTexture.z };
+
+	const if Combo.F_ANISOTROPIC_GLOSS {
+		roughnessTex = fs.g_tAnisoGloss.sample(uv).xy;
+	}
+
+	let tintMask = 0.0;
+
+	const if Combo.F_TINT_MASK {
+		tintMask = fs.g_tTintMask.sample(GetUvSet(uv, fs.vTexCoord2, fs.material.g_bUseSecondaryUvForTintMask, Combo.F_SECONDARY_UV)).x;
+	}
+
+	let albedo = ApplyVertexTint(color.xyz, fs.vVertexColorOut, tintMask, Combo.F_TINT_MASK);
+
+	let illum = Splat3(0.0);
+
+	const if Combo.F_SELF_ILLUM {
+		let illumUv = GetUvSet(uv, fs.vTexCoord2, fs.material.g_bUseSecondaryUvForSelfIllum, Combo.F_SECONDARY_UV);
+		let scrolledUv = illumUv + std::fract(fs.material.g_vSelfIllumScrollSpeed * fs.view.g_flTime);
+		let illumMask = fs.g_tSelfIllumMask.sample(scrolledUv).xyz;
+
+		illum = GetSelfIllumination(illumMask, albedo, fs.material.g_flSelfIllumAlbedoFactor, fs.material.g_flSelfIllumBrightness, fs.material.g_flSelfIllumScale, fs.material.g_vSelfIllumTint);
+	}
+
+	let normalMap = DecodeGenericNormal(&fs.material, normalTexture);
+
+	const if (Combo.F_DETAIL_TEXTURE as u32) != 0 {
+		let detailMaskUv = GetUvSet(uv, fs.vTexCoord2, fs.material.g_bUseSecondaryUvForDetailMask, Combo.F_SECONDARY_UV);
+		let detailMask = fs.g_tDetailMask.sample(detailMaskUv).x;
+		let detailColor = fs.g_tDetail.sample(fs.vDetailTexCoords).xyz;
+		let detailNormal = fs.g_tNormalDetail.sample(fs.vDetailTexCoords).xy;
+		let detail = ApplyDetailTexture(&fs.material, Combo.F_DETAIL_TEXTURE as u32, albedo, normalMap, detailMask, detailColor, detailNormal);
+
+		albedo = detail.Albedo;
+		normalMap = detail.NormalMap;
+	}
+
+	let metalness = fs.material.g_flMetalness;
+
+	const if Combo.F_METALNESS_TEXTURE {
+		metalness = color.w;
+
+		const if Combo.F_ALPHA_TEST || (Combo.F_TRANSLUCENT as u32) == 1 {
+			metalness = fs.g_tMetalness.sample(uv).y;
+		}
+	}
+
+	let ambientOcclusion = fs.g_tAmbientOcclusion.sample(GetUvSet(uv, fs.vTexCoord2, fs.material.g_bUseSecondaryUvForAmbientOcclusion, Combo.F_SECONDARY_UV)).x;
+
+	// The transmissive texture takes the vertex tint, the albedo already has it
+	let transmissive = Splat3(0.0);
+
+	const if Combo.F_TRANSMISSIVE_BACKFACE_NDOTL {
+		if fs.material.F_USE_ALBEDO_FOR_TRANSMISSIVE == 1 {
+			transmissive = albedo;
+		} else {
+			transmissive = fs.g_tTransmissiveColor.sample(uv).xyz * fs.vVertexColorOut.xyz;
+		}
+	}
+
+	const if Combo.F_DECAL_TEXTURE {
+		let decalUv = GetUvSet(uv, fs.vTexCoord2, fs.material.g_bUseSecondaryUvForDecal, Combo.F_SECONDARY_UV);
+		albedo = ApplyDecalTexture(&fs.material, albedo, fs.g_tDecal.sample(decalUv));
+	}
+
+	let vertexNormal = texturing::SwitchCentroidNormal(fs.vNormalOut, fs.vCentroidNormalOut);
+	let mat = BuildMaterial(&fs.view, &fs.material, flags, f.front_facing, fs.vFragPosition, vertexNormal, fs.vNormalOut, fs.vTangentOut, albedo, opacity, normalMap, roughnessTex, metalness, ambientOcclusion, transmissive, illum);
+
+	if Combo.F_ANISOTROPIC_GLOSS {
+		mat.IsometricRoughness = std::dot(mat.Roughness, f32x2 { 0.5, 0.5 });
+	} else {
+		mat.IsometricRoughness = std::max(mat.Roughness.x, mat.Roughness.y);
+	}
+
+	let cullPixel = light_cull::GetCullPixel(&fs.view, f.coord.xy, fs.vFragPosition, fs.material.g_bFirstpersonLegsDistortion);
+	let lightingData = fs.g_instanceBuffer[fs.g_nObjectIndex].LightingData;
+	let objectVolume = lightingData & 0xFFFF;
+	let objectEnvMap = lightingData >> 16;
+
+	let bakedDiffuse = Splat3(0.0);
+	let hasBakedLighting = false;
+	let bakedShadow = Splat4(0.0);
+	let lightmapShadows = Splat4(0.0);
+	let probeBackLight = Splat3(0.0);
+	let hasLightmap = false;
+
+	const if Combo.D_BAKED_LIGHTING_FROM_LIGHTMAP {
+		hasBakedLighting = true;
+		hasLightmap = true;
+		bakedDiffuse = lighting_indirect::CalculateLightmapDiffuse(fs.g_tIrradiance, fs.g_tDirectionalIrradiance, fs.vLightmapUVScaled.xy, &mat);
+
+		if fs.view.g_iRenderMode == renderMode_LightmapCharts {
+			bakedDiffuse = lighting_indirect::SampleLightmapChartDebug(fs.g_tLightmapDebugCharts, fs.vLightmapUVScaled.xy);
+		}
+
+		if BakedLightShadowMask() {
+			lightmapShadows = lighting_direct::SampleLightmapShadows(fs.g_tDirectLightShadows, fs.vLightmapUVScaled);
+			bakedShadow = lightmapShadows;
+		}
+	}
+
+	const if Combo.D_BAKED_LIGHTING_FROM_VERTEX_STREAM {
+		hasBakedLighting = true;
+		bakedDiffuse = fs.vPerVertexLightingOut;
+
+		if fs.view.g_iRenderMode == renderMode_LightmapCharts {
+			bakedDiffuse = Splat3(1.0);
+		}
+	}
+
+	const if Profile.D_BAKED_LIGHTING_FROM_PROBE {
+		hasBakedLighting = true;
+
+		let probe = light_probes::SampleLightProbes(&fs.view, &fs.lighting, &fs.lightProbes, &fs.envMaps, &fs.g_CullBits, fs.g_tLPV_Irradiance, fs.g_tLPV_Shadows, objectVolume, mat.PositionWs, mat.Normal, cullPixel);
+		bakedDiffuse = probe.Irradiance + light_probes::GetSkyAmbientLighting(&fs.lighting, mat.Normal) * light_probes::GetProbeSkyWeight(probe);
+
+		if fs.view.g_iRenderMode == renderMode_LightmapCharts {
+			bakedDiffuse = Splat3(0.0);
+		}
+
+		if BakedLightShadowMask() {
+			bakedShadow = probe.Shadows;
+		}
+
+		const if Combo.F_TRANSMISSIVE_BACKFACE_NDOTL {
+			let backNormal = -mat.GeometricNormal;
+			let backProbe = light_probes::SampleLightProbes(&fs.view, &fs.lighting, &fs.lightProbes, &fs.envMaps, &fs.g_CullBits, fs.g_tLPV_Irradiance, fs.g_tLPV_Shadows, objectVolume, mat.PositionWs, backNormal, cullPixel);
+			probeBackLight = backProbe.Irradiance + light_probes::GetSkyAmbientLighting(&fs.lighting, backNormal) * light_probes::GetProbeSkyWeight(backProbe);
+		}
+	}
+
+	let direct = lighting_direct::CalculateDirectLighting(&fs.view, &fs.lighting, &mat, flags, bakedShadow, cullPixel, &fs.g_BarnLights, &fs.g_CullBits, fs.g_tShadowDepthBufferDepth, fs.g_tBarnLightShadowDepth, fs.g_tLightCookieTexture, fs.g_tLightCookieTextureWrap, fs.g_tLightCookieVolume);
+
+	let indirect = lighting_indirect::CalculateIndirectLighting(&fs.view, &fs.lighting, &fs.envMaps, &fs.g_CullBits, fs.g_tEnvironmentMap, fs.g_tBRDFLookup, &mat, flags, bakedDiffuse, hasBakedLighting, objectEnvMap, cullPixel, probeBackLight);
+
+	let terms = LightingTerms {
+		direct.Terms.DiffuseDirect,
+		indirect.DiffuseIndirect,
+		direct.Terms.SpecularDirect * pbr::GetSpecularEnergyCompensation(&mat),
+		indirect.SpecularIndirect,
+		direct.Terms.TransmissiveDirect + indirect.TransmissiveDirect,
+	};
+
+	let options = DefaultSurfaceOptions();
+	options.OccludeDirectDiffuse = false;
+	options.FogFadesAlpha = Combo.F_ADDITIVE_BLEND;
+	options.DisableToneMapping = fs.material.F_DISABLE_TONE_MAPPING == 1;
+	options.NoSpecularAtFullRoughness = fs.material.F_NO_SPECULAR_AT_FULL_ROUGHNESS == 1;
+
+	let outputColor = CombineLighting(&mat, &terms, &options);
+
+	if !options.FogFadesAlpha {
+		outputColor = f32x4 { fog::ApplyFog(&fs.view, fs.material.g_bFogEnabled, fs.g_tFogCubeTexture, fs.g_tFogVolume, outputColor.xyz, mat.PositionWs), outputColor.w };
+	}
+
+	outputColor = ApplyToneMappingOverride(outputColor, options.DisableToneMapping);
+	outputColor = ApplyBlendModeOutput(outputColor, options.BlendMode);
+
+	if options.FogFadesAlpha {
+		outputColor.w = outputColor.w * fog::GetFogAttenuation(&fs.view, fs.material.g_bFogEnabled, fs.g_tFogCubeTexture, fs.g_tFogVolume, mat.PositionWs);
+	}
+
+	let texSize = fs.g_tColor.dimensions(0);
+	let (accessedLevel, mipLevel) = fs.g_tColor.lod(uv);
+
+	let materialMode = texturing::HandleMaterialRenderModes(&fs.view, outputColor, &mat, flags);
+
+	if materialMode.Handled {
+		return { materialMode.Color };
+	}
+
+	let lightingMode = HandleLightingRenderModes(&fs.view, outputColor, &mat, &terms, direct.BarnLightsIterated, indirect.EnvMapsIterated, cullPixel, lightmapShadows, hasLightmap);
+
+	if lightingMode.Handled {
+		return { lightingMode.Color };
+	}
+
+	let uvMode = texturing::HandleUvRenderModes(&fs.view, outputColor, &mat, texSize, mipLevel, fs.vLightmapUVScaled.xy, uv);
+
+	if uvMode.Handled {
+		return { uvMode.Color };
+	}
+
+	if fs.view.g_iRenderMode == renderMode_Cubemaps {
+		// No bumpmaps, full reflectivity
+		let environment = envmap::GetEnvironmentNoBRDF(&fs.view, &fs.lighting, &fs.envMaps, &fs.g_CullBits, fs.g_tEnvironmentMap, &mat, flags, objectEnvMap, cullPixel, 1.0);
+
+		return { f32x4 { SrgbLinearToGamma(environment.Color), outputColor.w } };
+	}
+
+	if fs.view.g_iRenderMode == renderMode_Tint {
+		return { fs.vVertexColorOut };
+	}
+
+	let vertexMode = HandleVertexRenderModes(&fs.view, outputColor, fs.vVertexColorOut, Splat3(0.0));
+
+	if vertexMode.Handled {
+		return { vertexMode.Color };
+	}
+
+	return { outputColor };
+}

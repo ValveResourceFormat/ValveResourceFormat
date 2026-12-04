@@ -1,0 +1,234 @@
+module texturing;
+
+import std;
+import render_modes;
+import utils;
+import fullbright;
+import surface_types;
+import view_constants;
+
+using module render_modes;
+using module utils;
+using module surface_types;
+using view_constants::ViewConstants;
+
+export struct RenderModeResult {
+	Handled: b32,
+	Color: f32x4,
+}
+
+export fn GetCurvature(normal: f32x3, positionWs: f32x3) -> f32 {
+	return std::length(std::fwidth(normal)) / std::length(std::fwidth(positionWs));
+}
+
+// Geometric roughness, which is specular anti-aliasing
+export fn CalculateGeometricRoughnessFactor(geometricNormal: f32x3) -> f32 {
+	let normalDerivX = std::dpdx(geometricNormal);
+	let normalDerivY = std::dpdy(geometricNormal);
+	let normalChange = std::saturate(std::max(LengthSquared(normalDerivX), LengthSquared(normalDerivY)));
+
+	return std::pow(normalChange, 0.333);
+}
+
+export fn InitProperties(view: &constant ViewConstants, frontFacing: b32, renderBackfaces: i32, dontFlipBackfaceNormals: i32, geometricNormal: f32x3, positionWs: f32x3, tangent: f32x3, bitangent: f32x3) -> MaterialProperties {
+	let viewDir = std::normalize(view.g_vCameraPositionWs - positionWs);
+	let invNormalLength = 1.0 / std::length(geometricNormal);
+	let normal = geometricNormal * invNormalLength;
+
+	// Backfaces invert the normal so they appear front-facing
+	if renderBackfaces == 1 && dontFlipBackfaceNormals == 0 && !frontFacing {
+		normal = -normal;
+	}
+
+	return MaterialProperties {
+		positionWs,
+		normal,
+		tangent * invNormalLength,
+		bitangent * invNormalLength,
+		viewDir,
+		Splat3(0.0),
+		1.0,
+		0.0,
+		Splat3(0.0),
+		f32x3 { 0.0, 0.0, 1.0 },
+		Splat2(0.0),
+		0.0,
+		1.0,
+		1.0,
+		1.0,
+		Splat3(0.0),
+		Splat3(0.04),
+		Splat3(0.0),
+		Splat3(0.0),
+		Splat3(0.0),
+		Splat3(0.0),
+	};
+}
+
+export fn AdjustRoughnessByGeometricNormal(roughnessTex: f32x2, geometricNormal: f32x3) -> f32x2 {
+	let geometricRoughnessFactor = CalculateGeometricRoughnessFactor(geometricNormal);
+
+	return std::max(roughnessTex, Splat2(geometricRoughnessFactor));
+}
+
+// Prevent over-interpolation of vertex normals
+export fn SwitchCentroidNormal(normal: f32x3, centroidNormal: f32x3) -> f32x3 {
+	if LengthSquared(normal) >= 1.01 {
+		return centroidNormal;
+	}
+
+	return normal;
+}
+
+// The normal of this fragment in world space
+export fn CalculateWorldNormal(normalMap: f32x3, normal: f32x3, tangent: f32x3, bitangent: f32x3) -> f32x3 {
+	return std::normalize(tangent * normalMap.x + bitangent * normalMap.y + normal * normalMap.z);
+}
+
+// The inverse of CalculateWorldNormal
+export fn CalculateTangentNormal(normalWs: f32x3, normal: f32x3, tangent: f32x3, bitangent: f32x3) -> f32x3 {
+	return std::normalize(f32x3 { std::dot(normalWs, tangent), std::dot(normalWs, bitangent), std::dot(normalWs, normal) });
+}
+
+// Alpha test coverage by the uv footprint; without MSAA the test is hard.
+// Demotes rather than kills, so the discarded lane still feeds the derivatives of its quad.
+export fn AlphaTestAntiAliasing(opacity: f32, uvs: f32x2, reference: f32, edgeStrength: f32, multisampled: b32) -> f32 {
+	if !multisampled {
+		if (opacity - reference) - 0.001 < 0.0 {
+			demote;
+		}
+
+		return opacity;
+	}
+
+	// Sharp anti-aliased edge using shader derivatives, fading back to the opacity itself where the texture is minified
+	let alphaTestAA = std::saturate((opacity - reference) / std::max(std::fwidth(opacity), 0.000001) + 0.5);
+	let minification = std::saturate(4.0 * std::length(std::fwidth(uvs)));
+	let result = std::mix(alphaTestAA, opacity, std::mix(1.0, minification, edgeStrength));
+
+	if result - 0.001 < 0.0 {
+		demote;
+	}
+
+	return result;
+}
+
+fn RenderModeColor(rgb: f32x3, alpha: f32) -> RenderModeResult {
+	return RenderModeResult { true, f32x4 { rgb, alpha } };
+}
+
+export fn HandleMaterialRenderModes(view: &constant ViewConstants, color: f32x4, mat: &thread MaterialProperties, flags: SurfaceFlags) -> RenderModeResult {
+	let mode = view.g_iRenderMode;
+
+	if mode == renderMode_FullBright {
+		let lit = fullbright::CalculateFullbrightLighting(mat.Albedo, mat.Normal, mat.ViewDir);
+		return RenderModeColor(SrgbLinearToGamma(lit), color.w);
+	}
+
+	if mode == renderMode_Color {
+		return RenderModeColor(SrgbLinearToGamma(mat.Albedo), 1.0);
+	}
+
+	if mode == renderMode_BumpMap {
+		return RenderModeColor(PackToColor(mat.NormalMap), 1.0);
+	}
+
+	if mode == renderMode_Tangents {
+		return RenderModeColor(PackToColor(mat.Tangent), 1.0);
+	}
+
+	if mode == renderMode_Normals {
+		return RenderModeColor(PackToColor(mat.GeometricNormal), 1.0);
+	}
+
+	if mode == renderMode_BumpNormals {
+		return RenderModeColor(PackToColor(mat.Normal), 1.0);
+	}
+
+	if mode == renderMode_Roughness {
+		if flags.Anisotropic {
+			return RenderModeColor(f32x3 { mat.Roughness, 0.0 }, color.w);
+		}
+
+		return RenderModeColor(Splat3(mat.IsometricRoughness), color.w);
+	}
+
+	if mode == renderMode_Metalness {
+		return RenderModeColor(Splat3(mat.Metalness), color.w);
+	}
+
+	// Height and the extra params are never written by csgo_complex
+	if mode == renderMode_Height {
+		return RenderModeColor(Splat3(0.5), color.w);
+	}
+
+	if mode == renderMode_ExtraParams {
+		return RenderModeColor(Splat3(0.0), color.w);
+	}
+
+	return RenderModeResult { false, color };
+}
+
+export fn HandleUvRenderModes(view: &constant ViewConstants, color: f32x4, mat: &thread MaterialProperties, texSize: u32x2, lod: f32, lightmapUv: f32x2, uvs: f32x2) -> RenderModeResult {
+	let mode = view.g_iRenderMode;
+
+	if mode == renderMode_UvDensity || mode == renderMode_LightmapUvDensity {
+		let rgb = SrgbLinearToGamma(mat.Albedo);
+		let uv = uvs;
+		let dims = f32x2 { texSize.x as f32, texSize.y as f32 };
+
+		if mode == renderMode_LightmapUvDensity {
+			uv = lightmapUv;
+			dims = Splat2(8096.0);
+		}
+
+		let testVal = 1 as u32;
+
+		if (uv.x < 0.0) != (uv.y < 0.0) {
+			testVal = 0;
+		}
+
+		let uvInPixels = (std::abs(uv) * dims) as u32x2;
+
+		if ((uvInPixels.x + uvInPixels.y) & 1) == testVal {
+			rgb = rgb * 0.6;
+		}
+
+		let uvIn16Pixels = uvInPixels / 16;
+
+		if ((uvIn16Pixels.x + uvIn16Pixels.y) & 1) == testVal {
+			rgb = rgb * 0.5;
+		}
+
+		return RenderModeColor(rgb, color.w);
+	}
+
+	if mode == renderMode_MipmapUsage {
+		let rgb = SrgbLinearToGamma(mat.Albedo);
+
+		let texDimensions = f32x2 { texSize.x as f32, texSize.y as f32 };
+		let mipLevel = lod;
+		let mipLevels = std::log2(std::max(texDimensions.x, texDimensions.y));
+
+		let testVal = 1 as u32;
+
+		if (uvs.x < 0.0) != (uvs.y < 0.0) {
+			testVal = 0;
+		}
+
+		let uvInPixels = (std::abs(uvs) * texDimensions) as u32x2;
+		let uvIn16Pixels = uvInPixels / ((8.0 * std::round(1.0 + mipLevel)) as u32);
+
+		let intensity = 0.25;
+
+		if ((uvIn16Pixels.x + uvIn16Pixels.y) & 1) == testVal {
+			intensity = 0.75;
+		}
+
+		rgb = std::mix(rgb, f32x3 { 1.0, mipLevel / mipLevels, 0.0 }, Splat3(intensity));
+
+		return RenderModeColor(rgb, color.w);
+	}
+
+	return RenderModeResult { false, color };
+}

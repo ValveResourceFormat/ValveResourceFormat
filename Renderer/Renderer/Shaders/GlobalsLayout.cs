@@ -173,7 +173,10 @@ public sealed class GlobalsLayout
     }
 
     /// <summary>Initializes a layout from members with predefined offsets.</summary>
-    public GlobalsLayout(IEnumerable<GlobalsMember> members, int size)
+    /// <param name="members">The members with their offsets.</param>
+    /// <param name="size">The size of the constant buffer in bytes.</param>
+    /// <param name="initializers">The default value expression by member name, members without one default to zero.</param>
+    public GlobalsLayout(IEnumerable<GlobalsMember> members, int size, IReadOnlyDictionary<string, string>? initializers = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(size);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(size, MaxBlockSize);
@@ -190,6 +193,14 @@ public sealed class GlobalsLayout
             }
 
             this.members.Add(member.Name, member);
+        }
+
+        foreach (var member in this.members.Values)
+        {
+            string? initializer = null;
+            initializers?.TryGetValue(member.Name, out initializer);
+
+            WriteDefault(new GlobalsDeclaration(member.Name, member.Type, initializer, SrgbRead: false, member.ArrayLength));
         }
     }
 

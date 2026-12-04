@@ -1,0 +1,381 @@
+module light_probes;
+
+import std;
+import lighting_constants;
+import lighting_profile;
+import utils;
+import view_constants;
+
+using module lighting_profile;
+using module utils;
+using lighting_constants::LightingConstants;
+using view_constants::ViewConstants;
+
+export const MAX_LIGHT_PROBES: u32 = 320;
+export const MAX_ENVMAPS: u32 = 320;
+
+// A volume index that stands for no volume
+export const NO_LIGHT_PROBE_VOLUME: u32 = 0xFFFF;
+
+const RGBM_MAX_RANGE: f32 = 6.0;
+const SKY_COVERAGE_LIMIT: f32 = 0.99;
+
+[[layout(.Std140)]]
+export struct LightProbeVolume {
+	WorldToLocalVolumeNormalized: f32x4x4,
+	BorderMin: f32x4,
+	BorderMax: f32x4,
+	AtlasScale: f32x4,
+	AtlasOffset: f32x4,
+	InvEdgeWidth: f32x4,
+	BoundsExtend: f32x4,
+}
+
+[[layout(.Std140)]]
+export struct LightProbeVolumeArray {
+	g_LPV: [array; MAX_LIGHT_PROBES]LightProbeVolume,
+}
+
+[[layout(.Std140)]]
+export struct EnvMapData {
+	WorldToLocal: f32x4x4,
+	BoxMins: f32x3,
+	ArrayIndex: u32,
+	// A sphere's radius on every axis
+	BoxMaxs: f32x3,
+	_padding1: u32,
+	// A sphere has the same value on every axis, from its single fade distance
+	InvEdgeWidth: f32x4,
+	Origin: f32x3,
+	// 0 sphere, 1 box
+	ProjectionType: u32,
+	Color: f32x3,
+	// Index of the associated light probe volume, -1 when none
+	AssociatedLPV: i32,
+	NormalizationSH: f32x4,
+	// The box a box projected reflection hits, in local space
+	ProjectionMins: f32x3,
+	// Of the influence sphere
+	InvRadius: f32,
+	ProjectionMaxs: f32x3,
+	_padding2: u32,
+}
+
+[[layout(.Std140)]]
+export struct EnvMapArray {
+	envMaps: [array; MAX_ENVMAPS]EnvMapData,
+}
+
+// Irradiance, shadows and coverage of the volumes at a position, blended
+export struct LightProbeSample {
+	Irradiance: f32x3,
+	Shadows: f32x4,
+	Coverage: f32,
+}
+
+// The words of the cull bits that hold the items touching a position's tile and depth bin
+export struct CullMasks {
+	TileWord: u32,
+	BinWord: u32,
+	Words: u32,
+}
+
+// The scene light at a position
+export struct ParticleLight {
+	Ambient: f32x3,
+	// The sun behind its baked shadows
+	Direct: f32x3,
+	// The baked shadows of the light probes at the position, for lights culled by their mask
+	BakedShadow: f32x4,
+}
+
+// The pixel a world position projects to, which is where a vertex looks up its cull masks
+export fn GetCullPixelFromPosition[M: Readable](view: &M ViewConstants, positionWs: f32x3) -> f32x2 {
+	let clip = view.g_matWorldToProjection * f32x4 { positionWs, 1.0 };
+	let ndc = clip.xy / Splat2(std::max(clip.w, 0.000001));
+	let screenUv = f32x2 { ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5 };
+
+	return screenUv * view.g_vViewportSize;
+}
+
+export fn GetCullMasks[M: Readable](view: &M ViewConstants, positionWs: f32x3, cullPixelIn: f32x2, tileBase: u32, binBase: u32, words: u32) -> CullMasks {
+	// Carries the pixel into the view the masks were built for
+	let cullPixel = std::max((cullPixelIn * view.g_vLightCullPixelRemap.xy) + view.g_vLightCullPixelRemap.zw, Splat2(0.0));
+
+	let tileX = std::min((cullPixel.x as u32) >> view.g_nLightTileShift, view.g_nLightTileCols - 1);
+	let tileY = std::min((cullPixel.y as u32) >> view.g_nLightTileShift, view.g_nLightTileRows - 1);
+	let tileIndex = (tileY * view.g_nLightTileCols) + tileX;
+
+	let viewDepth = std::dot(positionWs - view.g_vLightCullCameraPositionWs, view.g_vLightCullCameraDirWs);
+	let depthSlice = std::clamp(viewDepth * view.g_vLightDepthSliceParams.x, 0.0, view.g_vLightDepthSliceParams.y) as u32;
+
+	return CullMasks { tileBase + (tileIndex * words), binBase + (depthSlice * words), words };
+}
+
+// The bits of the first count items of a word
+export fn GetCullLiveMask(word: u32, count: u32) -> u32 {
+	let first = word * 32;
+	let live: u32 = 0;
+
+	if count > first {
+		live = std::min(count - first, 32);
+	}
+
+	if live >= 32 {
+		return 0xFFFFFFFF;
+	}
+
+	return (1 << live) - 1;
+}
+
+// Mask of this invocation only, with no subgroup OR across unrelated vertex lanes
+export fn GetCullMaskWord(cullBits: &storage [array; _]u32, masks: CullMasks, word: u32, liveMask: u32) -> u32 {
+	return cullBits[masks.TileWord + word] & cullBits[masks.BinWord + word] & liveMask;
+}
+
+// The sky's irradiance arriving around a direction
+export fn GetSkyAmbientLighting[M: Readable](lighting: &M LightingConstants, direction: f32x3) -> f32x3 {
+	let direction4 = f32x4 { direction, 1.0 };
+
+	return f32x3 {
+		std::dot(direction4, lighting.g_vAmbientLightingSH[0]),
+		std::dot(direction4, lighting.g_vAmbientLightingSH[1]),
+		std::dot(direction4, lighting.g_vAmbientLightingSH[2]),
+	};
+}
+
+fn DecodeProbeSample(value: f32x4) -> f32x3 {
+	if BakedLightingRgbm() {
+		let decoded = value.xyz * (value.w * RGBM_MAX_RANGE);
+
+		return decoded * decoded;
+	}
+
+	return value.xyz;
+}
+
+fn CalculateProbeSampleCoords(volume: LightProbeVolume, positionWs: f32x3) -> f32x3 {
+	return (volume.WorldToLocalVolumeNormalized * f32x4 { positionWs, 1.0 }).xyz;
+}
+
+fn CalculateProbeIndirectCoords(volume: LightProbeVolume, localCoords: f32x3) -> f32x3 {
+	// The border is in units of one irradiance face, a sixth of the depth
+	let faceCoords = f32x3 { localCoords.x, localCoords.y, localCoords.z / 6.0 };
+	let clamped = std::clamp(faceCoords, volume.BorderMin.xyz, volume.BorderMax.xyz);
+	let atlasCoords = (f32x3 { clamped.x, clamped.y, clamped.z * 6.0 } * volume.AtlasScale.xyz) + volume.AtlasOffset.xyz;
+
+	return f32x3 { atlasCoords.x, atlasCoords.y, atlasCoords.z / 6.0 };
+}
+
+fn CalculateProbeShadowCoords(volume: LightProbeVolume, localCoords: f32x3) -> f32x3 {
+	let clamped = std::saturate(localCoords);
+
+	return (clamped * volume.AtlasScale.xyz) + volume.AtlasOffset.xyz;
+}
+
+// Takes up to 3 samples along the normal direction, one per axis
+fn SampleProbeAmbientCube(irradiance: [sampled; 3]f32, indirectCoords: f32x3, normal: f32x3) -> f32x3 {
+	let normalSquared = normal * normal;
+
+	let sliceX = 0.0;
+	if normal.x <= 0.0 {
+		sliceX = 3.0;
+	}
+
+	let sliceY = 1.0;
+	if normal.y <= 0.0 {
+		sliceY = 4.0;
+	}
+
+	let sliceZ = 2.0;
+	if normal.z <= 0.0 {
+		sliceZ = 5.0;
+	}
+
+	let x = DecodeProbeSample(irradiance.sample(indirectCoords + f32x3 { 0.0, 0.0, sliceX / 6.0 }, std::Level { 0.0 }));
+	let y = DecodeProbeSample(irradiance.sample(indirectCoords + f32x3 { 0.0, 0.0, sliceY / 6.0 }, std::Level { 0.0 }));
+	let z = DecodeProbeSample(irradiance.sample(indirectCoords + f32x3 { 0.0, 0.0, sliceZ / 6.0 }, std::Level { 0.0 }));
+
+	return (x * normalSquared.x) + (y * normalSquared.y) + (z * normalSquared.z);
+}
+
+fn AddLightProbeVolume(probe: LightProbeSample, irradiance: [sampled; 3]f32, shadows: [sampled; 3]f32, volume: LightProbeVolume, localCoords: f32x3, normal: f32x3, weight: f32) -> LightProbeSample {
+	let indirectCoords = CalculateProbeIndirectCoords(volume, localCoords);
+	let sampled = SampleProbeAmbientCube(irradiance, indirectCoords, normal);
+
+	let shadowSample = f32x4 { 0.0, 0.0, 0.0, 0.0 };
+	if BakedLightShadowMask() {
+		shadowSample = shadows.sample(CalculateProbeShadowCoords(volume, localCoords), std::Level { 0.0 });
+	}
+
+	return LightProbeSample {
+		probe.Irradiance + (sampled * weight),
+		probe.Shadows + (shadowSample * weight),
+		probe.Coverage + weight,
+	};
+}
+
+// How far inside its volume a position is, 0 outside and rising to 1 over the edge fade distances
+fn GetEnvMapEdgeFade(envData: EnvMapData, positionWs: f32x3, envMapLocalPos: f32x3) -> f32 {
+	// Spheres fade over a single distance inside their radius
+	if envData.ProjectionType == 0 {
+		let distanceToEdge = std::length(positionWs - envData.Origin) - envData.BoxMaxs.x;
+
+		return 1.0 - std::saturate((distanceToEdge * envData.InvEdgeWidth.x) + 1.0);
+	}
+
+	let fadeFromMin = std::saturate((envMapLocalPos - envData.BoxMins) * envData.InvEdgeWidth.xyz);
+	let fadeFromMax = std::saturate((envData.BoxMaxs - envMapLocalPos) * envData.InvEdgeWidth.xyz);
+
+	return std::min(Min3(fadeFromMin), Min3(fadeFromMax));
+}
+
+// Volumes come from the environment maps that have an AssociatedLPV, with the edge fade and order of the environment maps
+fn BlendLightProbeVolumesFromEnvMaps[M: Readable](view: &M ViewConstants, volumes: &constant LightProbeVolumeArray, envMaps: &constant EnvMapArray, cullBits: &storage [array; _]u32, irradiance: [sampled; 3]f32, shadows: [sampled; 3]f32, probeIn: LightProbeSample, positionWs: f32x3, normal: f32x3, cullPixel: f32x2) -> LightProbeSample {
+	let masks = GetCullMasks(view, positionWs, cullPixel, view.g_nEnvMapTileBase, view.g_nEnvMapBinBase, view.g_nEnvMapCullWords);
+
+	let probe = probeIn;
+	let envMapCoverage = 0.0;
+	let continueLoop = true;
+	let word: u32 = 0;
+
+	for word < masks.Words && continueLoop {
+		let mask = GetCullMaskWord(cullBits, masks, word, GetCullLiveMask(word, view.g_nEnvMapCount));
+
+		for mask != 0 && continueLoop {
+			let bit = std::find_lsb(mask);
+			mask = mask & (mask - 1);
+
+			let envData = envMaps.envMaps[(word * 32) + bit];
+			let envMapLocalPos = (envData.WorldToLocal * f32x4 { positionWs, 1.0 }).xyz;
+			let fade = GetEnvMapEdgeFade(envData, positionWs, envMapLocalPos);
+
+			if fade == 0.0 {
+				continue;
+			}
+
+			let blend = std::smoothstep(0.0, 1.0, fade);
+			envMapCoverage = envMapCoverage + (blend * (1.0 - envMapCoverage));
+
+			if envData.AssociatedLPV >= 0 {
+				let volume = volumes.g_LPV[envData.AssociatedLPV as u32];
+				let localCoords = CalculateProbeSampleCoords(volume, positionWs);
+
+				probe = AddLightProbeVolume(probe, irradiance, shadows, volume, localCoords, normal, blend * (1.0 - probe.Coverage));
+			}
+
+			continueLoop = envMapCoverage <= 0.99 || probe.Coverage <= 0.99;
+		}
+
+		word += 1;
+	}
+
+	return probe;
+}
+
+// Bit order is priority order. Each volume is weighted by the coverage the volumes before it left free
+fn BlendLightProbeVolumes[M: Readable](view: &M ViewConstants, volumes: &constant LightProbeVolumeArray, cullBits: &storage [array; _]u32, irradiance: [sampled; 3]f32, shadows: [sampled; 3]f32, probeIn: LightProbeSample, positionWs: f32x3, normal: f32x3, cullPixel: f32x2) -> LightProbeSample {
+	let masks = GetCullMasks(view, positionWs, cullPixel, view.g_nLightProbeTileBase, view.g_nLightProbeBinBase, view.g_nLightProbeCullWords);
+
+	let probe = probeIn;
+	let continueLoop = true;
+	let word: u32 = 0;
+
+	for word < masks.Words && continueLoop {
+		let mask = GetCullMaskWord(cullBits, masks, word, GetCullLiveMask(word, view.g_nLightProbeCount));
+
+		for mask != 0 && continueLoop {
+			let bit = std::find_lsb(mask);
+			mask = mask & (mask - 1);
+
+			let volume = volumes.g_LPV[(word * 32) + bit];
+			let localCoords = CalculateProbeSampleCoords(volume, positionWs);
+
+			let fadeFromMin = std::saturate((localCoords + volume.BoundsExtend.xyz) * volume.InvEdgeWidth.xyz);
+			let fadeFromMax = std::saturate((Splat3(1.0) - localCoords + volume.BoundsExtend.xyz) * volume.InvEdgeWidth.xyz);
+			let edgeFade = std::min(Min3(fadeFromMin), Min3(fadeFromMax));
+			let weight = std::smoothstep(0.0, 1.0, edgeFade) * (1.0 - probe.Coverage);
+
+			if weight > 0.0 {
+				probe = AddLightProbeVolume(probe, irradiance, shadows, volume, localCoords, normal, weight);
+			}
+
+			continueLoop = probe.Coverage <= 0.99;
+		}
+
+		word += 1;
+	}
+
+	return probe;
+}
+
+// The volumes at a position, blended by the cull masks or taken as the one volume of the object
+fn SampleLightProbeVolumes[M: Readable](view: &M ViewConstants, volumes: &constant LightProbeVolumeArray, envMaps: &constant EnvMapArray, cullBits: &storage [array; _]u32, irradiance: [sampled; 3]f32, shadows: [sampled; 3]f32, objectVolume: u32, forceBlending: b32, positionWs: f32x3, normal: f32x3, cullPixel: f32x2) -> LightProbeSample {
+	let probe = LightProbeSample { Splat3(0.0), f32x4 { 0.0, 0.0, 0.0, 0.0 }, 0.0 };
+
+	if forceBlending || ProbeBlending() {
+		if ProbesFromEnvMaps() {
+			return BlendLightProbeVolumesFromEnvMaps(view, volumes, envMaps, cullBits, irradiance, shadows, probe, positionWs, normal, cullPixel);
+		}
+
+		return BlendLightProbeVolumes(view, volumes, cullBits, irradiance, shadows, probe, positionWs, normal, cullPixel);
+	}
+
+	if objectVolume != NO_LIGHT_PROBE_VOLUME {
+		let volume = volumes.g_LPV[objectVolume];
+
+		return AddLightProbeVolume(probe, irradiance, shadows, volume, CalculateProbeSampleCoords(volume, positionWs), normal, 1.0);
+	}
+
+	return probe;
+}
+
+export fn SampleLightProbes(view: &constant ViewConstants, lighting: &constant LightingConstants, volumes: &constant LightProbeVolumeArray, envMaps: &constant EnvMapArray, cullBits: &storage [array; _]u32, irradiance: [sampled; 3]f32, shadows: [sampled; 3]f32, objectVolume: u32, positionWs: f32x3, normal: f32x3, cullPixel: f32x2) -> LightProbeSample {
+	return SampleLightProbeVolumes(view, volumes, envMaps, cullBits, irradiance, shadows, objectVolume, false, positionWs, normal, cullPixel);
+}
+
+// Weight of the sky ambient where no volume covers the position
+export fn GetProbeSkyWeight(probe: LightProbeSample) -> f32 {
+	let skyWeight = 1.0 - probe.Coverage;
+
+	if !SkyFillsUncovered() {
+		if probe.Coverage >= SKY_COVERAGE_LIMIT {
+			skyWeight = 0.0;
+		}
+	}
+
+	return skyWeight;
+}
+
+// The ambient and the sun at a position lit by the baked light probes, and the culled barn lights are not part of it.
+// directionality is 0 for light that ignores the normal and 1 for light that follows it. forceBlending is true for a
+// shader that blends whatever the profile says. The volume index of the object is read where the volumes are not blended.
+export fn ParticleProbeLighting[V: Readable, L: Readable](view: &V ViewConstants, lighting: &L LightingConstants, volumes: &constant LightProbeVolumeArray, envMaps: &constant EnvMapArray, cullBits: &storage [array; _]u32, irradiance: [sampled; 3]f32, shadows: [sampled; 3]f32, objectVolume: u32, forceBlending: b32, positionWs: f32x3, normalWs: f32x3, directionality: f32, cullPixel: f32x2) -> ParticleLight {
+	let ambient = Splat3(0.0);
+	let bakedShadow = f32x4 { 0.0, 0.0, 0.0, 0.0 };
+
+	if directionality < 1.0 {
+		let diagonal = f32x3 { 0.57735027, 0.57735027, 0.57735027 };
+		let above = SampleLightProbeVolumes(view, volumes, envMaps, cullBits, irradiance, shadows, objectVolume, forceBlending, positionWs, diagonal, cullPixel);
+		let below = SampleLightProbeVolumes(view, volumes, envMaps, cullBits, irradiance, shadows, objectVolume, forceBlending, positionWs, -diagonal, cullPixel);
+
+		let aboveLight = above.Irradiance + (GetSkyAmbientLighting(lighting, diagonal) * GetProbeSkyWeight(above));
+		let belowLight = below.Irradiance + (GetSkyAmbientLighting(lighting, -diagonal) * GetProbeSkyWeight(below));
+
+		ambient = 0.5 * (aboveLight + belowLight);
+		bakedShadow = below.Shadows;
+	}
+
+	if directionality > 0.0 {
+		let probe = SampleLightProbeVolumes(view, volumes, envMaps, cullBits, irradiance, shadows, objectVolume, forceBlending, positionWs, normalWs, cullPixel);
+		let facing = probe.Irradiance + (GetSkyAmbientLighting(lighting, normalWs) * GetProbeSkyWeight(probe));
+
+		ambient = std::mix(ambient, facing, Splat3(directionality));
+		bakedShadow = probe.Shadows;
+	}
+
+	let sunCosine = std::mix(1.0, std::max(std::dot(normalWs, lighting.g_vSunDirection.xyz), 0.0), directionality);
+	let sunVisibility = sunCosine * std::saturate(1.0 - std::dot(bakedShadow, lighting.g_vSunLightBakedShadowMask));
+
+	return ParticleLight { ambient, lighting.g_vSunColor.xyz * sunVisibility, bakedShadow };
+}

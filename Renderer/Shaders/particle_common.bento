@@ -1,0 +1,62 @@
+module particle_common;
+
+export const NO_FRAME_BLEND: f32 = -1.0;
+
+// The material uniforms of the spritecard program, read by both stages
+[[layout(.Std140)]]
+export struct Globals {
+	F_DONT_FLIP_BACKFACE_NORMALS: i32,
+	F_RENDER_BACKFACES: i32,
+	F_RETRO_REFLECTIVE: i32,
+	g_bAlphaReference: b32,
+	g_bAnimateInFps: b32,
+	g_bAnyLayerHasSheet: b32,
+	g_bBlendFrames: b32, // Default(true)
+	g_bClampLayers: b32,
+	g_bClampV: b32,
+	g_bCropFrames: b32,
+	g_bFeathering: b32,
+	g_bFogEnabled: b32, // Default(true)
+	g_bFogParticles: b32, // Default(true)
+	g_bGammaCorrectVertexColors: b32, // Default(true)
+	g_bMaxLuminanceFrameBlend: b32,
+	g_bOutline: b32,
+	g_bRefractBlurBox: b32,
+	g_bRefractSolid: b32,
+	g_bSaturateColor: b32, // Default(true)
+	g_bSizeClampAndFade: b32,
+	g_bUnsignedBlendAlpha: b32,
+	g_bViewAngleFade: b32,
+	g_flAddSelfAmount: f32, // Default(1.0)
+	g_flAnimationRate: f32, // Default(1.0)
+	g_flDepthBias: f32,
+	g_flDesaturation: f32,
+	g_flDiffuseAmount: f32, // Default(1.0)
+	g_flFeatheringFilter: f32, // Default(1.0)
+	g_flOverbrightFactor: f32,
+	g_flRefractAmount: f32, // Default(1.0)
+	g_flSelfIllumAmount: f32,
+	g_nAlphaRefWindowMode: i32,
+	g_nAlphaReferenceMode: i32,
+	g_nBlendMode: i32,
+	g_nLayerCount: i32, // Default(1)
+	g_nLightingMode: i32,
+	g_nRefractBlurRadius: i32,
+	g_vAlphaReferenceOpaque: f32x2,
+	g_vAlphaReferenceSoftness: f32x2,
+	g_vAlphaRemap: f32x2, // Default(1.0, 0.0)
+	g_vCenterOffset: f32x2,
+	g_vEdgeSoftness: f32x2, // Default(1000.0, -1000.0)
+	g_vFeatheringRange: f32x2,
+	g_vFrameZoom: f32x2, // Default(1.0, 1.0)
+	g_vHsvShift: f32x3, // Default(0.0, 1.0, 1.0)
+	g_vMotionVectorScale: f32x2,
+	g_vMotionVectorSheet: f32x2,
+	g_vOutlineColor: f32x4, // Default(1.0, 1.0, 1.0, 1.0)
+	g_vOutlineRanges: f32x4, // Default(0.5, 0.7, 0.6, 0.8)
+	g_vRopeVMapping: f32x2, // Default(0.0, 1.0)
+	g_vSizeBounds: f32x4, // Default(0.0, 1.0, 2.0, 1.0)
+	g_vTrailHeadColorScale: f32x3, // Default(1.0, 1.0, 1.0)
+	g_vTrailTailColorScale: f32x3, // Default(1.0, 1.0, 1.0)
+	g_vViewAngleFadeDots: f32x2, // Default(1.0, 2.0)
+}

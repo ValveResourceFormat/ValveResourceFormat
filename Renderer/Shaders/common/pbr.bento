@@ -1,0 +1,108 @@
+module pbr;
+
+import std;
+import surface_types;
+import utils;
+
+using module surface_types;
+using module utils;
+
+const MIN_GGX_ALPHA: f32 = 0.0001;
+
+const BRDF_LUT_GGX: u32 = 1;
+
+fn D_GGX(NoH: f32, roughness: f32) -> f32 {
+	let oneMinusNoHSquared = 1.0 - Pow2(NoH);
+	let a = NoH * roughness;
+	let k = std::min(roughness / (oneMinusNoHSquared + Pow2(a)), 453.5);
+
+	return k * k;
+}
+
+fn D_AnisoGGX(roughness: f32x2, halfVector: f32x3, normal: f32x3, tangent: f32x3, bitangent: f32x3) -> f32 {
+	let alpha = roughness * roughness;
+
+	let dots = f32x3 {
+		std::dot(halfVector, tangent) / alpha.x,
+		std::dot(halfVector, bitangent) / alpha.y,
+		std::dot(halfVector, normal),
+	};
+
+	let ndf = Pow2(std::dot(dots, dots)) * alpha.x * alpha.y;
+
+	return 1.0 / std::max(ndf, 0.0001);
+}
+
+fn G_SchlickSmithGGX(NoL: f32, NoV: f32, perceptualRoughness: f32) -> f32 {
+	let visRough = Pow2(perceptualRoughness + 1.0) / 8.0;
+	let schlickVisL = (NoL * (1.0 - visRough)) + visRough;
+	let schlickVisV = (NoV * (1.0 - visRough)) + visRough;
+
+	return 1.0 / (4.0 * std::max(schlickVisL * schlickVisV, 0.0001));
+}
+
+fn F_Schlick(cosTheta: f32, f0: f32x3) -> f32x3 {
+	return std::mix(f0, Splat3(1.0), Splat3(std::pow(1.0 - cosTheta, 5.0)));
+}
+
+export fn SampleBrdfLut(lut: [layer; _][sampled; 2]f32, roughness: f32, nDotV: f32) -> f32x4 {
+	let coords = (f32x2 { roughness, std::sqrt(1.0 - nDotV) } * (63.0 / 64.0)) + Splat2(1.0 / 128.0);
+
+	return lut[BRDF_LUT_GGX].sample(coords, std::Level { 0.0 });
+}
+
+fn GetBaseNdfVis(mat: &thread MaterialProperties, flags: SurfaceFlags, halfVector: f32x3, NoL: f32, NoV: f32, NoH: f32) -> f32 {
+	if flags.Anisotropic {
+		let ndf = D_AnisoGGX(mat.Roughness, halfVector, mat.Normal, mat.AnisotropicTangent, mat.AnisotropicBitangent);
+		let vis = G_SchlickSmithGGX(NoL, NoV, std::max(mat.Roughness.x, mat.Roughness.y));
+
+		return ndf * vis;
+	}
+
+	let roughness = std::max(Pow2(mat.IsometricRoughness), MIN_GGX_ALPHA);
+	let ndf = D_GGX(NoH, roughness);
+	let vis = G_SchlickSmithGGX(NoL, NoV, mat.IsometricRoughness);
+
+	return ndf * vis;
+}
+
+fn SpecularLighting(mat: &thread MaterialProperties, flags: SurfaceFlags, lightVector: f32x3) -> f32x3 {
+	let normal = mat.Normal;
+	let NoL = std::saturate(std::dot(normal, lightVector));
+
+	let halfVector = std::normalize(mat.ViewDir + lightVector);
+
+	let NoH = std::saturate(std::dot(normal, halfVector));
+	let NoV = std::saturate(std::dot(normal, mat.ViewDir));
+	let VoH = std::saturate(std::dot(lightVector, halfVector));
+
+	let F = F_Schlick(VoH, mat.SpecularColor);
+	let ndfVis = GetBaseNdfVis(mat, flags, halfVector, NoL, NoV, NoH);
+
+	return F * (ndfVis * NoL);
+}
+
+export fn GetSpecularEnergyCompensation(mat: &thread MaterialProperties) -> f32x3 {
+	let roughnessSum = mat.Roughness.x + mat.Roughness.y;
+	let boost = 0.125 * Pow2(Pow2(roughnessSum)) * std::saturate(std::dot(mat.Normal, mat.ViewDir));
+
+	return Splat3(1.0) + (mat.SpecularColor * boost);
+}
+
+fn GetTransmissiveLight(mat: &thread MaterialProperties, lightVector: f32x3, lightColor: f32x3) -> f32x3 {
+	let transmissiveLight = ClampToPositive(-std::dot(mat.GeometricNormal, lightVector));
+
+	return lightColor * mat.TransmissiveColor * transmissiveLight;
+}
+
+export fn CalculateShading(mat: &thread MaterialProperties, lightVector: f32x3, lightColor: f32x3, flags: SurfaceFlags) -> LightContribution {
+	let diffuseLight = ClampToPositive(std::dot(mat.Normal, lightVector));
+	let specularLight = SpecularLighting(mat, flags, lightVector);
+
+	let transmissive = Splat3(0.0);
+	if flags.Transmissive {
+		transmissive = GetTransmissiveLight(mat, lightVector, lightColor);
+	}
+
+	return LightContribution { Splat3(diffuseLight) * lightColor, specularLight * lightColor, transmissive };
+}

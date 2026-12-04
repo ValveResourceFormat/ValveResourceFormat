@@ -1,0 +1,290 @@
+module lighting_direct;
+
+import std;
+import barn_lights;
+import light_cookie;
+import light_probes;
+import lighting_constants;
+import lighting_profile;
+import pbr;
+import shadowmapping;
+import surface_types;
+import utils;
+import view_constants;
+
+using module lighting_profile;
+using module surface_types;
+using module utils;
+using lighting_constants::LightingConstants;
+using view_constants::ViewConstants;
+
+const MIN_LIGHT_ALPHA: f32 = 0.0001;
+
+const LIGHT_TYPE_DIRECTIONAL: u32 = 0;
+const LIGHT_TYPE_SPOT: u32 = 2;
+
+const LIGHTMAP_BICUBIC_SHADOWS_MIN_WIDTH: f32 = 4096.0;
+
+export struct DirectLighting {
+	Terms: LightingTerms,
+	BarnLightsIterated: u32,
+}
+
+fn ApplyMinRoughness(mat: &thread MaterialProperties, minRoughness: f32) {
+	mat.IsometricRoughness = std::max(mat.IsometricRoughness, minRoughness);
+	mat.Roughness = std::max(mat.Roughness, Splat2(minRoughness));
+}
+
+fn GetLightRenderGates(lighting: &constant LightingConstants, lightIndex: u32) -> f32x3 {
+	let coneCosines = lighting.g_vLightSpotInnerOuterConeCosines[lightIndex];
+
+	let specularGate = 0.0;
+	if lighting.g_vLightColor_Brightness[lightIndex].w != 0.0 {
+		specularGate = 1.0;
+	}
+
+	return f32x3 { coneCosines.z, specularGate, coneCosines.w };
+}
+
+fn AddContribution(terms: &thread LightingTerms, contribution: LightContribution, gates: f32x3) {
+	let diffuse = terms.DiffuseDirect + contribution.Diffuse;
+	let specular = terms.SpecularDirect + contribution.Specular;
+	let transmissive = terms.TransmissiveDirect + contribution.Transmissive;
+
+	terms.DiffuseDirect = std::mix(terms.DiffuseDirect, diffuse, Splat3(gates.x));
+	terms.SpecularDirect = std::mix(terms.SpecularDirect, specular, Splat3(gates.y));
+	terms.TransmissiveDirect = std::mix(terms.TransmissiveDirect, transmissive, Splat3(gates.z));
+}
+
+fn SampleLightmapShadowsBicubic(lightmapShadows: [layer; _][sampled; 2]f32, uv: f32x2, size: f32x2) -> f32x4 {
+	let level = std::Level { 0.0 };
+
+	let texel = (uv * size) - Splat2(0.5);
+	let base = std::floor(texel);
+	let f = texel - base;
+	let f2 = f * f;
+	let f3 = f2 * f;
+
+	let w0 = ((f3 * -1.0) + (f2 * 3.0) - (f * 3.0) + Splat2(1.0)) / Splat2(6.0);
+	let w1 = ((f3 * 3.0) - (f2 * 6.0) + Splat2(4.0)) / Splat2(6.0);
+	let w2 = ((f3 * -3.0) + (f2 * 3.0) + (f * 3.0) + Splat2(1.0)) / Splat2(6.0);
+	let w3 = f3 / Splat2(6.0);
+
+	let weight0 = w0 + w1;
+	let weight1 = w2 + w3;
+
+	let uv0 = (base + (w1 / weight0) - Splat2(1.5)) / size;
+	let uv1 = (base + (w3 / weight1) + Splat2(0.5)) / size;
+
+	let shadows = lightmapShadows[0].sample(f32x2 { uv0.x, uv0.y }, level) * (weight0.x * weight0.y);
+	shadows = shadows + (lightmapShadows[0].sample(f32x2 { uv1.x, uv0.y }, level) * (weight1.x * weight0.y));
+	shadows = shadows + (lightmapShadows[0].sample(f32x2 { uv0.x, uv1.y }, level) * (weight0.x * weight1.y));
+	shadows = shadows + (lightmapShadows[0].sample(f32x2 { uv1.x, uv1.y }, level) * (weight1.x * weight1.y));
+
+	return shadows;
+}
+
+export fn SampleLightmapShadows(lightmapShadows: [layer; _][sampled; 2]f32, lightmapUvScaled: f32x4) -> f32x4 {
+	let dimensions = lightmapShadows[0].dimensions(0);
+	let size = f32x2 { dimensions.x as f32, dimensions.y as f32 };
+
+	let hashChange = std::fwidth(lightmapUvScaled.zw);
+	let bicubic = std::min(hashChange.x, hashChange.y) > 0.1 && size.x > LIGHTMAP_BICUBIC_SHADOWS_MIN_WIDTH;
+
+	if bicubic {
+		return SampleLightmapShadowsBicubic(lightmapShadows, lightmapUvScaled.xy, size);
+	}
+
+	return lightmapShadows[0].sample(lightmapUvScaled.xy, std::Level { 0.0 });
+}
+
+fn CalculateSunLighting(view: &constant ViewConstants, lighting: &constant LightingConstants, mat: &thread MaterialProperties, flags: SurfaceFlags, sunCascades: [layer; _][sampled; 2]f32, bakedVisibility: f32, terms: &thread LightingTerms) {
+	let sunColor = lighting.g_vSunColor.xyz;
+
+	if sunColor.x == 0.0 && sunColor.y == 0.0 && sunColor.z == 0.0 {
+		return;
+	}
+
+	let visibility = bakedVisibility;
+
+	if visibility > MIN_LIGHT_ALPHA {
+		visibility = visibility * shadowmapping::CalculateSunShadowMapVisibility(view, sunCascades, mat.PositionWs);
+	}
+
+	if visibility > MIN_LIGHT_ALPHA {
+		// The raised roughness stays for the barn lights and indirect lighting
+		ApplyMinRoughness(mat, lighting.g_vSunDirection.w);
+
+		let contribution = pbr::CalculateShading(mat, lighting.g_vSunDirection.xyz, sunColor * visibility, flags);
+
+		terms.DiffuseDirect = terms.DiffuseDirect + contribution.Diffuse;
+		terms.TransmissiveDirect = terms.TransmissiveDirect + contribution.Transmissive;
+
+		if lighting.g_vSunColor.w != 0.0 {
+			terms.SpecularDirect = terms.SpecularDirect + contribution.Specular;
+		}
+	}
+}
+
+fn CalculateDynamicLightShadow(lighting: &constant LightingConstants, barnShadow: [sampled; 2]f32, shadowSlot: u32, positionWs: f32x3) -> f32 {
+	let clipPos = lighting.g_matLightWorldToShadow[shadowSlot] * f32x4 { positionWs, 1.0 };
+	let shadowCoords = clipPos.xyz / Splat3(clipPos.w);
+
+	let size = barnShadow.dimensions(0);
+	let texelSize = f32x2 { 1.0 / (size.x as f32), 1.0 / (size.y as f32) };
+
+	let shadowRef = std::saturate(shadowCoords.z + barn_lights::SHADOW_RECEIVER_DEPTH_BIAS);
+
+	return barn_lights::ComputeBarnLightShadowPcf(barnShadow, shadowCoords.xy, shadowRef, texelSize);
+}
+
+fn CalculateDynamicLightV1(lighting: &constant LightingConstants, barnShadow: [sampled; 2]f32, cookieVolume: [sampled; 3]f32, mat: &thread MaterialProperties, flags: SurfaceFlags, lightIndex: u32, terms: &thread LightingTerms) {
+	let lightType = lighting.g_vLightPosition_Type[lightIndex].w as u32;
+	let lightPosition = lighting.g_vLightPosition_Type[lightIndex].xyz;
+	let falloffParams = lighting.g_vLightFallOff[lightIndex];
+
+	let lightVector = Splat3(0.0);
+	let distanceSquared = 0.0;
+
+	if lightType == LIGHT_TYPE_DIRECTIONAL {
+		let delta = mat.PositionWs - lightPosition;
+		let forward = lighting.g_vLightDirection_InvRange[lightIndex].xyz;
+		let lightToWorld = lighting.g_matLightToWorld[lightIndex];
+		let halfExtents = lighting.g_vLightSpotInnerOuterConeCosines[lightIndex].xy;
+
+		let depth = std::dot(delta, forward);
+		let side = f32x2 { std::dot(delta, lightToWorld[1].xyz), std::dot(delta, lightToWorld[2].xyz) };
+
+		if depth < 0.0 || std::abs(side.x) > halfExtents.x || std::abs(side.y) > halfExtents.y {
+			return;
+		}
+
+		lightVector = -forward;
+		distanceSquared = depth * depth;
+	} else {
+		let toLight = lightPosition - mat.PositionWs;
+
+		lightVector = std::normalize(toLight);
+		distanceSquared = std::dot(toLight, toLight);
+	}
+
+	if distanceSquared > falloffParams.z {
+		return;
+	}
+
+	let clampedDistanceSquared = std::max(distanceSquared, 1.0);
+	let attenuation = std::saturate((1.0 / std::dot(f32x2 { std::sqrt(clampedDistanceSquared), clampedDistanceSquared }, falloffParams.xy)) - falloffParams.w);
+
+	let cookie = Splat3(1.0);
+
+	if lightType == LIGHT_TYPE_SPOT {
+		let cookieSlice = lighting.g_vLightShadowParams[lightIndex].y;
+
+		if cookieSlice >= 0.0 {
+			cookie = light_cookie::CalculateDynamicLightCookie(lighting, cookieVolume, lightIndex, lightPosition, mat.PositionWs, cookieSlice);
+		} else {
+			let coneCosines = lighting.g_vLightSpotInnerOuterConeCosines[lightIndex].xy;
+			let forward = lighting.g_vLightDirection_InvRange[lightIndex].xyz;
+			let cosAngle = std::dot(forward, -lightVector);
+			attenuation = attenuation * std::saturate((cosAngle - coneCosines.y) / std::max(coneCosines.x - coneCosines.y, 0.01));
+		}
+
+		let shadowSlot = lighting.g_vLightShadowParams[lightIndex].x as i32;
+
+		if shadowSlot >= 0 && attenuation > 0.0 {
+			attenuation = attenuation * CalculateDynamicLightShadow(lighting, barnShadow, shadowSlot as u32, mat.PositionWs);
+		}
+	}
+
+	if attenuation <= 0.0 {
+		return;
+	}
+
+	let lightColor = lighting.g_vLightColor_Brightness[lightIndex].xyz * attenuation * cookie;
+	let contribution = pbr::CalculateShading(mat, lightVector, lightColor, flags);
+
+	AddContribution(terms, contribution, GetLightRenderGates(lighting, lightIndex));
+}
+
+fn CalculateBarnLights(view: &constant ViewConstants, lighting: &constant LightingConstants, mat: &thread MaterialProperties, flags: SurfaceFlags, bakedShadow: f32x4, cullPixel: f32x2, barnLights: &storage [array; _]barn_lights::BarnLight, cullBits: &storage [array; _]u32, barnShadow: [sampled; 2]f32, cookie: [layer; _][sampled; 2]f32, cookieWrap: [layer; _][sampled; 2]f32, terms: &thread LightingTerms) -> u32 {
+	let masks = light_probes::GetCullMasks(view, mat.PositionWs, cullPixel, view.g_nLightTileBase, view.g_nLightSliceBase, view.g_nLightCullWords);
+
+	let iterated: u32 = 0;
+	let word: u32 = 0;
+
+	for word < masks.Words {
+		let mask = light_probes::GetCullMaskWord(cullBits, masks, word, light_probes::GetCullLiveMask(word, lighting.g_nNumBarnLights));
+
+		for mask != 0 {
+			let bit = std::find_lsb(mask);
+			mask = mask & (mask - 1);
+
+			iterated += 1;
+
+			let barnLight = barnLights[(word * 32) + bit];
+
+			let hit = barn_lights::EvaluateBarnLight(&barnLight, cookie, cookieWrap, barnShadow, mat.PositionWs, bakedShadow);
+			if !hit.Valid {
+				continue;
+			}
+
+			let savedIsometricRoughness = mat.IsometricRoughness;
+			let savedRoughness = mat.Roughness;
+			ApplyMinRoughness(mat, hit.MinRoughness);
+
+			let contribution = pbr::CalculateShading(mat, hit.Direction, hit.Color, flags);
+
+			mat.IsometricRoughness = savedIsometricRoughness;
+			mat.Roughness = savedRoughness;
+
+			terms.DiffuseDirect = terms.DiffuseDirect + contribution.Diffuse;
+			terms.SpecularDirect = terms.SpecularDirect + contribution.Specular;
+			terms.TransmissiveDirect = terms.TransmissiveDirect + contribution.Transmissive;
+		}
+
+		word += 1;
+	}
+
+	return iterated;
+}
+
+export fn CalculateDirectLighting(
+	view: &constant ViewConstants,
+	lighting: &constant LightingConstants,
+	mat: &thread MaterialProperties,
+	flags: SurfaceFlags,
+	bakedShadow: f32x4,
+	cullPixel: f32x2,
+	barnLights: &storage [array; _]barn_lights::BarnLight,
+	cullBits: &storage [array; _]u32,
+	sunCascades: [layer; _][sampled; 2]f32,
+	barnShadow: [sampled; 2]f32,
+	cookie: [layer; _][sampled; 2]f32,
+	cookieWrap: [layer; _][sampled; 2]f32,
+	cookieVolume: [sampled; 3]f32,
+) -> DirectLighting {
+	let terms = LightingTerms { Splat3(0.0), Splat3(0.0), Splat3(0.0), Splat3(0.0), Splat3(0.0) };
+
+	let sunVisibility = 1.0;
+	let barnBakedShadow = f32x4 { 0.0, 0.0, 0.0, 0.0 };
+
+	if BakedLightShadowMask() {
+		sunVisibility = std::saturate(1.0 - std::dot(bakedShadow, lighting.g_vSunLightBakedShadowMask));
+		barnBakedShadow = bakedShadow;
+	}
+
+	CalculateSunLighting(view, lighting, mat, flags, sunCascades, sunVisibility, &terms);
+
+	if !BakedLightShadowMask() {
+		let lightIndex = lighting.g_nNumLights.x;
+
+		for lightIndex < lighting.g_nNumLights.y {
+			CalculateDynamicLightV1(lighting, barnShadow, cookieVolume, mat, flags, lightIndex, &terms);
+			lightIndex += 1;
+		}
+	}
+
+	let iterated = CalculateBarnLights(view, lighting, mat, flags, barnBakedShadow, cullPixel, barnLights, cullBits, barnShadow, cookie, cookieWrap, &terms);
+
+	return DirectLighting { terms, iterated };
+}

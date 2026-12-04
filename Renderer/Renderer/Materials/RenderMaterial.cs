@@ -35,8 +35,8 @@ namespace ValveResourceFormat.Renderer.Materials
         /// <summary>Fog cube texture for atmospheric fog rendering.</summary>
         [SamplerName("g_tFogCubeTexture")]
         FogCubeTexture,
-        /// <summary>Baked irradiance, from the lightmap or the light probe volume.</summary>
-        [SamplerName("g_tIrradiance", "g_tLPV_Irradiance")]
+        /// <summary>Baked irradiance of the lightmap.</summary>
+        [SamplerName("g_tIrradiance")]
         Lightmap1,
         /// <summary>Baked directional irradiance, whole, red split, or a luminance direction.</summary>
         [SamplerName("g_tDirectionalIrradiance", "g_tDirectionalIrradianceR", "g_tDirectionalIrradianceLum")]
@@ -47,8 +47,8 @@ namespace ValveResourceFormat.Renderer.Materials
         /// <summary>Baked direct light strengths, or blue split directional irradiance.</summary>
         [SamplerName("g_tDirectLightStrengths", "g_tLPV_Scalars", "g_tDirectionalIrradianceB")]
         Lightmap4,
-        /// <summary>Baked direct light shadows.</summary>
-        [SamplerName("g_tDirectLightShadows", "g_tLPV_Shadows")]
+        /// <summary>Baked direct light shadows of the lightmap.</summary>
+        [SamplerName("g_tDirectLightShadows")]
         Lightmap5,
         /// <summary>Lightmap irradiance debug chart.</summary>
         [SamplerName("g_tLightmapDebugCharts")]
@@ -98,8 +98,14 @@ namespace ValveResourceFormat.Renderer.Materials
         /// <summary>Screen space ambient occlusion of the opaque scene, 1 where nothing occludes.</summary>
         [SamplerName("g_tSsao")]
         Ssao,
+        /// <summary>Baked irradiance of the light probe volumes, a separate unit from the lightmap because the shader of one program declares both.</summary>
+        [SamplerName("g_tLPV_Irradiance")]
+        LightProbeIrradiance,
+        /// <summary>Baked direct light shadows of the light probe volumes.</summary>
+        [SamplerName("g_tLPV_Shadows")]
+        LightProbeShadows,
         /// <summary>Last reserved slot.</summary>
-        Last = Ssao,
+        Last = LightProbeShadows,
     }
 
     /// <summary>

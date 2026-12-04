@@ -282,7 +282,7 @@ namespace ValveResourceFormat.Renderer
 
                 var requestVao = request.Call.GetVertexArrayObject();
 
-                VertexArray.Validate(requestVao, shader!);
+                VertexArray.Prepare(requestVao, shader!);
 
                 if (vao != requestVao)
                 {

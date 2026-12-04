@@ -113,8 +113,11 @@ namespace ValveResourceFormat.Renderer.Buffers
         /// <summary>Warp of the volumetric fog slices and one over its log2, or zero for slices along a square.</summary>
         public Vector2 VolumetricFogDepthWarp;
 
+        /// <summary>Whether the target being drawn has more than one sample per pixel.</summary>
+        public bool Multisampled;
+
         /// <summary>Keeps the view constants a multiple of 16 bytes.</summary>
-        public Vector2 VolumetricFogPadding;
+        public float MultisampledPadding;
 
         /// <summary>Cull mask layout of the scene being drawn, from its <see cref="LightBinner"/>.</summary>
         public LightCullConstants LightCull;

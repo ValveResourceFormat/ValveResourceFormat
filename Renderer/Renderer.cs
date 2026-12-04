@@ -1102,11 +1102,12 @@ public class Renderer : ISceneHost
             ? view.Camera.GetPixelRemapTo(binnedFor, ViewBuffer!.Data.ViewportSize)
             : ViewConstants.PixelRemapIdentity;
 
-    private void SetViewportConstants(int width, int height, Vector2 sceneDepthFetchScale)
+    private void SetViewportConstants(Framebuffer framebuffer, Vector2 sceneDepthFetchScale)
     {
         Debug.Assert(ViewBuffer != null);
 
-        ViewBuffer.Data.ViewportSize = new Vector2(width, height);
+        ViewBuffer.Data.Multisampled = framebuffer.NumSamples > 1;
+        ViewBuffer.Data.ViewportSize = new Vector2(framebuffer.Width, framebuffer.Height);
         ViewBuffer.Data.InvViewportSize = Vector2.One / ViewBuffer.Data.ViewportSize;
         ViewBuffer.Data.SceneDepthFetchScale = sceneDepthFetchScale;
     }
@@ -1508,7 +1509,7 @@ public class Renderer : ISceneHost
         var (w, h) = (renderContext.Framebuffer.Width, renderContext.Framebuffer.Height);
 
         GraphicsContext.RenderState.SetViewport(0, 0, w, h);
-        SetViewportConstants(w, h, Vector2.One);
+        SetViewportConstants(renderContext.Framebuffer, Vector2.One);
 
         using var frameScope = GraphicsContext.RenderState.Scope(multisampleEnable: renderContext.Framebuffer.NumSamples > 1);
         renderContext.Framebuffer.BindAndClear();
@@ -1775,6 +1776,7 @@ public class Renderer : ISceneHost
         renderContext.Scene = Scene;
 
         ViewBuffer.Data.SunLightShadowBias = sunCascades.ShadowBias;
+        ViewBuffer.Data.Multisampled = ShadowDepthBuffer.NumSamples > 1;
 
         using (new GLDebugGroup("Direct Light Shadows"))
         {
@@ -1872,6 +1874,7 @@ public class Renderer : ISceneHost
             GraphicsContext.RenderState.SetScissor(region.X, region.Y, region.Width, region.Height);
 
             ViewBuffer.Data.WorldToProjection = view.Camera.ViewProjectionMatrix;
+            ViewBuffer.Data.Multisampled = BarnLightShadowBuffer.NumSamples > 1;
             ViewBuffer.Update();
 
             view.States[0].RenderShadowCasters(renderContext, depthOnlyShader, shadowCasterDraws);
@@ -2176,7 +2179,7 @@ public class Renderer : ISceneHost
 
         renderContext.Framebuffer = target;
 
-        SetViewportConstants(target.Width, target.Height, downsample);
+        SetViewportConstants(target, downsample);
         ViewBuffer.Update();
 
         SeedDepthFromScene(downsample);
@@ -2237,7 +2240,7 @@ public class Renderer : ISceneHost
         GraphicsContext.RenderState.SetViewport(0, 0, sceneFramebuffer.Width, sceneFramebuffer.Height);
         sceneFramebuffer.Bind(FramebufferTarget.Framebuffer);
 
-        SetViewportConstants(sceneFramebuffer.Width, sceneFramebuffer.Height, Vector2.One);
+        SetViewportConstants(sceneFramebuffer, Vector2.One);
 
         var firstState = view.States[0];
         BindView(view, firstState);
@@ -2407,7 +2410,7 @@ public class Renderer : ISceneHost
         };
 
         GraphicsContext.RenderState.SetViewport(0, 0, framebuffer.Width, framebuffer.Height);
-        SetViewportConstants(framebuffer.Width, framebuffer.Height, Vector2.One);
+        SetViewportConstants(framebuffer, Vector2.One);
 
         var views = CollectViews(Camera);
 

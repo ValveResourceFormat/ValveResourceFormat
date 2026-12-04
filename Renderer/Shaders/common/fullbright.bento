@@ -1,0 +1,26 @@
+module fullbright;
+
+import std;
+import utils;
+
+using module utils;
+
+fn GetFullbrightAxisLight(normal: f32x3) -> f32 {
+	let xtraLight1 = std::dot(f32x3 { 0.6, 0.4, 1.0 }, Pow2(std::saturate(normal)));
+	let xtraLight2 = std::dot(f32x3 { 0.6, 0.4, 0.2 }, Pow2(std::saturate(-normal)));
+
+	return xtraLight1 + xtraLight2;
+}
+
+export fn CalculateFullbrightLighting(albedo: f32x3, normal: f32x3, viewVector: f32x3) -> f32x3 {
+	let flFakeDiffuseLighting = std::saturate(std::dot(normal, viewVector)) * 0.7 + 0.3;
+
+	// Highlights where the surface faces the camera
+	let vReflectionDirWs = std::reflect(-viewVector, normal);
+
+	let flFakeSpecularLighting = Pow2(Pow2(std::saturate(std::dot(viewVector, vReflectionDirWs)))) * 0.05;
+
+	let xtraLight = GetFullbrightAxisLight(normal);
+
+	return xtraLight * albedo * flFakeDiffuseLighting + Splat3(flFakeSpecularLighting);
+}

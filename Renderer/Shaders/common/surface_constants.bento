@@ -1,0 +1,53 @@
+module surface_constants;
+
+// The material uniforms of a generic lit surface, read by both stages
+[[layout(.Std140)]]
+export struct SurfaceConstants {
+	g_vColorTint: f32x3, // Default(1.0, 1.0, 1.0) SrgbRead(true)
+	g_flModelTintAmount: f32, // Default(1.0)
+	g_vSelfIllumTint: f32x3, // Default(1.0, 1.0, 1.0) SrgbRead(true)
+	g_flNormalMapScaleFactor: f32, // Default(1.0)
+	g_vTexCoordOffset: f32x2,
+	g_vTexCoordScale: f32x2, // Default(1.0, 1.0)
+	g_vTexCoordScrollSpeed: f32x2,
+	g_vTexCoordCenter: f32x2, // Default(0.5, 0.5)
+	g_vAnimationGrid: f32x2, // Default(1.0, 1.0)
+	g_vDetailTexCoordOffset: f32x2,
+	g_vDetailTexCoordScale: f32x2, // Default(1.0, 1.0)
+	g_vSelfIllumScrollSpeed: f32x2,
+	F_NOTINT: i32,
+	F_TEXTURE_ANIMATION: i32,
+	F_TEXTURE_ANIMATION_MODE: i32,
+	g_flFadeExponent: f32, // Default(1.0)
+	g_flTexCoordRotation: f32,
+	g_nNumAnimationCells: i32, // Default(1)
+	g_flAnimationTimePerFrame: f32, // Default(0.1)
+	g_flAnimationTimeOffset: f32,
+	g_flAnimationFrame: f32,
+	g_bFirstpersonLegsDistortion: b32,
+	g_flDetailTexCoordRotation: f32,
+	g_bUseSecondaryUvForDetailTexture: b32, // Default(true)
+	F_RENDER_BACKFACES: i32,
+	F_DONT_FLIP_BACKFACE_NORMALS: i32,
+	F_SCALE_NORMAL_MAP: i32,
+	F_NO_SPECULAR_AT_FULL_ROUGHNESS: i32,
+	F_DISABLE_TONE_MAPPING: i32,
+	F_DECAL_BLEND_MODE: i32,
+	F_USE_ALBEDO_FOR_TRANSMISSIVE: i32,
+	g_flOpacityScale: f32, // Default(1.0)
+	g_flAlphaTestReference: f32, // Default(0.5)
+	g_flAntiAliasedEdgeStrength: f32, // Default(1.0)
+	g_flMetalness: f32,
+	g_bUseSecondaryUvForTintMask: b32,
+	g_bUseSecondaryUvForDecal: b32, // Default(true)
+	g_bUseSecondaryUvForAmbientOcclusion: b32, // Default(true)
+	g_bUseSecondaryUvForDetailMask: b32, // Default(true)
+	g_bUseSecondaryUvForSelfIllum: b32,
+	g_flDetailBlendFactor: f32, // Default(1.0)
+	g_flDetailBlendToFull: f32,
+	g_flDetailNormalStrength: f32, // Default(1.0)
+	g_flSelfIllumAlbedoFactor: f32, // Default(1.0)
+	g_flSelfIllumBrightness: f32,
+	g_flSelfIllumScale: f32, // Default(1.0)
+	g_bFogEnabled: b32, // Default(true)
+}

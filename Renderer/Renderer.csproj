@@ -19,6 +19,25 @@
     <None Include="..\Misc\Icons\source2viewer.png" Pack="true" PackagePath="\" />
   </ItemGroup>
 
+  <PropertyGroup>
+    <ShokadoStdPath Condition="Exists('$(MSBuildProjectDirectory)\Native\bin\win-x64\std.sbc')">Native\bin\win-x64\std.sbc</ShokadoStdPath>
+    <ShokadoStdPath Condition="'$(ShokadoStdPath)' == '' And Exists('$(MSBuildProjectDirectory)\Native\bin\linux-x64\std.sbc')">Native\bin\linux-x64\std.sbc</ShokadoStdPath>
+  </PropertyGroup>
+
+  <!-- Built by Native\shokado_shim\build.sh -->
+  <ItemGroup Condition="Exists('$(MSBuildProjectDirectory)\Native\bin\linux-x64\libshokado_shim.so')">
+    <None Include="Native\bin\linux-x64\libshokado_shim.so" Link="libshokado_shim.so" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Built by Native\shokado_shim\build.bat -->
+  <ItemGroup Condition="Exists('$(MSBuildProjectDirectory)\Native\bin\win-x64\shokado_shim.dll')">
+    <None Include="Native\bin\win-x64\shokado_shim.dll" Link="shokado_shim.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(ShokadoStdPath)' != ''">
+    <None Include="$(ShokadoStdPath)" Link="std.sbc" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="ValveKeyValue" />
     <Using Include="ValveResourceFormat.ResourceTypes.ModelAnimation.FrameBone" Alias="Transform" />

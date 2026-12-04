@@ -1,0 +1,94 @@
+import std;
+import buffer_slots;
+import texture_slots;
+import vertex_attributes;
+import instancing;
+import utils;
+import view_constants;
+
+using module instancing;
+using module utils;
+
+// Edged in a solid color along the sides of the quad
+feature Handle {
+	D_BORDER: b32,
+}
+
+struct Inputs {
+	[[constant(buffer_slots::View)]] view: view_constants::ViewConstants,
+	[[storage(buffer_slots::Instances)]] g_instanceBuffer: [array; _]InstanceDataStandard,
+	[[storage(buffer_slots::Transforms)]] g_transformBuffer: [array; _]Transform,
+	[[attribute(vertex_attributes::vPOSITION)]] vPOSITION: f32x3,
+	[[attribute(vertex_attributes::vCOLOR)]] vCOLOR: f32x4,
+	[[attribute(vertex_attributes::vHandleCorner)]] vHandleCorner: f32x2,
+	[[attribute(vertex_attributes::vHandleSize)]] vHandleSize: f32,
+}
+
+struct Outputs {
+	[[position]] position: f32x4,
+	[[location(0)]] vColorOut: f32x4,
+	[[location(1)]] vTexCoord: f32x2,
+	[[location(2), interpolate(.Flat)]] vRectPx: f32x4,
+}
+
+[[layout(.Std140)]]
+struct Material {
+	g_flAlphaTestReference: f32,
+}
+
+struct Pixel {
+	[[location(0)]] vColorOut: f32x4,
+	[[location(1)]] vTexCoord: f32x2,
+	[[location(2), interpolate(.Flat)]] vRectPx: f32x4,
+	[[constant(buffer_slots::Globals)]] material: Material,
+	[[texture(texture_slots::g_tColor)]] g_tColor: [sampled; 2]f32, // RepresentativeTexture
+}
+
+struct Color {
+	[[color(0)]] color: f32x4,
+}
+
+[[stage(.Vertex)]]
+fn vertex_main(vs: Inputs) -> Outputs with (v: std::Vertex) {
+	let instance = vs.g_instanceBuffer[v.base_instance as u32];
+	// v.instance counts from the base instance, gl_InstanceID does not
+	let drawInstance = (v.instance - v.base_instance) as u32;
+	let transform = vs.g_transformBuffer[instance.TransformIndex + drawInstance];
+	let world = TransformPosition(transform, vs.vPOSITION);
+	let centerPs = vs.view.g_matWorldToProjection * f32x4 { world, 1.0 };
+
+	let extentNdc = vs.view.g_vInvViewportSize * (2.0 * vs.vHandleSize);
+	let extentPs = extentNdc * centerPs.w;
+	let positionPs = f32x4 { centerPs.xy + vs.vHandleCorner * extentPs, centerPs.zw };
+
+	let centerNdc = centerPs.xy / centerPs.w;
+	let cornerAPx = NdcToScreenUv(centerNdc - extentNdc) / vs.view.g_vInvViewportSize;
+	let cornerBPx = NdcToScreenUv(centerNdc + extentNdc) / vs.view.g_vInvViewportSize;
+	let minPx = std::min(cornerAPx, cornerBPx);
+	let maxPx = std::max(cornerAPx, cornerBPx);
+
+	return {
+		positionPs,
+		f32x4 { SrgbGammaToLinear(vs.vCOLOR.xyz), vs.vCOLOR.w },
+		NdcToScreenUv(vs.vHandleCorner),
+		f32x4 { minPx, maxPx },
+	};
+}
+
+[[stage(.Fragment)]]
+fn fragment_main(fs: Pixel) -> Color with (frag: std::Fragment) {
+	let color = fs.vColorOut * fs.g_tColor.sample(fs.vTexCoord);
+
+	const if Handle.D_BORDER {
+		let r = fs.vRectPx;
+		let p = frag.coord.xy;
+		if p.x < r.x + 1.0 || p.x > r.z - 1.0 || p.y < r.y + 1.0 || p.y > r.w - 1.0 {
+			color = f32x4 { 0.0, 0.0, 0.0, 1.0 };
+		}
+	}
+
+	if color.w < fs.material.g_flAlphaTestReference {
+		kill;
+	}
+	return { f32x4 { color.xyz, 1.0 } };
+}

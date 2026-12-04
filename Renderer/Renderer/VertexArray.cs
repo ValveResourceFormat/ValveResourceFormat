@@ -15,15 +15,30 @@ namespace ValveResourceFormat.Renderer
         /// <summary>Attribute location bitmasks of a VAO, and the attribute names when the geometry declares them.</summary>
         private record struct Supplies(int Locations, int AsInteger, string[]? Names);
 
-        private static readonly Dictionary<int, Supplies> SuppliesByVao = [];
+        /// <summary>The R32_UINT attributes of a VAO, and the locations currently set up as four normalized bytes.</summary>
+        private sealed class PackedAttributes
+        {
+            public readonly List<(int Location, int Offset)> Attributes = [];
+            public int AsBytes;
+        }
+
+        /// <summary>A VAO handle with the device that owns it, since devices number their objects independently.</summary>
+        private readonly record struct VaoKey(GraphicsDevice? Device, int Vao);
+
+        private static readonly Dictionary<VaoKey, Supplies> SuppliesByVao = [];
+        private static readonly Dictionary<VaoKey, PackedAttributes> PackedByVao = [];
         private static readonly HashSet<(int Program, int Missing, int WrongKind)> Reported = [];
 
         // Every GL context has its own render loop thread, and they all create geometry through here
         private static readonly Lock StateLock = new();
 
         // Draws are batched by material, so this pair rarely changes. Without it every draw costs two hash lookups.
-        private static int lastVao = -1;
+        private static VaoKey lastVao;
         private static int lastProgram = -1;
+        private static VaoKey lastPreparedVao;
+        private static int lastPreparedProgram = -1;
+
+        private static VaoKey GetKey(int vao) => new(GraphicsDevice.Current, vao);
 
         /// <summary>Forgets a deleted VAO, whose handle OpenGL hands out again.</summary>
         [Conditional("DEBUG")]
@@ -31,8 +46,8 @@ namespace ValveResourceFormat.Renderer
         {
             lock (StateLock)
             {
-                SuppliesByVao.Remove(vao);
-                lastVao = -1;
+                SuppliesByVao.Remove(GetKey(vao));
+                lastVao = default;
             }
         }
 
@@ -43,8 +58,8 @@ namespace ValveResourceFormat.Renderer
         {
             lock (StateLock)
             {
-                SuppliesByVao[vao] = new Supplies(0, 0, names);
-                lastVao = -1;
+                SuppliesByVao[GetKey(vao)] = new Supplies(0, 0, names);
+                lastVao = default;
             }
         }
 
@@ -53,7 +68,7 @@ namespace ValveResourceFormat.Renderer
         {
             lock (StateLock)
             {
-                ref var supplies = ref CollectionsMarshal.GetValueRefOrAddDefault(SuppliesByVao, vao, out _);
+                ref var supplies = ref CollectionsMarshal.GetValueRefOrAddDefault(SuppliesByVao, GetKey(vao), out _);
 
                 supplies.Locations |= 1 << location;
 
@@ -70,18 +85,19 @@ namespace ValveResourceFormat.Renderer
         public static void Validate(int vao, Shader shader)
         {
             Supplies supplies;
+            var key = GetKey(vao);
 
             lock (StateLock)
             {
-                if (vao == lastVao && shader.Program == lastProgram)
+                if (key == lastVao && shader.Program == lastProgram)
                 {
                     return;
                 }
 
-                lastVao = vao;
+                lastVao = key;
                 lastProgram = shader.Program;
 
-                if (!SuppliesByVao.TryGetValue(vao, out supplies))
+                if (!SuppliesByVao.TryGetValue(key, out supplies))
                 {
                     return;
                 }
@@ -96,6 +112,9 @@ namespace ValveResourceFormat.Renderer
 
             // Undefined per spec, and Nvidia patches the shader for it: "recompiled based on GL state"
             var wrongKind = (shader.IntegerAttributes ^ supplies.AsInteger) & shader.RequiredAttributes & supplies.Locations;
+
+            // Prepare sets a packed attribute up as the kind the shader declares
+            wrongKind &= ~GetPackedLocations(vao);
 
             if ((missing | wrongKind) == 0)
             {
@@ -145,10 +164,86 @@ namespace ValveResourceFormat.Renderer
             return string.IsNullOrEmpty(label) ? $"vertex array {vao}" : label;
         }
 
+        private static int GetPackedLocations(int vao)
+        {
+            lock (StateLock)
+            {
+                if (!PackedByVao.TryGetValue(GetKey(vao), out var packed))
+                {
+                    return 0;
+                }
+
+                var locations = 0;
+
+                foreach (var (location, _) in packed.Attributes)
+                {
+                    locations |= 1 << location;
+                }
+
+                return locations;
+            }
+        }
+
+        /// <summary>Sets up the R32_UINT attributes of a VAO as the kind a shader declares, then validates the pair.
+        /// A float attribute reads the four bytes as normalized unsigned bytes.</summary>
+        // TODO: replace this with two [[requires]]-guarded attribute fields (f32x4 and u32) once shokado supports requires on struct fields
+        public static void Prepare(int vao, Shader shader)
+        {
+            PackedAttributes? packed;
+            var key = GetKey(vao);
+
+            lock (StateLock)
+            {
+                if (key == lastPreparedVao && shader.Program == lastPreparedProgram)
+                {
+                    packed = null;
+                }
+                else
+                {
+                    lastPreparedVao = key;
+                    lastPreparedProgram = shader.Program;
+                    PackedByVao.TryGetValue(key, out packed);
+                }
+            }
+
+            if (packed != null && shader.EnsureLoaded())
+            {
+                foreach (var (location, offset) in packed.Attributes)
+                {
+                    var bit = 1 << location;
+
+                    if ((shader.RequiredAttributes & bit) == 0)
+                    {
+                        continue;
+                    }
+
+                    var asBytes = (shader.IntegerAttributes & bit) == 0;
+
+                    if (asBytes == ((packed.AsBytes & bit) != 0))
+                    {
+                        continue;
+                    }
+
+                    if (asBytes)
+                    {
+                        GL.VertexArrayAttribFormat(vao, location, 4, VertexAttribType.UnsignedByte, true, offset);
+                        packed.AsBytes |= bit;
+                    }
+                    else
+                    {
+                        GL.VertexArrayAttribIFormat(vao, location, 1, VertexAttribType.UnsignedInt, offset);
+                        packed.AsBytes &= ~bit;
+                    }
+                }
+            }
+
+            Validate(vao, shader);
+        }
+
         /// <summary>Binds a VAO to draw with a shader.</summary>
         public static void Bind(int vao, Shader shader)
         {
-            Validate(vao, shader);
+            Prepare(vao, shader);
             GL.BindVertexArray(vao);
         }
 
@@ -182,6 +277,11 @@ namespace ValveResourceFormat.Renderer
 
             Record(vao, location, integer);
 
+            if (format == DXGI_FORMAT.R32_UINT)
+            {
+                AddPacked(vao, location, offset);
+            }
+
             if (integer)
             {
                 GL.VertexArrayAttribIFormat(vao, location, count, type, offset);
@@ -192,10 +292,34 @@ namespace ValveResourceFormat.Renderer
             }
         }
 
+        private static void AddPacked(int vao, int location, int offset)
+        {
+            lock (StateLock)
+            {
+                var key = GetKey(vao);
+
+                if (!PackedByVao.TryGetValue(key, out var packed))
+                {
+                    packed = new PackedAttributes();
+                    PackedByVao.Add(key, packed);
+                }
+
+                packed.Attributes.Add((location, offset));
+                lastPreparedVao = default;
+            }
+        }
+
         /// <summary>Deletes a VAO.</summary>
         public static void Delete(int vao)
         {
             GL.DeleteVertexArray(vao);
+
+            lock (StateLock)
+            {
+                PackedByVao.Remove(GetKey(vao));
+                lastPreparedVao = default;
+            }
+
             Forget(vao);
         }
     }

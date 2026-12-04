@@ -1,0 +1,314 @@
+module barn_lights;
+
+import std;
+import light_probes;
+import lighting_constants;
+import utils;
+import view_constants;
+
+using module utils;
+using lighting_constants::LightingConstants;
+using view_constants::ViewConstants;
+
+const PI: f32 = 3.1415926535897932;
+const TAU: f32 = 6.2831853071795864;
+
+// Added to the depth of a point in a light's shadow map before it is compared
+export const SHADOW_RECEIVER_DEPTH_BIAS: f32 = -0.000015;
+
+const BARN_LIGHT_FLAG_LIT_INSIDE_NEAR_PLANE: u32 = 0x8000;
+
+// The shadow map is read with the frustum's x and y swapped
+const BARN_LIGHT_FLAG_SWAPPED_SHADOW_AXES: u32 = 0x4;
+
+[[layout(.Std430)]]
+export struct BarnLight {
+	Frustum: f32x4x4,
+	Position: f32x4,
+	DistanceFade_Skirt: f32x4,
+	Color_Cookie: f32x4,
+	OrientationQ: f32x4,
+	AngleFade: f32x3,
+	LuminaireHalfWidth: f32,
+	ShadowOffsetScale: f32x4,
+	CookieParameters: f32x4,
+	BakedShadowMask: f32x4,
+	MinRoughness: f32,
+	ShadowScale: f32,
+	Flags: u32,
+	LuminaireHalfHeight: f32,
+	IlluminationFromWorld: f32x3x4,
+}
+
+// Whether a position is inside the light's frustum and volume, and where in the frustum
+struct BarnLightNdc {
+	Inside: b32,
+	Ndc: f32x3,
+}
+
+struct BarnLightAttenuation {
+	Value: f32,
+	Direction: f32x3,
+}
+
+fn BarnLightFade(x: f32) -> f32 {
+	return std::smoothstep(0.0, 1.0, x);
+}
+
+fn GetBarnLightVisibility(barnLight: &thread BarnLight, bakedShadow: f32x4) -> f32 {
+	return std::saturate(1.0 - std::dot(bakedShadow, barnLight.BakedShadowMask));
+}
+
+fn GetBarnLightNdc(barnLight: &thread BarnLight, positionWs: f32x3) -> BarnLightNdc {
+	let position = f32x4 { positionWs, 1.0 };
+	let clipPos = barnLight.Frustum * position;
+	let ndc = clipPos.xyz / Splat3(clipPos.w);
+
+	let beforeNearPlane = ndc.z <= 0.0;
+	if (barnLight.Flags & BARN_LIGHT_FLAG_LIT_INSIDE_NEAR_PLANE) != 0 {
+		beforeNearPlane = clipPos.w <= 0.0001;
+	}
+
+	if beforeNearPlane || ndc.x <= -1.0 || ndc.y <= -1.0 || ndc.x >= 1.0 || ndc.y >= 1.0 || ndc.z >= 1.0 {
+		return BarnLightNdc { false, ndc };
+	}
+
+	let obbPos = std::abs(position * barnLight.IlluminationFromWorld);
+	let inside = obbPos.x <= 1.0 && obbPos.y <= 1.0 && obbPos.z <= 1.0;
+
+	return BarnLightNdc { inside, ndc };
+}
+
+fn GetBarnLightSkirtFade(barnLight: &thread BarnLight, ndcZ: f32) -> f32 {
+	let skirtFade = 1.0;
+
+	if barnLight.DistanceFade_Skirt.z > 0.0 {
+		skirtFade = BarnLightFade(ndcZ * barnLight.DistanceFade_Skirt.z);
+	}
+
+	if barnLight.DistanceFade_Skirt.w > 0.0 {
+		skirtFade = skirtFade * BarnLightFade((1.0 - ndcZ) * barnLight.DistanceFade_Skirt.w);
+	}
+
+	return skirtFade;
+}
+
+// The fade by the angle between the light's forward axis and the direction to the light, or to the nearest point of its segment
+fn GetBarnLightAngleFade(barnLight: &thread BarnLight, toLight: f32x3, entityForward: f32x3) -> f32 {
+	let closestDir = toLight;
+
+	if barnLight.AngleFade.z > 0.0 {
+		let segment = QuaternionRotation(f32x3 { 0.0, 1.0, 0.0 }, barnLight.OrientationQ) * barnLight.AngleFade.z;
+		let segStart = toLight - segment;
+		let segDir = 2.0 * segment;
+
+		let proj = std::dot(-segStart, segDir);
+		closestDir = segStart;
+
+		if proj > 0.0 {
+			closestDir = segStart + (segDir * std::min(1.0, proj / std::dot(segDir, segDir)));
+		}
+	}
+
+	return std::saturate(barnLight.AngleFade.x + (barnLight.AngleFade.y * std::dot(entityForward, std::normalize(closestDir))));
+}
+
+fn GetBarnLightAttenuation(barnLight: &thread BarnLight, positionWs: f32x3, skirtFade: f32) -> BarnLightAttenuation {
+	if barnLight.Position.w == 0.0 {
+		return BarnLightAttenuation { skirtFade, barnLight.Position.xyz };
+	}
+
+	let toLight = barnLight.Position.xyz - positionWs;
+	let dist = std::length(toLight);
+	let distFade = BarnLightFade(barnLight.DistanceFade_Skirt.x + (barnLight.DistanceFade_Skirt.y * dist));
+
+	let entityForward = QuaternionRotation(f32x3 { 1.0, 0.0, 0.0 }, barnLight.OrientationQ);
+	let angleFade = GetBarnLightAngleFade(barnLight, toLight, entityForward);
+
+	let invSqAtten = barnLight.Position.w / std::max(dist * dist, barnLight.Position.w);
+
+	return BarnLightAttenuation { skirtFade * invSqAtten * distFade * angleFade, toLight / Splat3(dist) };
+}
+
+// Fades the light out towards the edges of its frustum
+fn GetBarnLightSoftEdge(barnLight: &thread BarnLight, ndcXY: f32x2) -> f32 {
+	let absNdc = std::abs(ndcXY);
+	let parameters = barnLight.CookieParameters;
+	let roundness = parameters.z;
+
+	if roundness == 0.0 {
+		let fadeX = 1.0;
+		if parameters.x < 1.0 {
+			fadeX = std::smoothstep(1.0, parameters.x, absNdc.x);
+		}
+
+		let fadeY = 1.0;
+		if parameters.y < 1.0 {
+			fadeY = std::smoothstep(1.0, parameters.y, absNdc.y);
+		}
+
+		return fadeX * fadeY;
+	}
+
+	let p = 2.0 / roundness;
+	let np = -0.5 * roundness;
+	let innerDist = (parameters.x * parameters.y) * std::pow(std::max(SafePow(parameters.y * absNdc.x, p) + SafePow(parameters.x * absNdc.y, p), 0.00000000000000000000000000000000000001175), np);
+	let outerDist = std::pow(std::max(SafePow(absNdc.x, p) + SafePow(absNdc.y, p), 0.00000000000000000000000000000000000001175), np);
+
+	if innerDist < outerDist {
+		return std::smoothstep(outerDist, innerDist, 1.0);
+	}
+
+	if outerDist > 1.0 {
+		return 1.0;
+	}
+
+	return 0.0;
+}
+
+// The cookie's scale in zw and offset in xy
+fn ApplyBarnCookieTransform(barnLight: &thread BarnLight, cookieUv: f32x2) -> f32x2 {
+	return (cookieUv * barnLight.CookieParameters.zw) + barnLight.CookieParameters.xy;
+}
+
+// A positive cookie index projects a cookie through the frustum, a negative one wraps a cookie around the light.
+// Without a cookie the light has a soft edge.
+fn GetBarnLightCookie(barnLight: &thread BarnLight, cookie: [layer; _][sampled; 2]f32, cookieWrap: [layer; _][sampled; 2]f32, ndc: f32x3, lightDir: f32x3) -> f32x3 {
+	let cookieIndex = barnLight.Color_Cookie.w;
+
+	if cookieIndex > 0.0 {
+		let cookieUv = (ndc.xy * f32x2 { -0.5, -0.5 }) + Splat2(0.5);
+		let layer = (cookieIndex - 1.0) as u32;
+
+		return cookie[layer].sample(ApplyBarnCookieTransform(barnLight, cookieUv), std::Level { 0.0 }).xyz;
+	}
+
+	if cookieIndex < 0.0 {
+		let q = barnLight.OrientationQ;
+		let rotated = QuaternionRotation(-lightDir, f32x4 { -q.x, -q.y, -q.z, q.w });
+		let cookieUv = f32x2 { std::atan(rotated.y, -rotated.x) / TAU, std::acos(rotated.z) / PI };
+		let layer = (-cookieIndex - 1.0) as u32;
+
+		return cookieWrap[layer].sample(ApplyBarnCookieTransform(barnLight, cookieUv), std::Level { 0.0 }).xyz;
+	}
+
+	return Splat3(GetBarnLightSoftEdge(barnLight, ndc.xy));
+}
+
+// Fixed 3x3 gaussian weights
+export fn ComputeBarnLightShadowPcf(shadowMap: [sampled; 2]f32, shadowUv: f32x2, shadowRef: f32, texelSize: f32x2) -> f32 {
+	let level = std::Level { 0.0 };
+
+	let corners = (
+		shadowMap.compare(shadowUv + (texelSize * f32x2 { 1.0, 1.0 }), shadowRef, level)
+		+ shadowMap.compare(shadowUv + (texelSize * f32x2 { -1.0, 1.0 }), shadowRef, level)
+		+ shadowMap.compare(shadowUv + (texelSize * f32x2 { 1.0, -1.0 }), shadowRef, level)
+		+ shadowMap.compare(shadowUv + (texelSize * f32x2 { -1.0, -1.0 }), shadowRef, level)
+	) * 0.25;
+
+	if corners == 0.0 || corners == 1.0 {
+		return corners;
+	}
+
+	let edges = (
+		shadowMap.compare(shadowUv + (texelSize * f32x2 { 1.0, 0.0 }), shadowRef, level)
+		+ shadowMap.compare(shadowUv + (texelSize * f32x2 { -1.0, 0.0 }), shadowRef, level)
+		+ shadowMap.compare(shadowUv + (texelSize * f32x2 { 0.0, -1.0 }), shadowRef, level)
+		+ shadowMap.compare(shadowUv + (texelSize * f32x2 { 0.0, 1.0 }), shadowRef, level)
+	) * 0.1236;
+
+	return (corners * 0.2996) + edges + (shadowMap.compare(shadowUv, shadowRef, level) * 0.206);
+}
+
+fn GetBarnLightShadow(barnLight: &thread BarnLight, shadowMap: [sampled; 2]f32, ndc: f32x3) -> f32 {
+	if barnLight.ShadowOffsetScale.z <= 0.0 {
+		return 1.0;
+	}
+
+	let shadowUv = f32x2 { ndc.x, -ndc.y };
+	if (barnLight.Flags & BARN_LIGHT_FLAG_SWAPPED_SHADOW_AXES) != 0 {
+		shadowUv = ndc.yx;
+	}
+
+	let size = shadowMap.dimensions(0);
+	let texelSize = f32x2 { 1.0 / (size.x as f32), 1.0 / (size.y as f32) };
+	shadowUv = (shadowUv * barnLight.ShadowOffsetScale.zw) + barnLight.ShadowOffsetScale.xy;
+
+	let shadowRef = std::saturate(ndc.z + SHADOW_RECEIVER_DEPTH_BIAS);
+	let shadow = ComputeBarnLightShadowPcf(shadowMap, shadowUv, shadowRef, texelSize);
+
+	return std::mix(1.0, shadow, barnLight.ShadowScale);
+}
+
+export struct BarnLightHit {
+	Valid: b32,
+	Direction: f32x3,
+	Color: f32x3,
+	MinRoughness: f32,
+}
+
+export fn EvaluateBarnLight(barnLight: &thread BarnLight, cookie: [layer; _][sampled; 2]f32, cookieWrap: [layer; _][sampled; 2]f32, shadowMap: [sampled; 2]f32, positionWs: f32x3, bakedShadow: f32x4) -> BarnLightHit {
+	let miss = BarnLightHit { false, Splat3(0.0), Splat3(0.0), 0.0 };
+
+	let visibility = GetBarnLightVisibility(barnLight, bakedShadow);
+	if visibility == 0.0 {
+		return miss;
+	}
+
+	let inside = GetBarnLightNdc(barnLight, positionWs);
+	if !inside.Inside {
+		return miss;
+	}
+
+	let skirtFade = GetBarnLightSkirtFade(barnLight, inside.Ndc.z);
+	if skirtFade == 0.0 {
+		return miss;
+	}
+
+	let attenuation = GetBarnLightAttenuation(barnLight, positionWs, skirtFade);
+	let lightColor = barnLight.Color_Cookie.xyz * visibility * attenuation.Value;
+
+	lightColor = lightColor * GetBarnLightCookie(barnLight, cookie, cookieWrap, inside.Ndc, attenuation.Direction);
+	if lightColor.x == 0.0 && lightColor.y == 0.0 && lightColor.z == 0.0 {
+		return miss;
+	}
+
+	lightColor = lightColor * GetBarnLightShadow(barnLight, shadowMap, inside.Ndc);
+	if lightColor.x == 0.0 && lightColor.y == 0.0 && lightColor.z == 0.0 {
+		return miss;
+	}
+
+	return BarnLightHit { true, attenuation.Direction, lightColor, barnLight.MinRoughness };
+}
+
+// The diffuse light of the culled barn lights at a position. directionality is 0 for light that ignores the normal
+// and 1 for light that follows it. bakedShadow is the baked shadows of the light probes at the position.
+export fn CalculateBarnLighting[V: Readable, L: Readable](view: &V ViewConstants, lighting: &L LightingConstants, barnLights:&storage [array; _]BarnLight, cullBits: &storage [array; _]u32, cookie: [layer; _][sampled; 2]f32, cookieWrap: [layer; _][sampled; 2]f32, shadowMap: [sampled; 2]f32, positionWs: f32x3, normalWs: f32x3, directionality: f32, bakedShadow: f32x4, cullPixel: f32x2) -> f32x3 {
+	let masks = light_probes::GetCullMasks(view, positionWs, cullPixel, view.g_nLightTileBase, view.g_nLightSliceBase, view.g_nLightCullWords);
+
+	let diffuse = Splat3(0.0);
+	let word: u32 = 0;
+
+	for word < masks.Words {
+		let mask = light_probes::GetCullMaskWord(cullBits, masks, word, light_probes::GetCullLiveMask(word, lighting.g_nNumBarnLights));
+
+		for mask != 0 {
+			let bit = std::find_lsb(mask);
+			mask = mask & (mask - 1);
+
+			let barnLight = barnLights[(word * 32) + bit];
+
+			let hit = EvaluateBarnLight(&barnLight, cookie, cookieWrap, shadowMap, positionWs, bakedShadow);
+			if !hit.Valid {
+				continue;
+			}
+
+			let cosine = std::mix(1.0, std::max(std::dot(normalWs, hit.Direction), 0.0), directionality);
+			diffuse = diffuse + (hit.Color * cosine);
+		}
+
+		word += 1;
+	}
+
+	return diffuse;
+}

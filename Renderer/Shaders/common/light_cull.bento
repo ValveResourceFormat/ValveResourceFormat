@@ -1,0 +1,58 @@
+module light_cull;
+
+import std;
+import light_probes;
+import utils;
+import view_constants;
+
+using module utils;
+using view_constants::ViewConstants;
+
+export struct TileHeat {
+	Valid: b32,
+	Color: f32x3,
+}
+
+export fn GetCullPixel(view: &constant ViewConstants, fragCoordXy: f32x2, positionWs: f32x3, fromShadedPosition: b32) -> f32x2 {
+	if fromShadedPosition {
+		return light_probes::GetCullPixelFromPosition(view, positionWs);
+	}
+
+	return fragCoordXy;
+}
+
+export fn GetLightCullBinStripe(view: &constant ViewConstants, cullPixel: f32x2, positionWs: f32x3) -> f32 {
+	let remapped = std::max((cullPixel * view.g_vLightCullPixelRemap.xy) + view.g_vLightCullPixelRemap.zw, Splat2(0.0));
+
+	let tileX = std::min((remapped.x as u32) >> view.g_nLightTileShift, view.g_nLightTileCols - 1);
+	let tileY = std::min((remapped.y as u32) >> view.g_nLightTileShift, view.g_nLightTileRows - 1);
+
+	let viewDepth = std::dot(positionWs - view.g_vLightCullCameraPositionWs, view.g_vLightCullCameraDirWs);
+	let depthSlice = std::clamp(viewDepth * view.g_vLightDepthSliceParams.x, 0.0, view.g_vLightDepthSliceParams.y) as u32;
+
+	let xyDim = 1.0;
+	if ((tileX ^ tileY) & 1) != 0 {
+		xyDim = 0.85;
+	}
+
+	let zDim = 1.0;
+	if (depthSlice & 1) != 0 {
+		zDim = 0.6;
+	}
+
+	return xyDim * zDim;
+}
+
+export fn GetTileHeatmap(count: u32, busyTile: f32) -> TileHeat {
+	if count == 0 {
+		return TileHeat { false, Splat3(0.0) };
+	}
+
+	let t = std::saturate((count as f32) / busyTile) * 3.0;
+
+	let color = std::mix(f32x3 { 0.0, 0.0, 1.0 }, f32x3 { 0.0, 1.0, 0.0 }, Splat3(std::saturate(t)));
+	color = std::mix(color, f32x3 { 1.0, 1.0, 0.0 }, Splat3(std::saturate(t - 1.0)));
+	color = std::mix(color, f32x3 { 1.0, 0.0, 0.0 }, Splat3(std::saturate(t - 2.0)));
+
+	return TileHeat { true, color };
+}

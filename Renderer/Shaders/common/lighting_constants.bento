@@ -1,0 +1,48 @@
+module lighting_constants;
+
+export const MAX_LIGHTS: u32 = 256;
+export const MAX_SHADOWED_DYNAMIC_LIGHTS: u32 = 16;
+
+[[layout(.Std140)]]
+export struct LightingConstants {
+	g_vLightmapUvScale: f32x2,
+	// Reflections take each env map's debug colour from its data
+	g_nEnvMapDebugColors: u32,
+	g_nNumBarnLights: u32,
+	g_nNumLights: u32x3,
+	// How strongly the real-time shadow of the one mixed light shows, 0 to 1 as it fades between lights
+	g_flMixedShadowStrength: f32,
+	// Surface-to-sun in xyz, zero when the scene has no sun, and the minimum roughness in w
+	g_vSunDirection: f32x4,
+	// Color times brightness in rgb, flags in a
+	g_vSunColor: f32x4,
+	// One-hot baked shadow channel mask, or the baked light index in x (-1 none)
+	g_vSunLightBakedShadowMask: f32x4,
+	g_vLightPosition_Type: [array; MAX_LIGHTS]f32x4,
+	g_vLightDirection_InvRange: [array; MAX_LIGHTS]f32x4,
+	g_matLightToWorld: [array; MAX_LIGHTS]f32x4x4,
+	g_vLightColor_Brightness: [array; MAX_LIGHTS]f32x4,
+	g_vLightSpotInnerOuterConeCosines: [array; MAX_LIGHTS]f32x4,
+	g_vLightFallOff: [array; MAX_LIGHTS]f32x4,
+	// Slot in the shadow arrays in x (-1 for none), cookie slice in y (-1 for none),
+	// 1 / tan(outer cone angle) in z, fast path mode in w (-1 unlit, 0 full, 1 diffuse only)
+	g_vLightShadowParams: [array; MAX_LIGHTS]f32x4,
+	g_matLightWorldToShadow: [array; MAX_SHADOWED_DYNAMIC_LIGHTS]f32x4x4,
+	// Atlas offset in xy, atlas scale in zw
+	g_vLightShadowOffsetScale: [array; MAX_SHADOWED_DYNAMIC_LIGHTS]f32x4,
+
+	g_vEnvMapSizeConstants: f32x4,
+
+	// Per color channel, against the normal in xyz and constant in w
+	g_vAmbientLightingSH: [array; 3]f32x4,
+	// Direction the directional ambient faces in xyz, sun shadow amount in w
+	g_vAmbientDirection_ShadowAmount: f32x4,
+	// Color times intensity of the directional ambient in rgb
+	g_vAmbientDirectionColor: f32x4,
+	// Direction the specular light travels in xyz, exponent of its highlight in w
+	g_vSpecularDirection_Power: f32x4,
+	// Specular color whose highlight is lit with the albedo, in rgb
+	g_vSpecularAlbedoColor: f32x4,
+	// Specular color whose highlight is added where the sun reaches, in rgb
+	g_vSpecularLitColor: f32x4,
+}

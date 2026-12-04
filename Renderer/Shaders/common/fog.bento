@@ -1,0 +1,203 @@
+module fog;
+
+import std;
+import lighting_profile;
+import utils;
+import view_constants;
+
+using module lighting_profile;
+using module utils;
+using view_constants::ViewConstants;
+
+export fn IsFogHeightInRange(height: f32, heightScale: f32, cullingHeight: f32) -> b32 {
+	if heightScale > 0.0 {
+		return height > cullingHeight;
+	}
+
+	if heightScale < 0.0 {
+		return height < cullingHeight;
+	}
+
+	return true;
+}
+
+// A vertical exponent of 0 also leaves the height term at 1
+export fn IsGradientFogHeightInRange[M: Readable](view: &M ViewConstants, height: f32) -> b32 {
+	if view.m_vGradientFogExponents.y == 0.0 {
+		return true;
+	}
+
+	return IsFogHeightInRange(height, view.g_vGradientFogBiasAndScale.w, view.g_vGradientFogCullingParams.y);
+}
+
+fn GradientFogDistance(cameraCenteredPixelPos: f32x3) -> f32 {
+	const if ((Profile.S_LIGHTMAP_VERSION_MINOR as u32) == 1) || ((Profile.S_LIGHTMAP_VERSION_MINOR as u32) >= 3) {
+		return std::length(cameraCenteredPixelPos.xy);
+	}
+
+	return std::length(cameraCenteredPixelPos);
+}
+
+fn GradientFogDistanceSquared(cameraCenteredPixelPos: f32x3) -> f32 {
+	const if ((Profile.S_LIGHTMAP_VERSION_MINOR as u32) == 1) || ((Profile.S_LIGHTMAP_VERSION_MINOR as u32) >= 3) {
+		return std::dot(cameraCenteredPixelPos.xy, cameraCenteredPixelPos.xy);
+	}
+
+	return std::dot(cameraCenteredPixelPos, cameraCenteredPixelPos);
+}
+
+// The fog color in rgb and its opacity in a
+export fn GetGradientFog[M: Readable](view: &M ViewConstants, positionWS: f32x3, cameraCenteredPixelPos: f32x3) -> f32x4 {
+	let components = f32x2 { GradientFogDistance(cameraCenteredPixelPos), positionWS.z };
+	let scaled = (components * view.g_vGradientFogBiasAndScale.zw) + view.g_vGradientFogBiasAndScale.xy;
+	let clamped = std::clamp(scaled, Splat2(0.0001), Splat2(1.0));
+	let powered = std::pow(clamped, view.m_vGradientFogExponents);
+
+	let blend = powered.x * powered.y * view.g_vGradientFogColor_Opacity.w;
+
+	return f32x4 { view.g_vGradientFogColor_Opacity.xyz, blend };
+}
+
+// The fog color in rgb and its opacity in a
+export fn GetCubemapFog[M: Readable](view: &M ViewConstants, cube: [sampled; 6]f32, positionWS: f32x3, posRelativeToCamera: f32x3) -> f32x4 {
+	let offsetScaleBiasExponent = view.g_vCubeFog_Offset_Scale_Bias_Exponent;
+	let heightOffsetScaleExponentLog2Mip = view.g_vCubeFog_Height_Offset_Scale_Exponent_Log2Mip;
+	let direction = std::normalize(posRelativeToCamera);
+	let fogCoords = std::normalize((f32x4 { direction, 0.0 } * view.g_matvCubeFogSkyWsToOs).xyz);
+
+	if Profile.S_FOG_CUBE_BLEND_MAX {
+		let distanceTerm = std::pow(std::max(std::length(posRelativeToCamera) * offsetScaleBiasExponent.y + offsetScaleBiasExponent.x, 0.0), offsetScaleBiasExponent.w);
+
+		// Without a height range the height term is left at zero
+		let heightTerm = 0.0;
+
+		if heightOffsetScaleExponentLog2Mip.z != 0.0 {
+			heightTerm = std::pow(std::max(positionWS.z * heightOffsetScaleExponentLog2Mip.y + heightOffsetScaleExponentLog2Mip.x, 0.0), heightOffsetScaleExponentLog2Mip.z);
+		}
+
+		let cubemapFogTerm = std::max(distanceTerm, heightTerm);
+		let cubemapFogLod = std::saturate(1.0 - cubemapFogTerm * offsetScaleBiasExponent.z) * heightOffsetScaleExponentLog2Mip.w;
+
+		let cubemapFogColor = cube.sample(fogCoords, std::Level { cubemapFogLod }).xyz;
+
+		if (Profile.S_LIGHTMAP_VERSION_MINOR as u32) >= 2 {
+			cubemapFogColor = cubemapFogColor * view.g_vCubeFogCullingParams_ExposureBias_MaxOpacity.z;
+		}
+
+		return f32x4 { cubemapFogColor, std::saturate(cubemapFogTerm) };
+	}
+
+	let cubeFogComponents = f32x2 {
+		std::pow(std::max(std::length(posRelativeToCamera) * offsetScaleBiasExponent.y + offsetScaleBiasExponent.x, 0.0001), offsetScaleBiasExponent.w),
+		std::pow(std::max(positionWS.z * heightOffsetScaleExponentLog2Mip.y + heightOffsetScaleExponentLog2Mip.x, 0.0001), heightOffsetScaleExponentLog2Mip.z),
+	};
+
+	let cubemapFogBlend = std::saturate(cubeFogComponents.x) * std::saturate(cubeFogComponents.y);
+	let cubemapFogLod = std::saturate(1.0 - cubemapFogBlend * offsetScaleBiasExponent.z) * heightOffsetScaleExponentLog2Mip.w;
+	let cubemapFogOpacity = std::saturate(cubemapFogBlend) * view.g_vCubeFogCullingParams_ExposureBias_MaxOpacity.w;
+
+	let cubemapFogColor = cube.sample(fogCoords, std::Level { cubemapFogLod }).xyz;
+	cubemapFogColor = cubemapFogColor * view.g_vCubeFogCullingParams_ExposureBias_MaxOpacity.z;
+
+	return f32x4 { cubemapFogColor, cubemapFogOpacity };
+}
+
+// The volumetric fog between the camera and a position: the light it scatters in rgb, the transmittance in a
+export fn GetVolumetricFog[M: Readable](view: &M ViewConstants, volume: [sampled; 3]f32, positionWS: f32x3) -> f32x4 {
+	let clipPos = view.g_matWorldToProjection * f32x4 { positionWS, 1.0 };
+	let viewDepth = std::dot(positionWS - view.g_vCameraPositionWs, view.g_vCameraDirWs);
+
+	let xy = (clipPos.xy / Splat2(clipPos.w)) * 0.5 + Splat2(0.5);
+	let sliceDepth = std::saturate((viewDepth - view.g_vVolumetricFogNearRange.x) / view.g_vVolumetricFogNearRange.y);
+
+	let z = std::sqrt(sliceDepth);
+	if view.g_vVolumetricFogDepthWarp.x > 0.0 {
+		z = std::log2(sliceDepth * view.g_vVolumetricFogDepthWarp.x + 1.0) * view.g_vVolumetricFogDepthWarp.y;
+	}
+
+	return volume.sample(f32x3 { xy, z }, std::Level { 0.0 });
+}
+
+// Whether the pixel takes gradient fog. Versions 0 and 1 cull by horizontal distance and a fixed side of the
+// height; later ones skip the pixels where the fog is zero anyway.
+fn HasGradientFog(cullingParams: f32x2, heightInRange: b32, positionWS: f32x3, cameraCenteredPixelPos: f32x3) -> b32 {
+	const if (Profile.S_LIGHTMAP_VERSION_MINOR as u32) == 1 {
+		let horizontalDistanceQuadratic = std::dot(cameraCenteredPixelPos.xy, cameraCenteredPixelPos.xy);
+		return (horizontalDistanceQuadratic > cullingParams.x) && (positionWS.z < cullingParams.y);
+	}
+
+	const if (Profile.S_LIGHTMAP_VERSION_MINOR as u32) == 0 {
+		let horizontalDistanceQuadratic = std::dot(cameraCenteredPixelPos.xy, cameraCenteredPixelPos.xy);
+		return (horizontalDistanceQuadratic > cullingParams.x) || (positionWS.z > cullingParams.y);
+	}
+
+	let distanceQuadratic = GradientFogDistanceSquared(cameraCenteredPixelPos);
+	return (distanceQuadratic > cullingParams.x) && heightInRange;
+}
+
+// Whether the pixel takes cubemap fog
+fn HasCubemapFog(params: f32x4, heightScale: f32, positionWS: f32x3, cameraCenteredPixelPos: f32x3) -> b32 {
+	let pastCubeFogStart = std::dot(cameraCenteredPixelPos, cameraCenteredPixelPos) > params.x;
+
+	const if Profile.S_FOG_CUBE_BLEND_MAX {
+		return pastCubeFogStart || (positionWS.z > params.y);
+	}
+
+	return pastCubeFogStart && IsFogHeightInRange(positionWS.z, heightScale, params.y);
+}
+
+// Fog applied to a colour, with the material taking all of every fog type
+export fn ApplyFog[M: Readable](view: &M ViewConstants, fogEnabled: b32, cube: [sampled; 6]f32, volume: [sampled; 3]f32, pixelColorIn: f32x3, positionWS: f32x3) -> f32x3 {
+	let pixelColor = pixelColorIn;
+
+	if !fogEnabled {
+		return pixelColor;
+	}
+
+	let cameraCenteredPixelPos = positionWS - view.g_vCameraPositionWs;
+
+	if view.g_bFogTypeEnabled.y {
+		if HasGradientFog(view.g_vGradientFogCullingParams, IsGradientFogHeightInRange(view, positionWS.z), positionWS, cameraCenteredPixelPos) {
+			let fog = GetGradientFog(view, positionWS, cameraCenteredPixelPos);
+			pixelColor = std::mix(pixelColor, fog.xyz, Splat3(fog.w));
+		}
+	}
+
+	if view.g_bFogTypeEnabled.z {
+		if HasCubemapFog(view.g_vCubeFogCullingParams_ExposureBias_MaxOpacity, view.g_vCubeFog_Height_Offset_Scale_Exponent_Log2Mip.y, positionWS, cameraCenteredPixelPos) {
+			let fog = GetCubemapFog(view, cube, positionWS, cameraCenteredPixelPos);
+			pixelColor = std::mix(pixelColor, fog.xyz, Splat3(fog.w));
+		}
+	}
+
+	if view.g_bFogTypeEnabled.x {
+		let fog = GetVolumetricFog(view, volume, positionWS);
+		pixelColor = fog.xyz + pixelColor * fog.w;
+	}
+
+	return pixelColor;
+}
+
+// The factor additive contributions fade by, from every fog type with no culling
+export fn GetFogAttenuation[M: Readable](view: &M ViewConstants, fogEnabled: b32, cube: [sampled; 6]f32, volume: [sampled; 3]f32, positionWS: f32x3) -> f32 {
+	if !fogEnabled {
+		return 1.0;
+	}
+
+	let cameraCenteredPixelPos = positionWS - view.g_vCameraPositionWs;
+	let attenuation = 1.0;
+
+	if view.g_bFogTypeEnabled.y {
+		attenuation = attenuation * (1.0 - GetGradientFog(view, positionWS, cameraCenteredPixelPos).w);
+	}
+
+	if view.g_bFogTypeEnabled.z {
+		attenuation = attenuation * (1.0 - GetCubemapFog(view, cube, positionWS, cameraCenteredPixelPos).w);
+	}
+
+	if view.g_bFogTypeEnabled.x {
+		attenuation = attenuation * GetVolumetricFog(view, volume, positionWS).w;
+	}
+
+	return std::saturate(attenuation);
+}

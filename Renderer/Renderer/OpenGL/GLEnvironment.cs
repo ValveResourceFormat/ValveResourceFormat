@@ -1,6 +1,7 @@
 using System.Threading;
 using Microsoft.Extensions.Logging;
 using OpenTK.Graphics.OpenGL;
+using ValveResourceFormat.Renderer.Shaders;
 
 namespace ValveResourceFormat.Renderer;
 
@@ -63,6 +64,56 @@ public static class GLEnvironment
     /// </summary>
     public static string? GpuRendererAndDriver { get; private set; }
 
+    /// <summary>Gets the shader extensions the context has, which let the Bento generator skip their lowerings.</summary>
+    internal static ShokadoGlOptions ShaderGenerationOptions { get; private set; }
+
+    private static ShokadoGlOptions GetShaderGenerationOptions(HashSet<string> extensions)
+    {
+        var options = ShokadoGlOptions.None;
+
+        if (extensions.Contains("GL_EXT_demote_to_helper_invocation"))
+        {
+            options |= ShokadoGlOptions.DemoteToHelperInvocation;
+        }
+
+        if (extensions.Contains("GL_EXT_integer_dot_product"))
+        {
+            options |= ShokadoGlOptions.IntegerDotProduct;
+        }
+
+        if (extensions.Contains("GL_INTEL_shader_integer_functions2"))
+        {
+            options |= ShokadoGlOptions.ShaderIntegerFunctions2;
+        }
+
+        if (extensions.Contains("GL_AMD_shader_trinary_minmax"))
+        {
+            options |= ShokadoGlOptions.ShaderTrinaryMinmax;
+        }
+
+        if (extensions.Contains("GL_EXT_shader_atomic_float"))
+        {
+            options |= ShokadoGlOptions.ShaderAtomicFloat;
+        }
+
+        if (extensions.Contains("GL_EXT_shader_atomic_float2"))
+        {
+            options |= ShokadoGlOptions.ShaderAtomicFloat2;
+        }
+
+        if (extensions.Contains("GL_EXT_shader_atomic_int64"))
+        {
+            options |= ShokadoGlOptions.ShaderAtomicInt64;
+        }
+
+        if (extensions.Contains("GL_KHR_shader_subgroup_rotate"))
+        {
+            options |= ShokadoGlOptions.ShaderSubgroupRotate;
+        }
+
+        return options;
+    }
+
     /// <summary>
     /// Initializes the OpenGL environment and queries capabilities.
     /// </summary>
@@ -103,6 +154,8 @@ public static class GLEnvironment
             var extension = GL.GetString(StringNameIndexed.Extensions, i);
             extensions.Add(extension);
         }
+
+        ShaderGenerationOptions = GetShaderGenerationOptions(extensions);
 
         // not supported on Intel integrated drivers
         IndirectCountSupported = extensions.Contains("GL_ARB_indirect_parameters") && vendor != "Intel";

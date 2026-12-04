@@ -1,0 +1,138 @@
+module lighting_indirect;
+
+import std;
+import envmap;
+import light_probes;
+import lighting_constants;
+import lighting_profile;
+import surface_types;
+import texturing;
+import utils;
+import view_constants;
+
+using module lighting_profile;
+using module surface_types;
+using module utils;
+using lighting_constants::LightingConstants;
+using view_constants::ViewConstants;
+
+const LIGHTMAP_DIRECTION_MIN_Z: f32 = 0.0872;
+
+export struct IndirectLighting {
+	DiffuseIndirect: f32x3,
+	SpecularIndirect: f32x3,
+	TransmissiveDirect: f32x3,
+	EnvMapsIterated: u32,
+}
+
+fn ShadeDirectionalLightmap(irradianceColor: f32x3, nonDirectional: f32x3, lightVectorTs: f32x3, lightVectorZ: f32, normalTs: f32x3) -> f32x3 {
+	let NoL = ClampToPositive(std::dot(lightVectorTs, normalTs));
+
+	return (((irradianceColor - nonDirectional) * NoL) / lightVectorZ) + nonDirectional;
+}
+
+fn ComputeLightmapShading(irradianceColor: f32x3, irradianceDirection: f32x3, mat: &thread MaterialProperties) -> f32x3 {
+	let directionMaxXy = std::sqrt(1.0 - (LIGHTMAP_DIRECTION_MIN_Z * LIGHTMAP_DIRECTION_MIN_Z));
+
+	let tangentSpaceXy = (irradianceDirection.xy * 2.0) - Splat2(1.0);
+	tangentSpaceXy = tangentSpaceXy * (directionMaxXy / std::max(directionMaxXy, std::length(tangentSpaceXy)));
+
+	let sinThetaSquared = std::dot(tangentSpaceXy, tangentSpaceXy);
+	let cosTheta = std::sqrt(1.0 - sinThetaSquared);
+
+	let curvature = texturing::GetCurvature(mat.GeometricNormal, mat.PositionWs);
+	let flatness = std::smoothstep(0.1, 0.01, curvature) * 0.8;
+	let zScale = std::mix(1.0, std::mix(0.1, 2.0, std::saturate((1.0 - cosTheta) * 1.5)), flatness);
+
+	let tangentSpaceLightVector = std::normalize(f32x3 { tangentSpaceXy, cosTheta * zScale });
+
+	let nonDirectional = irradianceColor * std::saturate(irradianceDirection.z);
+
+	let normalTs = texturing::CalculateTangentNormal(mat.Normal, mat.GeometricNormal, mat.Tangent, mat.Bitangent);
+
+	return ShadeDirectionalLightmap(irradianceColor, nonDirectional, tangentSpaceLightVector, tangentSpaceLightVector.z, normalTs);
+}
+
+export fn CalculateLightmapDiffuse(irradiance: [layer; _][sampled; 2]f32, directional: [layer; _][sampled; 2]f32, lightmapUv: f32x2, mat: &thread MaterialProperties) -> f32x3 {
+	let irradianceColor = irradiance[0].sample(lightmapUv).xyz;
+	let irradianceDirection = directional[0].sample(lightmapUv).xyz;
+
+	return ComputeLightmapShading(irradianceColor, irradianceDirection, mat);
+}
+
+export fn SampleLightmapChartDebug(charts: [layer; _][sampled; 2]f32, lightmapUv: f32x2) -> f32x3 {
+	return charts[0].sample(lightmapUv).xyz;
+}
+
+fn GetEnvironmentReflectionScale(envBrdf: envmap::EnvBrdf) -> f32x3 {
+	if BakedLightShadowMask() {
+		return envBrdf.SingleScatter + envBrdf.MultiScatter;
+	}
+
+	return envBrdf.SingleScatter;
+}
+
+fn ApplyMultiscatter(indirect: &thread IndirectLighting, envBrdf: envmap::EnvBrdf) {
+	if !BakedLightShadowMask() {
+		indirect.SpecularIndirect = indirect.SpecularIndirect + (envBrdf.MultiScatter * indirect.DiffuseIndirect);
+	}
+
+	let diffuseEnergy = Splat3(1.0) - (envBrdf.SingleScatter + envBrdf.MultiScatter);
+
+	if !BakedLightShadowMask() {
+		diffuseEnergy = std::max(diffuseEnergy, Splat3(0.0));
+	}
+
+	indirect.DiffuseIndirect = indirect.DiffuseIndirect * diffuseEnergy;
+}
+
+export fn CalculateIndirectLighting(view: &constant ViewConstants, lighting: &constant LightingConstants, envMaps: &constant light_probes::EnvMapArray, cullBits: &storage [array; _]u32, environmentMap: [layer; _][sampled; 6]f32, brdfLut: [layer; _][sampled; 2]f32, mat: &thread MaterialProperties, flags: SurfaceFlags, bakedDiffuse: f32x3, hasBakedLighting: b32, objectEnvMap: u32, cullPixel: f32x2, probeBackLight: f32x3) -> IndirectLighting {
+	let indirect = IndirectLighting { Splat3(0.3), Splat3(0.0), Splat3(0.0), 0 };
+
+	if hasBakedLighting {
+		indirect.DiffuseIndirect = bakedDiffuse;
+	}
+
+	if flags.Transmissive {
+		indirect.TransmissiveDirect = probeBackLight * mat.TransmissiveColor;
+	}
+
+	let envBrdf = envmap::EnvBRDF(brdfLut, mat.SpecularColor, mat.IsometricRoughness, mat.Normal, mat.ViewDir);
+
+	let environment = envmap::GetEnvironmentNoBRDF(view, lighting, envMaps, cullBits, environmentMap, mat, flags, objectEnvMap, cullPixel, 1.0);
+	let environmentLuma = std::dot(f32x4 { mat.Normal, 1.0 }, environment.NormalizationSH);
+
+	let specular = environment.Color * GetEnvironmentReflectionScale(envBrdf);
+	let normalization = envmap::GetEnvMapNormalization(view, mat.IsometricRoughness, environmentLuma, indirect.DiffuseIndirect);
+
+	indirect.SpecularIndirect = specular * normalization;
+	indirect.EnvMapsIterated = environment.EnvMapsIterated;
+
+	if !hasBakedLighting {
+		let roughness = mat.Roughness;
+		mat.Roughness = Splat2(1.0);
+
+		let diffuseEnvironment = envmap::GetEnvironmentNoBRDF(view, lighting, envMaps, cullBits, environmentMap, mat, flags, objectEnvMap, cullPixel, 1.0);
+
+		mat.Roughness = roughness;
+
+		indirect.DiffuseIndirect = diffuseEnvironment.Color;
+		indirect.EnvMapsIterated = indirect.EnvMapsIterated + diffuseEnvironment.EnvMapsIterated;
+	}
+
+	ApplyMultiscatter(&indirect, envBrdf);
+
+	return indirect;
+}
+
+export fn ApplyAmbientOcclusion(terms: &thread LightingTerms, mat: &thread MaterialProperties, directDiffuseAO: f32, directSpecularAO: f32) {
+	let specularAO = std::min(1.0, mat.SpecularAO);
+
+	let directAODiffuse = std::mix(1.0, mat.DiffuseAO, directDiffuseAO);
+	let directAOSpecular = std::mix(1.0, specularAO, directSpecularAO);
+
+	terms.DiffuseDirect = terms.DiffuseDirect * directAODiffuse;
+	terms.DiffuseIndirect = terms.DiffuseIndirect * mat.DiffuseAO;
+	terms.SpecularDirect = terms.SpecularDirect * directAOSpecular;
+	terms.SpecularIndirect = terms.SpecularIndirect * specularAO;
+}

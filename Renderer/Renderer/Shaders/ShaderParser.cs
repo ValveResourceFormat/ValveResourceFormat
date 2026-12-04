@@ -475,30 +475,10 @@ namespace ValveResourceFormat.Renderer.Shaders
                     uniformName = aliasedName;
                 }
 
-                parsedData.Uniforms.Add(uniformName);
+                var isSampler = uniformType.StartsWith("sampler", StringComparison.Ordinal);
 
-                if (uniformType.StartsWith("sampler", StringComparison.Ordinal) && MaterialLoader.IsReservedTexture(uniformName))
-                {
-                    parsedData.ReservedTextures.Add(uniformName);
-                }
-
-                if (match.Groups["SrgbRead"].Success)
-                {
-                    parsedData.SrgbUniforms.Add(uniformName);
-                }
-                if (match.Groups["SamplerUserConfig"].Success)
-                {
-                    parsedData.SamplerUserConfigUniforms.Add(uniformName);
-                }
-                if (match.Groups["RepresentativeTexture"].Success)
-                {
-                    if (parsedData.RepresentativeTexture != null && parsedData.RepresentativeTexture != uniformName)
-                    {
-                        throw new ShaderCompilerException($"Line {file.LineNumber} in '{file.Name}' marks '{uniformName}' as the representative texture, but '{parsedData.RepresentativeTexture}' already is");
-                    }
-
-                    parsedData.RepresentativeTexture = uniformName;
-                }
+                AddUniformAnnotations(parsedData, uniformName, isSampler, match.Groups["SrgbRead"].Success,
+                    match.Groups["SamplerUserConfig"].Success, match.Groups["RepresentativeTexture"].Success, file.Name, file.LineNumber);
 
                 var arrayText = match.Groups["Array"].Value;
                 var typeBracket = uniformType.IndexOf('[', StringComparison.Ordinal);
@@ -706,6 +686,39 @@ namespace ValveResourceFormat.Renderer.Shaders
             }
         }
 
+        // Records a uniform and its annotations
+        private static void AddUniformAnnotations(ParsedShaderData parsedData, string name, bool isSampler, bool srgbRead, bool samplerUserConfig, bool representativeTexture, string fileName, int lineNumber)
+        {
+            parsedData.Uniforms.Add(name);
+
+            if (isSampler && MaterialLoader.IsReservedTexture(name))
+            {
+                parsedData.ReservedTextures.Add(name);
+            }
+
+            if (srgbRead)
+            {
+                parsedData.SrgbUniforms.Add(name);
+            }
+
+            if (samplerUserConfig)
+            {
+                parsedData.SamplerUserConfigUniforms.Add(name);
+            }
+
+            if (!representativeTexture)
+            {
+                return;
+            }
+
+            if (parsedData.RepresentativeTexture != null && parsedData.RepresentativeTexture != name)
+            {
+                throw new ShaderCompilerException($"Line {lineNumber} in '{fileName}' marks '{name}' as the representative texture, but '{parsedData.RepresentativeTexture}' already is");
+            }
+
+            parsedData.RepresentativeTexture = name;
+        }
+
         internal static readonly Dictionary<ShaderProgramType, string> ProgramTypeToExtension = new()
         {
             { ShaderProgramType.Vertex, "vert" },
@@ -722,24 +735,32 @@ namespace ValveResourceFormat.Renderer.Shaders
             return ExtensionToProgramType.GetValueOrDefault(ext, ShaderProgramType.Max);
         }
 
+        private sealed record DiscoveredShaders(Dictionary<string, bool[]> Stages, HashSet<string> Bento);
+
+        private DiscoveredShaders discoveredShaders;
+
         /// <summary>Gets each shader base name with its available stages (vertex, fragment, compute), from mounted directories, disk or the assembly manifest.</summary>
-        public Dictionary<string, bool[]> AvailableShaders { get; private set; }
+        public Dictionary<string, bool[]> AvailableShaders => discoveredShaders.Stages;
+
+        /// <summary>Gets the names of the shaders that are a <c>.bento</c> file, which take precedence over GLSL stage files of the same name.</summary>
+        internal HashSet<string> BentoShaders => discoveredShaders.Bento;
 
         /// <summary>Initializes a new instance of the <see cref="ShaderParser"/> class and discovers all available shader files.</summary>
         public ShaderParser()
         {
-            AvailableShaders = GetAvailableShaders();
+            discoveredShaders = DiscoverShaders();
         }
 
         /// <summary>Rediscovers the available shader files, picking up changes to <see cref="ShaderRegistry"/>.</summary>
         internal void RefreshAvailableShaders()
         {
-            AvailableShaders = GetAvailableShaders();
+            discoveredShaders = DiscoverShaders();
         }
 
-        private static Dictionary<string, bool[]> GetAvailableShaders()
+        private static DiscoveredShaders DiscoverShaders()
         {
             Dictionary<string, bool[]> availableShaders = [];
+            HashSet<string> bentoShaders = [];
 
             void LogShaderStage(string shaderName, ShaderProgramType shaderType)
             {
@@ -757,25 +778,41 @@ namespace ValveResourceFormat.Renderer.Shaders
                 stages[(int)shaderType] = true;
             }
 
-            // Entry points are named by their folder and file, without stage and extension (e.g. hlvr/vr_simple)
-            void LogShaderFile(string relativePath)
+            // A Bento shader replaces the stage files of its name
+            void LogBentoShader(string shaderName)
             {
-                if (relativePath.Length <= ShaderFileExtension.Length)
+                if (!IsBentoShaderFile(shaderName + BentoExtension))
                 {
                     return;
                 }
 
-                LogShaderStage(relativePath[..^ShaderFileExtension.Length], GetTypeFromFileName(relativePath));
+                availableShaders.TryAdd(shaderName, new bool[3]);
+                bentoShaders.Add(shaderName);
             }
 
-            foreach (var file in ShaderRegistry.EnumerateShaderFiles($"*{SlangExtension}"))
+            // Entry points are named by their folder and file, without stage and extension (e.g. hlvr/vr_simple)
+            void LogShaderFile(string relativePath)
+            {
+                if (relativePath.EndsWith(BentoExtension, StringComparison.Ordinal))
+                {
+                    LogBentoShader(relativePath[..^BentoExtension.Length]);
+                    return;
+                }
+
+                if (relativePath.Length > ShaderFileExtension.Length && relativePath.EndsWith(SlangExtension, StringComparison.Ordinal))
+                {
+                    LogShaderStage(relativePath[..^ShaderFileExtension.Length], GetTypeFromFileName(relativePath));
+                }
+            }
+
+            foreach (var file in ShaderRegistry.EnumerateShaderFiles("*"))
             {
                 LogShaderFile(file);
             }
 
             if (ShaderSourceDirectory != null)
             {
-                foreach (var file in ShaderRegistry.EnumerateEntryFiles(ShaderSourceDirectory, $"*{SlangExtension}"))
+                foreach (var file in ShaderRegistry.EnumerateEntryFiles(ShaderSourceDirectory, "*"))
                 {
                     LogShaderFile(file);
                 }
@@ -784,17 +821,22 @@ namespace ValveResourceFormat.Renderer.Shaders
             {
                 var resources = Assembly.GetExecutingAssembly().GetManifestResourceNames()
                     .Where(static r => r.StartsWith(ShaderDirectory, StringComparison.Ordinal))
-                    .Where(static r => r.EndsWith(SlangExtension, StringComparison.Ordinal));
+                    .Where(static r => r.EndsWith(SlangExtension, StringComparison.Ordinal) || r.EndsWith(BentoExtension, StringComparison.Ordinal));
                 foreach (var resource in resources)
                 {
                     // Folders are separated by dots in resource names, shader names have none
+                    if (resource.EndsWith(BentoExtension, StringComparison.Ordinal))
+                    {
+                        LogBentoShader(resource[ShaderDirectory.Length..^BentoExtension.Length].Replace('.', '/'));
+                        continue;
+                    }
+
                     var shaderName = resource[ShaderDirectory.Length..^ShaderFileExtension.Length].Replace('.', '/');
-                    var shaderType = GetTypeFromFileName(resource);
-                    LogShaderStage(shaderName, shaderType);
+                    LogShaderStage(shaderName, GetTypeFromFileName(resource));
                 }
             }
 
-            return availableShaders;
+            return new DiscoveredShaders(availableShaders, bentoShaders);
         }
 
         /// <summary>
@@ -804,7 +846,15 @@ namespace ValveResourceFormat.Renderer.Shaders
         /// <param name="name">Root relative shader file name using forward slashes (e.g. <c>common/lighting.slang</c>).</param>
         private static Stream GetShaderStream(string name)
         {
-            return ShaderRegistry.TryOpenShaderFile(name) ?? GetBuiltinShaderStream(name);
+            return TryGetShaderStream(name)
+                ?? throw new FileNotFoundException($"Shader file '{name}' was not found on disk or among the embedded shaders.", name);
+        }
+
+        /// <summary>Opens a shader source file like <see cref="GetShaderStream"/>, or returns <see langword="null"/> when there is none.</summary>
+        /// <param name="name">Root relative shader file name using forward slashes.</param>
+        internal static Stream? TryGetShaderStream(string name)
+        {
+            return ShaderRegistry.TryOpenShaderFile(name) ?? TryGetBuiltinShaderStream(name);
         }
 
         private const string ShaderSourceDirectoryMetadataKey = "ShaderSourceDirectory";
@@ -834,7 +884,7 @@ namespace ValveResourceFormat.Renderer.Shaders
             return null;
         }
 
-        private static Stream GetBuiltinShaderStream(string name)
+        private static Stream? TryGetBuiltinShaderStream(string name)
         {
             if (ShaderSourceDirectory != null)
             {
@@ -847,10 +897,8 @@ namespace ValveResourceFormat.Renderer.Shaders
             }
 
             var resourceName = $"{ShaderDirectory}{name.Replace('/', '.')}";
-            var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName)
-                ?? throw new FileNotFoundException($"Shader file '{name}' was not found on disk or among the embedded shaders.", name);
 
-            return stream;
+            return Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName);
         }
 
         private static FileStream OpenShaderFile(string path)

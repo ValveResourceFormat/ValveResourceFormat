@@ -33,7 +33,7 @@ namespace ValveResourceFormat.Renderer.Shaders
 
             // Every entry point with a vertex or compute stage, including the shaders in the game folders
             var allShaders = Parser.AvailableShaders
-                .Where(static shader => shader.Value[(int)ShaderProgramType.Vertex] || shader.Value[(int)ShaderProgramType.Compute])
+                .Where(shader => Parser.BentoShaders.Contains(shader.Key) || shader.Value[(int)ShaderProgramType.Vertex] || shader.Value[(int)ShaderProgramType.Compute])
                 .Select(static shader => shader.Key)
                 .Order(StringComparer.Ordinal)
                 .ToArray();
@@ -150,8 +150,9 @@ namespace ValveResourceFormat.Renderer.Shaders
                     .Where(static x => !x.Key.StartsWith("GameVfx_", StringComparison.Ordinal))
                     .ToDictionary();
                 var variants = parsed.Defines.Keys.Where(static x => x.StartsWith("GameVfx_", StringComparison.Ordinal));
-                var sourceLines = parsed.SourceFileLines;
-                var maxValues = ExtractMaxDefineValues(defines, sourceLines);
+                var maxValues = parsed.IsBento
+                    ? GetBentoMaxDefineValues(parsed)
+                    : ExtractMaxDefineValues(defines, parsed.SourceFileLines);
 
                 foreach (var define in defines.Keys)
                 {
@@ -209,6 +210,18 @@ namespace ValveResourceFormat.Renderer.Shaders
                     CompileVariant(vfxName, shaderName, allDefines);
                 }
             }
+        }
+
+        private static Dictionary<string, int> GetBentoMaxDefineValues(ParsedShaderData parsed)
+        {
+            var maxValues = new Dictionary<string, int>();
+
+            foreach (var field in parsed.BentoFeatures)
+            {
+                maxValues[field.Combo] = field.Max;
+            }
+
+            return maxValues;
         }
 
         private static Dictionary<string, int> ExtractMaxDefineValues(Dictionary<string, byte> defines, List<List<string>> allSourceLines)

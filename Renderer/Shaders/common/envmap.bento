@@ -1,0 +1,254 @@
+module envmap;
+
+import std;
+import lighting_constants;
+import lighting_profile;
+import light_probes;
+import pbr;
+import render_modes;
+import surface_types;
+import utils;
+import view_constants;
+
+using module lighting_profile;
+using module render_modes;
+using module surface_types;
+using module utils;
+using lighting_constants::LightingConstants;
+using view_constants::ViewConstants;
+using light_probes::EnvMapArray;
+using light_probes::EnvMapData;
+
+const NO_ENV_MAP: u32 = 0xFFFF;
+
+export struct EnvironmentSample {
+	Color: f32x3,
+	NormalizationSH: f32x4,
+	EnvMapsIterated: u32,
+}
+
+export struct EnvBrdf {
+	SingleScatter: f32x3,
+	MultiScatter: f32x3,
+}
+
+fn CubemapBoxIntersection(envMapLocalPos: f32x3, localReflectionVector: f32x3, envMapBoxMin: f32x3, envMapBoxMax: f32x3) -> f32x3 {
+	let firstPlaneIntersect = (envMapBoxMin - envMapLocalPos) / localReflectionVector;
+	let secondPlaneIntersect = (envMapBoxMax - envMapLocalPos) / localReflectionVector;
+
+	let furthestPlane = std::max(firstPlaneIntersect, secondPlaneIntersect);
+	let distance = std::abs(Min3(furthestPlane));
+
+	return envMapLocalPos + (localReflectionVector * distance);
+}
+
+fn GetEnvMapLOD(view: &constant ViewConstants, lighting: &constant LightingConstants, roughness: f32) -> f32 {
+	if view.g_iRenderMode == renderMode_Cubemaps {
+		return std::sin(view.g_flTime * 3.0);
+	}
+
+	let lastMip = lighting.g_vEnvMapSizeConstants.x;
+
+	if BakedLightShadowMask() {
+		lastMip = lastMip - 1.0;
+	}
+
+	return roughness * lastMip;
+}
+
+export fn GetEnvMapNormalization(view: &constant ViewConstants, rough: f32, bakedLuma: f32, irradiance: f32x3) -> f32 {
+	if view.g_iRenderMode == renderMode_Cubemaps {
+		return 1.0;
+	}
+
+	if bakedLuma <= 0.0 {
+		return 1.0;
+	}
+
+	let normalizationMax = 3.0;
+
+	if BakedLightShadowMask() {
+		normalizationMax = 1.0;
+	}
+
+	let ceiling = RemapValClamped(rough, 0.0, 1.0, 1.0, normalizationMax);
+
+	return std::min(GetLuma(irradiance) / bakedLuma, ceiling);
+}
+
+fn GetDominantReflectionFactor(roughnessSquared: f32) -> f32 {
+	let smoothness = std::saturate(1.0 - roughnessSquared);
+
+	return smoothness * (std::sqrt(smoothness) + roughnessSquared);
+}
+
+export fn GetDominantReflectionDirection(mat: &thread MaterialProperties, reflectionNormal: f32x3) -> f32x3 {
+	let R = std::reflect(-mat.ViewDir, reflectionNormal);
+	let roughnessSquared = Pow2(std::max(mat.Roughness.x, mat.Roughness.y));
+
+	return std::mix(reflectionNormal, R, Splat3(GetDominantReflectionFactor(roughnessSquared)));
+}
+
+export fn EnvBRDF(lut: [layer; _][sampled; 2]f32, specColor: f32x3, perceptualRoughness: f32, normal: f32x3, viewDir: f32x3) -> EnvBrdf {
+	let NdotV = ClampToPositive(std::dot(normal, viewDir));
+	let brdfLut = pbr::SampleBrdfLut(lut, perceptualRoughness, NdotV);
+
+	let singleScatter = std::mix(Splat3(brdfLut.x), Splat3(brdfLut.y), specColor);
+
+	let energyMissing = 1.0 - brdfLut.y;
+	let averageFresnel = specColor + ((Splat3(1.0) - specColor) * (1.0 / 21.0));
+
+	let multiScatter = ((singleScatter * averageFresnel) / (Splat3(1.0) - (averageFresnel * energyMissing))) * energyMissing;
+
+	return EnvBrdf { singleScatter, multiScatter };
+}
+
+fn CalculateAnisoCubemapWarpVector(mat: &thread MaterialProperties) -> f32x3 {
+	let roughnessOverRoughness = mat.Roughness / f32x2 { mat.Roughness.y, mat.Roughness.x };
+	let warpDirection = std::mix(mat.AnisotropicBitangent, mat.AnisotropicTangent, Splat3(std::step(roughnessOverRoughness.y, roughnessOverRoughness.x)));
+
+	let warpAmount = (1.0 - std::min(roughnessOverRoughness.x, roughnessOverRoughness.y)) * 0.5;
+	let warpedVector = std::normalize(std::cross(std::cross(mat.ViewDir, warpDirection), warpDirection));
+
+	return std::normalize(std::mix(mat.Normal, warpedVector, Splat3(warpAmount)));
+}
+
+fn GetCorrectedSampleCoords(R: f32x3, envData: &constant EnvMapData, envMapLocalPos: f32x3, roughness: f32) -> f32x3 {
+	let localReflectionVector = (envData.WorldToLocal * f32x4 { R, 0.0 }).xyz;
+
+	if BakedLightShadowMask() {
+		let boxIntersection = CubemapBoxIntersection(envMapLocalPos, localReflectionVector, envData.BoxMins, envData.BoxMaxs);
+
+		return std::mix(boxIntersection, localReflectionVector, Splat3(roughness));
+	}
+
+	if envData.ProjectionType == 1 {
+		return std::normalize(CubemapBoxIntersection(envMapLocalPos, localReflectionVector, envData.BoxMins, envData.BoxMaxs));
+	}
+
+	return localReflectionVector;
+}
+
+fn GetEnvMapEdgeFade(envData: &constant EnvMapData, envMapLocalPos: f32x3) -> f32 {
+	let fadeFromMin = std::saturate((envMapLocalPos - envData.BoxMins) * envData.InvEdgeWidth.xyz);
+	let fadeFromMax = std::saturate((envData.BoxMaxs - envMapLocalPos) * envData.InvEdgeWidth.xyz);
+
+	return std::min(Min3(fadeFromMin), Min3(fadeFromMax));
+}
+
+fn AddEnvMapSample(sum: &thread EnvironmentSample, lighting: &constant LightingConstants, environmentMap: [layer; _][sampled; 6]f32, envData: &constant EnvMapData, envMapLocalPos: f32x3, R: f32x3, roughness: f32, lod: f32, weight: f32) {
+	if lighting.g_nEnvMapDebugColors != 0 {
+		sum.Color = sum.Color + (envData.Color * weight);
+
+		return;
+	}
+
+	let coords = GetCorrectedSampleCoords(R, envData, envMapLocalPos, roughness);
+	let envSample = environmentMap[envData.ArrayIndex].sample(coords, std::Level { lod });
+
+	let color = envSample.xyz;
+	if BakedLightingRgbm() && lighting.g_vEnvMapSizeConstants.z != 0.0 {
+		color = DecodeBakedLightRgbm(envSample);
+	}
+
+	sum.Color = sum.Color + (color * weight);
+	sum.NormalizationSH = sum.NormalizationSH + (envData.NormalizationSH * weight);
+}
+
+fn BlendEnvMaps(view: &constant ViewConstants, lighting: &constant LightingConstants, envMaps: &constant EnvMapArray, cullBits: &storage [array; _]u32, environmentMap: [layer; _][sampled; 6]f32, positionWs: f32x3, R: f32x3, perceptualRoughness: f32, lod: f32, objectEnvMap: u32, cullPixel: f32x2) -> EnvironmentSample {
+	let result = EnvironmentSample { Splat3(0.0), f32x4 { 0.0, 0.0, 0.0, 0.0 }, 0 };
+
+	if objectEnvMap == NO_ENV_MAP {
+		return result;
+	}
+
+	if !BakedLightShadowMask() {
+		let objectEnvData = &envMaps.envMaps[objectEnvMap];
+		let objectLocalPos = (objectEnvData.WorldToLocal * f32x4 { positionWs, 1.0 }).xyz;
+
+		result.EnvMapsIterated = 1;
+		AddEnvMapSample(&result, lighting, environmentMap, objectEnvData, objectLocalPos, R, perceptualRoughness, lod, 1.0);
+
+		return result;
+	}
+
+	let totalWeight = 0.01;
+	let continueLoop = true;
+
+	let masks = light_probes::GetCullMasks(view, positionWs, cullPixel, view.g_nEnvMapTileBase, view.g_nEnvMapBinBase, view.g_nEnvMapCullWords);
+	let word: u32 = 0;
+
+	for word < masks.Words && continueLoop {
+		let mask = light_probes::GetCullMaskWord(cullBits, masks, word, light_probes::GetCullLiveMask(word, view.g_nEnvMapCount));
+
+		for mask != 0 && continueLoop {
+			let bit = std::find_lsb(mask);
+			mask = mask & (mask - 1);
+
+			result.EnvMapsIterated = result.EnvMapsIterated + 1;
+
+			let envData = &envMaps.envMaps[(word * 32) + bit];
+			let envMapLocalPos = (envData.WorldToLocal * f32x4 { positionWs, 1.0 }).xyz;
+
+			let fade = GetEnvMapEdgeFade(envData, envMapLocalPos);
+			if fade == 0.0 {
+				continue;
+			}
+
+			let weight = std::smoothstep(0.0, 1.0, fade) * (1.0 - totalWeight);
+
+			totalWeight = totalWeight + weight;
+			AddEnvMapSample(&result, lighting, environmentMap, envData, envMapLocalPos, R, perceptualRoughness, lod, weight);
+
+			if totalWeight > 0.99 {
+				continueLoop = false;
+			}
+		}
+
+		word += 1;
+	}
+
+	result.Color = result.Color / totalWeight;
+	result.NormalizationSH = result.NormalizationSH / totalWeight;
+
+	return result;
+}
+
+export fn GetEnvironmentNoBRDF(view: &constant ViewConstants, lighting: &constant LightingConstants, envMaps: &constant EnvMapArray, cullBits: &storage [array; _]u32, environmentMap: [layer; _][sampled; 6]f32, mat: &thread MaterialProperties, flags: SurfaceFlags, objectEnvMap: u32, cullPixel: f32x2, reflectionCorrectionAmount: f32) -> EnvironmentSample {
+	let result = EnvironmentSample { Splat3(0.0), f32x4 { 0.0, 0.0, 0.0, 0.0 }, 0 };
+
+	if lighting.g_vEnvMapSizeConstants.y == 0.0 {
+		if objectEnvMap != NO_ENV_MAP {
+			result.Color = Splat3(0.3);
+		}
+
+		return result;
+	}
+
+	let reflectionNormal = mat.Normal;
+	if flags.Anisotropic {
+		reflectionNormal = CalculateAnisoCubemapWarpVector(mat);
+	}
+
+	let perceptualRoughness = std::saturate(mat.IsometricRoughness);
+
+	if view.g_iRenderMode == renderMode_Cubemaps {
+		reflectionNormal = mat.GeometricNormal;
+		perceptualRoughness = 0.0;
+	}
+
+	let R = std::normalize(std::reflect(-mat.ViewDir, reflectionNormal));
+
+	let roughnessSquared = Pow2(std::max(mat.Roughness.x, mat.Roughness.y));
+	if flags.Anisotropic && BakedLightShadowMask() {
+		roughnessSquared = Pow2(std::dot(mat.Roughness, f32x2 { 0.5, 0.5 }));
+	}
+
+	let dominantDirection = GetDominantReflectionFactor(roughnessSquared);
+
+	R = std::normalize(std::mix(reflectionNormal, R, Splat3(std::mix(1.0, dominantDirection, reflectionCorrectionAmount))));
+
+	let lod = GetEnvMapLOD(view, lighting, std::sqrt(perceptualRoughness));
+
+	return BlendEnvMaps(view, lighting, envMaps, cullBits, environmentMap, mat.PositionWs, R, perceptualRoughness, lod, objectEnvMap, cullPixel);
+}

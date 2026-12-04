@@ -1,0 +1,40 @@
+module lighting_profile;
+
+// Lightmap Version Minor 0: SteamVR Home and scenes with no lightmaps; 1: hlvr; 2: cs2, steampal; 3 and up: citadel.
+export domain LightmapVersion : u32 { 0..=3 }
+
+// The combos the baked lighting code reads
+export feature Profile {
+	S_LIGHTMAP_VERSION_MINOR: LightmapVersion,
+	// Objects are lit by the baked light probes
+	D_BAKED_LIGHTING_FROM_PROBE: b32,
+	// Light probe volumes are blended by the cull masks, rather than the one volume of the object
+	D_LPV_BLENDING: b32,
+	// Cubemap fog takes the stronger of its distance and height terms
+	S_FOG_CUBE_BLEND_MAX: b32, // Default(1)
+}
+
+// Environment maps and light probes are stored as RGBM
+export fn BakedLightingRgbm() -> b32 {
+	return (Profile.S_LIGHTMAP_VERSION_MINOR as u32) == 0;
+}
+
+// The baked shadows of up to four lights per texel
+export fn BakedLightShadowMask() -> b32 {
+	return (Profile.S_LIGHTMAP_VERSION_MINOR as u32) >= 2;
+}
+
+// Light probe volumes come through the AssociatedLPV of the environment maps
+export fn ProbesFromEnvMaps() -> b32 {
+	return (Profile.S_LIGHTMAP_VERSION_MINOR as u32) >= 3;
+}
+
+// The sky fills the positions no light probe volume covers
+export fn SkyFillsUncovered() -> b32 {
+	return (Profile.S_LIGHTMAP_VERSION_MINOR as u32) >= 3;
+}
+
+// Volumes are blended by the cull masks, else the one volume picked for the object
+export fn ProbeBlending() -> b32 {
+	return Profile.D_LPV_BLENDING || ((Profile.S_LIGHTMAP_VERSION_MINOR as u32) >= 2);
+}

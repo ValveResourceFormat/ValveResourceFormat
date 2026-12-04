@@ -1,0 +1,123 @@
+module compression;
+
+import std;
+import utils;
+
+using module utils;
+
+const TAU: f32 = 6.2831853071795864769252867665590;
+
+export struct NormalTangent {
+	Normal: f32x3,
+	Tangent: f32x4,
+}
+
+// Decompress a byte4 normal in the 0..255 range to a float4 tangent
+export fn DecompressTangent(inputNormal: f32x4) -> f32x4 {
+	let ztztSignBits = std::select(inputNormal < Splat4(128.0), Splat4(1.0), Splat4(0.0));
+	let xyxyAbs = std::abs(inputNormal - Splat4(128.0)) - ztztSignBits;
+	let xyxySignBits = std::select(xyxyAbs < Splat4(64.0), Splat4(1.0), Splat4(0.0));
+	let normTan = (std::abs(xyxyAbs - Splat4(64.0)) - xyxySignBits) / 63.0;
+
+	let tangentXy = normTan.zw;
+
+	let xyxySigns = Splat4(1.0) - xyxySignBits * 2.0;
+	let ztztSigns = Splat4(1.0) - ztztSignBits * 2.0;
+
+	let tangentZ = 1.0 - tangentXy.x - tangentXy.y;
+	let tangent = std::normalize(f32x3 { tangentXy, tangentZ });
+	tangent.x = tangent.x * xyxySigns.z;
+	tangent.y = tangent.y * xyxySigns.w;
+	tangent.z = tangent.z * ztztSigns.z;
+
+	return f32x4 { tangent, ztztSigns.w };
+}
+
+// Decompress a byte4 normal in the 0..255 range to a float3 normal
+export fn DecompressNormal(inputNormal: f32x4) -> f32x3 {
+	let ztSigns = std::select(inputNormal.xy < Splat2(128.0), Splat2(1.0), Splat2(0.0));
+	let xyAbs = std::abs(inputNormal.xy - Splat2(128.0)) - ztSigns;
+	let xySigns = std::select(xyAbs < Splat2(64.0), Splat2(1.0), Splat2(0.0));
+	let nXy = (std::abs(xyAbs - Splat2(64.0)) - xySigns) / 63.0;
+
+	let nZ = 1.0 - nXy.x - nXy.y;
+	let outputNormal = std::normalize(f32x3 { nXy, nZ });
+
+	outputNormal.x = outputNormal.x * std::mix(1.0, -1.0, xySigns.x);
+	outputNormal.y = outputNormal.y * std::mix(1.0, -1.0, xySigns.y);
+	outputNormal.z = outputNormal.z * std::mix(1.0, -1.0, ztSigns.x);
+
+	return std::normalize(outputNormal);
+}
+
+// Decompress a uint into a float3 normal and float4 tangent
+export fn DecompressNormalTangent2(nPackedFrame: u32) -> NormalTangent {
+	let signBit = nPackedFrame & 1;
+	let tBits = ((nPackedFrame >> 1) & 0x7ff) as f32;
+	let xBits = ((nPackedFrame >> 12) & 0x3ff) as f32;
+	let yBits = ((nPackedFrame >> 22) & 0x3ff) as f32;
+
+	let packedX = UnpackFromColor(xBits / 1023.0);
+	let packedY = UnpackFromColor(yBits / 1023.0);
+
+	// Z is never given a sign, so negative values come from abs(xy) adding up to over 1
+	let derivedNormalZ = 1.0 - std::abs(packedX) - std::abs(packedY);
+	let unpackedNormal = f32x3 { packedX, packedY, derivedNormalZ };
+
+	// A negative Z means X and Y were pushed out, so the negative part is added back into them
+	let negativeZCompensation = std::saturate(-derivedNormalZ);
+	let compensationX = negativeZCompensation;
+	let compensationY = negativeZCompensation;
+
+	if unpackedNormal.x >= 0.0 {
+		compensationX = -negativeZCompensation;
+	}
+
+	if unpackedNormal.y >= 0.0 {
+		compensationY = -negativeZCompensation;
+	}
+
+	unpackedNormal.x = unpackedNormal.x + compensationX;
+	unpackedNormal.y = unpackedNormal.y + compensationY;
+
+	let normal = std::normalize(unpackedNormal);
+
+	// Invert tangent when normal Z is negative
+	let tangentSign = -1.0;
+
+	if normal.z >= 0.0 {
+		tangentSign = 1.0;
+	}
+
+	let rcpTangentZ = 1.0 / (tangentSign + normal.z);
+
+	let unalignedTangent = f32x3 {
+		-tangentSign * (normal.x * normal.x) * rcpTangentZ + 1.0,
+		-tangentSign * ((normal.x * normal.y) * rcpTangentZ),
+		-tangentSign * normal.x,
+	};
+
+	// The rotation that lines the tangent up with the texcoords
+	let nPackedFrameT = (tBits / 2047.0) * TAU;
+
+	let tangent = unalignedTangent * std::cos(nPackedFrameT) + std::cross(normal, unalignedTangent) * std::sin(nPackedFrameT);
+
+	// Bitangent sign bit, inverted (0 = negative)
+	let tangentW = 1.0;
+
+	if signBit == 0 {
+		tangentW = -1.0;
+	}
+
+	return NormalTangent { normal, f32x4 { tangent, tangentW } };
+}
+
+// Mode 1 reads a byte4 frame in nTangent, 2 a packed uint; mode 0 has separate streams the entry reads itself
+export fn GetNormalTangent(mode: u32, nTangent: f32x4, nPacked: u32) -> NormalTangent {
+	if mode == 2 {
+		return DecompressNormalTangent2(nPacked);
+	}
+
+	let bytes = nTangent * 255.0;
+	return NormalTangent { DecompressNormal(bytes), DecompressTangent(bytes) };
+}

@@ -1,0 +1,54 @@
+module quad_overdraw;
+
+import std;
+import view_constants;
+
+using view_constants::ViewConstants;
+
+const QUAD_UNLOCKED: u32 = 0;
+const MEMORY: u32 = std::ACQUIRE_RELEASE | std::STORAGE_MEMORY;
+
+// Two uints per 2x2 pixel quad: a scoreboard lock and the primitive count
+fn QuadOverdrawLockIndex(view: &constant ViewConstants, quad: i32x2) -> i32 {
+	let nQuadsPerRow = (view.g_vViewportSize.x as i32 + 1) / 2;
+
+	return 2 * (quad.y * nQuadsPerRow + quad.x);
+}
+
+// A primitive shades a 2x2 quad once per covered pixel but must count once. Fragments claim the quad lock with
+// their primitive id and only a claim that saw it unlocked counts. Fragments that see their own id lost the race to a
+// sibling and bail; fragments seeing another primitive spin until it releases the lock, bounded to stay finite.
+export fn CountQuadOverdraw(view: &constant ViewConstants, overdraw: &storage [array; _]u32, fragCoordXy: f32x2, primitiveId: i32) {
+	let quad = (fragCoordXy * 0.5) as i32x2;
+	let lockIndex = QuadOverdrawLockIndex(view, quad) as u32;
+
+	// Zero means unlocked, quads are claimed with the primitive id offset by one
+	let claimValue = (primitiveId as u32) + 1;
+
+	let lockValue = 0 as u32;
+	let done = false;
+	let claimed = 0;
+
+	for let i = 0; i < 16; i += 1 {
+		if !done {
+			lockValue = std::atomic_compare_exchange(&overdraw[lockIndex], QUAD_UNLOCKED, claimValue, .Dispatch, MEMORY);
+		}
+
+		if lockValue == QUAD_UNLOCKED {
+			// First pass claims the quad, the iteration after releases it
+			claimed += 1;
+
+			if claimed == 2 {
+				lockValue = std::atomic_exchange(&overdraw[lockIndex], QUAD_UNLOCKED, .Dispatch, MEMORY);
+			}
+
+			done = true;
+		}
+
+		done = done || lockValue == claimValue;
+	}
+
+	if claimed != 0 {
+		std::atomic_add(&overdraw[lockIndex + 1], 1, .Dispatch, MEMORY);
+	}
+}

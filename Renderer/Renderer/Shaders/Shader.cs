@@ -28,6 +28,9 @@ namespace ValveResourceFormat.Renderer.Shaders
         /// <summary>Gets the compiled OpenGL shader stage object handles.</summary>
         public required int[] ShaderObjects { get; init; }
 
+        /// <summary>Gets or sets the vertex inputs and samplers of a program compiled from Bento, which has no GL names to query.</summary>
+        internal ShaderLoader.BentoInterface? BentoInterface { get; set; }
+
         /// <summary>Gets the static combo parameter values used to compile this shader variant.</summary>
         public required IReadOnlyDictionary<string, byte> Parameters { get; init; }
 
@@ -161,6 +164,9 @@ namespace ValveResourceFormat.Renderer.Shaders
 
         /// <summary>Gets whether the shader source declares <paramref name="combo"/> as a static combo.</summary>
         public bool DeclaresCombo(string combo) => Defines.ContainsKey(combo);
+
+        /// <summary>Gets whether the program was compiled from Bento.</summary>
+        internal bool IsBento => BentoInterface != null;
 
         /// <summary>Gets this shader's depth only mode, or <see langword="null"/> when it has none.</summary>
         public Shader? DepthMode => DeclaresCombo(DepthModeCombo) ? WithCombo(DepthModeCombo, 1) : null;
@@ -349,22 +355,11 @@ namespace ValveResourceFormat.Renderer.Shaders
         /// <summary>Caches the attribute locations the linked program reads, and verifies each landed on its <see cref="VertexSlot"/>.</summary>
         private void StoreRequiredAttributes()
         {
-            GL.GetProgram(Program, GetProgramParameterName.ActiveAttributes, out var attributeCount);
-
             RequiredAttributes = 0;
             IntegerAttributes = 0;
 
-            for (var i = 0; i < attributeCount; i++)
+            foreach (var (name, location, type, elements) in GetVertexInputs())
             {
-                GL.GetActiveAttrib(Program, i, 64, out _, out var elements, out var type, out var name);
-
-                var location = GL.GetAttribLocation(Program, name);
-
-                if (location < 0)
-                {
-                    continue; // A gl_ builtin
-                }
-
                 // A declaration ShaderParser did not stamp is placed by the driver, where no VAO expects it.
                 // A custom attribute has no canonical location, its slot comes from the declaring set.
                 if (VertexAttributeLocations.Get(name) is var canonical && canonical != -1 && canonical != location)
@@ -400,23 +395,47 @@ namespace ValveResourceFormat.Renderer.Shaders
         /// <summary>Names the attributes this program declares at the given locations.</summary>
         public string DescribeAttributes(int locationMask)
         {
-            GL.GetProgram(Program, GetProgramParameterName.ActiveAttributes, out var attributeCount);
-
             var names = new List<string>();
 
-            for (var i = 0; i < attributeCount; i++)
+            foreach (var (name, location, _, _) in GetVertexInputs())
             {
-                GL.GetActiveAttrib(Program, i, 64, out _, out _, out _, out var name);
-
-                var location = GL.GetAttribLocation(Program, name);
-
-                if (location >= 0 && (locationMask & (1 << location)) != 0)
+                if ((locationMask & (1 << location)) != 0)
                 {
                     names.Add(name);
                 }
             }
 
             return string.Join(", ", names);
+        }
+
+        /// <summary>Enumerates the vertex inputs the program reads, with the location, type and element count of each.</summary>
+        private IEnumerable<(string Name, int Location, ActiveAttribType Type, int Size)> GetVertexInputs()
+        {
+            if (BentoInterface != null)
+            {
+                foreach (var input in BentoInterface.VertexInputs)
+                {
+                    yield return (input.Name, input.Location, input.Type, input.Size);
+                }
+
+                yield break;
+            }
+
+            GL.GetProgram(Program, GetProgramParameterName.ActiveAttributes, out var attributeCount);
+
+            for (var i = 0; i < attributeCount; i++)
+            {
+                GL.GetActiveAttrib(Program, i, 64, out _, out var elements, out var type, out var name);
+
+                var location = GL.GetAttribLocation(Program, name);
+
+                if (location < 0)
+                {
+                    continue; // A gl_ builtin
+                }
+
+                yield return (name, location, type, elements);
+            }
         }
 
         private static bool IsInteger(ActiveAttribType type) => type
@@ -431,6 +450,12 @@ namespace ValveResourceFormat.Renderer.Shaders
 
         private void StoreUniformLocations()
         {
+            if (BentoInterface != null)
+            {
+                StoreBentoSamplers(BentoInterface);
+                return;
+            }
+
             var uniforms = GetAllUniformNames();
             var samplers = new List<(string Name, string DriverName, int Size)>();
 
@@ -453,28 +478,7 @@ namespace ValveResourceFormat.Renderer.Shaders
                     continue;
                 }
 
-                if (size != 1) // arrays
-                {
-                    continue;
-                }
-
-                var isTexture = type is >= ActiveUniformType.Sampler2D and <= ActiveUniformType.SamplerCube
-                    or ActiveUniformType.Sampler1DArray or ActiveUniformType.Sampler2DArray;
-
-                if (!isTexture || Default.Textures.ContainsKey(name) || MaterialLoader.IsReservedTexture(name))
-                {
-                    continue;
-                }
-
-                Default.Textures[name] = type switch
-                {
-                    ActiveUniformType.Sampler1DArray or ActiveUniformType.Sampler2DArray => MaterialLoader.GetDefaultTextureArray(),
-                    ActiveUniformType.Sampler3D => MaterialLoader.GetDefaultVolume(),
-                    _ when name.Contains("color", StringComparison.OrdinalIgnoreCase) => MaterialLoader.GetErrorTexture(),
-                    _ when name.Contains("normal", StringComparison.OrdinalIgnoreCase) => MaterialLoader.GetDefaultNormal(),
-                    _ when name.Contains("mask", StringComparison.OrdinalIgnoreCase) => MaterialLoader.GetDefaultMask(),
-                    _ => MaterialLoader.GetErrorTexture(),
-                };
+                AddDefaultTexture(name, type, size);
             }
 
             AssignTextureUnits(samplers);
@@ -483,37 +487,77 @@ namespace ValveResourceFormat.Renderer.Shaders
             ReservedTexturesUsed.RemoveWhere(reserved => ActiveUniformLocation(reserved) == -1);
         }
 
+        // A Bento sampler has no location, the texture unit is its binding
+        private void StoreBentoSamplers(ShaderLoader.BentoInterface bentoInterface)
+        {
+            Uniforms.Clear();
+
+            foreach (var (name, binding, type, size) in bentoInterface.Samplers)
+            {
+                Uniforms[name] = (type, -1, SrgbUniforms.Contains(name));
+                textureUnits[name] = binding;
+
+                AddDefaultTexture(name, type, size);
+            }
+
+            ReservedTexturesUsed.RemoveWhere(reserved => !Uniforms.ContainsKey(reserved));
+        }
+
+        // Textures a material that does not set the sampler is drawn with
+        private void AddDefaultTexture(string name, ActiveUniformType type, int size)
+        {
+            if (size != 1) // arrays
+            {
+                return;
+            }
+
+            var isTexture = type is >= ActiveUniformType.Sampler2D and <= ActiveUniformType.SamplerCube
+                or ActiveUniformType.Sampler1DArray or ActiveUniformType.Sampler2DArray;
+
+            if (!isTexture || Default.Textures.ContainsKey(name) || MaterialLoader.IsReservedTexture(name))
+            {
+                return;
+            }
+
+            Default.Textures[name] = type switch
+            {
+                ActiveUniformType.Sampler1DArray or ActiveUniformType.Sampler2DArray => MaterialLoader.GetDefaultTextureArray(),
+                ActiveUniformType.Sampler3D => MaterialLoader.GetDefaultVolume(),
+                _ when name.Contains("color", StringComparison.OrdinalIgnoreCase) => MaterialLoader.GetErrorTexture(),
+                _ when name.Contains("normal", StringComparison.OrdinalIgnoreCase) => MaterialLoader.GetDefaultNormal(),
+                _ when name.Contains("mask", StringComparison.OrdinalIgnoreCase) => MaterialLoader.GetDefaultMask(),
+                _ => MaterialLoader.GetErrorTexture(),
+            };
+        }
+
         /// <summary>
         /// Points every sampler of this program at a texture unit: reserved samplers at their global slot,
         /// the rest after the reserved slots in name order.
         /// </summary>
         private void AssignTextureUnits(List<(string Name, string DriverName, int Size)> samplers)
         {
-            samplers.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
+            var sizes = new List<(string Name, int Size)>(samplers.Count);
 
-            var nextUnit = TextureUnitStart;
+            foreach (var (name, _, size) in samplers)
+            {
+                sizes.Add((name, size));
+            }
+
+            var assigned = AssignTextureUnits(sizes, out var nextUnit);
 
             foreach (var (name, driverName, size) in samplers)
             {
                 var location = ActiveUniformLocation(driverName);
-
-                if (MaterialLoader.ReservedTextureSlotByName.TryGetValue(name, out var slot))
-                {
-                    GL.ProgramUniform1(Program, location, (int)slot);
-                    textureUnits[name] = (int)slot;
-                    continue;
-                }
-
+                var firstUnit = assigned[name];
                 var units = new int[size];
 
                 for (var i = 0; i < size; i++)
                 {
-                    units[i] = nextUnit + i;
+                    units[i] = firstUnit + i;
                 }
 
                 GL.ProgramUniform1(Program, location, size, units);
-                textureUnits[name] = nextUnit;
-                nextUnit += size;
+                textureUnits[name] = firstUnit;
             }
 
 #if DEBUG
@@ -525,6 +569,31 @@ namespace ValveResourceFormat.Renderer.Shaders
             Debug.Assert(nextUnit <= maxCombinedTextureImageUnits,
                 $"'{Name}' needs {nextUnit} texture units ({nextUnit - TextureUnitStart} of its own on top of {TextureUnitStart} reserved) but the driver only has {maxCombinedTextureImageUnits}.");
 #endif
+        }
+
+        /// <summary>Gives each sampler its first texture unit, and sorts <paramref name="samplers"/> by name.</summary>
+        /// <param name="samplers">The sampler names with their array sizes.</param>
+        /// <param name="nextUnit">The first unit after the ones assigned.</param>
+        internal static Dictionary<string, int> AssignTextureUnits(List<(string Name, int Size)> samplers, out int nextUnit)
+        {
+            samplers.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
+
+            var units = new Dictionary<string, int>(samplers.Count);
+            nextUnit = TextureUnitStart;
+
+            foreach (var (name, size) in samplers)
+            {
+                if (MaterialLoader.ReservedTextureSlotByName.TryGetValue(name, out var slot))
+                {
+                    units[name] = (int)slot;
+                    continue;
+                }
+
+                units[name] = nextUnit;
+                nextUnit += size;
+            }
+
+            return units;
         }
 
         private static bool IsSampler(ActiveUniformType type)
@@ -633,7 +702,8 @@ namespace ValveResourceFormat.Renderer.Shaders
         /// <summary>Checks the offsets <see cref="GlobalsLayout"/> computed against the driver's own std140 layout (debug builds only).</summary>
         private void VerifyGlobalsLayout()
         {
-            if (GlobalsLayout.Size == 0)
+            // A Bento layout is read from the compiler
+            if (GlobalsLayout.Size == 0 || BentoInterface != null)
             {
                 return;
             }
@@ -790,6 +860,8 @@ namespace ValveResourceFormat.Renderer.Shaders
             {
                 ShaderObjects[i] = shader.ShaderObjects[i];
             }
+
+            BentoInterface = shader.BentoInterface;
 
             RenderModes.Clear();
             RenderModes.UnionWith(shader.RenderModes);

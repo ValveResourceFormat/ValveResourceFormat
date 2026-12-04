@@ -1,0 +1,192 @@
+module surface_shading;
+
+import std;
+import render_modes;
+import lighting_profile;
+import utils;
+import surface_types;
+import texturing;
+import light_cull;
+import lighting_indirect;
+import view_constants;
+
+using module render_modes;
+using module lighting_profile;
+using module utils;
+using module surface_types;
+using texturing::RenderModeResult;
+using view_constants::ViewConstants;
+
+export struct SurfaceOptions {
+	BlendMode: i32,
+	DirectSpecular: b32,
+	OccludeDirectDiffuse: b32,
+	FogFadesAlpha: b32,
+	SpecularIndirectScale: f32,
+	IndirectLightScale: f32x3,
+	DirectDiffuseAO: f32,
+	DirectSpecularAO: f32,
+	DisableToneMapping: b32,
+	NoSpecularAtFullRoughness: b32,
+}
+
+// Lit by the direct specular, with the ambient occlusion darkening the direct diffuse light, and no blend mode
+export fn DefaultSurfaceOptions() -> SurfaceOptions {
+	return SurfaceOptions {
+		0,
+		true,
+		true,
+		false,
+		1.0,
+		Splat3(1.0),
+		1.0,
+		1.0,
+		false,
+		false,
+	};
+}
+
+// Lights the material and combines the light with its color.
+// Ambient occlusion also darkens the direct diffuse light when OccludeDirectDiffuse is set.
+// DirectDiffuseAO and DirectSpecularAO scale the effect of the occlusion on the direct light.
+// SpecularIndirectScale scales the indirect specular light after the occlusion, and IndirectLightScale both indirect lights.
+export fn CombineLighting(mat: &thread MaterialProperties, terms: &thread LightingTerms, options: &thread SurfaceOptions) -> f32x4 {
+	if !options.DirectSpecular {
+		terms.SpecularDirect = Splat3(0.0);
+	}
+
+	if options.OccludeDirectDiffuse {
+		lighting_indirect::ApplyAmbientOcclusion(terms, mat, options.DirectDiffuseAO, options.DirectSpecularAO);
+	} else {
+		let unoccludedDiffuseDirect = terms.DiffuseDirect;
+		lighting_indirect::ApplyAmbientOcclusion(terms, mat, options.DirectDiffuseAO, options.DirectSpecularAO);
+		terms.DiffuseDirect = unoccludedDiffuseDirect;
+	}
+
+	terms.SpecularIndirect = terms.SpecularIndirect * options.SpecularIndirectScale;
+	terms.DiffuseIndirect = terms.DiffuseIndirect * options.IndirectLightScale;
+	terms.SpecularIndirect = terms.SpecularIndirect * options.IndirectLightScale;
+
+	let diffuseLighting = terms.DiffuseDirect + terms.DiffuseIndirect;
+	let specularLighting = terms.SpecularDirect + terms.SpecularIndirect;
+
+	if options.NoSpecularAtFullRoughness && mat.Roughness.x == 1.0 && mat.Roughness.y == 1.0 {
+		specularLighting = Splat3(0.0);
+	}
+
+	let combinedLighting = mat.DiffuseColor * diffuseLighting + specularLighting + terms.TransmissiveDirect + mat.IllumColor;
+
+	return f32x4 { combinedLighting, mat.Opacity };
+}
+
+export fn ApplyToneMappingOverride(color: f32x4, disable: b32) -> f32x4 {
+	if disable {
+		return f32x4 { SrgbGammaToLinear(color.xyz), color.w };
+	}
+
+	return color;
+}
+
+// Blend mode 3 fades the color towards gray by its alpha, blend mode 5 towards white and blend mode 6 towards black.
+// Blend mode 7 is the modulate of decals, which fades the color in gamma space towards gray.
+export fn ApplyBlendModeOutput(color: f32x4, blendMode: i32) -> f32x4 {
+	if blendMode == 3 {
+		return f32x4 { std::mix(Splat3(0.5), color.xyz, Splat3(color.w)), color.w };
+	}
+
+	if blendMode == 5 {
+		return f32x4 { std::mix(Splat3(1.0), color.xyz, Splat3(color.w)), color.w };
+	}
+
+	if blendMode == 6 {
+		return f32x4 { std::mix(Splat3(0.0), color.xyz, Splat3(color.w)), color.w };
+	}
+
+	if blendMode == 7 {
+		return f32x4 { std::mix(Splat3(0.5), SrgbLinearToGamma(color.xyz), Splat3(color.w)), color.w };
+	}
+
+	return color;
+}
+
+// The linear views of the light terms, which the caller turns into gamma
+fn HandleLightingRenderModesLinear(view: &constant ViewConstants, color: f32x4, mat: &thread MaterialProperties, terms: &thread LightingTerms, barnLightsIterated: u32, envMapsIterated: u32, cullPixel: f32x2, lightmapShadows: f32x4, hasLightmap: b32) -> RenderModeResult {
+	let mode = view.g_iRenderMode;
+
+	if mode == renderMode_Illumination {
+		return RenderModeResult { true, f32x4 { terms.DiffuseDirect + terms.SpecularDirect, 1.0 } };
+	}
+
+	if mode == renderMode_Irradiance || mode == renderMode_LightmapCharts {
+		return RenderModeResult { true, f32x4 { terms.DiffuseIndirect, 1.0 } };
+	}
+
+	if mode == renderMode_Diffuse {
+		return RenderModeResult { true, f32x4 { (terms.DiffuseDirect + terms.DiffuseIndirect) * 0.5, 1.0 } };
+	}
+
+	if mode == renderMode_Specular {
+		return RenderModeResult { true, f32x4 { (terms.SpecularDirect + terms.SpecularIndirect) * 0.5, 1.0 } };
+	}
+
+	// The lightmap occlusion is always 1
+	if mode == renderMode_Occlusion {
+		return RenderModeResult { true, f32x4 { SrgbGammaToLinear(Splat3(mat.AmbientOcclusion)), 1.0 } };
+	}
+
+	if mode == renderMode_LightTiles {
+		let rgb = color.xyz * light_cull::GetLightCullBinStripe(view, cullPixel, mat.PositionWs);
+		let heat = light_cull::GetTileHeatmap(barnLightsIterated, 12.0);
+
+		if heat.Valid {
+			rgb = std::mix(rgb, heat.Color, Splat3(0.5));
+		}
+
+		return RenderModeResult { true, f32x4 { rgb, color.w } };
+	}
+
+	if mode == renderMode_EnvmapTiles {
+		let rgb = color.xyz * light_cull::GetLightCullBinStripe(view, cullPixel, mat.PositionWs);
+		let heat = light_cull::GetTileHeatmap(envMapsIterated, 4.0);
+
+		if heat.Valid {
+			rgb = std::mix(rgb, heat.Color, Splat3(0.5));
+		}
+
+		return RenderModeResult { true, f32x4 { rgb, color.w } };
+	}
+
+	if mode == renderMode_Subgroups {
+		return RenderModeResult { true, f32x4 { Splat3(0.0), 1.0 } };
+	}
+
+	if mode == renderMode_LightmapShadows && hasLightmap && BakedLightShadowMask() {
+		let rgb = Splat3(1.0 - lightmapShadows.x) + Splat3(1.0 - Min3(lightmapShadows.yzw)) * f32x3 { 0.5, 0.5, 0.0 };
+		return RenderModeResult { true, f32x4 { rgb, 1.0 } };
+	}
+
+	return RenderModeResult { false, color };
+}
+
+export fn HandleLightingRenderModes(view: &constant ViewConstants, color: f32x4, mat: &thread MaterialProperties, terms: &thread LightingTerms, barnLightsIterated: u32, envMapsIterated: u32, cullPixel: f32x2, lightmapShadows: f32x4, hasLightmap: b32) -> RenderModeResult {
+	let result = HandleLightingRenderModesLinear(view, color, mat, terms, barnLightsIterated, envMapsIterated, cullPixel, lightmapShadows, hasLightmap);
+
+	if result.Handled {
+		return RenderModeResult { true, f32x4 { SrgbLinearToGamma(result.Color.xyz), result.Color.w } };
+	}
+
+	return result;
+}
+
+// The views of the vertex color and of the vertex painted blend values
+export fn HandleVertexRenderModes(view: &constant ViewConstants, color: f32x4, vertexColor: f32x4, blendValues: f32x3) -> RenderModeResult {
+	if view.g_iRenderMode == renderMode_VertexColor {
+		return RenderModeResult { true, f32x4 { vertexColor.xyz, color.w } };
+	}
+
+	if view.g_iRenderMode == renderMode_TerrainBlend {
+		return RenderModeResult { true, f32x4 { blendValues, color.w } };
+	}
+
+	return RenderModeResult { false, color };
+}

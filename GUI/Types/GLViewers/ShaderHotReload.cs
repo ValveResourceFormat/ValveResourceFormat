@@ -34,7 +34,7 @@ internal class ShaderHotReload : IDisposable
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite,
                 IncludeSubdirectories = true,
                 EnableRaisingEvents = true,
-                Filters = { "*.slang" },
+                Filters = { "*.slang", "*.bento" },
             });
         }
 

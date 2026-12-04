@@ -1,0 +1,219 @@
+module surface_vs;
+
+import std;
+import utils;
+import instancing;
+import view_constants;
+import lighting_constants;
+import surface_constants;
+
+using module utils;
+using module instancing;
+using surface_constants::SurfaceConstants;
+using view_constants::ViewConstants;
+using lighting_constants::LightingConstants;
+
+export struct FirstpersonLegs {
+	Clip: f32x4,
+	Normal: f32x3,
+}
+
+// The texture animation atlas and scroll, for coordinates the shader transformed itself
+export fn ApplyTextureAnimation(view: &constant ViewConstants, material: &constant SurfaceConstants, texCoordsIn: f32x2, scrollsAnimatedAtlas: b32) -> f32x2 {
+	let texCoords = texCoordsIn;
+
+	if material.F_TEXTURE_ANIMATION > 0 {
+		// Shaders without a mode combo pick random frames with F_TEXTURE_ANIMATION 2
+		let mode = material.F_TEXTURE_ANIMATION_MODE;
+
+		if material.F_TEXTURE_ANIMATION == 2 {
+			mode = 1;
+		}
+
+		let frame = material.g_flAnimationFrame as u32;
+		let cells = material.g_nNumAnimationCells as u32;
+
+		if mode == 0 {
+			frame = (((material.g_flAnimationTimeOffset + view.g_flTime) / material.g_flAnimationTimePerFrame) as u32) % cells;
+		} else if mode == 1 {
+			let seed = (material.g_flAnimationFrame as u32) as f32;
+			frame = (Random2D(Splat2(seed)) * (material.g_nNumAnimationCells as f32)) as u32;
+		}
+
+		let atlasGridInv = Splat2(1.0) / material.g_vAnimationGrid;
+		let atlasColumn = frame % (material.g_vAnimationGrid.x as u32);
+		let atlasRow = ((frame as f32) * atlasGridInv.x) as u32;
+		let atlasOffset = f32x2 { atlasColumn as f32, atlasRow as f32 } * atlasGridInv;
+
+		texCoords = texCoords * atlasGridInv + atlasOffset;
+
+		if !scrollsAnimatedAtlas {
+			return texCoords;
+		}
+	}
+
+	return texCoords + material.g_vTexCoordScrollSpeed * view.g_flTime;
+}
+
+export fn GetTintColorLinear(material: &constant SurfaceConstants, vTint: f32x4, modelTintAmount: f32, fadeExponent: f32) -> f32x4 {
+	let tintFade = Splat4(1.0);
+
+	if material.F_NOTINT == 0 {
+		let tint = std::mix(Splat3(1.0), SrgbGammaToLinear(vTint.xyz), Splat3(modelTintAmount)) * material.g_vColorTint;
+		tintFade = f32x4 { tint, 1.0 };
+	}
+
+	tintFade.w = std::pow(vTint.w, std::max(fadeExponent, 0.0001));
+
+	return tintFade;
+}
+
+// Fish-eye warp of first-person legs, applied to the clip space position and normal.
+// Scales outward and pulls back so legs do not clip when looking down.
+export fn ApplyFirstpersonLegsDistortion(vertexPosOs: f32x3, clip: f32x4, normal: f32x3, viewDirZ: f32) -> FirstpersonLegs {
+	// Vertex Z height (normalized, clamped) times camera pitch looking down, squared for sharper falloff
+	let heightFactor = std::saturate((vertexPosOs.z + 1.0) * 0.0125) * 0.5;
+	let pitchFactor = Pow2(std::saturate(-viewDirZ));
+	let distortionAmount = std::pow(heightFactor * pitchFactor, 1.5);
+
+	// Scale XY outward by up to 5x, then pull down in Y
+	let scaledXY = clip.xy * (1.0 + (5.0 * distortionAmount));
+	let offsetY = scaledXY.y - (200.0 * distortionAmount);
+
+	// The normal points slightly upward when distortion is applied
+	let distortedNormal = std::normalize(normal + (f32x3 { 0.0, 0.0, 0.5 } * std::sign(distortionAmount)));
+
+	return FirstpersonLegs { f32x4 { scaledXY.x, offsetY, clip.z, clip.w }, distortedNormal };
+}
+
+// The lightmap atlas coordinates in xy, and a hash of the unscaled coordinates in zw
+export fn GetLightmapCoordinates(lighting: &constant LightingConstants, lightmapUv: f32x2) -> f32x4 {
+	let bits = std::float_bits_to_uint(lightmapUv);
+	bits = bits ^ (bits << 13);
+	bits = bits ^ (bits >> 17);
+	bits = bits ^ (bits << 5);
+
+	let mantissa = u32x2 { 0x3F800000 | (bits.x >> 9), 0x3F800000 | (bits.y >> 9) };
+	let hash = (std::uint_bits_to_float(mantissa) - Splat2(1.0)) * 65535.0;
+
+	return f32x4 { lightmapUv * lighting.g_vLightmapUvScale, hash };
+}
+
+export fn GetPerVertexLighting(perVertexLighting: f32x4) -> f32x3 {
+	return Pow2(perVertexLighting.xyz * 6.0 * perVertexLighting.w);
+}
+
+// Vertex paint that is multiplied without sRGB decode, where all-zero paint means unpainted
+export fn GetUndecodedVertexPaint(paint: f32x4) -> f32x4 {
+	return std::mix(Splat4(1.0), paint, Splat4(std::sign(std::dot(paint, Splat4(1.0)))));
+}
+
+export fn RotateDetailCoords(coords: f32x2, rotation: f32, scale: f32x2, offset: f32x2) -> f32x2 {
+	return RotateVector2D(coords, rotation, scale, offset);
+}
+
+// The bone transform of an index, identity when it is past the mesh bones
+fn GetBoneTransform(transforms: &storage [array; _]Transform, boneIndex: u32, objectBoneOffset: u32, meshBoneData: u32) -> Transform {
+	if boneIndex >= MeshBoneCount(meshBoneData) {
+		return IdentityTransform();
+	}
+
+	return transforms[boneIndex + objectBoneOffset + MeshBoneOffset(meshBoneData)];
+}
+
+// The skin matrix of a vertex, which stays in object space; mode is D_SKINNING
+// 1 is one bone, 2 four weights, 3 eight weights and 4 two weights
+export fn GetSkinTransform(transforms: &storage [array; _]Transform, mode: u32, indices: u32x4, weights: f32x4, indices2: u32x4, weights2: f32x4, objectBoneOffset: u32, meshBoneData: u32) -> Transform {
+	if !IsAnimated(meshBoneData) {
+		return IdentityTransform();
+	}
+
+	if mode == 1 {
+		return GetBoneTransform(transforms, indices.x, objectBoneOffset, meshBoneData);
+	}
+
+	let skin = ScaleTransform(GetBoneTransform(transforms, indices.x, objectBoneOffset, meshBoneData), weights.x);
+	skin = AddTransforms(skin, ScaleTransform(GetBoneTransform(transforms, indices.y, objectBoneOffset, meshBoneData), weights.y));
+
+	// A two component weight stream leaves z and w to the input defaults of zero and one
+	if mode != 4 {
+		skin = AddTransforms(skin, ScaleTransform(GetBoneTransform(transforms, indices.z, objectBoneOffset, meshBoneData), weights.z));
+		skin = AddTransforms(skin, ScaleTransform(GetBoneTransform(transforms, indices.w, objectBoneOffset, meshBoneData), weights.w));
+	}
+
+	if mode == 3 {
+		skin = AddTransforms(skin, ScaleTransform(GetBoneTransform(transforms, indices2.x, objectBoneOffset, meshBoneData), weights2.x));
+		skin = AddTransforms(skin, ScaleTransform(GetBoneTransform(transforms, indices2.y, objectBoneOffset, meshBoneData), weights2.y));
+		skin = AddTransforms(skin, ScaleTransform(GetBoneTransform(transforms, indices2.z, objectBoneOffset, meshBoneData), weights2.z));
+		skin = AddTransforms(skin, ScaleTransform(GetBoneTransform(transforms, indices2.w, objectBoneOffset, meshBoneData), weights2.w));
+	}
+
+	return skin;
+}
+
+// The atlas texel of a vertex in one morph field: 0 holds position and speed, 1 normal and wrinkle.
+// The fields sit side by side, and a mesh composite is a rect laid out row by row at the stride.
+export fn GetMorphTexel(vertexIndex: i32, morphVertexIdOffset: i32, atlasOrigin: u32, atlasStride: u32, atlasWidth: u32, field: i32) -> i32x2 {
+	let vertexId = vertexIndex + morphVertexIdOffset;
+	let stride = atlasStride as i32;
+	let origin = i32x2 { (atlasOrigin & 0xFFFF) as i32, (atlasOrigin >> 16) as i32 };
+
+	let texel = origin + i32x2 { vertexId % stride, vertexId / stride };
+	texel.x = texel.x + field * ((atlasWidth as i32) / 2);
+
+	return texel;
+}
+
+export struct SkinnedPosition {
+	Transform: Transform,
+	World: f32x3,
+	Clip: f32x4,
+	MorphNormal: f32x3,
+	IsMorphed: b32,
+}
+
+// The position of a vertex after morph offset, skinning and the instance transform, and in clip space.
+// The vertex shader and the depth only shader share it, so their positions match bit for bit
+export fn GetSkinnedPosition(
+	view: &constant ViewConstants,
+	instances: &storage [array; _]InstanceDataStandard,
+	transforms: &storage [array; _]Transform,
+	morphAtlas: [texture; 2]f32,
+	baseInstance: u32,
+	drawInstance: u32,
+	vertexIndex: i32,
+	skinning: u32,
+	morphed: b32,
+	position: f32x3,
+	indices: u32x4,
+	weights: f32x4,
+	indices2: u32x4,
+	weights2: f32x4,
+) -> SkinnedPosition {
+	let instance = instances[baseInstance];
+	let skinTransform = transforms[instance.TransformIndex + drawInstance];
+
+	if skinning > 0 {
+		let skin = GetSkinTransform(transforms, skinning, indices, weights, indices2, weights2, instance.TransformIndex + 2, instance.MeshBoneData);
+		skinTransform = ConcatTransforms(skin, skinTransform);
+	}
+
+	let morphOffset = Splat3(0.0);
+	let morphNormal = Splat3(0.0);
+	let isMorphed = false;
+
+	if morphed && instance.MorphVertexIdOffset != -1 {
+		let atlasWidth = morphAtlas.dimensions(0).x;
+		let positionTexel = GetMorphTexel(vertexIndex, instance.MorphVertexIdOffset, instance.MorphAtlasOrigin, instance.MorphAtlasStride, atlasWidth, 0);
+		let normalTexel = GetMorphTexel(vertexIndex, instance.MorphVertexIdOffset, instance.MorphAtlasOrigin, instance.MorphAtlasStride, atlasWidth, 1);
+
+		morphOffset = morphAtlas[...positionTexel].xyz;
+		morphNormal = morphAtlas[...normalTexel].xyz;
+		isMorphed = true;
+	}
+
+	let world = TransformPosition(skinTransform, position + morphOffset);
+	let clip = view.g_matWorldToProjection * f32x4 { world, 1.0 };
+
+	return SkinnedPosition { skinTransform, world, clip, morphNormal, isMorphed };
+}

@@ -1,0 +1,183 @@
+module material;
+
+import std;
+import utils;
+import surface_types;
+import texturing;
+import view_constants;
+import surface_constants;
+
+using module utils;
+using module surface_types;
+using surface_constants::SurfaceConstants;
+using view_constants::ViewConstants;
+
+const MOD2X_MUL: f32 = 1.9922;
+const DETAIL_CONST: f32 = 0.9961;
+
+export struct DetailResult {
+	Albedo: f32x3,
+	NormalMap: f32x3,
+}
+
+// The coordinates of the secondary UV set when the material asks for it, otherwise the given ones
+export fn GetUvSet(texCoord: f32x2, texCoord2: f32x2, useSecondaryUv: b32, hasSecondaryUv: b32) -> f32x2 {
+	if hasSecondaryUv && useSecondaryUv {
+		return texCoord2;
+	}
+
+	return texCoord;
+}
+
+// Fades an opaque surface out by the vertex alpha with a dither
+fn DiscardByVertexFade(vertexAlpha: f32, fragCoordXy: f32x2, blueNoise: [texture; 2]f32) {
+	if vertexAlpha <= (254.0 / 255.0) {
+		let size = blueNoise.dimensions(0);
+		let sizeF = f32x2 { size.x as f32, size.y as f32 };
+		let wrapped = fragCoordXy - sizeF * std::floor(fragCoordXy / sizeF);
+		let blueNoiseZeroToOne = blueNoise[...(wrapped as i32x2)];
+
+		if vertexAlpha <= blueNoiseZeroToOne.x {
+			demote;
+		}
+	}
+}
+
+// Opacity of the color alpha, scaled by the opacity scale of translucent materials and alpha tested when asked to.
+// Opaque materials have no alpha and fade out by the vertex alpha instead.
+export fn InitOpacity(surface: &constant SurfaceConstants, vertexAlpha: f32, fragCoordXy: f32x2, texCoord: f32x2, colorAlpha: f32, translucent: b32, alphaTest: b32, scaleByVertexAlpha: b32, blueNoise: [texture; 2]f32, multisampled: b32) -> f32 {
+	let opacity = 1.0;
+
+	if translucent || alphaTest {
+		opacity = colorAlpha;
+
+		if scaleByVertexAlpha {
+			opacity = opacity * vertexAlpha;
+		}
+	} else {
+		DiscardByVertexFade(vertexAlpha, fragCoordXy, blueNoise);
+	}
+
+	if translucent {
+		opacity = opacity * surface.g_flOpacityScale;
+	}
+
+	if alphaTest {
+		opacity = texturing::AlphaTestAntiAliasing(opacity, texCoord, surface.g_flAlphaTestReference, surface.g_flAntiAliasedEdgeStrength, multisampled);
+	}
+
+	return opacity;
+}
+
+// Tints the albedo by the vertex color, through the tint mask when the material has one
+export fn ApplyVertexTint(albedo: f32x3, vertexColor: f32x4, tintMask: f32, useTintMask: b32) -> f32x3 {
+	if useTintMask {
+		return albedo * (Splat3(1.0) - (Splat3(1.0) - vertexColor.xyz) * tintMask);
+	}
+
+	return albedo * vertexColor.xyz;
+}
+
+fn BlendNormalMapTowardsFlat(normalMap: f32x3, amount: f32) -> f32x3 {
+	return std::normalize(std::mix(f32x3 { 0.0, 0.0, 1.0 }, normalMap, Splat3(amount)));
+}
+
+fn ScaleNormalMapSlope(normalMap: f32x3, scale: f32) -> f32x3 {
+	return std::normalize(f32x3 { normalMap.xy * scale, normalMap.z });
+}
+
+// The hemi-oct normal map with its strength applied. The roughness of the normal texture is read by the caller.
+export fn DecodeGenericNormal(surface: &constant SurfaceConstants, normalTexture: f32x4) -> f32x3 {
+	let normalMap = DecodeHemiOctahedronNormal(normalTexture.xy);
+
+	if surface.F_SCALE_NORMAL_MAP == 1 {
+		return BlendNormalMapTowardsFlat(normalMap, surface.g_flNormalMapScaleFactor);
+	}
+
+	return ScaleNormalMapSlope(normalMap, 1.0);
+}
+
+// Detail texture layer over the albedo and normal map. Mode 1 is mod2x, 2 overlay, 3 normals, 4 overlay and normals.
+export fn ApplyDetailTexture(surface: &constant SurfaceConstants, mode: u32, albedo: f32x3, normalMap: f32x3, detailMaskTexel: f32, detailColor: f32x3, detailNormal: f32x2) -> DetailResult {
+	if mode == 0 {
+		return DetailResult { albedo, normalMap };
+	}
+
+	let colorMod2x = mode == 1;
+	let colorOverlay = mode == 2 || mode == 4;
+	let normals = mode == 3 || mode == 4;
+
+	let detailMask = surface.g_flDetailBlendFactor * std::max(detailMaskTexel, surface.g_flDetailBlendToFull);
+	let resultAlbedo = albedo;
+	let resultNormal = normalMap;
+
+	if colorMod2x {
+		let detailTexture = detailColor * MOD2X_MUL;
+		resultAlbedo = albedo * std::mix(Splat3(1.0), detailTexture, Splat3(detailMask));
+	} else if colorOverlay {
+		let detailTexture = detailColor * DETAIL_CONST;
+
+		let linearAlbedo = std::pow(albedo, Splat3(1.0 / 2.2));
+		let overlayScreen = Splat3(1.0) - (Splat3(1.0) - detailTexture) * (Splat3(1.0) - linearAlbedo) * 2.0;
+		let overlayMul = detailTexture * linearAlbedo * 2.0;
+
+		let linearBlendedOverlay = std::select(linearAlbedo >= Splat3(0.5), overlayScreen, overlayMul);
+		let gammaBlendedOverlay = std::pow(linearBlendedOverlay, Splat3(2.2));
+
+		resultAlbedo = std::mix(albedo, gammaBlendedOverlay, Splat3(detailMask));
+	}
+
+	if normals {
+		let detailNormalTs = DecodeHemiOctahedronNormal(detailNormal);
+		detailNormalTs = std::mix(f32x3 { 0.0, 0.0, 1.0 }, detailNormalTs, Splat3(detailMask * surface.g_flDetailNormalStrength));
+		resultNormal = normalMap * detailNormalTs.z + f32x3 { normalMap.z * detailNormalTs.z * detailNormalTs.xy, 0.0 };
+	}
+
+	return DetailResult { resultAlbedo, resultNormal };
+}
+
+// Blends the decal over the albedo, or multiplies the albedo by it when F_DECAL_BLEND_MODE is not 0
+export fn ApplyDecalTexture(surface: &constant SurfaceConstants, albedo: f32x3, decal: f32x4) -> f32x3 {
+	if surface.F_DECAL_BLEND_MODE == 0 {
+		return std::mix(albedo, decal.xyz, Splat3(decal.w));
+	}
+
+	return albedo * decal.xyz;
+}
+
+export fn GetSelfIllumination(illumMask: f32x3, albedo: f32x3, albedoFactor: f32, brightness: f32, scale: f32, tint: f32x3) -> f32x3 {
+	let selfIllumScale = tint * (std::exp2(brightness) * scale);
+
+	return selfIllumScale * illumMask * std::mix(Splat3(1.0), albedo, Splat3(albedoFactor));
+}
+
+// The material of a lit surface from the sampled values. The tangent keeps the bitangent sign in w, and the
+// vertex normal is the centroid-switched one the geometric normal starts from.
+export fn BuildMaterial(view: &constant ViewConstants, surface: &constant SurfaceConstants, flags: SurfaceFlags, frontFacing: b32, positionWs: f32x3, vertexNormal: f32x3, normalWs: f32x3, tangent: f32x4, albedo: f32x3, opacity: f32, normalMap: f32x3, roughnessTex: f32x2, metalness: f32, ambientOcclusion: f32, transmissive: f32x3, illum: f32x3) -> MaterialProperties {
+	let mat = texturing::InitProperties(view, frontFacing, surface.F_RENDER_BACKFACES, surface.F_DONT_FLIP_BACKFACE_NORMALS, vertexNormal, positionWs, tangent.xyz, GetBitangent(normalWs, tangent));
+
+	mat.Albedo = albedo;
+	mat.Opacity = opacity;
+	mat.NormalMap = normalMap;
+	mat.Metalness = metalness;
+	mat.AmbientOcclusion = ambientOcclusion;
+	mat.TransmissiveColor = transmissive;
+	mat.IllumColor = illum;
+
+	mat.Roughness = texturing::AdjustRoughnessByGeometricNormal(roughnessTex, mat.GeometricNormal);
+	mat.Normal = texturing::CalculateWorldNormal(mat.NormalMap, mat.GeometricNormal, mat.Tangent, mat.Bitangent);
+
+	mat.DiffuseColor = mat.Albedo - mat.Albedo * mat.Metalness;
+	mat.SpecularColor = std::mix(Splat3(0.04), mat.Albedo, Splat3(mat.Metalness));
+
+	mat.DiffuseAO = mat.AmbientOcclusion;
+	mat.SpecularAO = mat.AmbientOcclusion;
+
+	if flags.Anisotropic {
+		// Recalculated from the normal map
+		mat.AnisotropicTangent = std::normalize(std::cross(mat.Bitangent, mat.Normal));
+		mat.AnisotropicBitangent = std::normalize(std::cross(mat.Normal, mat.Tangent));
+	}
+
+	return mat;
+}

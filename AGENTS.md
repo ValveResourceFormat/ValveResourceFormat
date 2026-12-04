@@ -8,6 +8,7 @@ ValveResourceFormat (VRF) is a C# library and toolset for parsing Valve's Source
 - **CLI/**: Command-line decompiler and file viewer, read `CLI/AGENTS.md` before using it to inspect game files
 - **Renderer/**: OpenGL renderer
     - Shaders are GLSL in `.slang` files (`.frag.slang`, `.vert.slang`) and must be ASCII only.
+    - Some shaders are Bento `.bento` files; read `Renderer/Shaders/AGENTS.md` before editing them.
     - After changing shaders, run `dotnet run --project Misc/ShaderValidator -- <name filter>` to compile all their combos on a real GL context. An unfiltered run takes several minutes, so run it only before committing.
     - `Renderer/Editor/` is the editor like layer on top of the renderer: selection, picking, tools visibility, and the Hammer stand-ins and lines drawn for entities. The rest of the renderer only draws what the game shows and leaves tool visuals to the `IEntityToolVisuals` hook.
 - **Tests/**: TUnit suite for the library, plus headless Renderer logic tests in `Tests/Renderer/`. GUI and CLI are not covered.
