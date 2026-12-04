@@ -1327,15 +1327,29 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
         }
 
         var bitmap = new SkiaSharp.SKBitmap(Backbuffer.Width, Backbuffer.Height, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Opaque);
-        var pixels = bitmap.GetPixels(out var length);
 
-        using var lockedGl = MakeCurrent();
+        using (MakeCurrent())
+        {
+            ReadWindowPixels(bitmap.GetPixels());
+        }
+
+        return bitmap;
+    }
+
+    /// <summary>The size of the frame <see cref="ReadWindowPixels(nint)"/> reads, or null when there is nothing to read.</summary>
+    internal (int Width, int Height)? WindowPixelsSize => Backbuffer is { } framebuffer ? (framebuffer.Width, framebuffer.Height) : null;
+
+    /// <summary>
+    /// Reads back the frame as the window shows it as BGRA rows from the top down, to <paramref name="pixels"/>,
+    /// which is an offset into the bound pixel pack buffer when there is one. Call with the context current.
+    /// </summary>
+    internal void ReadWindowPixels(nint pixels)
+    {
+        Debug.Assert(Backbuffer != null);
 
         PresentFrame();
 
         Backbuffer.Bind(FramebufferTarget.ReadFramebuffer);
         GL.ReadPixels(0, 0, Backbuffer.Width, Backbuffer.Height, PixelFormat.Bgra, PixelType.UnsignedByte, pixels);
-
-        return bitmap;
     }
 }

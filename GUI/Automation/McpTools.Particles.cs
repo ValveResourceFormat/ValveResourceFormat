@@ -1,18 +1,31 @@
 #if DEBUG
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using GUI.Types.GLViewers;
 using GUI.Utils;
+using OpenTK.Graphics.OpenGL;
 using OpenTK.Windowing.GraphicsLibraryFramework;
 using ValveResourceFormat.IO;
 using ValveResourceFormat.Particles;
 using ValveResourceFormat.Renderer;
+using ValveResourceFormat.Renderer.Materials;
 using ValveResourceFormat.Renderer.SceneNodes;
 using ValveResourceFormat.ResourceTypes;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Graphics.Dwm;
+using Windows.Win32.Graphics.Gdi;
+using Windows.Win32.Storage.Xps;
 
 namespace GUI.Automation;
 
@@ -24,6 +37,10 @@ internal sealed partial class McpTools
 
     // Stepped frames are requested in small batches, so a pause that ends the step stops them soon
     private const int StepBatchFrames = 64;
+
+    private VideoRecording? Recording;
+
+    private sealed record CameraKey(Vector3? Position = null, Vector3? Angles = null, Vector3? LookAt = null, float? Fov = null);
 
     /// <summary>The particle systems that spawn_particle added, the only ones set_particles removes. Only the keys are used.</summary>
     private readonly ConditionalWeakTable<ParticleSceneNode, object?> SpawnedParticles = [];
@@ -73,6 +90,128 @@ internal sealed partial class McpTools
         }
 
         return new { Time = viewer.Renderer.Uptime };
+    }
+
+    [Tool("Record a video of a 3D tab: for each frame, step the simulation by 'timestep' as step does, and capture the frame as screenshot does, or with 'window' the whole window. ffmpeg on the PATH encodes the frames as libx264 yuv420p, at 1/timestep frames per second. "
+        + "'cameras' moves the camera before each frame, as the camera tool does. With 'finish' false the video stays open, so later calls add frames to it, such as one frame per call while other tools change the scene in between. Returns the frames written so far and the scene time.")]
+    private async Task<object> RecordVideo(
+        GLSceneViewer viewer,
+        [Description("Absolute path of the .mp4 file. While a video is open, only calls with its path add to it.")] string path,
+        [Description("Frames to step and capture in this call. Defaults to the number of 'cameras', or 1.")][Range(1, 36000)] int? frames = null,
+        [Description("Seconds per frame, 1/60 for a 60 fps video. The first call of a video sets its frame rate.")][Range(0.002, 0.125)] float timestep = 1f / 60f,
+        [Description("x264 constant rate factor of the first call of a video. Lower is better quality.")][Range(0, 51)] int crf = 16,
+        [Description("False keeps the video open for more calls. True ends the file.")] bool finish = true,
+        [Description("One camera per frame, each with any of 'position', 'angles', 'look_at' and 'fov' as the camera tool takes them.")] List<CameraKey>? cameras = null,
+        [Description("Capture the visible window frame as PrintWindow shows it, with the 3D view's frame in place of its stale pixels, instead of the 3D view alone. The first call of a video sets it. Each frame then waits on the UI thread.")] bool window = false,
+        [Description("Crop each frame to [x, y, width, height] in pixels from the top left. The first call of a video sets it.")] int[]? region = null,
+        CancellationToken cancellationToken = default)
+    {
+        RequireAbsolute(path, nameof(path));
+
+        if (Recording != null && !string.Equals(Recording.Path, path, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ToolException($"'{Recording.Path}' is still open. Finish it first.");
+        }
+
+        var count = frames ?? cameras?.Count ?? 1;
+
+        if (cameras != null && cameras.Count != count)
+        {
+            throw new ArgumentException($"'cameras' has {cameras.Count} cameras for {count} frames.");
+        }
+
+        if (cameras?.Exists(static key => key.Angles != null && key.LookAt != null) == true)
+        {
+            throw new ArgumentException("Pass 'angles' or 'look_at' in a camera, not both.");
+        }
+
+        await ShowForFrames(viewer, readsPixels: true, cancellationToken).ConfigureAwait(false);
+        var crash = ReportedErrors.NextAsync();
+        var recording = Recording ??= new VideoRecording(path, timestep, crf, window, region);
+
+        var streaming = viewer.RendererContext.TextureStreaming;
+        var streamingMode = streaming.Mode;
+        streaming.Mode = TextureStreamingMode.Immediate;
+        await WithGl(viewer, () => GLFW.SwapInterval(0), cancellationToken).ConfigureAwait(false);
+        var frame = 0;
+        var stepped = false;
+
+        try
+        {
+            // A window frame is captured on the UI thread between two frames
+            var batch = recording.Window ? 1 : StepBatchFrames;
+
+            for (var drawn = 0; drawn < count; drawn += batch)
+            {
+                // Each frame draws a second time without advancing, so occlusion culling and auto exposure use its own camera
+                await DrawShownFrames(viewer, 2 * Math.Min(count - drawn, batch), crash, cancellationToken, BeforeFrame, AfterFrame).ConfigureAwait(false);
+
+                if (recording.Window)
+                {
+                    await OnUi(() => recording.AddWindow(viewer), cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            if (finish)
+            {
+                Recording = null;
+                await recording.Finish().ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            AutomationClock.SetPaused(true);
+            Recording = null;
+            recording.Dispose();
+            throw;
+        }
+        finally
+        {
+            streaming.Mode = streamingMode;
+            await RestoreWithGl(viewer, () =>
+            {
+                GLFW.SwapInterval(Settings.Config.Vsync);
+                recording.DeletePixelBuffers();
+            }).ConfigureAwait(false);
+        }
+
+        return new { Path = path, recording.Frames, Finished = finish, Time = viewer.Renderer.Uptime };
+
+        void BeforeFrame()
+        {
+            if (stepped)
+            {
+                return;
+            }
+
+            if (cameras?[frame] is { } key)
+            {
+                MoveCamera(viewer, key.Position, key.Angles, key.LookAt, key.Fov);
+            }
+
+            AutomationClock.Step(timestep, timestep);
+        }
+
+        void AfterFrame()
+        {
+            stepped = !stepped;
+
+            if (stepped)
+            {
+                return;
+            }
+
+            if (recording.Window)
+            {
+                recording.ReadView(viewer);
+            }
+            else
+            {
+                recording.Add(viewer, last: frame == count - 1);
+            }
+
+            frame++;
+        }
     }
 
     [Tool("Read or set the world simulation of a map tab, as its Play, Pause and Stop buttons do. "
@@ -402,6 +541,302 @@ internal sealed partial class McpTools
         if (restart)
         {
             node.Restart();
+        }
+    }
+
+    /// <summary>
+    /// A video that record_video pipes raw frames into ffmpeg for. A frame of the 3D view is read back on the render
+    /// thread into one of two pixel buffers, and copied out while the next frame renders. A writer thread feeds ffmpeg.
+    /// </summary>
+    private sealed class VideoRecording(string path, float timestep, int crf, bool window, int[]? region) : IDisposable
+    {
+        private readonly BlockingCollection<byte[]> queue = new(boundedCapacity: 3);
+        private readonly ConcurrentBag<byte[]> spare = [];
+        private readonly int[] pixelBuffers = new int[2];
+        private int pendingBuffer;
+        private Process? ffmpeg;
+        private Task<string> errors = Task.FromResult(string.Empty);
+        private Task writer = Task.CompletedTask;
+        private (int Width, int Height) size;
+        private byte[] view = [];
+        private Size viewSize;
+
+        public string Path => path;
+        public bool Window => window;
+        public int Frames { get; private set; }
+
+        /// <summary>
+        /// Reads back the frame the viewer just drew, on the render thread. The frame read before it is passed on now,
+        /// and with <paramref name="last"/> this one too.
+        /// </summary>
+        public void Add(GLBaseControl viewer, bool last)
+        {
+            byte[]? previous;
+            byte[]? current = null;
+
+            using (viewer.MakeCurrent())
+            {
+                var frameSize = viewer.WindowPixelsSize ?? throw new ToolException("The viewer has nothing to capture yet.");
+                CheckSize(frameSize);
+                var length = frameSize.Width * frameSize.Height * 4;
+
+                if (pixelBuffers[0] == 0)
+                {
+                    GL.CreateBuffers(pixelBuffers.Length, pixelBuffers);
+
+                    foreach (var buffer in pixelBuffers)
+                    {
+                        GL.NamedBufferStorage(buffer, length, IntPtr.Zero, BufferStorageFlags.MapReadBit);
+                    }
+                }
+
+                var reading = pixelBuffers[Frames % pixelBuffers.Length];
+                GL.BindBuffer(BufferTarget.PixelPackBuffer, reading);
+                viewer.ReadWindowPixels(0);
+                GL.BindBuffer(BufferTarget.PixelPackBuffer, 0);
+
+                previous = pendingBuffer != 0 ? CopyOut(pendingBuffer, length) : null;
+
+                if (last)
+                {
+                    current = CopyOut(reading, length);
+                }
+
+                pendingBuffer = last ? 0 : reading;
+                Frames++;
+            }
+
+            if (previous != null)
+            {
+                Queue(previous);
+            }
+
+            if (current != null)
+            {
+                Queue(current);
+            }
+        }
+
+        /// <summary>Reads back the frame the viewer just drew, on the render thread, for <see cref="AddWindow"/>.</summary>
+        public unsafe void ReadView(GLBaseControl viewer)
+        {
+            using var lockedGl = viewer.MakeCurrent();
+            var (width, height) = viewer.WindowPixelsSize ?? throw new ToolException("The viewer has nothing to capture yet.");
+
+            if (view.Length != width * height * 4)
+            {
+                view = GC.AllocateUninitializedArray<byte>(width * height * 4);
+            }
+
+            viewSize = new Size(width, height);
+
+            fixed (byte* pixels = view)
+            {
+                viewer.ReadWindowPixels((nint)pixels);
+            }
+        }
+
+        /// <summary>Captures the visible window frame with the frame of <see cref="ReadView"/> over the 3D view, on the UI thread.</summary>
+        public unsafe void AddWindow(GLBaseControl viewer)
+        {
+            var form = Program.MainForm;
+            var hwnd = (HWND)form.Handle;
+            RECT frame;
+            PInvoke.DwmGetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE.DWMWA_EXTENDED_FRAME_BOUNDS, &frame, (uint)sizeof(RECT)).ThrowOnFailure();
+
+            var bounds = form.Bounds;
+            var visible = Rectangle.FromLTRB(frame.left, frame.top, frame.right, frame.bottom);
+            var glControl = viewer.GLControl ?? throw new ToolException("The viewer has nothing to capture yet.");
+            var shown = glControl.RectangleToScreen(glControl.ClientRectangle);
+
+            if (shown.Size != viewSize || !visible.Contains(shown))
+            {
+                throw new ToolException($"The 3D view renders {viewSize.Width}x{viewSize.Height} but shows {shown.Width}x{shown.Height} in the window. set_viewport without a size fits it.");
+            }
+
+            CheckSize((visible.Width, visible.Height));
+
+            using var bitmap = new Bitmap(bounds.Width, bounds.Height, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+
+            using (var graphics = Graphics.FromImage(bitmap))
+            {
+                var dc = graphics.GetHdc();
+
+                try
+                {
+                    if (!PInvoke.PrintWindow(hwnd, (HDC)dc, (PRINT_WINDOW_FLAGS)PInvoke.PW_RENDERFULLCONTENT))
+                    {
+                        throw new ToolException("PrintWindow could not capture the window.");
+                    }
+                }
+                finally
+                {
+                    graphics.ReleaseHdc(dc);
+                }
+            }
+
+            visible.Offset(-bounds.X, -bounds.Y);
+            var pixels = Take(visible.Width * visible.Height * 4);
+            var row = visible.Width * 4;
+            var data = bitmap.LockBits(visible, ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+
+            try
+            {
+                for (var y = 0; y < visible.Height; y++)
+                {
+                    new ReadOnlySpan<byte>((byte*)data.Scan0 + y * data.Stride, row).CopyTo(pixels.AsSpan(y * row));
+                }
+            }
+            finally
+            {
+                bitmap.UnlockBits(data);
+            }
+
+            var viewRow = viewSize.Width * 4;
+            var left = shown.X - frame.left;
+            var top = shown.Y - frame.top;
+
+            for (var y = 0; y < viewSize.Height; y++)
+            {
+                view.AsSpan(y * viewRow, viewRow).CopyTo(pixels.AsSpan((top + y) * row + left * 4));
+            }
+
+            Frames++;
+            Queue(pixels);
+        }
+
+        /// <summary>Deletes the pixel buffers of <see cref="Add"/>, which pass on their last frame before a call ends. Call with the context current.</summary>
+        public void DeletePixelBuffers()
+        {
+            if (pixelBuffers[0] != 0)
+            {
+                GL.DeleteBuffers(pixelBuffers.Length, pixelBuffers);
+                Array.Clear(pixelBuffers);
+                pendingBuffer = 0;
+            }
+        }
+
+        public async Task Finish()
+        {
+            if (ffmpeg != null)
+            {
+                queue.CompleteAdding();
+                await writer.ConfigureAwait(false);
+                await ffmpeg.WaitForExitAsync().ConfigureAwait(false);
+
+                if (ffmpeg.ExitCode != 0)
+                {
+                    throw new ToolException($"ffmpeg failed: {await errors.ConfigureAwait(false)}");
+                }
+
+                ffmpeg.Dispose();
+                ffmpeg = null;
+            }
+
+            Dispose();
+        }
+
+        /// <summary>Ends the video after the frames already queued, without waiting for them.</summary>
+        public void Dispose()
+        {
+            queue.CompleteAdding();
+        }
+
+        private void CheckSize((int Width, int Height) frameSize)
+        {
+            ffmpeg ??= Start(size = frameSize);
+
+            if (frameSize != size)
+            {
+                throw new ToolException($"The frame size changed from {size.Width}x{size.Height} to {frameSize.Width}x{frameSize.Height}. set_viewport can hold it.");
+            }
+        }
+
+        private byte[] Take(int length) => spare.TryTake(out var pixels) && pixels.Length == length ? pixels : GC.AllocateUninitializedArray<byte>(length);
+
+        private unsafe byte[] CopyOut(int buffer, int length)
+        {
+            var pixels = Take(length);
+            var mapped = GL.MapNamedBufferRange(buffer, IntPtr.Zero, length, BufferAccessMask.MapReadBit);
+            new ReadOnlySpan<byte>((void*)mapped, length).CopyTo(pixels);
+            GL.UnmapNamedBuffer(buffer);
+            return pixels;
+        }
+
+        private void Queue(byte[] pixels)
+        {
+            try
+            {
+                queue.Add(pixels);
+            }
+            catch (InvalidOperationException)
+            {
+                throw new ToolException($"ffmpeg stopped reading frames: {(errors.Wait(TimeSpan.FromSeconds(5)) ? errors.Result : string.Empty)}");
+            }
+        }
+
+        private void Write(Stream input)
+        {
+            try
+            {
+                foreach (var pixels in queue.GetConsumingEnumerable())
+                {
+                    input.Write(pixels);
+                    spare.Add(pixels);
+                }
+
+                input.Close();
+            }
+            catch (IOException)
+            {
+                // ffmpeg quit, so adding a frame fails with its error
+                queue.CompleteAdding();
+            }
+        }
+
+        private Process Start((int Width, int Height) frameSize)
+        {
+            var fps = 1d / timestep;
+            var crop = string.Empty;
+
+            if (region != null)
+            {
+                var bounds = RegionBounds(region, frameSize.Width, frameSize.Height, nameof(region));
+                crop = string.Create(CultureInfo.InvariantCulture, $"crop={bounds.Width}:{bounds.Height}:{bounds.Left}:{bounds.Top},");
+            }
+
+            var info = new ProcessStartInfo("ffmpeg")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardError = true,
+            };
+
+            foreach (var argument in (string[])[
+                "-y", "-loglevel", "error",
+                "-f", "rawvideo", "-pix_fmt", "bgra", "-s", $"{frameSize.Width}x{frameSize.Height}", "-framerate", fps.ToString("0.######", CultureInfo.InvariantCulture), "-i", "-",
+                "-vf", $"{crop}crop=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-c:v", "libx264", "-crf", crf.ToString(CultureInfo.InvariantCulture), "-preset", "veryfast", "-g", Math.Round(fps).ToString(CultureInfo.InvariantCulture), "-pix_fmt", "yuv420p",
+                "-movflags", "+faststart", path])
+            {
+                info.ArgumentList.Add(argument);
+            }
+
+            Process process;
+
+            try
+            {
+                process = Process.Start(info)!;
+            }
+            catch (Win32Exception e)
+            {
+                throw new ToolException($"Could not start ffmpeg, which must be on the PATH: {e.Message}");
+            }
+
+            errors = process.StandardError.ReadToEndAsync();
+            writer = Task.Factory.StartNew(() => Write(process.StandardInput.BaseStream), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            return process;
         }
     }
 }

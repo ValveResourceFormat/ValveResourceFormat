@@ -221,7 +221,11 @@ internal sealed partial class McpTools : IDisposable
 
     public IEnumerable<string> Names => Tools.Keys;
 
-    public void Dispose() => CallLock.Dispose();
+    public void Dispose()
+    {
+        Recording?.Dispose();
+        CallLock.Dispose();
+    }
 
     public JsonObject List() => new()
     {
@@ -817,12 +821,12 @@ internal sealed partial class McpTools : IDisposable
 
     /// <summary>
     /// Draws frames of a viewer that <see cref="ShowViewer"/> attached to the render loop, failing with
-    /// <paramref name="crash"/> when an error is reported first.
+    /// <paramref name="crash"/> when an error is reported first. The hooks are those of <see cref="RenderLoopThread.DrawFrames"/>.
     /// </summary>
-    private static async Task DrawShownFrames(GLBaseControl viewer, int count, Task<string> crash, CancellationToken cancellationToken)
+    private static async Task DrawShownFrames(GLBaseControl viewer, int count, Task<string> crash, CancellationToken cancellationToken, Action? beforeFrame = null, Action? afterFrame = null)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var frames = RenderLoopThread.DrawFrames(viewer, count, FrameTimeout, stop.Token);
+        var frames = RenderLoopThread.DrawFrames(viewer, count, FrameTimeout, stop.Token, beforeFrame, afterFrame);
 
         // An error reported while drawing ends the wait for the frames
         if (await Task.WhenAny(crash, frames).ConfigureAwait(false) == crash)

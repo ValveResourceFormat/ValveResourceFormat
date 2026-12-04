@@ -49,12 +49,12 @@ internal sealed partial class McpTools
         }), cancellationToken).ConfigureAwait(false);
     }
 
-    [Tool("Capture what a tab renders: a 3D view without the overlay text, or a whole texture, image or graph. Returns a JPEG, downscaled when wide.")]
+    [Tool("Capture what a tab renders: a 3D view as the window shows it without the overlay text, or a whole texture, image or graph. Returns a downscaled JPEG. 'path' also writes the full resolution PNG, or with a .raw path the BGRA pixels, top row first, and then no JPEG.")]
     private static async Task<object> Screenshot(
         GLBaseControl viewer,
-        [Description("Absolute path of a .png file to also write, at full resolution.")] string? path = null,
-        [Description("Extra frames to render first, so auto exposure settles.")][Range(0, 300)] int settleFrames = 2,
-        [Description("On a model, mesh or material tab, draw only the object on a transparent background, which the JPEG shows as black.")] bool transparent = false,
+        [Description("Absolute path of a .png or .raw file for the full resolution capture.")] string? path = null,
+        [Description("Extra frames to render first, so auto exposure can settle.")][Range(0, 300)] int settleFrames = 2,
+        [Description("On a model, mesh or material tab, draw only the object on a transparent background, as image export does. The inline JPEG shows transparency as black.")] bool transparent = false,
         [Description("Crop to [x, y, width, height] in render pixels from the top left.")] int[]? region = null,
         [Description("Shrink factor applied after 'region', to the PNG and the JPEG.")][Range(0.01d, 1d)] float scale = 1f,
         [Description("On a 3D tab, skip post processing as CS2 does with r_csgo_postprocess_enable 0: the output is sRGB(saturate(linear color * exposure)), with the exposure of get_render_stats and no exposure bias, bloom, tonemapping, color correction, gamma or dither. Depth of field stays.")] bool raw = false,
@@ -99,6 +99,13 @@ internal sealed partial class McpTools
         using var cropped = region == null ? null : Crop(captured, region);
         using var scaled = scale < 1f ? Shrink(cropped ?? captured, scale) : null;
         var bitmap = scaled ?? cropped ?? captured;
+
+        if (path != null && path.EndsWith(".raw", StringComparison.OrdinalIgnoreCase))
+        {
+            using var bgra = bitmap.ColorType == SKColorType.Bgra8888 ? null : bitmap.Copy(SKColorType.Bgra8888);
+            await File.WriteAllBytesAsync(path, (bgra ?? bitmap).Bytes, cancellationToken).ConfigureAwait(false);
+            return new { bitmap.Width, bitmap.Height, Path = path };
+        }
 
         if (path != null)
         {
@@ -398,8 +405,36 @@ internal sealed partial class McpTools
         }
 
         var moves = position != null || angles != null || lookAt != null;
+        MoveCamera(viewer, position, angles, lookAt, fov);
 
-        if (moves)
+        // An orbiting camera is placed from its target and distance on every frame
+        if ((moves || restore != null) && viewer.Input.OrbitTarget is { } orbitTarget)
+        {
+            camera.RecalculateDirectionVectors();
+            viewer.Input.OrbitTarget = lookAt ?? camera.Location + camera.Forward * Vector3.Distance(camera.Location, orbitTarget);
+        }
+
+        if (save != null)
+        {
+            SavedCameras[save] = (camera.Location, camera.GetQAngle(), camera.FieldOfView);
+        }
+
+        var described = DescribeCamera(viewer);
+
+        // Reading or saving the camera leaves the view as it was
+        if (restore == null && !moves && fov == null)
+        {
+            return new UnchangedReply(described);
+        }
+
+        return described;
+    }
+
+    private static void MoveCamera(GLSceneViewer viewer, Vector3? position, Vector3? angles, Vector3? lookAt, float? fov)
+    {
+        var camera = viewer.Input.Camera;
+
+        if (position != null || angles != null || lookAt != null)
         {
             viewer.Input.SaveCameraForTransition(transitionDuration: 0f);
         }
@@ -423,21 +458,6 @@ internal sealed partial class McpTools
         {
             viewer.SetFieldOfView(fieldOfView);
         }
-
-        if (save != null)
-        {
-            SavedCameras[save] = (camera.Location, camera.GetQAngle(), camera.FieldOfView);
-        }
-
-        var described = DescribeCamera(viewer);
-
-        // Reading or saving the camera leaves the view as it was
-        if (restore == null && !moves && fov == null)
-        {
-            return new UnchangedReply(described);
-        }
-
-        return described;
     }
 
     private static object DescribeCamera(GLSceneViewer viewer)
@@ -737,6 +757,11 @@ internal sealed partial class McpTools
 
                 viewer.FocusCameraOnBounds(bounds);
                 viewer.Input.SaveCameraForTransition(transitionDuration: 0f);
+
+                if (viewer.Input.OrbitMode)
+                {
+                    viewer.Input.OrbitTarget = bounds.Center;
+                }
             }
 
             return new
