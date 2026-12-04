@@ -77,8 +77,12 @@ namespace GUI.Utils
             public int MaxTextureSize { get; set => field = value <= 0 ? 10240 : Math.Min(value, 10240); } = 10240;
             /// <summary>Gets or sets the shadow map resolution.</summary>
             public int ShadowResolution { get; set => field = value <= 0 ? 2048 : Math.Min(value, 4096); } = 2048;
-            /// <summary>Gets or sets the camera field of view in degrees.</summary>
+            /// <summary>Gets or sets the camera field of view in degrees, horizontal at 4:3.</summary>
+            [KVProperty("HorizontalFieldOfView")]
             public float FieldOfView { get; set => field = value <= 0 ? 90 : Math.Clamp(value, 1, 170); } = 90;
+            /// <summary>The field of view under the key that older builds read and write, vertical in settings versions below 16 and horizontal at 4:3 from 16. Only read to migrate it, never written.</summary>
+            [KVProperty(nameof(FieldOfView))]
+            public float? LegacyFieldOfView { get; set; }
             /// <summary>Gets or sets the first-person viewmodel field of view in degrees.</summary>
             public float ViewmodelFieldOfView { get; set => field = Math.Clamp(value, 40, 80); } = 64;
             /// <summary>Gets or sets the mouse look sensitivity.</summary>
@@ -230,20 +234,28 @@ namespace GUI.Utils
         /// <param name="fileVersion">The settings file version read from disk, 0 when no file was loaded.</param>
         private static void Migrate(int fileVersion)
         {
+            // Builds that only know the legacy key drop the horizontal key when they save and write their own version
+            if (Config.LegacyFieldOfView is { } legacyFieldOfView)
+            {
+                Config.FieldOfView = legacyFieldOfView;
+
+                // version 16: field of view changed from vertical to horizontal at 4:3
+                if (fileVersion < 16)
+                {
+                    var oldVerticalRadians = float.DegreesToRadians(Config.FieldOfView);
+                    var horizontalAt4By3Radians = 2f * MathF.Atan(MathF.Tan(oldVerticalRadians * 0.5f) * (4f / 3f));
+                    Config.FieldOfView = float.RadiansToDegrees(horizontalAt4By3Radians);
+                }
+
+                Config.LegacyFieldOfView = null;
+            }
+
             if (fileVersion is <= 0 or SettingsFileCurrentVersion)
             {
                 return;
             }
 
             Log.Info(nameof(Settings), $"Settings version changed: {fileVersion} -> {SettingsFileCurrentVersion}");
-
-            // version 16: field of view changed from vertical to horizontal at 4:3
-            if (fileVersion < 16)
-            {
-                var oldVerticalRadians = float.DegreesToRadians(Config.FieldOfView);
-                var horizontalAt4By3Radians = 2f * MathF.Atan(MathF.Tan(oldVerticalRadians * 0.5f) * (4f / 3f));
-                Config.FieldOfView = float.RadiansToDegrees(horizontalAt4By3Radians);
-            }
         }
 
         /// <summary>
