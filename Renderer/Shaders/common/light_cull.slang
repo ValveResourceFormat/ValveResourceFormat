@@ -145,7 +145,7 @@ uint GetCullMaskWord(CullMasks_t masks, uint word)
 {
     uint mask = g_CullBits[masks.m_nTileWord + word] & g_CullBits[masks.m_nBinWord + word];
 
-#ifdef GL_KHR_shader_subgroup_arithmetic
+#if defined(GL_KHR_shader_subgroup_arithmetic) && !defined(VRF_VERTEX_STAGE)
     mask = subgroupOr(mask);
 #endif
 
