@@ -113,6 +113,7 @@ uniform bool g_bCapturingScreenshot = false;
 uniform bool g_bVisualizeTiling = false;
 uniform vec2 g_vViewportSize;
 uniform vec2 g_vViewportPosition;
+uniform vec2 g_vTextureUvScale = vec2(1.0);
 uniform float g_flScale = 1.0;
 uniform int g_nChannelSplitMode;
 uniform int g_nCubemapProjectionType;
@@ -229,8 +230,12 @@ void main()
         {
             vSampleCoords.xyz = GetCubemapFaceCoords(vTexCoord.xy, g_nSelectedCubeFace);
         }
+    #elif S_TYPE_TEXTURE2D == 1
+        // Repeat only the actual rect of a block padded texture when tiling
+        vec2 vSampleCoords = fract(vTexCoord) * g_vTextureUvScale;
     #else
-        #define vSampleCoords vTexCoord
+        vec3 vSampleCoords = vTexCoord;
+        vSampleCoords.xy = fract(vSampleCoords.xy) * g_vTextureUvScale;
     #endif
 
     vec4 vColor = textureLod(g_tInputTexture, vSampleCoords, float(g_nSelectedMip));

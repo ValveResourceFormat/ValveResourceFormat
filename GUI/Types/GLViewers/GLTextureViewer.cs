@@ -78,6 +78,7 @@ namespace GUI.Types.GLViewers
         protected float TextureScaleChangeTime = 10f;
         protected float OriginalWidth;
         protected float OriginalHeight;
+        private Vector2 TextureUvScale = Vector2.One;
 
         private int SelectedMip;
         private int SelectedDepth;
@@ -1350,12 +1351,20 @@ namespace GUI.Types.GLViewers
             {
                 OriginalWidth = texture.Width;
                 OriginalHeight = texture.Height;
+                TextureUvScale = Vector2.One;
 
-                // Render software mips at full size
-                if (forceSoftwareDecode && SelectedMip > 0 && Resource?.DataBlock is Texture textureData)
+                if (Resource?.DataBlock is Texture textureData)
                 {
-                    OriginalWidth = textureData.Width;
-                    OriginalHeight = textureData.Height;
+                    OriginalWidth = textureData.ActualWidth;
+                    OriginalHeight = textureData.ActualHeight;
+
+                    // Sample only the actual rect of a block padded upload
+                    var isStoredSizeUpload = texture.Width == textureData.Width && texture.Height == textureData.Height;
+
+                    if (isStoredSizeUpload)
+                    {
+                        TextureUvScale = new Vector2(OriginalWidth / texture.Width, OriginalHeight / texture.Height);
+                    }
                 }
             }
 
@@ -1713,6 +1722,7 @@ namespace GUI.Types.GLViewers
 
             shader.SetTexture("g_tInputTexture", texture);
             shader.SetUniform("g_vInputTextureSize", new Vector4(OriginalWidth, OriginalHeight, texture.Depth, texture.NumMipLevels));
+            shader.SetUniform("g_vTextureUvScale", TextureUvScale);
             shader.SetUniform("g_nSelectedMip", SelectedMip);
             shader.SetUniform("g_nSelectedDepth", SelectedDepth);
             shader.SetUniform("g_nSelectedCubeFace", SelectedCubeFace);
