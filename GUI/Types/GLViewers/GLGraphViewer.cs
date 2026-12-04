@@ -23,8 +23,11 @@ namespace GUI.Types.GLViewers
         private ThemedContextMenuStrip? contextMenu;
 
         // Skia/OpenGL context
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "Disposed in DisposeGraphics")]
         private GRGlInterface? glInterface;
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "Disposed in DisposeGraphics")]
         private GRContext? grContext;
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "Disposed in DisposeGraphics")]
         private GRBackendRenderTarget? renderTarget;
         private SKSurface? surface;
         private SKSizeI lastSize;
@@ -1150,17 +1153,19 @@ namespace GUI.Types.GLViewers
             subtitleFilter?.Dispose();
             View.GraphChanged -= OnGraphChanged;
 
-            // Stops the render loop first; afterwards the GL context may no longer be
-            // current, so abandon it to make Skia skip GL calls during disposal.
             base.Dispose();
 
-            grContext?.AbandonContext();
+            View.Dispose();
+        }
+
+        protected override void DisposeGraphics()
+        {
             surface?.Dispose();
             renderTarget?.Dispose();
             grContext?.Dispose();
             glInterface?.Dispose();
 
-            View.Dispose();
+            base.DisposeGraphics();
         }
     }
 }

@@ -267,6 +267,11 @@ public class GLTextureDecoder : IHardwareTextureDecoder, IDisposable
 
     private void Dispose_ThreadResources()
     {
+        Framebuffer?.Delete();
+        Framebuffer = null;
+
+        RendererContext.Dispose();
+
         GraphicsContext?.End();
         NativeWindowFactory.Destroy(GLWindowContext);
     }

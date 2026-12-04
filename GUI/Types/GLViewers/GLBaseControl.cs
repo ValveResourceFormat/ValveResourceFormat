@@ -153,7 +153,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
 
     protected long lastFpsUpdate;
 
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "RendererContext is disposed in Dispose method")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "RendererContext is disposed in ReleaseGraphics")]
     protected internal readonly RendererContext RendererContext;
 
     protected Framebuffer? GLDefaultFramebuffer;
@@ -204,6 +204,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
             Tag = this,
         };
 
+        GLControl.NativeWindowDestroying += OnNativeWindowDestroying;
         GLControl.Paint += OnGlControlPaint;
         GLControl.SizeChanged += OnSizeChanged;
         GLControl.MouseEnter += OnMouseEnter;
@@ -475,10 +476,13 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
             RenderLoopThread.UnregisterInstance();
         }
 
+        ReleaseGraphics();
+
         if (GLControl is not null)
         {
             RenderLoopThread.UnsetCurrentGLControl(this);
 
+            GLControl.NativeWindowDestroying -= OnNativeWindowDestroying;
             GLControl.Paint -= OnGlControlPaint;
             GLControl.SizeChanged -= OnSizeChanged;
             GLControl.MouseEnter -= OnMouseEnter;
@@ -502,8 +506,37 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
         GLNativeWindow?.MouseMove -= OnNativeMouseMove;
 
         NativeWindowFactory.Destroy(GLNativeWindow);
+    }
+
+    private void OnNativeWindowDestroying(object? sender, EventArgs e) => ReleaseGraphics();
+
+    /// <summary>Deletes the GL objects with the viewer's context current, before its window is destroyed.</summary>
+    private void ReleaseGraphics()
+    {
+        RendererContext.CancelLoading();
+
+        using var lockedGl = glLock.EnterScope();
+
+        if (GraphicsContext is null)
+        {
+            RendererContext.Dispose();
+            return;
+        }
+
+        using (MakeCurrent())
+        {
+            DisposeGraphics();
+            RendererContext.Dispose();
+        }
+
         GraphicsContext = null;
-        RendererContext.Dispose();
+    }
+
+    /// <summary>Deletes the GL objects of the viewer, with its context current and its lock held.</summary>
+    protected virtual void DisposeGraphics()
+    {
+        Backbuffer?.Delete();
+        Backbuffer = null;
     }
 
     private void OnMouseLeave(object? sender, EventArgs e)

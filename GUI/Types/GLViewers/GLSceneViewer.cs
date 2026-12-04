@@ -104,6 +104,7 @@ namespace GUI.Types.GLViewers
         private readonly ToolGeometry overlayShapes = new();
         private readonly ToolRenderContext overlayContext;
         private SelectionVisuals? selectionVisuals;
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "Disposed in DisposeGraphics")]
         private ToolsPass? toolsPass;
 
         /// <summary>Which tools-only content the view draws. It is the draw filter for tools materials.</summary>
@@ -147,9 +148,8 @@ namespace GUI.Types.GLViewers
 #endif
         }
 
-        public override void Dispose()
+        protected override void DisposeGraphics()
         {
-            // Delete GL resources before the base disposes the GL context
             overlayShapes.Delete();
 
             selectionVisuals?.Delete();
@@ -161,13 +161,18 @@ namespace GUI.Types.GLViewers
             Picker?.Delete();
             Picker = null;
 
-            soundPlayer?.Dispose();
-            soundPlayer = null;
-
             QuadOverdrawRenderer?.Dispose();
             QuadOverdrawRenderer = null;
 
             Renderer?.Dispose();
+
+            base.DisposeGraphics();
+        }
+
+        public override void Dispose()
+        {
+            soundPlayer?.Dispose();
+            soundPlayer = null;
 
             base.Dispose();
 
@@ -1467,8 +1472,6 @@ namespace GUI.Types.GLViewers
 #if DEBUG
         private void OnHotReload(object? sender, string? e)
         {
-            using var lockedGl = MakeCurrent();
-
             if (renderModeComboBox != null)
             {
                 SetAvailableRenderModes(true);

@@ -759,6 +759,17 @@ namespace GUI.Types.GLViewers
             }
         }
 
+        protected override void DisposeGraphics()
+        {
+            texture?.Delete();
+            texture = null;
+
+            SaveAsFbo?.Delete();
+            SaveAsFbo = null;
+
+            base.DisposeGraphics();
+        }
+
         public override void Dispose()
         {
             GLControl?.VisibleChanged -= OnVisibleChanged;

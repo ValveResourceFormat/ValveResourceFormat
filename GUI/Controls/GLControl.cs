@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Threading;
 using System.Windows.Forms;
+using GUI.Types.GLViewers;
 using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
 using OpenTK.Windowing.Desktop;
@@ -32,6 +33,11 @@ public class GLControl : Control
     public IGLFWGraphicsContext? Context => _nativeWindow?.Context;
 
     private readonly Lock glLock;
+
+    /// <summary>
+    /// Occurs with the lock held, before the native window and its OpenGL context are destroyed.
+    /// </summary>
+    public event EventHandler? NativeWindowDestroying;
 
     /// <summary>
     /// Constructs a new instance using the specified lock to guard the native OpenGL window.
@@ -168,7 +174,9 @@ public class GLControl : Control
         {
             using var lockedGl = glLock.EnterScope();
 
-            _nativeWindow.Dispose();
+            NativeWindowDestroying?.Invoke(this, EventArgs.Empty);
+
+            NativeWindowFactory.Destroy(_nativeWindow);
             _nativeWindow = null;
         }
     }
