@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using ValveResourceFormat.IO;
 using ValveResourceFormat.Particles;
 using ValveResourceFormat.Particles.Utils;
 using ValveResourceFormat.ResourceTypes;
@@ -33,6 +34,8 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
 
         private readonly ParticleOrientation orientationType;
         private readonly bool useYawWithNormalAligned;
+        /// <summary>Whether ALIGN_TO_PARTICLE_NORMAL cards use the CS2 spritecard tangent frame.</summary>
+        private readonly bool csgoNormalFrame;
         private readonly INumberProvider sequenceOverride = new LiteralNumberProvider(-1f);
         private readonly bool sequenceNumbersAreRawIndices;
 
@@ -56,6 +59,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             orientationType = (ParticleOrientation)Math.Clamp((int)parse.Enum("m_nOrientationType", orientationType),
                 (int)ParticleOrientation.PARTICLE_ORIENTATION_SCREEN_ALIGNED, (int)ParticleOrientation.PARTICLE_ORIENTATION_FULL_3AXIS_ROTATION);
             useYawWithNormalAligned = parse.Boolean("m_bUseYawWithNormalAligned", useYawWithNormalAligned);
+            csgoNormalFrame = scene.RendererContext.FileLoader.GameInfo.Game == Game.Csgo;
             sequenceOverride = parse.NumberProvider("m_nSequenceOverride", sequenceOverride);
             sequenceNumbersAreRawIndices = parse.Boolean("m_bSequenceNumbersAreRawSequenceIndices", sequenceNumbersAreRawIndices);
             minSize = parse.NumberProvider("m_flMinSize", minSize);
@@ -159,11 +163,20 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             => QuadBasis(new Vector3(0f, -1f, 0f), new Vector3(1f, 0f, 0f), roll, yaw);
 
         // ALIGN_TO_PARTICLE_NORMAL: quad plane perpendicular to the particle normal, with the shader's canonical
-        // tangent frame. The reference axis is world -Y once the normal tilts at all off horizontal, and world
-        // +Z only while it is nearly horizontal; either choice stays clear of the normal.
+        // tangent frame. The reference axis is world +X while the normal is nearly vertical, and world +Z otherwise.
         private static (Vector3 Right, Vector3 Up) ParticleNormalBasis(Vector3 normal, float roll, float yaw)
         {
-            var reference = MathF.Abs(normal.Z) > 0.1f ? new Vector3(0f, -1f, 0f) : new Vector3(0f, 0f, 1f);
+            var reference = MathF.Abs(normal.Z) > 0.9f ? Vector3.UnitX : Vector3.UnitZ;
+            var up = Vector3.Normalize(Vector3.Cross(normal, reference));
+            var right = Vector3.Cross(normal, up);
+            return QuadBasis(right, up, roll, yaw);
+        }
+
+        // ALIGN_TO_PARTICLE_NORMAL in CS2: the reference axis is world -Y once the normal tilts at all off
+        // horizontal, and the right axis is mirrored, so a card rolls the other way.
+        private static (Vector3 Right, Vector3 Up) CsgoParticleNormalBasis(Vector3 normal, float roll, float yaw)
+        {
+            var reference = MathF.Abs(normal.Z) > 0.1f ? -Vector3.UnitY : Vector3.UnitZ;
             var up = Vector3.Normalize(Vector3.Cross(normal, reference));
             var right = Vector3.Cross(up, normal);
             return QuadBasis(right, up, roll, yaw);
@@ -262,6 +275,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
                     ParticleOrientation.PARTICLE_ORIENTATION_SCREEN_ALIGNED => ScreenAlignedBasis(billboardMatrix, roll, yaw),
                     ParticleOrientation.PARTICLE_ORIENTATION_SCREEN_Z_ALIGNED => ScreenZAlignedBasis(billboardMatrix, roll, yaw),
                     ParticleOrientation.PARTICLE_ORIENTATION_WORLD_Z_ALIGNED => WorldZAlignedBasis(roll, yaw),
+                    ParticleOrientation.PARTICLE_ORIENTATION_ALIGN_TO_PARTICLE_NORMAL when csgoNormalFrame => CsgoParticleNormalBasis(normals[index], roll, yaw),
                     ParticleOrientation.PARTICLE_ORIENTATION_ALIGN_TO_PARTICLE_NORMAL => ParticleNormalBasis(normals[index], roll, yaw),
                     ParticleOrientation.PARTICLE_ORIENTATION_SCREENALIGN_TO_PARTICLE_NORMAL => ScreenAlignToNormalBasis(billboardMatrix, normals[index], roll, yaw),
                     _ => RotationBasis(EntityTransformHelper.EulerAnglesToRotationMatrixRadians(new Vector3(pitches[index], yaw, roll))),
