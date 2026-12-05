@@ -26,6 +26,8 @@
     layout(early_fragment_tests) in;
 
     layout(binding = 0, r32ui) uniform coherent uimage2DArray g_tOrderIndependentLayers;
+
+    uniform sampler2D g_tBlueNoise; // reserved
 #endif
 
 // Lines fade out between these distances, where they would crowd together into noise
@@ -209,7 +211,8 @@ void main(void)
 
 #if (D_OIT == 1)
     ivec2 pixel = ivec2(gl_FragCoord.xy);
-    uint fragment = PackOrderIndependentFragment(outputColor.rgb, outputColor.a, length(camPos - vtxPosWs));
+    vec3 dither = texelFetch(g_tBlueNoise, pixel % textureSize(g_tBlueNoise, 0), 0).rgb - 0.5;
+    uint fragment = PackOrderIndependentFragment(outputColor.rgb, outputColor.a, length(camPos - vtxPosWs), dither);
 
     // The first layer keeps the nearer of the stored fragment and this one, and passes the farther on to the second
     uint previous = imageAtomicMax(g_tOrderIndependentLayers, ivec3(pixel, 0), fragment);

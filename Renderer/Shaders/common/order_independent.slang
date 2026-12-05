@@ -25,7 +25,9 @@ uint PackOrderIndependentNearness(float distance)
     return 65535u - uint(distanceScale * 65535.0);
 }
 
-uint PackOrderIndependentFragment(vec3 color, float alpha, float distance)
+// dither: offset of each color channel in steps of its encoding, from -0.5 to 0.5,
+// so that smooth gradients such as fog do not band
+uint PackOrderIndependentFragment(vec3 color, float alpha, float distance, vec3 dither)
 {
     uint nearness = PackOrderIndependentNearness(distance);
     float opacity = (alpha - orderIndependentFillAlpha) / (1.0 - orderIndependentFillAlpha);
@@ -33,11 +35,10 @@ uint PackOrderIndependentFragment(vec3 color, float alpha, float distance)
 
     vec3 positive = max(color, 0.0);
     vec3 encoded = sqrt(positive / (1.0 + positive));
-    uint red = uint(round(encoded.r * 31.0));
-    uint green = uint(round(encoded.g * 31.0));
-    uint blue = uint(round(encoded.b * 15.0));
+    vec3 levels = vec3(31.0, 31.0, 15.0);
+    uvec3 quantized = uvec3(clamp(round(encoded * levels + dither), vec3(0.0), levels));
 
-    return (nearness << 16) | (opacityLevel << 14) | (red << 9) | (green << 4) | blue;
+    return (nearness << 16) | (opacityLevel << 14) | (quantized.r << 9) | (quantized.g << 4) | quantized.b;
 }
 
 vec3 UnpackOrderIndependentColor(uint fragment)
