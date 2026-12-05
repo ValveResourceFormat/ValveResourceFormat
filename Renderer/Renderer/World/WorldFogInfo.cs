@@ -40,7 +40,7 @@ namespace ValveResourceFormat.Renderer.World
 
         /// <summary>
         /// Sets this to the fog a 3D sky view draws with: the sky map's own gradient fog when it has an
-        /// active one, otherwise the world's, and always the world's cubemap fog.
+        /// active one, otherwise the world's, and always the world's cubemap and volumetric fog.
         /// </summary>
         /// <param name="world">The fog of the map the sky belongs to.</param>
         /// <param name="sky">The fog of the sky map.</param>
@@ -52,11 +52,12 @@ namespace ValveResourceFormat.Renderer.World
             GradientFog = ownGradientFog ? sky.GradientFog : world.GradientFog;
             CubeFogActive = world.CubeFogActive;
             CubemapFog = world.CubemapFog;
+            Volumetric = world.Volumetric;
         }
 
         /// <summary>
-        /// Sets this to the fog a <c>sky_camera_volume</c> sky is drawn with: the world cubemap fog only. Gradient
-        /// fog is found by the world groups a view draws, and a volume sky has none of its own.
+        /// Sets this to the fog a <c>sky_camera_volume</c> sky is drawn with: the world cubemap and volumetric fog
+        /// only. Gradient fog is found by the world groups a view draws, and a volume sky has none of its own.
         /// </summary>
         /// <param name="world">The fog of the map the sky belongs to.</param>
         internal void SetToVolumeSkyView(WorldFogInfo world)
@@ -65,6 +66,7 @@ namespace ValveResourceFormat.Renderer.World
             GradientFog = null;
             CubeFogActive = world.CubeFogActive;
             CubemapFog = world.CubemapFog;
+            Volumetric = world.Volumetric;
         }
 
         /// <summary>
@@ -111,7 +113,8 @@ namespace ValveResourceFormat.Renderer.World
 
             if (Volumetric != null)
             {
-                viewConstants.VolumetricFogNearRange = Volumetric.NearRange;
+                var nearRange = Volumetric.NearRange;
+                viewConstants.VolumetricFogNearRange = new Vector2(fogSpace.Distance(nearRange.X), fogSpace.Distance(nearRange.Y));
                 viewConstants.VolumetricFogDepthWarp = Volumetric.DepthWarp;
             }
 
