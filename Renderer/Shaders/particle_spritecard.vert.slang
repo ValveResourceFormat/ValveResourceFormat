@@ -135,6 +135,9 @@ uniform bool g_bAnimateInFps = false;
 // Whether a card whose first layer shows a sheet frame shrinks to the art of the frames it blends.
 uniform bool g_bCropFrames;
 
+// Whether the crop pull adds the reciprocal of the first layer's scale, for games whose shader multiplies by it.
+uniform bool g_bTextureScaleIsMultiplier;
+
 #define SHEET_COLUMNS 512
 #define NO_FRAME_BLEND (-1.0)
 
@@ -276,7 +279,14 @@ vec4 CropPullDirection(vec4 placed)
 {
     vec4 scaleOffset = g_TextureLayers[0].UvScaleOffset;
 
-    return ((scaleOffset.zwzw - placed) * 2.0) + scaleOffset.xyxy;
+    vec4 scale = scaleOffset.xyxy;
+
+    if (g_bTextureScaleIsMultiplier)
+    {
+        scale = vec4(1.0) / scale;
+    }
+
+    return ((scaleOffset.zwzw - placed) * 2.0) + scale;
 }
 
 vec4 ResolveInTiles(SheetFrame frame, vec4 placed)

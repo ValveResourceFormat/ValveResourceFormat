@@ -211,6 +211,9 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         /// </summary>
         private bool CropsFrames { get; }
 
+        /// <summary>Whether the game's shader multiplies the uv by the first layer's scale instead of dividing by it.</summary>
+        private bool TextureScaleIsMultiplier { get; }
+
         /// <summary>The vertex array the draws read through.</summary>
         protected int VertexArrayHandle { get; private set; }
 
@@ -300,6 +303,9 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             // Shaders that switch features at run time have texture layers, and so do the static combo shaders of Dota and Steampal
             UnsignedBlendAlpha = gameInfo.ParticleShaderFeatureBranching || gameInfo.Game is Game.Dota or Game.Steampal;
             ClampLayers = gameInfo.Game != Game.Csgo;
+
+            // Engines before vpcf28 keep the scale a multiplier. Newer ones upgrade any file to a divisor.
+            TextureScaleIsMultiplier = gameInfo.Game is Game.Hlvr or Game.Steamtours or Game.Vr;
 
             GammaCorrectVertexColors &= OutputIsColor;
             SaturateColorPreAlphaBlend &= OutputIsColor;
@@ -422,6 +428,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             SetSharedUniforms(systemState);
             Shader.SetUniform("g_bBlendFrames", BlendFrames);
             Shader.SetUniform("g_bCropFrames", CropsFrames);
+            Shader.SetUniform("g_bTextureScaleIsMultiplier", TextureScaleIsMultiplier);
 
             // A manually animated particle's age is already its place in the sequence
             var animationRate = AnimationType == ParticleAnimationType.ANIMATION_TYPE_MANUAL_FRAMES ? 1f : AnimationRate;
