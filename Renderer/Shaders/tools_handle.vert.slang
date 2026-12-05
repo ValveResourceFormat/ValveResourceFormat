@@ -19,18 +19,16 @@ void main(void)
     mat4 objectToWorld = UnpackMatrix4(CalculateObjectToWorldMatrix());
     vec4 centerPs = g_matWorldToProjection * (objectToWorld * vec4(vPOSITION, 1.0));
 
-    vec2 extentPs = g_vInvViewportSize * (2.0 * vHandleSize) * centerPs.w;
+    // Snap the top left edge to whole pixels, so the quad covers the same pixels of its texture every frame
+    vec2 centerPx = NdcToScreenUv(centerPs.xy / centerPs.w) * g_vViewportSize;
+    vec2 minPx = round(centerPx - vHandleSize);
+    vec2 maxPx = minPx + 2.0 * vHandleSize;
+
+    vec2 snappedCenterNdc = ScreenUvToNdc((minPx + vHandleSize) * g_vInvViewportSize);
+    vec2 extentNdc = g_vInvViewportSize * (2.0 * vHandleSize);
 
     vec4 positionPs = centerPs;
-    positionPs.xy += vHandleCorner * extentPs;
-
-    // The edges of the quad in window pixels, which the border is drawn along
-    vec2 centerNdc = centerPs.xy / centerPs.w;
-    vec2 extentNdc = g_vInvViewportSize * (2.0 * vHandleSize);
-    vec2 cornerAPx = NdcToScreenUv(centerNdc - extentNdc) / g_vInvViewportSize;
-    vec2 cornerBPx = NdcToScreenUv(centerNdc + extentNdc) / g_vInvViewportSize;
-    vec2 minPx = min(cornerAPx, cornerBPx);
-    vec2 maxPx = max(cornerAPx, cornerBPx);
+    positionPs.xy = (snappedCenterNdc + vHandleCorner * extentNdc) * centerPs.w;
 
     vColorOut = vec4(SrgbGammaToLinear(vCOLOR.rgb), vCOLOR.a);
     vTexCoord = vec2(vHandleCorner.x * 0.5 + 0.5, 0.5 - vHandleCorner.y * 0.5);
