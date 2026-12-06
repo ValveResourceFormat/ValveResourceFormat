@@ -222,7 +222,7 @@ export default defineConfig({
 
         footer: {
             message:
-                "This project is not affiliated with Valve Software. Source 2 is a trademark and/or registered trademark of Valve Corporation.",
+                "This project is not affiliated with Valve Corporation. Source is a trademark and/or registered trademark of Valve Corporation.",
         },
 
         editLink: {
