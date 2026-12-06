@@ -2,17 +2,12 @@ import std;
 import barn_lights;
 import buffer_slots;
 import compression;
-import envmap;
-import fog;
 import instancing;
 import light_cull;
 import light_probes;
 import lighting_constants;
-import lighting_direct;
-import lighting_indirect;
 import lighting_profile;
 import material;
-import pbr;
 import quad_overdraw;
 import render_modes;
 import surface_constants;
@@ -65,7 +60,7 @@ feature Combo {
 	D_BAKED_LIGHTING_FROM_VERTEX_STREAM: b32,
 }
 
-// The varyings of the stages, 11 locations of 16 with the position
+// The varyings of the stages, within the 16 outputs of an entry
 struct Surface {
 	[[location(0), interpolate(.Smooth, .Centroid)]] vVertexColorOut: f32x4,
 	[[location(1)]] vFragPosition: f32x3,
@@ -140,6 +135,7 @@ struct Pixel {
 	[[texture(texture_slots::g_tLightCookieTexture)]] g_tLightCookieTexture: [layer; _][sampled; 2]f32,
 	[[texture(texture_slots::g_tLightCookieTextureWrap)]] g_tLightCookieTextureWrap: [layer; _][sampled; 2]f32,
 	[[texture(texture_slots::g_tLightCookieVolume)]] g_tLightCookieVolume: [sampled; 3]f32,
+	[[texture(texture_slots::g_tDiffuseFalloff)]] g_tDiffuseFalloff: [sampled; 2]f32, // SrgbRead(true)
 	[[texture(texture_slots::g_tIrradiance)]] g_tIrradiance: [layer; _][sampled; 2]f32,
 	[[texture(texture_slots::g_tDirectionalIrradiance)]] g_tDirectionalIrradiance: [layer; _][sampled; 2]f32,
 	[[texture(texture_slots::g_tDirectLightShadows)]] g_tDirectLightShadows: [layer; _][sampled; 2]f32,
@@ -152,13 +148,6 @@ struct Pixel {
 
 struct Color {
 	[[color(0)]] color: f32x4,
-}
-
-// The four bytes of a packed tangent frame stream bound as unorm8x4, as the uint they were stored as
-fn PackedFrameFromBytes(bytes: f32x4) -> u32 {
-	let b = (bytes * 255.0 + Splat4(0.5)) as u32x4;
-
-	return b.x | (b.y << 8) | (b.z << 16) | (b.w << 24);
 }
 
 [[stage(.Vertex)]]
@@ -177,7 +166,7 @@ fn vertex_main(vs: Inputs) -> Out with (v: std::Vertex) {
 	let tangent = vs.vTANGENT;
 
 	const if (Combo.D_COMPRESSED_NORMALS_AND_TANGENTS as u32) > 0 {
-		let frame = compression::GetNormalTangent(Combo.D_COMPRESSED_NORMALS_AND_TANGENTS as u32, vs.vNORMAL, PackedFrameFromBytes(vs.vNORMAL));
+		let frame = compression::GetNormalTangent(Combo.D_COMPRESSED_NORMALS_AND_TANGENTS as u32, vs.vNORMAL, compression::PackedFrameFromBytes(vs.vNORMAL));
 		normal = frame.Normal;
 		tangent = frame.Tangent;
 	}
@@ -355,129 +344,11 @@ fn fragment_main(fs: Pixel) -> Color with (f: std::Fragment) {
 
 	let cullPixel = light_cull::GetCullPixel(&fs.view, f.coord.xy, fs.vFragPosition, fs.material.g_bFirstpersonLegsDistortion);
 	let lightingData = fs.g_instanceBuffer[fs.g_nObjectIndex].LightingData;
-	let objectVolume = lightingData & 0xFFFF;
-	let objectEnvMap = lightingData >> 16;
-
-	let bakedDiffuse = Splat3(0.0);
-	let hasBakedLighting = false;
-	let bakedShadow = Splat4(0.0);
-	let lightmapShadows = Splat4(0.0);
-	let probeBackLight = Splat3(0.0);
-	let hasLightmap = false;
-
-	const if Combo.D_BAKED_LIGHTING_FROM_LIGHTMAP {
-		hasBakedLighting = true;
-		hasLightmap = true;
-		bakedDiffuse = lighting_indirect::CalculateLightmapDiffuse(fs.g_tIrradiance, fs.g_tDirectionalIrradiance, fs.vLightmapUVScaled.xy, &mat);
-
-		if fs.view.g_iRenderMode == renderMode_LightmapCharts {
-			bakedDiffuse = lighting_indirect::SampleLightmapChartDebug(fs.g_tLightmapDebugCharts, fs.vLightmapUVScaled.xy);
-		}
-
-		if BakedLightShadowMask() {
-			lightmapShadows = lighting_direct::SampleLightmapShadows(fs.g_tDirectLightShadows, fs.vLightmapUVScaled);
-			bakedShadow = lightmapShadows;
-		}
-	}
-
-	const if Combo.D_BAKED_LIGHTING_FROM_VERTEX_STREAM {
-		hasBakedLighting = true;
-		bakedDiffuse = fs.vPerVertexLightingOut;
-
-		if fs.view.g_iRenderMode == renderMode_LightmapCharts {
-			bakedDiffuse = Splat3(1.0);
-		}
-	}
-
-	const if Profile.D_BAKED_LIGHTING_FROM_PROBE {
-		hasBakedLighting = true;
-
-		let probe = light_probes::SampleLightProbes(&fs.view, &fs.lighting, &fs.lightProbes, &fs.envMaps, &fs.g_CullBits, fs.g_tLPV_Irradiance, fs.g_tLPV_Shadows, objectVolume, mat.PositionWs, mat.Normal, cullPixel);
-		bakedDiffuse = probe.Irradiance + light_probes::GetSkyAmbientLighting(&fs.lighting, mat.Normal) * light_probes::GetProbeSkyWeight(probe);
-
-		if fs.view.g_iRenderMode == renderMode_LightmapCharts {
-			bakedDiffuse = Splat3(0.0);
-		}
-
-		if BakedLightShadowMask() {
-			bakedShadow = probe.Shadows;
-		}
-
-		const if Combo.F_TRANSMISSIVE_BACKFACE_NDOTL {
-			let backNormal = -mat.GeometricNormal;
-			let backProbe = light_probes::SampleLightProbes(&fs.view, &fs.lighting, &fs.lightProbes, &fs.envMaps, &fs.g_CullBits, fs.g_tLPV_Irradiance, fs.g_tLPV_Shadows, objectVolume, mat.PositionWs, backNormal, cullPixel);
-			probeBackLight = backProbe.Irradiance + light_probes::GetSkyAmbientLighting(&fs.lighting, backNormal) * light_probes::GetProbeSkyWeight(backProbe);
-		}
-	}
-
-	let direct = lighting_direct::CalculateDirectLighting(&fs.view, &fs.lighting, &mat, flags, bakedShadow, cullPixel, &fs.g_BarnLights, &fs.g_CullBits, fs.g_tShadowDepthBufferDepth, fs.g_tBarnLightShadowDepth, fs.g_tLightCookieTexture, fs.g_tLightCookieTextureWrap, fs.g_tLightCookieVolume);
-
-	let indirect = lighting_indirect::CalculateIndirectLighting(&fs.view, &fs.lighting, &fs.envMaps, &fs.g_CullBits, fs.g_tEnvironmentMap, fs.g_tBRDFLookup, &mat, flags, bakedDiffuse, hasBakedLighting, objectEnvMap, cullPixel, probeBackLight);
-
-	let terms = LightingTerms {
-		direct.Terms.DiffuseDirect,
-		indirect.DiffuseIndirect,
-		direct.Terms.SpecularDirect * pbr::GetSpecularEnergyCompensation(&mat),
-		indirect.SpecularIndirect,
-		direct.Terms.TransmissiveDirect + indirect.TransmissiveDirect,
-	};
 
 	let options = DefaultSurfaceOptions();
 	options.OccludeDirectDiffuse = false;
-	options.FogFadesAlpha = Combo.F_ADDITIVE_BLEND;
 	options.DisableToneMapping = fs.material.F_DISABLE_TONE_MAPPING == 1;
 	options.NoSpecularAtFullRoughness = fs.material.F_NO_SPECULAR_AT_FULL_ROUGHNESS == 1;
 
-	let outputColor = CombineLighting(&mat, &terms, &options);
-
-	if !options.FogFadesAlpha {
-		outputColor = f32x4 { fog::ApplyFog(&fs.view, fs.material.g_bFogEnabled, fs.g_tFogCubeTexture, fs.g_tFogVolume, outputColor.xyz, mat.PositionWs), outputColor.w };
-	}
-
-	outputColor = ApplyToneMappingOverride(outputColor, options.DisableToneMapping);
-	outputColor = ApplyBlendModeOutput(outputColor, options.BlendMode);
-
-	if options.FogFadesAlpha {
-		outputColor.w = outputColor.w * fog::GetFogAttenuation(&fs.view, fs.material.g_bFogEnabled, fs.g_tFogCubeTexture, fs.g_tFogVolume, mat.PositionWs);
-	}
-
-	let texSize = fs.g_tColor.dimensions(0);
-	let (accessedLevel, mipLevel) = fs.g_tColor.lod(uv);
-
-	let materialMode = texturing::HandleMaterialRenderModes(&fs.view, outputColor, &mat, flags);
-
-	if materialMode.Handled {
-		return { materialMode.Color };
-	}
-
-	let lightingMode = HandleLightingRenderModes(&fs.view, outputColor, &mat, &terms, direct.BarnLightsIterated, indirect.EnvMapsIterated, cullPixel, lightmapShadows, hasLightmap);
-
-	if lightingMode.Handled {
-		return { lightingMode.Color };
-	}
-
-	let uvMode = texturing::HandleUvRenderModes(&fs.view, outputColor, &mat, texSize, mipLevel, fs.vLightmapUVScaled.xy, uv);
-
-	if uvMode.Handled {
-		return { uvMode.Color };
-	}
-
-	if fs.view.g_iRenderMode == renderMode_Cubemaps {
-		// No bumpmaps, full reflectivity
-		let environment = envmap::GetEnvironmentNoBRDF(&fs.view, &fs.lighting, &fs.envMaps, &fs.g_CullBits, fs.g_tEnvironmentMap, &mat, flags, objectEnvMap, cullPixel, 1.0);
-
-		return { f32x4 { SrgbLinearToGamma(environment.Color), outputColor.w } };
-	}
-
-	if fs.view.g_iRenderMode == renderMode_Tint {
-		return { fs.vVertexColorOut };
-	}
-
-	let vertexMode = HandleVertexRenderModes(&fs.view, outputColor, fs.vVertexColorOut, Splat3(0.0));
-
-	if vertexMode.Handled {
-		return { vertexMode.Color };
-	}
-
-	return { outputColor };
+	return { ShadeSurface(&fs.view, &fs.lighting, &fs.lightProbes, &fs.envMaps, &fs.g_BarnLights, &fs.g_CullBits, &mat, flags, options,fs.material.g_bFogEnabled, Combo.F_ADDITIVE_BLEND, lightingData, cullPixel, Combo.D_BAKED_LIGHTING_FROM_LIGHTMAP, Combo.D_BAKED_LIGHTING_FROM_VERTEX_STREAM, fs.vLightmapUVScaled, fs.vPerVertexLightingOut, fs.vVertexColorOut, uv, fs.g_tColor, fs.g_tIrradiance, fs.g_tDirectionalIrradiance, fs.g_tDirectLightShadows, fs.g_tLightmapDebugCharts, fs.g_tLPV_Irradiance, fs.g_tLPV_Shadows, fs.g_tEnvironmentMap, fs.g_tBRDFLookup, fs.g_tShadowDepthBufferDepth, fs.g_tBarnLightShadowDepth, fs.g_tLightCookieTexture, fs.g_tLightCookieTextureWrap, fs.g_tLightCookieVolume, fs.g_tDiffuseFalloff, fs.g_tFogCubeTexture, fs.g_tFogVolume) };
 }

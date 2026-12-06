@@ -5,7 +5,7 @@ import utils;
 
 using module utils;
 
-fn GetFullbrightAxisLight(normal: f32x3) -> f32 {
+export fn GetFullbrightAxisLight(normal: f32x3) -> f32 {
 	let xtraLight1 = std::dot(f32x3 { 0.6, 0.4, 1.0 }, Pow2(std::saturate(normal)));
 	let xtraLight2 = std::dot(f32x3 { 0.6, 0.4, 0.2 }, Pow2(std::saturate(-normal)));
 

@@ -1,0 +1,141 @@
+// IgnoreMaterialData
+import std;
+import buffer_slots;
+import fullscreen_triangle;
+import texture_slots;
+import utils;
+
+using module utils;
+
+// D_BLUR_PASS = 0 -> 2x2 box downsample into the next mip
+// D_BLUR_PASS = 1 -> horizontal gaussian blur of one mip
+// D_BLUR_PASS = 2 -> vertical gaussian blur of one mip
+// D_BLUR_PASS = 3 -> upsample of the mip below, tinted, blended over the tinted target mip
+// D_BLUR_PASS = 4 -> final upsample of the first two mips, both tinted, into the bloom output
+domain BlurPass : u32 { 0..=4 }
+
+feature Combo {
+	D_BLUR_PASS: BlurPass,
+	D_TENT_FILTER: b32,
+}
+
+[[layout(.Std140)]]
+struct Material {
+	// xy is one over the source texture size, zw the last texel centre the blur may sample
+	g_vTexelSize: f32x4,
+	g_nSourceMip: f32,
+	// xy scales target pixels to source uv, zw clamps the uv to the last source texel centre
+	g_vCombineUVScaleAndClamp: f32x4,
+	g_vPrevMipBlurTint: f32x3, // Default(1.0, 1.0, 1.0)
+	g_flTentFilterRadius: f32, // Default(1.0)
+	g_vCurrMipBlurTint: f32x3, // Default(1.0, 1.0, 1.0)
+	// zw clamps the uv to the last texel centre of the second source mip
+	g_vCombineUVScaleAndClamp2: f32x4,
+	g_nSource2Mip: f32,
+}
+
+struct Out {
+	[[position]] position: f32x4,
+}
+
+struct Pixel {
+	[[constant(buffer_slots::Globals)]] material: Material,
+	[[texture(texture_slots::g_tSource)]] g_tSource: [sampled; 2]f32,
+}
+
+// Dual source blending scales the target mip by the second output and adds the first. Every pass
+// declares both outputs, as an output cannot depend on a combo, and only pass 3 blends with the second.
+struct Color {
+	[[color(0, 0)]] outputColor: f32x4,
+	[[color(0, 1)]] outputTargetWeight: f32x4,
+}
+
+const PIXEL_OFFSETS: [array; 4]f32 = [array; 4]f32 { -2.196197, -0.430063, 1.0, 2.196197 };
+const GAUSSIAN_WEIGHTS: [array; 4]f32 = [array; 4]f32 { 0.121596, 0.529213, 0.227595, 0.121596 };
+
+fn SampleSource(source: [sampled; 2]f32, uv: f32x2, mip: f32) -> f32x3 {
+	return source.sample(uv, std::Level { mip }).xyz;
+}
+
+[[stage(.Vertex)]]
+fn vertex_main() -> Out with (v: std::Vertex) {
+	return { fullscreen_triangle::GetFullscreenTrianglePosition(v.index) };
+}
+
+[[stage(.Fragment)]]
+fn fragment_main(fs: Pixel) -> Color with (frag: std::Fragment) {
+	let material = &fs.material;
+	let fragCoord = frag.coord.xy;
+	let outputColor = f32x4 { 0.0, 0.0, 0.0, 1.0 };
+	let outputTargetWeight = f32x4 { 1.0, 1.0, 1.0, 1.0 };
+
+	const if (Combo.D_BLUR_PASS as u32) == 0 {
+		let color = SampleSource(fs.g_tSource, fragCoord * 2.0 * material.g_vTexelSize.xy, material.g_nSourceMip);
+		outputColor = f32x4 { std::clamp(color, Splat3(0.0), Splat3(65504.0)), 1.0 };
+	}
+
+	const if (Combo.D_BLUR_PASS as u32) == 1 || (Combo.D_BLUR_PASS as u32) == 2 {
+		let blurOutput = Splat3(0.0);
+
+		for let i: i32 = 0; i < 4; i += 1 {
+			let offset = f32x2 { PIXEL_OFFSETS[i], 0.0 };
+
+			const if (Combo.D_BLUR_PASS as u32) == 2 {
+				offset = f32x2 { 0.0, PIXEL_OFFSETS[i] };
+			}
+
+			let samplePos = std::min(fragCoord + offset, material.g_vTexelSize.zw);
+			blurOutput += SampleSource(fs.g_tSource, samplePos * material.g_vTexelSize.xy, material.g_nSourceMip) * GAUSSIAN_WEIGHTS[i];
+		}
+
+		outputColor = f32x4 { blurOutput, 1.0 };
+	}
+
+	const if (Combo.D_BLUR_PASS as u32) >= 3 {
+		let uvScale = material.g_vCombineUVScaleAndClamp.xy;
+		let uvClamp = material.g_vCombineUVScaleAndClamp.zw;
+
+		let filterRadius = Splat2(1.0);
+
+		const if Combo.D_TENT_FILTER {
+			filterRadius = Splat2(material.g_flTentFilterRadius);
+		}
+
+		let minUV = std::min(uvScale * (fragCoord - filterRadius), uvClamp);
+		let maxUV = std::min(uvScale * (fragCoord + filterRadius), uvClamp);
+		let mip = material.g_nSourceMip;
+
+		let upsampled = Splat3(0.0);
+
+		const if Combo.D_TENT_FILTER {
+			let centerUV = std::min(uvScale * fragCoord, uvClamp);
+
+			upsampled = SampleSource(fs.g_tSource, centerUV, mip) * 0.25;
+			upsampled += SampleSource(fs.g_tSource, minUV, mip) * 0.0625;
+			upsampled += SampleSource(fs.g_tSource, f32x2 { minUV.x, maxUV.y }, mip) * 0.0625;
+			upsampled += SampleSource(fs.g_tSource, maxUV, mip) * 0.0625;
+			upsampled += SampleSource(fs.g_tSource, f32x2 { maxUV.x, minUV.y }, mip) * 0.0625;
+			upsampled += SampleSource(fs.g_tSource, f32x2 { centerUV.x, minUV.y }, mip) * 0.125;
+			upsampled += SampleSource(fs.g_tSource, f32x2 { centerUV.x, maxUV.y }, mip) * 0.125;
+			upsampled += SampleSource(fs.g_tSource, f32x2 { minUV.x, centerUV.y }, mip) * 0.125;
+			upsampled += SampleSource(fs.g_tSource, f32x2 { maxUV.x, centerUV.y }, mip) * 0.125;
+		} else {
+			upsampled = SampleSource(fs.g_tSource, minUV, mip);
+			upsampled += SampleSource(fs.g_tSource, f32x2 { minUV.x, maxUV.y }, mip);
+			upsampled += SampleSource(fs.g_tSource, maxUV, mip);
+			upsampled += SampleSource(fs.g_tSource, f32x2 { maxUV.x, minUV.y }, mip);
+			upsampled *= 0.25;
+		}
+
+		const if (Combo.D_BLUR_PASS as u32) == 3 {
+			outputColor = f32x4 { upsampled * material.g_vPrevMipBlurTint, 1.0 };
+			outputTargetWeight = f32x4 { material.g_vCurrMipBlurTint, 1.0 };
+		} else {
+			let source2UV = std::min(uvScale * fragCoord, material.g_vCombineUVScaleAndClamp2.zw);
+			let currentMip = SampleSource(fs.g_tSource, source2UV, material.g_nSource2Mip);
+			outputColor = f32x4 { upsampled + material.g_vCurrMipBlurTint * currentMip, 1.0 };
+		}
+	}
+
+	return { outputColor, outputTargetWeight };
+}

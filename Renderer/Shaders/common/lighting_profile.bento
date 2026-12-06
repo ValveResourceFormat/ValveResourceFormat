@@ -34,6 +34,11 @@ export fn SkyFillsUncovered() -> b32 {
 	return (Profile.S_LIGHTMAP_VERSION_MINOR as u32) >= 3;
 }
 
+// The VR games' shading, lightmap version 1
+export fn VrShading() -> b32 {
+	return (Profile.S_LIGHTMAP_VERSION_MINOR as u32) == 1;
+}
+
 // Volumes are blended by the cull masks, else the one volume picked for the object
 export fn ProbeBlending() -> b32 {
 	return Profile.D_LPV_BLENDING || ((Profile.S_LIGHTMAP_VERSION_MINOR as u32) >= 2);

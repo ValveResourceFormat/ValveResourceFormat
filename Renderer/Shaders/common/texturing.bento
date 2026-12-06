@@ -62,6 +62,11 @@ export fn InitProperties(view: &constant ViewConstants, frontFacing: b32, render
 		Splat3(0.0),
 		Splat3(0.0),
 		Splat3(0.0),
+		0.0,
+		0.0,
+		0.0,
+		1.0,
+		f32x3 { 1.0, 0.3, 0.0 },
 	};
 }
 
@@ -169,12 +174,13 @@ export fn HandleMaterialRenderModes(view: &constant ViewConstants, color: f32x4,
 	return RenderModeResult { false, color };
 }
 
-export fn HandleUvRenderModes(view: &constant ViewConstants, color: f32x4, mat: &thread MaterialProperties, texSize: u32x2, lod: f32, lightmapUv: f32x2, uvs: f32x2) -> RenderModeResult {
+export fn HandleUvRenderModes(view: &constant ViewConstants, color: f32x4, mat: &thread MaterialProperties, colorTexture: [sampled; 2]f32, lightmapUv: f32x2, uvs: f32x2) -> RenderModeResult {
 	let mode = view.g_iRenderMode;
 
 	if mode == renderMode_UvDensity || mode == renderMode_LightmapUvDensity {
 		let rgb = SrgbLinearToGamma(mat.Albedo);
 		let uv = uvs;
+		let texSize = colorTexture.dimensions(0);
 		let dims = f32x2 { texSize.x as f32, texSize.y as f32 };
 
 		if mode == renderMode_LightmapUvDensity {
@@ -206,8 +212,9 @@ export fn HandleUvRenderModes(view: &constant ViewConstants, color: f32x4, mat: 
 	if mode == renderMode_MipmapUsage {
 		let rgb = SrgbLinearToGamma(mat.Albedo);
 
+		let texSize = colorTexture.dimensions(0);
 		let texDimensions = f32x2 { texSize.x as f32, texSize.y as f32 };
-		let mipLevel = lod;
+		let (_, mipLevel) = colorTexture.lod(uvs);
 		let mipLevels = std::log2(std::max(texDimensions.x, texDimensions.y));
 
 		let testVal = 1 as u32;

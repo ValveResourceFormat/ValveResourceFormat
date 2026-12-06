@@ -357,6 +357,32 @@ static const char* reflect_type(skd_shim_module* module, const SKDType* type) {
 	return result;
 }
 
+/* The number of members of a struct, with nested structs replaced by their members */
+static SKDLength count_flat_members(const SKDType* type) {
+	SKDLength count = 0;
+	for (SKDLength m = 0; m < skd_type_name_count(type); m++) {
+		const SKDType* const member = skd_type_member(type, m);
+		count += member->kind == SKD_TYPE_KIND_STRUCT ? count_flat_members(member) : 1;
+	}
+	return count;
+}
+
+/* Appends the members of a struct at a byte offset, with nested structs replaced by their members */
+static void reflect_members(skd_shim_module* module, const SKDType* type, uint64_t base, skd_shim_member* out, int32_t* count) {
+	for (SKDLength m = 0; m < skd_type_name_count(type); m++) {
+		const SKDType* const member = skd_type_member(type, m);
+		const uint64_t offset = base + (type->as.structure.offsets ? type->as.structure.offsets[m] : 0);
+		if (member->kind == SKD_TYPE_KIND_STRUCT) {
+			reflect_members(module, member, offset, out, count);
+			continue;
+		}
+		skd_shim_member* const flat = &out[(*count)++];
+		flat->name = module_string(module, skd_type_name(type, m));
+		flat->typeName = reflect_type(module, member);
+		flat->offset = offset;
+	}
+}
+
 /* The constant buffer globals, and the members of the ones that are structs */
 static void reflect_globals(skd_shim_module* module) {
 	const SKDIRGlobals globals = module->active->globals;
@@ -365,7 +391,7 @@ static void reflect_globals(skd_shim_module* module) {
 	for skd_slice_each(SKDIRGlobal* const, element, globals) {
 		const SKDType* const type = skd_type_unarray(skd_type_nonref((*element)->symbol.type));
 		if ((*element)->binding.kind == SKD_IR_BIND_CONSTANT && type->kind == SKD_TYPE_KIND_STRUCT) {
-			n_members += skd_type_name_count(type);
+			n_members += count_flat_members(type);
 		}
 	}
 	skd_shim_global* const outGlobals = (skd_shim_global*)module_alloc(module, skd_slice_length(globals), sizeof(skd_shim_global));
@@ -385,13 +411,8 @@ static void reflect_globals(skd_shim_module* module) {
 		if (type->kind != SKD_TYPE_KIND_STRUCT) {
 			continue;
 		}
-		out->memberCount = (uint32_t)skd_type_name_count(type);
-		for (SKDLength m = 0; m < out->memberCount; m++) {
-			skd_shim_member* const member = &outMembers[reflection->memberCount++];
-			member->name = module_string(module, skd_type_name(type, m));
-			member->typeName = reflect_type(module, skd_type_member(type, m));
-			member->offset = type->as.structure.offsets ? type->as.structure.offsets[m] : 0;
-		}
+		reflect_members(module, type, 0, outMembers, &reflection->memberCount);
+		out->memberCount = (uint32_t)reflection->memberCount - out->firstMember;
 	}
 	reflection->globals = outGlobals;
 	reflection->members = outMembers;

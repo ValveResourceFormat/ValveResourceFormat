@@ -10,9 +10,6 @@ using module utils;
 using lighting_constants::LightingConstants;
 using view_constants::ViewConstants;
 
-const PI: f32 = 3.1415926535897932;
-const TAU: f32 = 6.2831853071795864;
-
 // Added to the depth of a point in a light's shadow map before it is compared
 export const SHADOW_RECEIVER_DEPTH_BIAS: f32 = -0.000015;
 

@@ -1,0 +1,272 @@
+import std;
+import barn_lights;
+import buffer_slots;
+import fog;
+import fullbright;
+import instancing;
+import light_probes;
+import lighting_constants;
+import lighting_profile;
+import order_independent;
+import render_modes;
+import shadowmapping;
+import texture_slots;
+import utils;
+import vertex_attributes;
+import view_constants;
+
+using module fullbright;
+using module instancing;
+using module lighting_profile;
+using module order_independent;
+using module render_modes;
+using module utils;
+using lighting_constants::LightingConstants;
+using view_constants::ViewConstants;
+
+feature Combo {
+	// Order independent transparency: stores the fragment in the two nearest layers instead of writing a color.
+	// With D_LINES, the lines read the layers instead, to fade behind the fills in front of them.
+	D_OIT: b32,
+	// Lines along the shape's edges, in its unlit color
+	D_LINES: b32,
+}
+
+// Fraction of their distance that lines move toward the camera
+const LINE_DEPTH_PULL: f32 = 5e-4;
+
+// Lines fade out between these distances, where they would crowd together into noise
+const LINE_FADE_START: f32 = 1024.0;
+const LINE_FADE_END: f32 = 4096.0;
+
+// Fills within this fraction of a line's distance are the faces the line lies on, which do not cover it
+const LINE_OWN_FACE_TOLERANCE: f32 = 0.02;
+
+// 64 pixel tool textures at Hammer's default scale of 0.25 repeat every 16 units
+const TOOL_TEXTURE_SCALE: f32 = 0.0625;
+
+struct Inputs {
+	[[constant(buffer_slots::View)]] view: ViewConstants,
+	[[storage(buffer_slots::Instances)]] g_instanceBuffer: [array; _]InstanceDataStandard,
+	[[storage(buffer_slots::Transforms)]] g_transformBuffer: [array; _]Transform,
+	[[attribute(vertex_attributes::vPOSITION)]] vPOSITION: f32x3,
+	[[attribute(vertex_attributes::vNORMAL)]] vNORMAL: f32x3,
+	[[attribute(vertex_attributes::vCOLOR)]] vCOLOR: f32x4,
+}
+
+struct Varyings {
+	[[location(0)]] vtxColor: f32x4,
+	// One normal per triangle, so the tool texture of a smooth shape keeps a fixed plane across each triangle
+	[[location(1), interpolate(.Flat)]] vtxNormal: f32x3,
+	[[location(2)]] vtxPos: f32x3,
+	[[location(3)]] vtxPosWs: f32x3,
+	[[location(4)]] vtxNormalWs: f32x3,
+}
+
+struct Out {
+	[[position]] position: f32x4,
+	...Varyings,
+}
+
+[[layout(.Std140)]]
+struct Material {
+	g_bNormalShaded: b32,
+	g_bHasToolTexture: b32,
+	g_bFogEnabled: b32, // Default(true)
+	// The average linear color of g_tColor, which lines take in place of its pattern
+	g_vToolTextureAverage: f32x3,
+}
+
+struct Pixel {
+	...Varyings,
+	[[constant(buffer_slots::View)]] view: ViewConstants,
+	[[constant(buffer_slots::Lighting)]] lighting: LightingConstants,
+	[[constant(buffer_slots::Globals)]] material: Material,
+	[[constant(buffer_slots::LightProbe)]] lightProbes: light_probes::LightProbeVolumeArray,
+	[[constant(buffer_slots::EnvironmentMap)]] envMaps: light_probes::EnvMapArray,
+	[[storage(buffer_slots::BarnLights)]] g_BarnLights: [array; _]barn_lights::BarnLight,
+	[[storage(buffer_slots::CullBits)]] g_CullBits: [array; _]u32,
+	[[texture(texture_slots::g_tColor)]] g_tColor: [sampled; 2]f32, // SrgbRead(true) RepresentativeTexture
+	[[texture(texture_slots::g_tShadowDepthBufferDepth)]] g_tShadowDepthBufferDepth: [layer; _][sampled; 2]f32,
+	[[texture(texture_slots::g_tBarnLightShadowDepth)]] g_tBarnLightShadowDepth: [sampled; 2]f32,
+	[[texture(texture_slots::g_tLightCookieTexture)]] g_tLightCookieTexture: [layer; _][sampled; 2]f32,
+	[[texture(texture_slots::g_tLightCookieTextureWrap)]] g_tLightCookieTextureWrap: [layer; _][sampled; 2]f32,
+	[[texture(texture_slots::g_tLPV_Irradiance)]] g_tLPV_Irradiance: [sampled; 3]f32, // SrgbRead(true)
+	[[texture(texture_slots::g_tLPV_Shadows)]] g_tLPV_Shadows: [sampled; 3]f32,
+	[[texture(texture_slots::g_tFogCubeTexture)]] g_tFogCubeTexture: [sampled; 6]f32,
+	[[texture(texture_slots::g_tFogVolume)]] g_tFogVolume: [sampled; 3]f32,
+	[[image(0)]] g_tOrderIndependentLayers: [layer; _][image; 2]u32,
+}
+
+struct Color {
+	[[color(0)]] color: f32x4,
+}
+
+[[stage(.Vertex)]]
+fn vertex_main(vs: Inputs) -> Out with (v: std::Vertex) {
+	let instance = vs.g_instanceBuffer[v.base_instance as u32];
+	// v.instance counts from the base instance, gl_InstanceID does not
+	let drawInstance = (v.instance - v.base_instance) as u32;
+	let transform = vs.g_transformBuffer[instance.TransformIndex + drawInstance];
+
+	let positionWs = TransformPosition(transform, vs.vPOSITION);
+	let normalWs = TransformDirection(transform, vs.vNORMAL);
+
+	let position = vs.view.g_matWorldToProjection * f32x4 { positionWs, 1.0 };
+
+	const if Combo.D_LINES {
+		// Polygon offset does not apply to lines. Scaling reverse-Z depth pulls them toward the camera by a fraction
+		// of their distance, which keeps up with the depth precision as it drops with distance.
+		position.z = position.z * (1.0 + LINE_DEPTH_PULL);
+	}
+
+	return { position, vs.vCOLOR, vs.vNORMAL, vs.vPOSITION, positionWs, normalWs };
+}
+
+// Projects the tool texture onto the plane of the face, upright on walls and with its right towards the right of
+// someone looking at the face from outside, so it reads the same way on every side of the shape. A slanted face
+// shows the texture once, unstretched.
+fn SampleToolTexture(color: [sampled; 2]f32, position: f32x3, normal: f32x3) -> f32x4 {
+	let n = std::normalize(normal);
+	let up = f32x3 { 0.0, 0.0, 1.0 };
+
+	if std::abs(n.z) >= std::max(std::abs(n.x), std::abs(n.y)) {
+		up = f32x3 { 0.0, 1.0, 0.0 };
+	}
+
+	let u = std::normalize(std::cross(up, n));
+	let v = std::cross(u, n);
+
+	return color.sample(f32x2 { std::dot(position, u), std::dot(position, v) } * TOOL_TEXTURE_SCALE);
+}
+
+// Keeps the edge of label text about a pixel wide where the texture is magnified
+fn SharpenToolTextureOpacity(alpha: f32, fillAlpha: f32) -> f32 {
+	if alpha <= fillAlpha {
+		return alpha;
+	}
+
+	let coverage = (alpha - fillAlpha) / (1.0 - fillAlpha);
+	let sharpness = std::max(1.0, 0.5 / std::max(std::fwidth(coverage), 0.0001));
+	coverage = std::clamp((coverage - 0.5) * sharpness + 0.5, 0.0, 1.0);
+
+	return std::mix(fillAlpha, 1.0, coverage);
+}
+
+// Transmittance of the fills in front of a line. Past the nearest two only their count is known.
+fn TransmittanceOfFillsInFront(layers: [layer; _][image; 2]u32, pixel: i32x2, distance: f32) -> f32 {
+	let lineNearness = PackOrderIndependentNearness(distance * (1.0 - LINE_OWN_FACE_TOLERANCE));
+
+	let nearest = LoadOrderIndependentLayer(layers, pixel, NEAREST_LAYER);
+
+	if (nearest >> 16) <= lineNearness {
+		return 1.0;
+	}
+
+	let nearestTransmittance = 1.0 - UnpackOrderIndependentAlpha(nearest);
+	let second = LoadOrderIndependentLayer(layers, pixel, SECOND_LAYER);
+
+	if (second >> 16) <= lineNearness {
+		return nearestTransmittance;
+	}
+
+	let count = LoadOrderIndependentLayer(layers, pixel, COUNT_LAYER);
+
+	return nearestTransmittance * OrderIndependentBehindNearest(second, count);
+}
+
+// The depth test runs before the layer writes, so the layers only take fragments in front of the scene
+[[stage(.Fragment), early_depth_test]]
+fn fragment_main(fs: Pixel) -> Color with (f: std::Fragment) {
+	let cameraPosition = fs.view.g_vCameraPositionWs;
+	let cameraDistance = std::length(cameraPosition - fs.vtxPosWs);
+
+	const if Combo.D_LINES {
+		let alpha = 1.0 - std::smoothstep(LINE_FADE_START, LINE_FADE_END, cameraDistance);
+
+		if alpha <= 0.0 {
+			kill;
+		}
+
+		let color = fs.vtxColor.xyz;
+
+		if fs.material.g_bHasToolTexture {
+			color = fs.material.g_vToolTextureAverage;
+		}
+
+		color = fog::ApplyFog(&fs.view, fs.material.g_bFogEnabled, fs.g_tFogCubeTexture, fs.g_tFogVolume, color, fs.vtxPosWs);
+
+		const if Combo.D_OIT {
+			alpha = alpha * TransmittanceOfFillsInFront(fs.g_tOrderIndependentLayers, f.coord.xy as i32x2, cameraDistance);
+		}
+
+		return { f32x4 { color, alpha } };
+	}
+
+	const if Combo.D_OIT {
+		// Each sample belongs to one triangle of a surface, so only the fragment covering the first sample is kept,
+		// and a pixel on an edge shared by two triangles does not take the surface twice
+		if (f.sample_mask & 1) == 0 {
+			return { f32x4 { 0.0, 0.0, 0.0, 0.0 } };
+		}
+	}
+
+	let outputColor = fs.vtxColor;
+	let toolTexture = Splat3(1.0);
+
+	if fs.material.g_bNormalShaded {
+		let normalWs = std::normalize(fs.vtxNormalWs);
+		let viewDir = std::normalize(cameraPosition - fs.vtxPosWs);
+
+		if fs.material.g_bHasToolTexture {
+			outputColor = SampleToolTexture(fs.g_tColor, fs.vtxPos, fs.vtxNormal);
+			outputColor.w = SharpenToolTextureOpacity(outputColor.w, fs.vtxColor.w);
+			toolTexture = outputColor.xyz;
+		}
+
+		let lighting = CalculateFullbrightLighting(outputColor.xyz, normalWs, viewDir);
+
+		const if Profile.D_BAKED_LIGHTING_FROM_PROBE {
+			if fs.view.g_iRenderMode != renderMode_FullBright {
+				let cullPixel = f.coord.xy;
+				let probeLight = light_probes::ParticleProbeLighting(&fs.view, &fs.lighting, &fs.lightProbes, &fs.envMaps, &fs.g_CullBits, fs.g_tLPV_Irradiance, fs.g_tLPV_Shadows, light_probes::NO_LIGHT_PROBE_VOLUME, true, fs.vtxPosWs, normalWs, 1.0, cullPixel);
+				let direct = probeLight.Direct;
+
+				if Max3(direct) > 0.0 {
+					direct = direct * shadowmapping::CalculateSunShadowMapVisibility(&fs.view, fs.g_tShadowDepthBufferDepth, fs.vtxPosWs);
+				}
+
+				// Lights of the lightmap versions without baked light indices are culled by their masks
+				const if (Profile.S_LIGHTMAP_VERSION_MINOR as u32) != 1 {
+					direct = direct + barn_lights::CalculateBarnLighting(&fs.view, &fs.lighting, &fs.g_BarnLights, &fs.g_CullBits, fs.g_tLightCookieTexture, fs.g_tLightCookieTextureWrap, fs.g_tBarnLightShadowDepth, fs.vtxPosWs, normalWs, 1.0, probeLight.BakedShadow, cullPixel);
+				}
+
+				let axisLight = std::mix(1.0, GetFullbrightAxisLight(normalWs), 0.5);
+
+				lighting = outputColor.xyz * ((probeLight.Ambient * 0.5) + direct) * axisLight;
+			}
+		}
+
+		outputColor = f32x4 { lighting, outputColor.w };
+	} else if !f.front_facing {
+		outputColor = outputColor * 0.75;
+	}
+
+	outputColor = f32x4 { fog::ApplyFog(&fs.view, fs.material.g_bFogEnabled, fs.g_tFogCubeTexture, fs.g_tFogVolume, outputColor.xyz, fs.vtxPosWs), outputColor.w };
+
+	if fs.view.g_iRenderMode == renderMode_Color {
+		outputColor = f32x4 { SrgbLinearToGamma(toolTexture), 1.0 };
+	} else if fs.view.g_iRenderMode == renderMode_Normals {
+		outputColor = f32x4 { PackToColor(std::normalize(fs.vtxNormalWs)), 1.0 };
+	} else if fs.view.g_iRenderMode == renderMode_VertexColor {
+		outputColor = f32x4 { fs.vtxColor.xyz, 1.0 };
+	}
+
+	const if Combo.D_OIT {
+		let fragment = PackOrderIndependentFragment(outputColor.xyz, outputColor.w, cameraDistance);
+
+		StoreOrderIndependentFragment(fs.g_tOrderIndependentLayers, f.coord.xy as i32x2, fragment);
+	}
+
+	return { outputColor };
+}

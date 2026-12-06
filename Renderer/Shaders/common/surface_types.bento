@@ -23,6 +23,14 @@ export struct MaterialProperties {
 	IllumColor: f32x3,
 	AnisotropicTangent: f32x3,
 	AnisotropicBitangent: f32x3,
+	// Blend of the cloth lobe, read where F_CLOTH_SHADING is set
+	ClothMask: f32,
+	// Bend of the light back to the viewer, read where F_RETRO_REFLECTIVE is set
+	RetroReflectivity: f32,
+	// Scatter of the diffuse light, read where F_SUBSURFACE_SCATTERING is set
+	SubsurfaceMask: f32,
+	SubsurfaceCurvatureScale: f32,
+	SubsurfaceNormalSoftness: f32x3,
 }
 
 export struct LightingTerms {

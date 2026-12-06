@@ -2,18 +2,26 @@ module surface_shading;
 
 import std;
 import render_modes;
+import barn_lights;
+import envmap;
+import fog;
 import lighting_profile;
 import utils;
 import surface_types;
 import texturing;
 import light_cull;
+import light_probes;
+import lighting_constants;
+import lighting_direct;
 import lighting_indirect;
+import pbr;
 import view_constants;
 
 using module render_modes;
 using module lighting_profile;
 using module utils;
 using module surface_types;
+using lighting_constants::LightingConstants;
 using texturing::RenderModeResult;
 using view_constants::ViewConstants;
 
@@ -21,7 +29,6 @@ export struct SurfaceOptions {
 	BlendMode: i32,
 	DirectSpecular: b32,
 	OccludeDirectDiffuse: b32,
-	FogFadesAlpha: b32,
 	SpecularIndirectScale: f32,
 	IndirectLightScale: f32x3,
 	DirectDiffuseAO: f32,
@@ -36,7 +43,6 @@ export fn DefaultSurfaceOptions() -> SurfaceOptions {
 		0,
 		true,
 		true,
-		false,
 		1.0,
 		Splat3(1.0),
 		1.0,
@@ -189,4 +195,163 @@ export fn HandleVertexRenderModes(view: &constant ViewConstants, color: f32x4, v
 	}
 
 	return RenderModeResult { false, color };
+}
+
+// Lights a material with the baked and the direct light of the scene, and returns its fogged color,
+// or the color of the render mode that shows it. lightingData holds the light probe volume of the object in
+// the low 16 bits and its environment map in the high 16.
+export fn ShadeSurface(
+	view: &constant ViewConstants,
+	lighting: &constant LightingConstants,
+	lightProbes: &constant light_probes::LightProbeVolumeArray,
+	envMaps: &constant light_probes::EnvMapArray,
+	barnLights: &storage [array; _]barn_lights::BarnLight,
+	cullBits: &storage [array; _]u32,
+	mat: &thread MaterialProperties,
+	flags: SurfaceFlags,
+	options: SurfaceOptions,
+	fogEnabled: b32,
+	fogFadesAlpha: b32,
+	lightingData: u32,
+	cullPixel: f32x2,
+	bakedFromLightmap: b32,
+	bakedFromVertexStream: b32,
+	lightmapUvScaled: f32x4,
+	perVertexLighting: f32x3,
+	vertexColor: f32x4,
+	uv: f32x2,
+	colorTexture: [sampled; 2]f32,
+	irradiance: [layer; _][sampled; 2]f32,
+	directionalIrradiance: [layer; _][sampled; 2]f32,
+	directLightShadows: [layer; _][sampled; 2]f32,
+	lightmapDebugCharts: [layer; _][sampled; 2]f32,
+	probeIrradiance: [sampled; 3]f32,
+	probeShadows: [sampled; 3]f32,
+	environmentMap: [layer; _][sampled; 6]f32,
+	brdfLut: [layer; _][sampled; 2]f32,
+	sunCascades: [layer; _][sampled; 2]f32,
+	barnShadow: [sampled; 2]f32,
+	cookie: [layer; _][sampled; 2]f32,
+	cookieWrap: [layer; _][sampled; 2]f32,
+	cookieVolume: [sampled; 3]f32,
+	diffuseFalloff: [sampled; 2]f32,
+	fogCube: [sampled; 6]f32,
+	fogVolume: [sampled; 3]f32,
+) -> f32x4 {
+	let objectVolume = lightingData & 0xFFFF;
+	let objectEnvMap = lightingData >> 16;
+
+	let bakedDiffuse = Splat3(0.0);
+	let hasBakedLighting = false;
+	let bakedShadow = Splat4(0.0);
+	let lightmapShadows = Splat4(0.0);
+	let probeBackLight = Splat3(0.0);
+	let hasLightmap = false;
+
+	if bakedFromLightmap {
+		hasBakedLighting = true;
+		hasLightmap = true;
+		bakedDiffuse = lighting_indirect::CalculateLightmapDiffuse(irradiance, directionalIrradiance, lightmapUvScaled.xy, mat);
+
+		if view.g_iRenderMode == renderMode_LightmapCharts {
+			bakedDiffuse = lighting_indirect::SampleLightmapChartDebug(lightmapDebugCharts, lightmapUvScaled.xy);
+		}
+
+		if BakedLightShadowMask() {
+			lightmapShadows = lighting_direct::SampleLightmapShadows(directLightShadows, lightmapUvScaled);
+			bakedShadow = lightmapShadows;
+		}
+	}
+
+	if bakedFromVertexStream {
+		hasBakedLighting = true;
+		bakedDiffuse = perVertexLighting;
+
+		if view.g_iRenderMode == renderMode_LightmapCharts {
+			bakedDiffuse = Splat3(1.0);
+		}
+	}
+
+	const if Profile.D_BAKED_LIGHTING_FROM_PROBE {
+		hasBakedLighting = true;
+
+		let probe = light_probes::SampleLightProbes(view, lighting, lightProbes, envMaps, cullBits, probeIrradiance, probeShadows, objectVolume, mat.PositionWs, mat.Normal, cullPixel);
+		bakedDiffuse = probe.Irradiance + light_probes::GetSkyAmbientLighting(lighting, mat.Normal) * light_probes::GetProbeSkyWeight(probe);
+
+		if view.g_iRenderMode == renderMode_LightmapCharts {
+			bakedDiffuse = Splat3(0.0);
+		}
+
+		if BakedLightShadowMask() {
+			bakedShadow = probe.Shadows;
+		}
+
+		if flags.Transmissive {
+			let backNormal = -mat.GeometricNormal;
+			let backProbe = light_probes::SampleLightProbes(view, lighting, lightProbes, envMaps, cullBits, probeIrradiance, probeShadows, objectVolume, mat.PositionWs, backNormal, cullPixel);
+			probeBackLight = backProbe.Irradiance + light_probes::GetSkyAmbientLighting(lighting, backNormal) * light_probes::GetProbeSkyWeight(backProbe);
+		}
+	}
+
+	let direct = lighting_direct::CalculateDirectLighting(view, lighting, mat, flags, bakedShadow, cullPixel, barnLights, cullBits, sunCascades, barnShadow, cookie, cookieWrap, cookieVolume, diffuseFalloff);
+
+	let indirect = lighting_indirect::CalculateIndirectLighting(view, lighting, envMaps, cullBits, environmentMap, brdfLut, mat, flags, bakedDiffuse, hasBakedLighting, objectEnvMap, cullPixel, probeBackLight);
+
+	let terms = LightingTerms {
+		direct.Terms.DiffuseDirect,
+		indirect.DiffuseIndirect,
+		direct.Terms.SpecularDirect * pbr::GetSpecularEnergyCompensation(mat),
+		indirect.SpecularIndirect,
+		direct.Terms.TransmissiveDirect + indirect.TransmissiveDirect,
+	};
+
+	let outputColor = CombineLighting(mat, &terms, &options);
+
+	if !fogFadesAlpha {
+		outputColor = f32x4 { fog::ApplyFog(view, fogEnabled, fogCube, fogVolume, outputColor.xyz, mat.PositionWs), outputColor.w };
+	}
+
+	outputColor = ApplyToneMappingOverride(outputColor, options.DisableToneMapping);
+	outputColor = ApplyBlendModeOutput(outputColor, options.BlendMode);
+
+	if fogFadesAlpha {
+		outputColor.w = outputColor.w * fog::GetFogAttenuation(view, fogEnabled, fogCube, fogVolume, mat.PositionWs);
+	}
+
+	let materialMode = texturing::HandleMaterialRenderModes(view, outputColor, mat, flags);
+
+	if materialMode.Handled {
+		return materialMode.Color;
+	}
+
+	let lightingMode = HandleLightingRenderModes(view, outputColor, mat, &terms, direct.BarnLightsIterated, indirect.EnvMapsIterated, cullPixel, lightmapShadows, hasLightmap);
+
+	if lightingMode.Handled {
+		return lightingMode.Color;
+	}
+
+	let uvMode = texturing::HandleUvRenderModes(view, outputColor, mat, colorTexture, lightmapUvScaled.xy, uv);
+
+	if uvMode.Handled {
+		return uvMode.Color;
+	}
+
+	if view.g_iRenderMode == renderMode_Cubemaps {
+		// No bumpmaps, full reflectivity
+		let environment = envmap::GetEnvironmentNoBRDF(view, lighting, envMaps, cullBits, environmentMap, mat, flags, objectEnvMap, cullPixel, 1.0);
+
+		return f32x4 { SrgbLinearToGamma(environment.Color), outputColor.w };
+	}
+
+	if view.g_iRenderMode == renderMode_Tint {
+		return vertexColor;
+	}
+
+	let vertexMode = HandleVertexRenderModes(view, outputColor, vertexColor, Splat3(0.0));
+
+	if vertexMode.Handled {
+		return vertexMode.Color;
+	}
+
+	return outputColor;
 }

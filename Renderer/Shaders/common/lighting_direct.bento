@@ -98,7 +98,7 @@ export fn SampleLightmapShadows(lightmapShadows: [layer; _][sampled; 2]f32, ligh
 	return lightmapShadows[0].sample(lightmapUvScaled.xy, std::Level { 0.0 });
 }
 
-fn CalculateSunLighting(view: &constant ViewConstants, lighting: &constant LightingConstants, mat: &thread MaterialProperties, flags: SurfaceFlags, sunCascades: [layer; _][sampled; 2]f32, bakedVisibility: f32, terms: &thread LightingTerms) {
+fn CalculateSunLighting(view: &constant ViewConstants, lighting: &constant LightingConstants, mat: &thread MaterialProperties, flags: SurfaceFlags, sunCascades: [layer; _][sampled; 2]f32, diffuseFalloff: [sampled; 2]f32, bakedVisibility: f32, terms: &thread LightingTerms) {
 	let sunColor = lighting.g_vSunColor.xyz;
 
 	if sunColor.x == 0.0 && sunColor.y == 0.0 && sunColor.z == 0.0 {
@@ -115,7 +115,7 @@ fn CalculateSunLighting(view: &constant ViewConstants, lighting: &constant Light
 		// The raised roughness stays for the barn lights and indirect lighting
 		ApplyMinRoughness(mat, lighting.g_vSunDirection.w);
 
-		let contribution = pbr::CalculateShading(mat, lighting.g_vSunDirection.xyz, sunColor * visibility, flags);
+		let contribution = pbr::CalculateShading(mat, diffuseFalloff, lighting.g_vSunDirection.xyz, sunColor * visibility, flags);
 
 		terms.DiffuseDirect = terms.DiffuseDirect + contribution.Diffuse;
 		terms.TransmissiveDirect = terms.TransmissiveDirect + contribution.Transmissive;
@@ -138,7 +138,7 @@ fn CalculateDynamicLightShadow(lighting: &constant LightingConstants, barnShadow
 	return barn_lights::ComputeBarnLightShadowPcf(barnShadow, shadowCoords.xy, shadowRef, texelSize);
 }
 
-fn CalculateDynamicLightV1(lighting: &constant LightingConstants, barnShadow: [sampled; 2]f32, cookieVolume: [sampled; 3]f32, mat: &thread MaterialProperties, flags: SurfaceFlags, lightIndex: u32, terms: &thread LightingTerms) {
+fn CalculateDynamicLightV1(lighting: &constant LightingConstants, barnShadow: [sampled; 2]f32, cookieVolume: [sampled; 3]f32, diffuseFalloff: [sampled; 2]f32, mat: &thread MaterialProperties, flags: SurfaceFlags, lightIndex: u32, terms: &thread LightingTerms) {
 	let lightType = lighting.g_vLightPosition_Type[lightIndex].w as u32;
 	let lightPosition = lighting.g_vLightPosition_Type[lightIndex].xyz;
 	let falloffParams = lighting.g_vLightFallOff[lightIndex];
@@ -201,12 +201,12 @@ fn CalculateDynamicLightV1(lighting: &constant LightingConstants, barnShadow: [s
 	}
 
 	let lightColor = lighting.g_vLightColor_Brightness[lightIndex].xyz * attenuation * cookie;
-	let contribution = pbr::CalculateShading(mat, lightVector, lightColor, flags);
+	let contribution = pbr::CalculateShading(mat, diffuseFalloff, lightVector, lightColor, flags);
 
 	AddContribution(terms, contribution, GetLightRenderGates(lighting, lightIndex));
 }
 
-fn CalculateBarnLights(view: &constant ViewConstants, lighting: &constant LightingConstants, mat: &thread MaterialProperties, flags: SurfaceFlags, bakedShadow: f32x4, cullPixel: f32x2, barnLights: &storage [array; _]barn_lights::BarnLight, cullBits: &storage [array; _]u32, barnShadow: [sampled; 2]f32, cookie: [layer; _][sampled; 2]f32, cookieWrap: [layer; _][sampled; 2]f32, terms: &thread LightingTerms) -> u32 {
+fn CalculateBarnLights(view: &constant ViewConstants, lighting: &constant LightingConstants, mat: &thread MaterialProperties, flags: SurfaceFlags, bakedShadow: f32x4, cullPixel: f32x2, barnLights: &storage [array; _]barn_lights::BarnLight, cullBits: &storage [array; _]u32, barnShadow: [sampled; 2]f32, cookie: [layer; _][sampled; 2]f32, cookieWrap: [layer; _][sampled; 2]f32, diffuseFalloff: [sampled; 2]f32, terms: &thread LightingTerms) -> u32 {
 	let masks = light_probes::GetCullMasks(view, mat.PositionWs, cullPixel, view.g_nLightTileBase, view.g_nLightSliceBase, view.g_nLightCullWords);
 
 	let iterated: u32 = 0;
@@ -232,7 +232,7 @@ fn CalculateBarnLights(view: &constant ViewConstants, lighting: &constant Lighti
 			let savedRoughness = mat.Roughness;
 			ApplyMinRoughness(mat, hit.MinRoughness);
 
-			let contribution = pbr::CalculateShading(mat, hit.Direction, hit.Color, flags);
+			let contribution = pbr::CalculateShading(mat, diffuseFalloff, hit.Direction, hit.Color, flags);
 
 			mat.IsometricRoughness = savedIsometricRoughness;
 			mat.Roughness = savedRoughness;
@@ -262,6 +262,7 @@ export fn CalculateDirectLighting(
 	cookie: [layer; _][sampled; 2]f32,
 	cookieWrap: [layer; _][sampled; 2]f32,
 	cookieVolume: [sampled; 3]f32,
+	diffuseFalloff: [sampled; 2]f32,
 ) -> DirectLighting {
 	let terms = LightingTerms { Splat3(0.0), Splat3(0.0), Splat3(0.0), Splat3(0.0), Splat3(0.0) };
 
@@ -273,18 +274,18 @@ export fn CalculateDirectLighting(
 		barnBakedShadow = bakedShadow;
 	}
 
-	CalculateSunLighting(view, lighting, mat, flags, sunCascades, sunVisibility, &terms);
+	CalculateSunLighting(view, lighting, mat, flags, sunCascades, diffuseFalloff, sunVisibility, &terms);
 
 	if !BakedLightShadowMask() {
 		let lightIndex = lighting.g_nNumLights.x;
 
 		for lightIndex < lighting.g_nNumLights.y {
-			CalculateDynamicLightV1(lighting, barnShadow, cookieVolume, mat, flags, lightIndex, &terms);
+			CalculateDynamicLightV1(lighting, barnShadow, cookieVolume, diffuseFalloff, mat, flags, lightIndex, &terms);
 			lightIndex += 1;
 		}
 	}
 
-	let iterated = CalculateBarnLights(view, lighting, mat, flags, barnBakedShadow, cullPixel, barnLights, cullBits, barnShadow, cookie, cookieWrap, &terms);
+	let iterated = CalculateBarnLights(view, lighting, mat, flags, barnBakedShadow, cullPixel, barnLights, cullBits, barnShadow, cookie, cookieWrap, diffuseFalloff, &terms);
 
 	return DirectLighting { terms, iterated };
 }

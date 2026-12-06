@@ -5,12 +5,14 @@ import envmap;
 import light_probes;
 import lighting_constants;
 import lighting_profile;
+import shading_profile;
 import surface_types;
 import texturing;
 import utils;
 import view_constants;
 
 using module lighting_profile;
+using module shading_profile;
 using module surface_types;
 using module utils;
 using lighting_constants::LightingConstants;
@@ -72,7 +74,7 @@ fn GetEnvironmentReflectionScale(envBrdf: envmap::EnvBrdf) -> f32x3 {
 	return envBrdf.SingleScatter;
 }
 
-fn ApplyMultiscatter(indirect: &thread IndirectLighting, envBrdf: envmap::EnvBrdf) {
+fn ApplyMultiscatter(indirect: &thread IndirectLighting, envBrdf: envmap::EnvBrdf, clothMask: f32) {
 	if !BakedLightShadowMask() {
 		indirect.SpecularIndirect = indirect.SpecularIndirect + (envBrdf.MultiScatter * indirect.DiffuseIndirect);
 	}
@@ -81,6 +83,10 @@ fn ApplyMultiscatter(indirect: &thread IndirectLighting, envBrdf: envmap::EnvBrd
 
 	if !BakedLightShadowMask() {
 		diffuseEnergy = std::max(diffuseEnergy, Splat3(0.0));
+	}
+
+	if ClothShading() {
+		diffuseEnergy = std::mix(diffuseEnergy, Splat3(1.0), Splat3(clothMask));
 	}
 
 	indirect.DiffuseIndirect = indirect.DiffuseIndirect * diffuseEnergy;
@@ -97,7 +103,7 @@ export fn CalculateIndirectLighting(view: &constant ViewConstants, lighting: &co
 		indirect.TransmissiveDirect = probeBackLight * mat.TransmissiveColor;
 	}
 
-	let envBrdf = envmap::EnvBRDF(brdfLut, mat.SpecularColor, mat.IsometricRoughness, mat.Normal, mat.ViewDir);
+	let envBrdf = envmap::EnvBRDF(brdfLut, mat.SpecularColor, mat.IsometricRoughness, mat.Normal, mat.ViewDir, mat.ClothMask);
 
 	let environment = envmap::GetEnvironmentNoBRDF(view, lighting, envMaps, cullBits, environmentMap, mat, flags, objectEnvMap, cullPixel, 1.0);
 	let environmentLuma = std::dot(f32x4 { mat.Normal, 1.0 }, environment.NormalizationSH);
@@ -110,17 +116,27 @@ export fn CalculateIndirectLighting(view: &constant ViewConstants, lighting: &co
 
 	if !hasBakedLighting {
 		let roughness = mat.Roughness;
+		let retroReflectivity = 0.0;
 		mat.Roughness = Splat2(1.0);
+
+		if RetroReflective() {
+			retroReflectivity = mat.RetroReflectivity;
+			mat.RetroReflectivity = 0.0;
+		}
 
 		let diffuseEnvironment = envmap::GetEnvironmentNoBRDF(view, lighting, envMaps, cullBits, environmentMap, mat, flags, objectEnvMap, cullPixel, 1.0);
 
 		mat.Roughness = roughness;
 
+		if RetroReflective() {
+			mat.RetroReflectivity = retroReflectivity;
+		}
+
 		indirect.DiffuseIndirect = diffuseEnvironment.Color;
 		indirect.EnvMapsIterated = indirect.EnvMapsIterated + diffuseEnvironment.EnvMapsIterated;
 	}
 
-	ApplyMultiscatter(&indirect, envBrdf);
+	ApplyMultiscatter(&indirect, envBrdf, mat.ClothMask);
 
 	return indirect;
 }

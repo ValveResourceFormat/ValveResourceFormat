@@ -2,6 +2,12 @@ module utils;
 
 import std;
 
+export const PI: f32 = 3.1415926535897932;
+export const TAU: f32 = 6.2831853071795864;
+
+// Barrier memory semantics that order workgroup memory accesses
+export const SHARED_ORDERED: u32 = std::ACQUIRE_RELEASE | std::WORKGROUP_MEMORY;
+
 export fn Splat2(x: f32) -> f32x2 {
 	return f32x2 { x, x };
 }

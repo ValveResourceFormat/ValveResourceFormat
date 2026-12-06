@@ -1211,7 +1211,7 @@ namespace GUI.Types.GLViewers
             {
                 var selectedIndex = 0;
                 var currentlySelected = keepCurrentSelection ? renderModeComboBox.SelectedItem?.ToString() : null;
-                var supportedRenderModes = new HashSet<string>(Picker.Texture.Shader.RenderModes);
+                var supportedRenderModes = new HashSet<string>(Picker.Texture.DebugShader.RenderModes);
 
                 if (QuadOverdrawRenderer != null)
                 {

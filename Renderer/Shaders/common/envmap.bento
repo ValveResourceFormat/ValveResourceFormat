@@ -6,12 +6,14 @@ import lighting_profile;
 import light_probes;
 import pbr;
 import render_modes;
+import shading_profile;
 import surface_types;
 import utils;
 import view_constants;
 
 using module lighting_profile;
 using module render_modes;
+using module shading_profile;
 using module surface_types;
 using module utils;
 using lighting_constants::LightingConstants;
@@ -89,16 +91,40 @@ export fn GetDominantReflectionDirection(mat: &thread MaterialProperties, reflec
 	return std::mix(reflectionNormal, R, Splat3(GetDominantReflectionFactor(roughnessSquared)));
 }
 
-export fn EnvBRDF(lut: [layer; _][sampled; 2]f32, specColor: f32x3, perceptualRoughness: f32, normal: f32x3, viewDir: f32x3) -> EnvBrdf {
+fn EnvBRDFClothReflectance(perceptualRoughness: f32, normal: f32x3, viewDir: f32x3) -> f32 {
+	let NoV = std::dot(normal, viewDir);
+	let NoH = std::dot(std::normalize(normal + viewDir), normal);
+
+	return pbr::D_Charlie(pbr::GetClothRoughness(perceptualRoughness), NoH) * pbr::V_Neubelt(1.0, NoV) * pbr::CLOTH_ENERGY_SCALE;
+}
+
+// The split sum, with the cloth reflectance blended in by clothMask where the material shades cloth
+export fn EnvBRDF(lut: [layer; _][sampled; 2]f32, specColor: f32x3, perceptualRoughness: f32, normal: f32x3, viewDir: f32x3, clothMask: f32) -> EnvBrdf {
 	let NdotV = ClampToPositive(std::dot(normal, viewDir));
 	let brdfLut = pbr::SampleBrdfLut(lut, perceptualRoughness, NdotV);
 
 	let singleScatter = std::mix(Splat3(brdfLut.x), Splat3(brdfLut.y), specColor);
 
+	if ClothShading() {
+		let reflectance = EnvBRDFClothReflectance(perceptualRoughness, normal, viewDir);
+		let clothReflectance = specColor * reflectance;
+
+		// The vr shaders do not tint cloth reflections by the specular color
+		if VrShading() {
+			clothReflectance = Splat3(reflectance);
+		}
+
+		singleScatter = std::mix(singleScatter, clothReflectance, Splat3(clothMask));
+	}
+
 	let energyMissing = 1.0 - brdfLut.y;
 	let averageFresnel = specColor + ((Splat3(1.0) - specColor) * (1.0 / 21.0));
 
 	let multiScatter = ((singleScatter * averageFresnel) / (Splat3(1.0) - (averageFresnel * energyMissing))) * energyMissing;
+
+	if ClothShading() {
+		multiScatter = multiScatter * (1.0 - clothMask);
+	}
 
 	return EnvBrdf { singleScatter, multiScatter };
 }
@@ -248,7 +274,18 @@ export fn GetEnvironmentNoBRDF(view: &constant ViewConstants, lighting: &constan
 
 	R = std::normalize(std::mix(reflectionNormal, R, Splat3(std::mix(1.0, dominantDirection, reflectionCorrectionAmount))));
 
-	let lod = GetEnvMapLOD(view, lighting, std::sqrt(perceptualRoughness));
+	if RetroReflective() {
+		R = std::normalize(std::mix(R, mat.ViewDir, Splat3(mat.RetroReflectivity)));
+	}
+
+	let lodRoughness = std::sqrt(perceptualRoughness);
+
+	if ClothShading() && VrShading() {
+		// Cloth reflections blur sooner as the roughness rises
+		lodRoughness = std::mix(lodRoughness, std::pow(perceptualRoughness, 0.125), mat.ClothMask);
+	}
+
+	let lod = GetEnvMapLOD(view, lighting, lodRoughness);
 
 	return BlendEnvMaps(view, lighting, envMaps, cullBits, environmentMap, mat.PositionWs, R, perceptualRoughness, lod, objectEnvMap, cullPixel);
 }

@@ -51,7 +51,7 @@ public class PickingTexture : Framebuffer
     public PickingTexture(RendererContext rendererContext) : base(nameof(PickingTexture))
     {
         Shader = rendererContext.ShaderLoader.LoadShader("picking");
-        DebugShader = rendererContext.ShaderLoader.LoadShader("picking", ("F_DEBUG_PICKER", 1));
+        DebugShader = rendererContext.ShaderLoader.LoadShader("picking_debug");
 
         ColorFormat = ImageFormat.RGBA32323232_UINT;
         DepthFormat = ImageFormat.D32;
@@ -99,6 +99,6 @@ public class PickingTexture : Framebuffer
     /// <param name="renderMode">Name of the active render mode.</param>
     public void SetRenderMode(string renderMode)
     {
-        IsDebugActive = Shader.RenderModes.Contains(renderMode);
+        IsDebugActive = DebugShader.RenderModes.Contains(renderMode);
     }
 }

@@ -5,8 +5,6 @@ import utils;
 
 using module utils;
 
-const TAU: f32 = 6.2831853071795864769252867665590;
-
 export struct NormalTangent {
 	Normal: f32x3,
 	Tangent: f32x4,
@@ -110,6 +108,13 @@ export fn DecompressNormalTangent2(nPackedFrame: u32) -> NormalTangent {
 	}
 
 	return NormalTangent { normal, f32x4 { tangent, tangentW } };
+}
+
+// The four bytes of a packed tangent frame stream bound as unorm8x4, as the uint they were stored as
+export fn PackedFrameFromBytes(bytes: f32x4) -> u32 {
+	let b = (bytes * 255.0 + Splat4(0.5)) as u32x4;
+
+	return b.x | (b.y << 8) | (b.z << 16) | (b.w << 24);
 }
 
 // Mode 1 reads a byte4 frame in nTangent, 2 a packed uint; mode 0 has separate streams the entry reads itself

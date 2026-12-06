@@ -1,0 +1,49 @@
+import std;
+import buffer_slots;
+import luminance_histogram;
+import utils;
+
+[[layout(.Std140)]]
+struct Material {
+	g_nTotalPixels: i32,
+}
+
+struct Inputs {
+	[[constant(buffer_slots::Globals)]] material: Material,
+	// Global histogram buffer (256 bins), filled by the MSAA resolve
+	[[storage(buffer_slots::BufferSlot15)]] histogram: [array; _]u32,
+	[[storage(buffer_slots::BufferSlot11)]] outputLuminance: [array; _]f32,
+}
+
+const BINS: u32 = luminance_histogram::HISTOGRAM_BIN_COUNT;
+
+[[stage(.Compute), workgroup_size(256)]]
+fn compute_main(cs: Inputs) with (group: std::WorkGroup) {
+	// Shared histogram used inside a workgroup
+	let localHistogram: workgroup [array; BINS]u32;
+
+	let bin = group.thread.index;
+
+	// sum up weighted bin values
+	localHistogram[bin] = cs.histogram[bin] * bin;
+	std::barrier(.Workgroup, .Workgroup, utils::SHARED_ORDERED);
+
+	workgroup for let stride: u32 = BINS / 2; stride > 0; stride >>= 1 {
+		thread if bin < stride {
+			localHistogram[bin] += localHistogram[bin + stride];
+		}
+
+		std::barrier(.Workgroup, .Workgroup, utils::SHARED_ORDERED);
+	}
+
+	thread if bin == 0 {
+		let weightedSum = localHistogram[0];
+		let averageBin = 0.0;
+
+		if cs.material.g_nTotalPixels > 0 {
+			averageBin = (weightedSum as f32) / (cs.material.g_nTotalPixels as f32);
+		}
+
+		cs.outputLuminance[0] = luminance_histogram::HistogramBinToLuminance(averageBin);
+	}
+}

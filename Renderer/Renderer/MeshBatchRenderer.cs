@@ -262,7 +262,7 @@ namespace ValveResourceFormat.Renderer
                         shader = requestShader;
                         uniforms = new Uniforms();
 
-                        if (shader.Name == "picking")
+                        if (shader.Name == "picking_debug")
                         {
                             uniforms.ShaderId = shader.GetUniformLocation("shaderId");
                             uniforms.ShaderProgramId = shader.GetUniformLocation("shaderProgramId");

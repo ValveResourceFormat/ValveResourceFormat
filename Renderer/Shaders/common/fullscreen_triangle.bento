@@ -1,0 +1,9 @@
+module fullscreen_triangle;
+
+// A single triangle that covers the whole screen, drawn with three vertices and no vertex buffer
+export fn GetFullscreenTrianglePosition(vertexIndex: i32) -> f32x4 {
+	let id = vertexIndex as u32;
+	let uv = f32x2 { ((id << 1) & 2) as f32, (id & 2) as f32 };
+
+	return f32x4 { (uv * 2.0) - 1.0, 0.0, 1.0 };
+}

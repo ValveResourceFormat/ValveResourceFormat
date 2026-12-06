@@ -1,0 +1,165 @@
+module surface_csgo_character;
+
+import std;
+import surface_constants;
+import utils;
+
+using module utils;
+using surface_constants::SurfaceConstants;
+
+// The material uniforms of a character, after those of a generic lit surface
+[[layout(.Std140)]]
+export struct CharacterConstants {
+	surface: SurfaceConstants,
+	g_flSheenScale: f32, // Default(0.667)
+	g_flSheenTintColor: f32x3, // Default(1.0, 1.0, 1.0) SrgbRead(true)
+	g_flCurvatureScale: f32, // Default(1.0)
+	g_vNormalSoftness: f32x3, // Default(1.0, 0.3, 0.0)
+	g_fBrightness: f32, // Default(1.0)
+	g_fContrast: f32, // Default(1.0)
+	g_fHueShift: f32,
+	g_fSaturation: f32, // Default(1.0)
+	g_fDetailBrightness: f32, // Default(1.0)
+	g_fDetailContrast: f32, // Default(1.0)
+	g_fDetailHueShift: f32,
+	g_fDetailSaturation: f32, // Default(1.0)
+	g_fDetailBlendFactor: f32, // Default(1.0)
+	g_nMaskDetailTextureByTintMask: i32,
+	g_fTextureRoughnessBrightness: f32, // Default(1.0)
+	g_fTextureRoughnessContrast: f32, // Default(1.0)
+	g_bMaskRoughnessAdjustmentsByTintMask: b32,
+	g_vSphericalAnisotropyPole: f32x3, // Default(0.0, 0.0, 1.0)
+	g_vSphericalAnisotropyAngle: f32, // Default(180.0)
+	g_vEyeLBindFwd: f32x3,
+	g_nEyeLBindIdx: i32,
+	g_vEyeLBindUp: f32x3,
+	g_flEyeBallWalleyeL1: f32,
+	g_vEyeLBindPos: f32x3,
+	g_vEyeRBindFwd: f32x3,
+	g_nEyeRBindIdx: i32,
+	g_vEyeRBindUp: f32x3,
+	g_flEyeBallWalleyeR1: f32,
+	g_vEyeRBindPos: f32x3,
+	g_vEyeTargetBindPos: f32x3,
+	g_nEyeTargetBindIdx: i32,
+	g_flEyeBallRadius1: f32,
+	g_flEyeHueShift1: f32,
+	g_flEyeIrisSize1: f32, // Default(1.0)
+	g_flEyePupilSize1: f32,
+	g_flEyeSaturation1: f32, // Default(1.0)
+}
+
+export struct CharacterAdjusted {
+	Albedo: f32x3,
+	RoughnessTex: f32x2,
+}
+
+fn ContrastBrightness(value: f32x2, contrast: f32, brightness: f32) -> f32x2 {
+	return std::saturate(((value - Splat2(0.5)) * contrast + Splat2(0.5)) * brightness);
+}
+
+fn ContrastBrightness(value: f32x3, contrast: f32, brightness: f32) -> f32x3 {
+	return std::saturate(((value - Splat3(0.5)) * contrast + Splat3(0.5)) * brightness);
+}
+
+// A saturation of 1 keeps the color, 0 gives its luma gray
+export fn AdjustSaturation(color: f32x3, saturation: f32) -> f32x3 {
+	return std::mix(Splat3(GetLuma(color)), color, Splat3(saturation));
+}
+
+export fn RotateHue(color: f32x3, angle: f32) -> f32x3 {
+	let greyAxis = Splat3(0.57735);
+	let cosAngle = std::cos(angle);
+
+	return color * cosAngle + std::cross(greyAxis, color) * std::sin(angle) + greyAxis * std::dot(greyAxis, color) * (1.0 - cosAngle);
+}
+
+// Rotates the hue by an angle in radians, less so for colors close to grey
+fn ShiftCharacterHue(color: f32x3, angle: f32) -> f32x3 {
+	let colorMax = Max3(color);
+	let colorRange = 0.0;
+
+	if colorMax != 0.0 {
+		colorRange = (colorMax - Min3(color)) / colorMax;
+	}
+
+	return std::mix(Splat3(GetLuma(color)), RotateHue(color, angle), Splat3(std::pow(colorRange, 0.125)));
+}
+
+fn AdjustCharacterColor(colorIn: f32x3, brightness: f32, contrast: f32, hueShift: f32, saturation: f32) -> f32x3 {
+	let color = ContrastBrightness(colorIn, contrast, brightness);
+
+	// Hue shifts are authored in degrees
+	let hueShifted = ShiftCharacterHue(color, std::radians(hueShift));
+
+	return std::saturate(AdjustSaturation(hueShifted, saturation));
+}
+
+// Contrast and brightness of the roughness texture, only where the tint mask is set when the material masks them
+fn AdjustCharacterRoughness(material: &constant CharacterConstants, roughnessTex: f32x2, tintStrength: f32) -> f32x2 {
+	let tintAmount = 1.0;
+
+	if material.g_bMaskRoughnessAdjustmentsByTintMask {
+		tintAmount = tintStrength;
+	}
+
+	let roughnessContrast = std::mix(1.0, material.g_fTextureRoughnessContrast, tintAmount);
+	let roughnessBrightness = std::mix(1.0, material.g_fTextureRoughnessBrightness, tintAmount);
+
+	return ContrastBrightness(roughnessTex, roughnessContrast, roughnessBrightness);
+}
+
+// The detail blend of mode 1 replaces the albedo, the others multiply it
+fn BlendCharacterDetail(albedo: f32x3, detail: f32x3, detailBlendFactor: f32, detailMode: u32) -> f32x3 {
+	let detailBlended = albedo * detail;
+
+	if detailMode == 1 {
+		detailBlended = detail;
+	}
+
+	return std::mix(albedo, detailBlended, Splat3(detailBlendFactor));
+}
+
+// The color and roughness corrections of F_ENABLE_ADJUSTMENTS, with the detail texture blended over the albedo
+export fn ApplyCharacterAdjustments(material: &constant CharacterConstants, detailMode: u32, albedo: f32x3, roughnessTex: f32x2, detailTexel: f32x3, tintStrength: f32) -> CharacterAdjusted {
+	let adjustedRoughness = AdjustCharacterRoughness(material, roughnessTex, tintStrength);
+
+	let detailBlendFactor = material.g_fDetailBlendFactor;
+
+	let adjustedAlbedo = AdjustCharacterColor(albedo, material.g_fBrightness, material.g_fContrast, material.g_fHueShift, material.g_fSaturation);
+	let tintedAlbedo = std::mix(albedo, adjustedAlbedo, Splat3(tintStrength));
+
+	let detail = AdjustCharacterColor(detailTexel, material.g_fDetailBrightness, material.g_fDetailContrast, material.g_fDetailHueShift, material.g_fDetailSaturation);
+
+	if material.g_nMaskDetailTextureByTintMask == 1 {
+		detailBlendFactor = detailBlendFactor * tintStrength;
+	} else if material.g_nMaskDetailTextureByTintMask == 2 {
+		detailBlendFactor = detailBlendFactor * (1.0 - tintStrength);
+	}
+
+	return CharacterAdjusted { BlendCharacterDetail(tintedAlbedo, detail, detailBlendFactor, detailMode), adjustedRoughness };
+}
+
+// The sheen of cloth, which tints the reflectance by the albedo
+export fn GetClothSheenColor(material: &constant CharacterConstants, reflectance: f32, albedo: f32x3, clothMask: f32) -> f32x3 {
+	return std::mix(Splat3(reflectance), std::saturate((material.g_flSheenTintColor * std::sqrt(albedo)) * material.g_flSheenScale), Splat3(clothMask));
+}
+
+// The anisotropy bitangent of a surface projected around the pole, in object space
+export fn GetSphericalProjectedAnisoBitangent(material: &constant CharacterConstants, normal: f32x3, tangent: f32x3) -> f32x3 {
+	let anisoTangent = std::cross(material.g_vSphericalAnisotropyPole, normal);
+
+	// Prevent length of 0
+	if anisoTangent.x == 0.0 || anisoTangent.y == 0.0 || anisoTangent.z == 0.0 {
+		anisoTangent = tangent;
+	}
+
+	let angle = material.g_vSphericalAnisotropyAngle;
+
+	if angle != 0.0 {
+		let rotated = std::mix(std::cross(normal, anisoTangent), anisoTangent, Splat3(ClampToPositive(angle)));
+		anisoTangent = std::mix(rotated, -anisoTangent, Splat3(ClampToPositive(-angle)));
+	}
+
+	return anisoTangent;
+}

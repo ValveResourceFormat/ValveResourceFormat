@@ -11,6 +11,7 @@ namespace ValveResourceFormat.Renderer.Shaders
     internal static class SpirvNames
     {
         private const uint OpName = 5;
+        private const uint OpTypeImage = 25;
         private const uint OpTypeStruct = 30;
         private const uint OpTypeArray = 28;
         private const uint OpTypeRuntimeArray = 29;
@@ -23,6 +24,8 @@ namespace ValveResourceFormat.Renderer.Shaders
         private const uint DecorationLocation = 30;
         private const uint DecorationBinding = 33;
 
+        private const uint ImageSampledStorage = 2;
+
         private const uint StorageClassUniformConstant = 0;
         private const uint StorageClassInput = 1;
         private const uint StorageClassUniform = 2;
@@ -31,10 +34,10 @@ namespace ValveResourceFormat.Renderer.Shaders
 
         private const int HeaderWords = 5;
 
-        /// <summary>Adds an <c>OpName</c> to each vertex output, fragment input, uniform block, storage block and texture.</summary>
+        /// <summary>Adds an <c>OpName</c> to each vertex output, fragment input, uniform block, storage block and sampled texture.</summary>
         /// <param name="spirv">The module words.</param>
         /// <param name="stage">The stage of the module, which picks the interface variables to name.</param>
-        /// <returns>The module with the names, or <paramref name="spirv"/> for a stage that has no interface to match.</returns>
+        /// <returns>The module with the names.</returns>
         public static uint[] Add(uint[] spirv, ShaderProgramType stage)
         {
             var interfaceClass = stage switch
@@ -49,6 +52,7 @@ namespace ValveResourceFormat.Renderer.Shaders
             var pointees = new Dictionary<uint, uint>();
             var elements = new Dictionary<uint, uint>();
             var structs = new HashSet<uint>();
+            var storageImages = new HashSet<uint>();
             var bufferBlocks = new HashSet<uint>();
             var named = new HashSet<uint>();
             var variables = new List<(uint Id, uint Type, uint StorageClass)>();
@@ -68,6 +72,13 @@ namespace ValveResourceFormat.Renderer.Shaders
                 {
                     case OpName:
                         named.Add(spirv[i + 1]);
+                        break;
+                    case OpTypeImage:
+                        if (spirv[i + 7] == ImageSampledStorage)
+                        {
+                            storageImages.Add(spirv[i + 1]);
+                        }
+
                         break;
                     case OpTypeStruct:
                         structs.Add(spirv[i + 1]);
@@ -125,7 +136,7 @@ namespace ValveResourceFormat.Renderer.Shaders
                 {
                     prefix = isStorage ? "ssbo" : "ubo";
                 }
-                else if (storageClass != StorageClassUniformConstant)
+                else if (storageClass != StorageClassUniformConstant || storageImages.Contains(pointee))
                 {
                     continue;
                 }

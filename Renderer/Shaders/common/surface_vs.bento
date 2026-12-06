@@ -113,7 +113,7 @@ export fn RotateDetailCoords(coords: f32x2, rotation: f32, scale: f32x2, offset:
 }
 
 // The bone transform of an index, identity when it is past the mesh bones
-fn GetBoneTransform(transforms: &storage [array; _]Transform, boneIndex: u32, objectBoneOffset: u32, meshBoneData: u32) -> Transform {
+export fn GetBoneTransform(transforms: &storage [array; _]Transform, boneIndex: u32, objectBoneOffset: u32, meshBoneData: u32) -> Transform {
 	if boneIndex >= MeshBoneCount(meshBoneData) {
 		return IdentityTransform();
 	}

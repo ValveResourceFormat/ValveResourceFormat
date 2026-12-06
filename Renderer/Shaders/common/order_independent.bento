@@ -1,0 +1,85 @@
+module order_independent;
+
+import std;
+import utils;
+
+using module utils;
+
+// A fragment packs into one uint that is larger the nearer it is, so atomic max keeps the nearest:
+// 16 bits of inverted log distance, 2 bits of opacity from the fill's to opaque, and 5:5:4 bits of color.
+// Zero is an empty layer.
+
+// Distances up to two to this power, in units, are told apart
+export const MAX_DISTANCE_LOG2: f32 = 16.0;
+
+// Matches ShapeSceneNode.OrderIndependentFillAlpha
+export const FILL_ALPHA: f32 = 0.65;
+
+// Lit colors exceed one, so they are stored as x / (1 + x) instead of clamped, which would shift their hue.
+// The cap keeps the inverse finite.
+const MAX_RANGE: f32 = 0.995;
+
+// The layers of a pixel: the nearest fragment, the second nearest, and the count of all of them
+export const NEAREST_LAYER: i32 = 0;
+export const SECOND_LAYER: i32 = 1;
+export const COUNT_LAYER: i32 = 2;
+
+// The top half of a packed fragment at this distance
+export fn PackOrderIndependentNearness(distance: f32) -> u32 {
+	let distanceScale = std::clamp(std::log2(std::max(distance, 1.0)) / MAX_DISTANCE_LOG2, 0.0, 1.0);
+
+	return 65535 - ((distanceScale * 65535.0) as u32);
+}
+
+export fn PackOrderIndependentFragment(color: f32x3, alpha: f32, distance: f32) -> u32 {
+	let nearness = PackOrderIndependentNearness(distance);
+	let opacity = (alpha - FILL_ALPHA) / (1.0 - FILL_ALPHA);
+	let opacityLevel = std::round(std::clamp(opacity, 0.0, 1.0) * 3.0) as u32;
+
+	let positive = std::max(color, Splat3(0.0));
+	let encoded = std::sqrt(positive / (Splat3(1.0) + positive));
+	let red = std::round(encoded.x * 31.0) as u32;
+	let green = std::round(encoded.y * 31.0) as u32;
+	let blue = std::round(encoded.z * 15.0) as u32;
+
+	return (nearness << 16) | (opacityLevel << 14) | (red << 9) | (green << 4) | blue;
+}
+
+export fn UnpackOrderIndependentColor(fragment: u32) -> f32x3 {
+	let bits = f32x3 { ((fragment >> 9) & 31) as f32, ((fragment >> 4) & 31) as f32, (fragment & 15) as f32 };
+	let encoded = bits / f32x3 { 31.0, 31.0, 15.0 };
+	let range = std::min(encoded * encoded, Splat3(MAX_RANGE));
+
+	return range / (Splat3(1.0) - range);
+}
+
+export fn UnpackOrderIndependentAlpha(fragment: u32) -> f32 {
+	let opacityLevel = ((fragment >> 14) & 3) as f32;
+
+	return std::mix(FILL_ALPHA, 1.0, opacityLevel / 3.0);
+}
+
+// Transmittance of the layers behind the nearest. The second layer uses its packed opacity, the rest the fill alpha
+export fn OrderIndependentBehindNearest(second: u32, count: u32) -> f32 {
+	if count < 2 {
+		return 1.0;
+	}
+
+	return (1.0 - UnpackOrderIndependentAlpha(second)) * std::pow(1.0 - FILL_ALPHA, (count - 2) as f32);
+}
+
+// Keeps the nearest two fragments of the pixel in the first two layers and counts every fragment in the third
+export fn StoreOrderIndependentFragment(layers: [layer; _][image; 2]u32, pixel: i32x2, fragment: u32) {
+	// The first layer keeps the nearer of the stored fragment and this one, and passes the farther on to the second
+	let previous = std::atomic_max(std::texel(layers, i32x3 { pixel, NEAREST_LAYER }), fragment, .Dispatch, 0);
+
+	if previous != 0 {
+		std::atomic_max(std::texel(layers, i32x3 { pixel, SECOND_LAYER }), std::min(previous, fragment), .Dispatch, 0);
+	}
+
+	std::atomic_add(std::texel(layers, i32x3 { pixel, COUNT_LAYER }), 1, .Dispatch, 0);
+}
+
+export fn LoadOrderIndependentLayer(layers: [layer; _][image; 2]u32, pixel: i32x2, layer: i32) -> u32 {
+	return layers[layer][...pixel].x;
+}

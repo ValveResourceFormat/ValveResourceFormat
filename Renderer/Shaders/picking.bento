@@ -1,0 +1,64 @@
+// IgnoreMaterialData
+import std;
+import buffer_slots;
+import instancing;
+import surface_vs;
+import texture_slots;
+import vertex_attributes;
+import view_constants;
+
+using module surface_vs;
+
+domain Skinning : u32 { 0..=4 }
+
+feature Combo {
+	D_SKINNING: Skinning,
+	D_MORPH: b32,
+}
+
+struct Inputs {
+	[[constant(buffer_slots::View)]] view: view_constants::ViewConstants,
+	[[storage(buffer_slots::Instances)]] g_instanceBuffer: [array; _]instancing::InstanceDataStandard,
+	[[storage(buffer_slots::Transforms)]] g_transformBuffer: [array; _]instancing::Transform,
+	[[texture(texture_slots::g_tCompositeMorphTextureAtlas)]] g_tCompositeMorphTextureAtlas: [texture; 2]f32,
+	[[attribute(vertex_attributes::vPOSITION)]] vPOSITION: f32x3,
+	[[attribute(vertex_attributes::vBLENDINDICES)]] vBLENDINDICES: u32x4,
+	[[attribute(vertex_attributes::vBLENDWEIGHT)]] vBLENDWEIGHT: f32x4,
+	[[attribute(vertex_attributes::vBLENDINDICES2)]] vBLENDINDICES2: u32x4,
+	[[attribute(vertex_attributes::vBLENDWEIGHT2)]] vBLENDWEIGHT2: f32x4,
+}
+
+struct Ids {
+	[[location(0), interpolate(.Flat)]] sceneObjectId: u32,
+	[[location(1), interpolate(.Flat)]] meshId: u32,
+}
+
+struct Out {
+	[[position]] position: f32x4,
+	...Ids,
+}
+
+struct Pixel {
+	...Ids,
+	[[constant(buffer_slots::View)]] view: view_constants::ViewConstants,
+}
+
+struct Picked {
+	[[color(0)]] ids: u32x4,
+}
+
+[[stage(.Vertex)]]
+fn vertex_main(vs: Inputs) -> Out with (v: std::Vertex) {
+	// v.instance counts from the base instance, gl_InstanceID does not
+	let drawInstance = (v.instance - v.base_instance) as u32;
+
+	let position = GetSkinnedPosition(&vs.view, &vs.g_instanceBuffer, &vs.g_transformBuffer, vs.g_tCompositeMorphTextureAtlas, v.base_instance as u32, drawInstance, v.index, Combo.D_SKINNING as u32, Combo.D_MORPH, vs.vPOSITION, vs.vBLENDINDICES, vs.vBLENDWEIGHT, vs.vBLENDINDICES2, vs.vBLENDWEIGHT2);
+	let instance = vs.g_instanceBuffer[v.base_instance as u32];
+
+	return { position.Clip, instance.Identification, instance.MeshIndex };
+}
+
+[[stage(.Fragment)]]
+fn fragment_main(fs: Pixel) -> Picked {
+	return { u32x4 { fs.sceneObjectId, fs.meshId, fs.view.g_nSceneIndex, 0 } };
+}

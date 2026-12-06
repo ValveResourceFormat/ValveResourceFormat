@@ -1,0 +1,15 @@
+module luminance_histogram;
+
+import std;
+
+// The auto exposure histogram has 256 bins spread evenly over the log2 luminance range
+export const HISTOGRAM_BIN_COUNT: u32 = 256;
+const HISTOGRAM_LOG_MIN_LUMINANCE: f32 = -8.0;
+const HISTOGRAM_LOG_LUMINANCE_RANGE: f32 = 13.0;
+
+export fn HistogramBinToLuminance(bin: f32) -> f32 {
+	let binScale = HISTOGRAM_LOG_LUMINANCE_RANGE / ((HISTOGRAM_BIN_COUNT - 1) as f32);
+	let logLuminance = bin * binScale + HISTOGRAM_LOG_MIN_LUMINANCE;
+
+	return std::exp2(logLuminance);
+}

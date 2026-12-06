@@ -1,0 +1,170 @@
+module csgo_character_eyes;
+
+import std;
+import instancing;
+import surface_types;
+import surface_vs;
+import utils;
+import view_constants;
+import surface_csgo_character;
+
+using module instancing;
+using module utils;
+using surface_csgo_character::CharacterConstants;
+using surface_types::MaterialProperties;
+using view_constants::ViewConstants;
+
+const MAX_EYE_ANGLE_DEGREES: f32 = 40.0;
+
+// The eye frame as the vertex shader writes it: the directions in xyz and the eyeball position in w
+export struct EyeInterpolator {
+	ViewDirPosX: f32x4,
+	RightDirPosY: f32x4,
+	UpDirPosZ: f32x4,
+}
+
+struct EyeAim {
+	Target: f32x3,
+	ViewDir: f32x3,
+}
+
+// The vector rotated about the axis, as the row vector times the rotation matrix
+fn RotateAboutAxis(v: f32x3, axis: f32x3, angle: f32) -> f32x3 {
+	let s = std::sin(angle);
+	let c = std::cos(angle);
+	let oc = 1.0 - c;
+
+	let column0 = f32x3 { oc * axis.x * axis.x + c, oc * axis.x * axis.y - axis.z * s, oc * axis.z * axis.x + axis.y * s };
+	let column1 = f32x3 { oc * axis.x * axis.y + axis.z * s, oc * axis.y * axis.y + c, oc * axis.y * axis.z - axis.x * s };
+	let column2 = f32x3 { oc * axis.z * axis.x - axis.y * s, oc * axis.y * axis.z + axis.x * s, oc * axis.z * axis.z + c };
+
+	return f32x3 { std::dot(v, column0), std::dot(v, column1), std::dot(v, column2) };
+}
+
+// Turns the view direction back to the edge of a 40 degree cone around coneAxis when it leaves it
+fn ConstrainEyeDirection(coneAxis: f32x3, eyePosition: f32x3, aim: EyeAim) -> EyeAim {
+	let maxAngle = std::radians(MAX_EYE_ANGLE_DEGREES);
+	let result = aim;
+
+	if std::acos(std::dot(aim.ViewDir, coneAxis)) > maxAngle {
+		let axis = std::normalize(std::cross(coneAxis, aim.ViewDir));
+
+		result.Target = RotateAboutAxis(coneAxis, axis, maxAngle) * std::distance(aim.Target, eyePosition) + eyePosition;
+		result.ViewDir = std::normalize(result.Target - eyePosition);
+	}
+
+	return result;
+}
+
+export fn GetCharacterEyeInterpolator(material: &constant CharacterConstants, transforms: &storage [array; _]Transform, objectBoneOffset: u32, meshBoneData: u32, positionOs: f32x3) -> EyeInterpolator {
+	let forward = material.g_vEyeLBindFwd;
+	let up = material.g_vEyeLBindUp;
+	let position = material.g_vEyeLBindPos;
+	let boneIndex = material.g_nEyeLBindIdx as u32;
+	let exotropia = material.g_flEyeBallWalleyeL1;
+
+	let isRightEye = std::distance(positionOs, material.g_vEyeRBindPos) < std::distance(positionOs, material.g_vEyeLBindPos);
+
+	if isRightEye {
+		forward = material.g_vEyeRBindFwd;
+		up = material.g_vEyeRBindUp;
+		position = material.g_vEyeRBindPos;
+		boneIndex = material.g_nEyeRBindIdx as u32;
+		exotropia = material.g_flEyeBallWalleyeR1 * -1.0;
+	}
+
+	let eyeAnimation = surface_vs::GetBoneTransform(transforms, boneIndex, objectBoneOffset, meshBoneData);
+
+	forward = TransformDirection(eyeAnimation, forward);
+	up = TransformDirection(eyeAnimation, up);
+	position = TransformPosition(eyeAnimation, position);
+
+	let targetAnimation = surface_vs::GetBoneTransform(transforms, material.g_nEyeTargetBindIdx as u32, objectBoneOffset, meshBoneData);
+	let aim = EyeAim { TransformPosition(targetAnimation, material.g_vEyeTargetBindPos), Splat3(0.0) };
+	aim.ViewDir = std::normalize(aim.Target - position);
+
+	if exotropia != 0.0 {
+		let wallEyeAngle = std::radians(exotropia);
+
+		aim.Target = RotateAboutAxis(aim.ViewDir, up, wallEyeAngle) * std::distance(aim.Target, position) + position;
+		aim.ViewDir = std::normalize(aim.Target - position);
+	}
+
+	let upperConeAxis = std::normalize(forward + (up * 0.5));
+	aim = ConstrainEyeDirection(upperConeAxis, position, aim);
+
+	let lowerConeAxis = std::normalize(forward + (up * -0.5));
+	aim = ConstrainEyeDirection(lowerConeAxis, position, aim);
+
+	let rightDir = std::cross(up, aim.ViewDir);
+	let upDir = std::cross(aim.ViewDir, rightDir);
+
+	return EyeInterpolator {
+		f32x4 { aim.ViewDir, position.x },
+		f32x4 { rightDir, position.y },
+		f32x4 { upDir, position.z },
+	};
+}
+
+// Paints the eyeball over the material where the eye mask is set
+export fn ApplyEye(view: &constant ViewConstants, material: &constant CharacterConstants, eyeMask: [sampled; 2]f32, eyeAlbedo: [sampled; 2]f32, texCoord: f32x2, i: EyeInterpolator, mat: &thread MaterialProperties) {
+	let lodBias = std::Bias { -0.5 };
+	let eyeMaskValue = eyeMask.sample(texCoord, lodBias).x;
+
+	if eyeMaskValue > 0.0 {
+		let eyeBallViewDir = std::normalize(i.ViewDirPosX.xyz);
+		let eyeBallPosition = f32x3 { i.ViewDirPosX.w, i.RightDirPosY.w, i.UpDirPosZ.w };
+		let eyeBallViewSpace = view.g_vCameraPositionWs - eyeBallPosition;
+
+		let viewDirInv = -mat.ViewDir;
+		let viewProjection = std::dot(eyeBallViewSpace, viewDirInv);
+		let sphereDiscriminant = std::fma(viewProjection, viewProjection, -std::fma(-material.g_flEyeBallRadius1, material.g_flEyeBallRadius1, LengthSquared(eyeBallViewSpace)));
+		let withinEyeBallSphere = 0.0;
+
+		if sphereDiscriminant > 0.0 {
+			withinEyeBallSphere = (-viewProjection) - std::sqrt(sphereDiscriminant);
+		}
+
+		if withinEyeBallSphere > 0.0 {
+			let rightDir = std::normalize(i.RightDirPosY.xyz);
+			let upDir = std::normalize(-i.UpDirPosZ.xyz);
+
+			let surfaceDir = std::normalize((view.g_vCameraPositionWs + (viewDirInv * withinEyeBallSphere)) - eyeBallPosition);
+			let eyePlane = f32x2 { std::dot(surfaceDir, rightDir), std::dot(surfaceDir, upDir) };
+
+			let eyeRadius = std::length(eyePlane);
+			let eyeUv = std::mix(eyePlane * (2.0 - material.g_flEyeIrisSize1), eyePlane, Splat2(eyeRadius));
+			let eyeTexel = eyeAlbedo.sample((eyeUv * 0.5) + Splat2(0.5), lodBias);
+
+			let irisMask = Splat3(eyeTexel.w);
+
+			let eyeColor = eyeTexel.xyz;
+
+			// Iris hue shift
+			eyeColor = std::mix(eyeColor, surface_csgo_character::RotateHue(eyeColor, material.g_flEyeHueShift1), irisMask);
+
+			// Iris saturation
+			let saturated = surface_csgo_character::AdjustSaturation(eyeColor, material.g_flEyeSaturation1);
+			eyeColor = std::mix(eyeColor, saturated, irisMask);
+
+			eyeColor = eyeColor * std::smoothstep(material.g_flEyePupilSize1, material.g_flEyePupilSize1 + 0.03, eyeRadius);
+
+			let facing = std::saturate(std::dot(eyeBallViewDir, surfaceDir));
+			eyeColor = eyeColor * facing;
+
+			if std::abs(std::dpdx(eyeUv.x)) > 0.15 {
+				let glint = Splat3(std::smoothstep(0.1, 0.08, std::length(eyeUv - f32x2 { material.g_flEyePupilSize1, -material.g_flEyePupilSize1 })));
+				let glintAmount = Splat3(std::saturate((std::distance(view.g_vCameraPositionWs, mat.PositionWs) - 100.0) * 0.05));
+
+				eyeColor = std::mix(eyeColor, (eyeColor * 0.8) + glint, glintAmount);
+			}
+
+			let eyeLerp = eyeMaskValue * std::smoothstep(0.1, 0.3, facing);
+
+			mat.Albedo = std::mix(mat.Albedo, eyeColor, Splat3(eyeLerp));
+			mat.Roughness = std::mix(mat.Roughness, Splat2(0.1), Splat2(eyeLerp));
+			mat.Normal = std::mix(mat.Normal, std::normalize(std::mix(surfaceDir, std::normalize(surfaceDir - (eyeBallViewDir * 0.5)), irisMask)), Splat3(std::pow(eyeLerp, 0.5)));
+			mat.Normal = std::normalize(mat.Normal);
+		}
+	}
+}

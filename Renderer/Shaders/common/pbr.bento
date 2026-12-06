@@ -1,9 +1,14 @@
 module pbr;
 
 import std;
+import lighting_profile;
+import shading_profile;
 import surface_types;
+import texturing;
 import utils;
 
+using module lighting_profile;
+using module shading_profile;
 using module surface_types;
 using module utils;
 
@@ -51,9 +56,56 @@ export fn SampleBrdfLut(lut: [layer; _][sampled; 2]f32, roughness: f32, nDotV: f
 	return lut[BRDF_LUT_GGX].sample(coords, std::Level { 0.0 });
 }
 
-fn GetBaseNdfVis(mat: &thread MaterialProperties, flags: SurfaceFlags, halfVector: f32x3, NoL: f32, NoV: f32, NoH: f32) -> f32 {
+export const CLOTH_ENERGY_SCALE: f32 = PI;
+
+const INCH_TO_M: f32 = 0.0254;
+const SSS_CURVATURE_RADIUS_MIN_METRES: f32 = 0.01;
+const SSS_CURVATURE_RADIUS_MAX_METRES: f32 = 1.0;
+const SSS_CURVATURE_MIN: f32 = INCH_TO_M / SSS_CURVATURE_RADIUS_MAX_METRES;
+const SSS_CURVATURE_MAX: f32 = INCH_TO_M / SSS_CURVATURE_RADIUS_MIN_METRES;
+
+// The games do not floor 1 - NoH^2, which only differs where NoH reaches 1
+export fn D_Charlie(roughness: f32, NoH: f32) -> f32 {
+	let invRough = 1.0 / roughness;
+
+	return (invRough + 2.0) * std::pow(std::max(1.0 - Pow2(NoH), 0.0078125), invRough * 0.5) / TAU;
+}
+
+// Clamped to 1, since unclamped it runs away where NoL and NoV both approach zero
+export fn V_Neubelt(NoL: f32, NoV: f32) -> f32 {
+	return std::saturate(1.0 / std::max(4.0 * (NoL + NoV - NoL * NoV), 0.00001532));
+}
+
+// The vr shaders take the cloth lobe at the perceptual roughness rather than its square
+export fn GetClothRoughness(perceptualRoughness: f32) -> f32 {
+	if VrShading() {
+		return std::max(perceptualRoughness, 0.0001);
+	}
+
+	return std::max(Pow2(perceptualRoughness), 0.0001);
+}
+
+fn GetRetroReflectiveNormal(retroReflectivity: f32, L: f32x3, V: f32x3, N: f32x3) -> f32x3 {
+	let retroReflectionVector = L - std::reflect(-V, N);
+
+	return std::normalize(std::mix(N, retroReflectionVector, Splat3(retroReflectivity)));
+}
+
+fn GetClothNdfVis(mat: &thread MaterialProperties, NoL: f32, NoV: f32, NoH: f32) -> f32 {
+	let clothNdf = D_Charlie(GetClothRoughness(mat.IsometricRoughness), NoH);
+	let clothVis = V_Neubelt(NoL, NoV);
+
+	// The vr shaders leave out the cosine the other lobes are scaled by a second time
+	if VrShading() {
+		return clothNdf * clothVis * CLOTH_ENERGY_SCALE;
+	}
+
+	return clothNdf * clothVis * CLOTH_ENERGY_SCALE * NoL;
+}
+
+fn GetBaseNdfVis(mat: &thread MaterialProperties, flags: SurfaceFlags, normal: f32x3, halfVector: f32x3, NoL: f32, NoV: f32, NoH: f32) -> f32 {
 	if flags.Anisotropic {
-		let ndf = D_AnisoGGX(mat.Roughness, halfVector, mat.Normal, mat.AnisotropicTangent, mat.AnisotropicBitangent);
+		let ndf = D_AnisoGGX(mat.Roughness, halfVector, normal, mat.AnisotropicTangent, mat.AnisotropicBitangent);
 		let vis = G_SchlickSmithGGX(NoL, NoV, std::max(mat.Roughness.x, mat.Roughness.y));
 
 		return ndf * vis;
@@ -72,12 +124,25 @@ fn SpecularLighting(mat: &thread MaterialProperties, flags: SurfaceFlags, lightV
 
 	let halfVector = std::normalize(mat.ViewDir + lightVector);
 
+	if RetroReflective() {
+		if VrShading() {
+			// The half vector turns towards the normal as the light comes from the viewer
+			halfVector = std::normalize(std::mix(halfVector, lightVector - std::reflect(mat.ViewDir, normal), Splat3(mat.RetroReflectivity)));
+		} else {
+			normal = GetRetroReflectiveNormal(mat.RetroReflectivity, lightVector, mat.ViewDir, normal);
+		}
+	}
+
 	let NoH = std::saturate(std::dot(normal, halfVector));
 	let NoV = std::saturate(std::dot(normal, mat.ViewDir));
 	let VoH = std::saturate(std::dot(lightVector, halfVector));
 
 	let F = F_Schlick(VoH, mat.SpecularColor);
-	let ndfVis = GetBaseNdfVis(mat, flags, halfVector, NoL, NoV, NoH);
+	let ndfVis = GetBaseNdfVis(mat, flags, normal, halfVector, NoL, NoV, NoH);
+
+	if ClothShading() {
+		ndfVis = std::mix(ndfVis, GetClothNdfVis(mat, NoL, NoV, NoH), mat.ClothMask);
+	}
 
 	return F * (ndfVis * NoL);
 }
@@ -86,7 +151,13 @@ export fn GetSpecularEnergyCompensation(mat: &thread MaterialProperties) -> f32x
 	let roughnessSum = mat.Roughness.x + mat.Roughness.y;
 	let boost = 0.125 * Pow2(Pow2(roughnessSum)) * std::saturate(std::dot(mat.Normal, mat.ViewDir));
 
-	return Splat3(1.0) + (mat.SpecularColor * boost);
+	let compensation = Splat3(1.0) + (mat.SpecularColor * boost);
+
+	if ClothShading() {
+		compensation = std::mix(compensation, Splat3(1.0), Splat3(mat.ClothMask));
+	}
+
+	return compensation;
 }
 
 fn GetTransmissiveLight(mat: &thread MaterialProperties, lightVector: f32x3, lightColor: f32x3) -> f32x3 {
@@ -95,8 +166,43 @@ fn GetTransmissiveLight(mat: &thread MaterialProperties, lightVector: f32x3, lig
 	return lightColor * mat.TransmissiveColor * transmissiveLight;
 }
 
-export fn CalculateShading(mat: &thread MaterialProperties, lightVector: f32x3, lightColor: f32x3, flags: SurfaceFlags) -> LightContribution {
-	let diffuseLight = ClampToPositive(std::dot(mat.Normal, lightVector));
+fn GetSubsurfaceChannelNoL(mat: &thread MaterialProperties, softNormal: f32x3, lightVector: f32x3, softness: f32, scatter: f32) -> f32 {
+	let channelNormal = std::normalize(std::mix(mat.Normal, softNormal, Splat3(std::mix(softness, 1.0, scatter))));
+
+	return std::saturate(std::dot(channelNormal, lightVector));
+}
+
+fn GetSubsurfaceDiffuse(mat: &thread MaterialProperties, diffuseFalloff: [sampled; 2]f32, lightVector: f32x3, diffuseLight: f32x3) -> f32x3 {
+	let curvature = texturing::GetCurvature(mat.GeometricNormal, mat.PositionWs) * mat.SubsurfaceCurvatureScale;
+
+	curvature = RemapValClamped(curvature, SSS_CURVATURE_MIN, SSS_CURVATURE_MAX, 0.0, 1.0);
+
+	let softNormal = std::normalize(mat.Tangent * mat.NormalMap.x - mat.Bitangent * mat.NormalMap.y + mat.GeometricNormal * mat.NormalMap.z);
+	let softNoL = std::dot(softNormal, lightVector);
+
+	let scatter = std::saturate(Splat3(1.0) - Splat3(softNoL));
+	scatter = scatter * scatter;
+
+	let softness = mat.SubsurfaceNormalSoftness;
+	let channelNoL = f32x3 {
+		GetSubsurfaceChannelNoL(mat, softNormal, lightVector, softness.x, scatter.x),
+		GetSubsurfaceChannelNoL(mat, softNormal, lightVector, softness.y, scatter.y),
+		GetSubsurfaceChannelNoL(mat, softNormal, lightVector, softness.z, scatter.z),
+	};
+
+	let falloffSample = diffuseFalloff.sample(f32x2 { softNoL * 0.5 + 0.5, curvature }, std::Level { 0.0 }).xyz;
+	let falloff = falloffSample * 0.5 - Splat3(0.25);
+
+	return std::mix(diffuseLight, std::saturate(channelNoL + falloff), Splat3(mat.SubsurfaceMask));
+}
+
+export fn CalculateShading(mat: &thread MaterialProperties, diffuseFalloff: [sampled; 2]f32, lightVector: f32x3, lightColor: f32x3, flags: SurfaceFlags) -> LightContribution {
+	let diffuseLight = Splat3(ClampToPositive(std::dot(mat.Normal, lightVector)));
+
+	if SubsurfaceScattering() {
+		diffuseLight = GetSubsurfaceDiffuse(mat, diffuseFalloff, lightVector, diffuseLight);
+	}
+
 	let specularLight = SpecularLighting(mat, flags, lightVector);
 
 	let transmissive = Splat3(0.0);
@@ -104,5 +210,5 @@ export fn CalculateShading(mat: &thread MaterialProperties, lightVector: f32x3, 
 		transmissive = GetTransmissiveLight(mat, lightVector, lightColor);
 	}
 
-	return LightContribution { Splat3(diffuseLight) * lightColor, specularLight * lightColor, transmissive };
+	return LightContribution { diffuseLight * lightColor, specularLight * lightColor, transmissive };
 }

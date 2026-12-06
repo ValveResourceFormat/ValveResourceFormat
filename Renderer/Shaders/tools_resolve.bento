@@ -1,0 +1,47 @@
+// IgnoreMaterialData
+import std;
+import buffer_slots;
+import fullscreen_triangle;
+import texture_slots;
+import utils;
+
+using module utils;
+
+[[layout(.Std140)]]
+struct Material {
+	g_iSampleCount: i32,
+}
+
+struct Out {
+	[[position]] position: f32x4,
+}
+
+struct Pixel {
+	[[constant(buffer_slots::Globals)]] material: Material,
+	// Final image with the tools drawn over it, read as linear colors
+	[[texture(texture_slots::g_tSourceMsaa)]] g_tSourceMsaa: [texture; 2][array; _]f32,
+}
+
+struct Color {
+	[[color(0)]] color: f32x4,
+}
+
+[[stage(.Vertex)]]
+fn vertex_main() -> Out with (v: std::Vertex) {
+	return { fullscreen_triangle::GetFullscreenTrianglePosition(v.index) };
+}
+
+[[stage(.Fragment)]]
+fn fragment_main(fs: Pixel) -> Color with (frag: std::Fragment) {
+	let pixelCoords = frag.coord.xy as i32x2;
+	let color = f32x3 { 0.0, 0.0, 0.0 };
+
+	for let i: i32 = 0; i < fs.material.g_iSampleCount; i += 1 {
+		color += fs.g_tSourceMsaa[...pixelCoords][i].xyz;
+	}
+
+	color = color / (fs.material.g_iSampleCount as f32);
+
+	// The target stores gamma colors and is written without sRGB conversion
+	return { f32x4 { SrgbLinearToGamma(color), 1.0 } };
+}

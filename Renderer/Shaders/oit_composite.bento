@@ -1,0 +1,58 @@
+// Blends the layers over the scene front to back. Layers past the second take the fill's opacity and the second's color.
+import std;
+import fullscreen_triangle;
+import order_independent;
+
+using module order_independent;
+
+struct Out {
+	[[position]] position: f32x4,
+}
+
+struct Pixel {
+	[[image(0)]] g_tOrderIndependentLayers: [layer; _][image; 2]u32,
+}
+
+struct Color {
+	[[color(0)]] color: f32x4,
+}
+
+// Coplanar faces swap order from pixel to pixel, so layers this close share their color
+fn SameDistanceNearness() -> u32 {
+	return (std::log2(1.01) / MAX_DISTANCE_LOG2 * 65535.0) as u32;
+}
+
+[[stage(.Vertex)]]
+fn vertex_main() -> Out with (v: std::Vertex) {
+	return { fullscreen_triangle::GetFullscreenTrianglePosition(v.index) };
+}
+
+[[stage(.Fragment)]]
+fn fragment_main(fs: Pixel) -> Color with (f: std::Fragment) {
+	let pixel = f.coord.xy as i32x2;
+	let nearest = LoadOrderIndependentLayer(fs.g_tOrderIndependentLayers, pixel, NEAREST_LAYER);
+
+	if nearest == 0 {
+		kill;
+	}
+
+	let second = LoadOrderIndependentLayer(fs.g_tOrderIndependentLayers, pixel, SECOND_LAYER);
+	let count = LoadOrderIndependentLayer(fs.g_tOrderIndependentLayers, pixel, COUNT_LAYER);
+
+	let nearestColor = UnpackOrderIndependentColor(nearest);
+	let secondColor = UnpackOrderIndependentColor(second);
+
+	if count >= 2 && (nearest >> 16) - (second >> 16) <= SameDistanceNearness() {
+		nearestColor = (nearestColor + secondColor) * 0.5;
+		secondColor = nearestColor;
+	}
+
+	let nearestAlpha = UnpackOrderIndependentAlpha(nearest);
+	let nearestTransmittance = 1.0 - nearestAlpha;
+	let behindNearest = OrderIndependentBehindNearest(second, count);
+
+	let color = nearestColor * nearestAlpha;
+	color = color + secondColor * nearestTransmittance * (1.0 - behindNearest);
+
+	return { f32x4 { color, nearestTransmittance * behindNearest } };
+}

@@ -1,0 +1,23 @@
+module shading_profile;
+
+// The combos of the shading features that only some shaders ship
+export feature Shading {
+	F_CLOTH_SHADING: b32,
+	F_RETRO_REFLECTIVE: b32,
+	F_SUBSURFACE_SCATTERING: b32,
+}
+
+// A cloth lobe blended in by the cloth mask
+export fn ClothShading() -> b32 {
+	return Shading.F_CLOTH_SHADING;
+}
+
+// The light is bent back to the viewer by the retro reflectivity
+export fn RetroReflective() -> b32 {
+	return Shading.F_RETRO_REFLECTIVE;
+}
+
+// The diffuse of the lights is scattered by the subsurface mask
+export fn SubsurfaceScattering() -> b32 {
+	return Shading.F_SUBSURFACE_SCATTERING;
+}

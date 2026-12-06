@@ -1,0 +1,117 @@
+import std;
+import buffer_slots;
+import texture_slots;
+import utils;
+
+feature Combo {
+	D_NPOT_DOWNSAMPLE: b32,
+}
+
+[[layout(.Std140)]]
+struct Material {
+	g_nSourceDepthWidth: i32,
+	g_nSourceDepthHeight: i32,
+	// Consecutive levels starting at g_nDestDepthWidth x g_nDestDepthHeight
+	g_nDestDepthWidth: i32,
+	g_nDestDepthHeight: i32,
+	g_nDestLevelCount: i32,
+}
+
+struct Inputs {
+	[[constant(buffer_slots::Globals)]] material: Material,
+	[[texture(texture_slots::g_tSourceDepthNpot)]] g_tSourceDepthNpot: [texture; 2]f32,
+	[[image(1)]] g_tSourceDepth: [image; 2]f32,
+	[[image(2)]] g_tDestDepth0: [image; 2]f32,
+	[[image(3)]] g_tDestDepth1: [image; 2]f32,
+	[[image(4)]] g_tDestDepth2: [image; 2]f32,
+	[[image(5)]] g_tDestDepth3: [image; 2]f32,
+	[[image(6)]] g_tDestDepth4: [image; 2]f32,
+}
+
+[[stage(.Compute), workgroup_size(16, 16)]]
+fn compute_main(cs: Inputs) with (t: std::Dispatch, group: std::WorkGroup) {
+	// Level n of the tile lives at multiples of 1 << n
+	let tileDepth: workgroup [array; 16][array; 16]f32;
+
+	let localCoord = i32x2 { group.thread.id.x as i32, group.thread.id.y as i32 };
+	let destCoord = i32x2 { t.thread.id.x as i32, t.thread.id.y as i32 };
+	let destSize = i32x2 { cs.material.g_nDestDepthWidth, cs.material.g_nDestDepthHeight };
+
+	// Nearest depth for texels past the level edge, so they never win the min
+	let depth = 1.0;
+
+	thread if destCoord.x < destSize.x && destCoord.y < destSize.y {
+		const if Combo.D_NPOT_DOWNSAMPLE {
+			let sourceDepthSize = i32x2 { cs.material.g_nSourceDepthWidth, cs.material.g_nSourceDepthHeight };
+
+			// Conservative mapping: round down for min, round up for max
+			let sourceMin = (destCoord * sourceDepthSize) / destSize;
+			let sourceMax = std::min(((destCoord + i32x2 { 1, 1 }) * sourceDepthSize + destSize - i32x2 { 1, 1 }) / destSize, sourceDepthSize);
+
+			let furthestDepth = 1.0;
+
+			for let y: i32 = sourceMin.y; y < sourceMax.y; y += 1 {
+				for let x: i32 = sourceMin.x; x < sourceMax.x; x += 1 {
+					let sourceDepth = cs.g_tSourceDepthNpot[x, y].x;
+					furthestDepth = std::min(furthestDepth, sourceDepth);
+				}
+			}
+
+			depth = furthestDepth;
+		} else {
+			// Clamp so a source axis of one texel is not read out of bounds
+			let sourceSize = cs.g_tSourceDepth.dimensions();
+			let sourceMax = i32x2 { (sourceSize.x as i32) - 1, (sourceSize.y as i32) - 1 };
+			let sourceCoord = destCoord * 2;
+			let sourceCoord1 = std::min(sourceCoord + i32x2 { 1, 1 }, sourceMax);
+
+			// Regular 2x2 downsample - take min (reverse Z: furthest point)
+			let depth0 = cs.g_tSourceDepth[...sourceCoord].x;
+			let depth1 = cs.g_tSourceDepth[sourceCoord1.x, sourceCoord.y].x;
+			let depth2 = cs.g_tSourceDepth[sourceCoord.x, sourceCoord1.y].x;
+			let depth3 = cs.g_tSourceDepth[...sourceCoord1].x;
+
+			depth = std::min(std::min(depth0, depth1), std::min(depth2, depth3));
+		}
+
+		cs.g_tDestDepth0[...destCoord] = f32x4 { depth, 0.0, 0.0, 0.0 };
+	}
+
+	tileDepth[localCoord.y as u32][localCoord.x as u32] = depth;
+
+	// Keep every thread in the loop, as the barrier needs uniform control flow
+	workgroup for let level: i32 = 1; level < cs.material.g_nDestLevelCount; level += 1 {
+		std::barrier(.Workgroup, .Workgroup, utils::SHARED_ORDERED);
+
+		let stride = 1 << level;
+		let mask = stride - 1;
+
+		thread if (localCoord.x & mask) == 0 && (localCoord.y & mask) == 0 {
+			let cx = localCoord.x as u32;
+			let cy = localCoord.y as u32;
+			let h = (stride >> 1) as u32;
+
+			depth = std::min(
+				std::min(tileDepth[cy][cx], tileDepth[cy][cx + h]),
+				std::min(tileDepth[cy + h][cx], tileDepth[cy + h][cx + h]));
+
+			tileDepth[cy][cx] = depth;
+
+			let levelCoord = i32x2 { destCoord.x >> level, destCoord.y >> level };
+			let levelSize = i32x2 { std::max(destSize.x >> level, 1), std::max(destSize.y >> level, 1) };
+			let value = f32x4 { depth, 0.0, 0.0, 0.0 };
+
+			thread if levelCoord.x < levelSize.x && levelCoord.y < levelSize.y {
+				if level == 1 {
+					cs.g_tDestDepth1[...levelCoord] = value;
+				} else if level == 2 {
+					cs.g_tDestDepth2[...levelCoord] = value;
+				} else if level == 3 {
+					cs.g_tDestDepth3[...levelCoord] = value;
+				} else if level == 4 {
+					cs.g_tDestDepth4[...levelCoord] = value;
+				}
+			}
+		}
+	}
+}
