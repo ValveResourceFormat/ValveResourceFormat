@@ -1281,14 +1281,18 @@ static int32_t scalar_of(const SKDType* type) {
 	}
 }
 
-static skd_shim_input* inputs_build(const SKDIRModule* ir, const char* entryName, int* count) {
+static skd_shim_input* inputs_build(SKDIRModule* ir, SKDContext* ctx, const SKDAllocator* allocator,
+	const char* entryName, int* count)
+{
 	const SKDString wanted = shim_string(entryName);
 	const SKDIRFunction* entry = SKD_NULLPTR;
+	SKDLength entryIndex = 0;
 	*count = 0;
-	for skd_slice_each(SKDIRFunction* const, elem, ir->functions) {
-		const SKDIRFunction* const fn = *elem;
+	for (SKDLength i = 0; i < skd_slice_length(ir->functions); i++) {
+		const SKDIRFunction* const fn = skd_slice_load(ir->functions, i);
 		if (fn->stage != SKD_IR_STAGE_NONE && skd_ir_body(fn) && skd_string_equal(wanted, fn->symbol.name)) {
 			entry = fn;
+			entryIndex = i;
 		}
 	}
 	const SKDLength globalCount = skd_slice_length(ir->globals);
@@ -1310,14 +1314,17 @@ static skd_shim_input* inputs_build(const SKDIRModule* ir, const char* entryName
 		input->components = skd_type_lanes(type);
 	}
 	const SKDLength functionCount = skd_slice_length(ir->functions);
-	SKDUint8* const marks = (SKDUint8*)calloc(functionCount + globalCount + 1, sizeof(SKDUint8));
-	SKDUint32* const stack = (SKDUint32*)calloc(functionCount + 1, sizeof(SKDUint32));
+	SKDBitset reachedFunctions;
+	SKDBitset reachedGlobals;
+	skd_bitset_init(ctx, &reachedFunctions, allocator, functionCount);
+	skd_bitset_init(ctx, &reachedGlobals, allocator, globalCount);
 	if (entry) {
-		skd_ir_reach(ir, entry, marks, stack);
+		skd_bitset_mark(&reachedFunctions, entryIndex);
+		skd_ir_reach(ir, &reachedFunctions, &reachedGlobals, ctx);
 	}
 	for (SKDLength i = 0; i < globalCount; i++) {
 		const SKDIRGlobal* const global = skd_slice_load(ir->globals, i);
-		if (global->binding.kind != SKD_IR_BIND_TEXTURE || !marks[functionCount + i]) {
+		if (global->binding.kind != SKD_IR_BIND_TEXTURE || !skd_bitset_test(&reachedGlobals, i)) {
 			continue;
 		}
 		const SKDType* const declared = skd_type_nonref(global->symbol.type);
@@ -1333,8 +1340,8 @@ static skd_shim_input* inputs_build(const SKDIRModule* ir, const char* entryName
 		input->layered = type->as.image.layered;
 		input->multisampled = type->as.image.multisampled;
 	}
-	free(stack);
-	free(marks);
+	skd_bitset_fini(&reachedGlobals);
+	skd_bitset_fini(&reachedFunctions);
 	return inputs;
 }
 
@@ -1458,7 +1465,7 @@ int skd_shim_generate(const skd_shim_module* module, const char* entry,
 	}
 	if (status == SKD_STATUS_OK) {
 		/* Read the inputs after generation so only the textures reachable from the entry are listed */
-		inputs = inputs_build(&clone, entry, &inputCount);
+		inputs = inputs_build(&clone, ctx, &work->allocator, entry, &inputCount);
 		status = skd_buffer_stream_result(&code, &bytes);
 	}
 	if (status == SKD_STATUS_OK) {

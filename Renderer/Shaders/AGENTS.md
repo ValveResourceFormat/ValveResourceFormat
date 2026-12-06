@@ -41,11 +41,9 @@ Remove a workaround when its upstream item lands. Issues are on shokado/shokado.
 - No reflection API (#44): the shim reads the IR for features, entries, attributes and reached textures.
 - No user-declared attributes (#45): `Default`, `SrgbRead`, `Sampler` and `RepresentativeTexture` are comments read by `ShaderParser.Bento.cs`. Defaults stay comments, as Bento has no field defaults by design.
 - `[[early_depth_test]]` is per entry, not per combo, so the csgo_complex overdraw mode counts fragments the depth test rejects.
-- The generator gives every SPIR-V image `Depth` 0, even when read with `.compare`. NVIDIA takes a slow path in each draw that binds a comparison-enabled depth texture to such a sampler, so `SpirvDepthImages` retypes the samplers that are only read with `.compare` as depth images.
 - One generate call per entry, each cloning the module (#47).
 - Instantiate and generate errors have no source location (#42).
 - Large structs passed by value are accepted but crash the NVIDIA GL compiler (#41).
-- The output-limit error does not name the entry or the limit (#48).
 
 ## Known differences and bugs
 

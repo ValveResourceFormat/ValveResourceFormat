@@ -140,7 +140,7 @@ namespace ValveResourceFormat.Renderer.Shaders
                     var entry = parsedData.BentoEntries[shaderStages[s]];
                     var stage = module.Generate(entry, featureNames, featureValues);
 
-                    var spirv = SpirvNames.Add(SpirvDepthImages.Patch(stage.Spirv), shaderStages[s]);
+                    var spirv = SpirvNames.Add(stage.Spirv, shaderStages[s]);
 
                     GL.ShaderBinary(1, [shaderObjects[s]], ShaderBinaryFormat.ShaderBinaryFormatSpirV, spirv, spirv.Length * sizeof(uint));
                     GL.SpecializeShader(shaderObjects[s], entry, 0, [], []);
