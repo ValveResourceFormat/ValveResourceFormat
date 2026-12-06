@@ -1,5 +1,4 @@
 using System.IO;
-using System.Security.Cryptography;
 using System.Threading.Tasks;
 using TUnit.Assertions.Enums;
 using ValveResourceFormat.IO;
@@ -28,16 +27,16 @@ namespace Tests.Formats
         [Test]
         public async Task DecryptUIFonts()
         {
-            var path = TestFixtures.Path("Fonts", "broadcast.uifont");
+            var path = TestFixtures.Path("Fonts", "testfont.uifont");
 
             var fontPackage = new UIFontFilePackage();
             fontPackage.Read(path);
 
             await Assert.That(fontPackage.FontFiles).Count().IsEqualTo(1);
-            await Assert.That(fontPackage.FontFiles[0].FileName).IsEqualTo("broadcast.otf");
+            await Assert.That(fontPackage.FontFiles[0].FileName).IsEqualTo("testfont.otf");
 
-            var actualHash = Convert.ToHexString(SHA256.HashData(fontPackage.FontFiles[0].OpenTypeFontData));
-            await Assert.That(actualHash).IsEqualTo("E67DDF8C385E538B5CC80DFC0E7AC15B1BEE2C59280A626321C5F8BAE467CEC0");
+            var expected = await File.ReadAllBytesAsync(Path.ChangeExtension(path, "otf"));
+            await Assert.That(fontPackage.FontFiles[0].OpenTypeFontData).IsEquivalentTo(expected, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
         }
 
         [Test]
@@ -48,9 +47,9 @@ namespace Tests.Formats
             using var vfontStream = new MemoryStream(await File.ReadAllBytesAsync(vfontPath));
             using var vfont = FileExtract.ExtractNonResource(vfontStream, "resource/hl2crosshairs.vfont");
 
-            var uifontPath = TestFixtures.Path("Fonts", "broadcast.uifont");
+            var uifontPath = TestFixtures.Path("Fonts", "testfont.uifont");
             using var uifontStream = new MemoryStream(await File.ReadAllBytesAsync(uifontPath));
-            using var uifont = FileExtract.ExtractNonResource(uifontStream, "panorama/fonts/broadcast.uifont");
+            using var uifont = FileExtract.ExtractNonResource(uifontStream, "panorama/fonts/testfont.uifont");
 
             using (Assert.Multiple())
             {
@@ -58,8 +57,8 @@ namespace Tests.Formats
                 await Assert.That(vfont.Data).IsEquivalentTo(await File.ReadAllBytesAsync(Path.ChangeExtension(vfontPath, "ttf")), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
                 await Assert.That(vfontStream.CanRead).IsTrue();
 
-                await Assert.That(uifont!.FileName).IsEqualTo("panorama/fonts/broadcast.otf");
-                await Assert.That(Convert.ToHexString(SHA256.HashData(uifont.Data!))).IsEqualTo("E67DDF8C385E538B5CC80DFC0E7AC15B1BEE2C59280A626321C5F8BAE467CEC0");
+                await Assert.That(uifont!.FileName).IsEqualTo("panorama/fonts/testfont.otf");
+                await Assert.That(uifont.Data).IsEquivalentTo(await File.ReadAllBytesAsync(Path.ChangeExtension(uifontPath, "otf")), EqualityComparer<byte>.Default, CollectionOrdering.Matching);
             }
         }
     }
