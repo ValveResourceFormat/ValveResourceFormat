@@ -8,11 +8,10 @@ namespace ValveResourceFormat.Renderer.Shaders
     {
         /// <summary>A field of a Bento feature block, which is one combo.</summary>
         /// <param name="Combo">The combo name, which is the field name.</param>
-        /// <param name="Feature">The <c>Feature.Field</c> name.</param>
         /// <param name="IsBoolean">Whether the field is a <c>b32</c> rather than a domain.</param>
         /// <param name="Max">The highest value of the domain, higher combo values clamp to it.</param>
         /// <param name="Low">The lowest value of the domain.</param>
-        internal readonly record struct BentoFeatureField(string Combo, string Feature, bool IsBoolean, int Max, int Low = 0);
+        internal readonly record struct BentoFeatureField(string Combo, bool IsBoolean, int Max, int Low = 0);
 
         /// <summary>The vertex inputs and samplers a Bento program declares. The names come from the Bento source.</summary>
         internal sealed class BentoInterface
@@ -106,8 +105,7 @@ namespace ValveResourceFormat.Renderer.Shaders
         private static BentoInterface CompileBentoObjects(int[] shaderObjects, ShaderProgramType[] shaderStages, string shaderName, string shaderFileName, IReadOnlyDictionary<string, byte> arguments, ParsedShaderData parsedData)
         {
             var features = parsedData.BentoFeatures;
-            var featureNames = new string[features.Length];
-            var featureValues = new string[features.Length];
+            var featureValues = new uint[features.Length];
 
             for (var i = 0; i < features.Length; i++)
             {
@@ -118,16 +116,7 @@ namespace ValveResourceFormat.Renderer.Shaders
                     value = parsedData.Defines[field.Combo];
                 }
 
-                featureNames[i] = field.Feature;
-
-                if (field.IsBoolean)
-                {
-                    featureValues[i] = value != 0 ? "true" : "false";
-                }
-                else
-                {
-                    featureValues[i] = value.ToString(CultureInfo.InvariantCulture);
-                }
+                featureValues[i] = value;
             }
 
             var bentoInterface = new BentoInterface();
@@ -138,7 +127,7 @@ namespace ValveResourceFormat.Renderer.Shaders
                 for (var s = 0; s < shaderStages.Length; s++)
                 {
                     var entry = parsedData.BentoEntries[shaderStages[s]];
-                    var stage = module.Generate(entry, featureNames, featureValues);
+                    var stage = module.Generate(entry, featureValues);
 
                     var spirv = SpirvNames.Add(stage.Spirv, shaderStages[s]);
 
@@ -224,6 +213,9 @@ namespace ValveResourceFormat.Renderer.Shaders
                 directories.Add(sourceDirectory);
                 directories.Add(Path.Combine(sourceDirectory, "common"));
             }
+
+            // std.sbc is copied next to the shim library
+            directories.Add(AppContext.BaseDirectory);
 
             return directories;
         }

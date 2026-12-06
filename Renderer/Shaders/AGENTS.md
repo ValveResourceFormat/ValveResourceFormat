@@ -39,7 +39,7 @@ Remove a workaround when its upstream item lands. Issues are on shokado/shokado.
 - No arrays of textures and no feature-sized arrays: declare each texture and size arrays at the maximum.
 - No debug names in the SPIR-V (#46): `SpirvNames.cs` names the interface variables, without which NVIDIA fails to link the stages.
 - No reflection API (#44): the shim reads the IR for features, entries, attributes and reached textures.
-- No user-declared attributes (#45): `Default`, `SrgbRead`, `Sampler` and `RepresentativeTexture` are comments read by `ShaderParser.Bento.cs`. Defaults stay comments, as Bento has no field defaults by design.
+- No user-declared attributes (#45): `Default`, `SrgbRead`, `Sampler` and `RepresentativeTexture` are comments read by `ShaderParser.Bento.cs`.
 - `[[early_depth_test]]` is per entry, not per combo, so the csgo_complex overdraw mode counts fragments the depth test rejects.
 - One generate call per entry, each cloning the module (#47).
 - Instantiate and generate errors have no source location (#42).

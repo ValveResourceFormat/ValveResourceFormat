@@ -68,33 +68,43 @@ namespace ValveResourceFormat.Renderer.Shaders
         public int Multisampled;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct NativeReflection
+    {
+        public NativeGlobal* Globals;
+        public NativeMember* Members;
+        public NativeEntry* Entries;
+        public NativeFeatureField* Features;
+        public int GlobalCount;
+        public int MemberCount;
+        public int EntryCount;
+        public int FeatureCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct NativeSource
+    {
+        public byte* Path;
+        public byte* Data;
+        public nuint Length;
+        public int IsBytecode;
+    }
+
     internal static unsafe partial class ShokadoNative
     {
         private const string Library = "shokado_shim";
 
-        [LibraryImport(Library)]
+        [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-        public static partial nint skd_shim_compile(byte* source, nuint length, byte* fileName, byte** includeDirs, int includeDirCount, byte** moduleNames, byte** moduleSources, int moduleCount, byte** errorOut);
+        public static partial nint skd_shim_compile(byte* source, nuint length, string fileName, delegate* unmanaged<void*, byte*, nuint, NativeSource*, int> resolve, void* udata, byte** errorOut);
+
+        [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        public static partial int skd_shim_generate(nint module, string entry, uint* featureValues, ShokadoGlOptions glOptions, uint** spirvOut, nuint* wordCountOut, NativeInput** inputsOut, int* inputCountOut, byte** errorOut);
 
         [LibraryImport(Library)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-        public static partial int skd_shim_generate(nint module, byte* entry, byte** featureNames, byte** featureValues, int featureCount, ShokadoGlOptions glOptions, uint** spirvOut, nuint* wordCountOut, NativeInput** inputsOut, int* inputCountOut, byte** errorOut);
-
-        [LibraryImport(Library)]
-        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-        public static partial void skd_shim_reflect(nint module, NativeGlobal** globals, int* globalCount, NativeMember** members, int* memberCount);
-
-        [LibraryImport(Library)]
-        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-        public static partial void skd_shim_entries(nint module, NativeEntry** entries, int* entryCount);
-
-        [LibraryImport(Library)]
-        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-        public static partial void skd_shim_features(nint module, NativeFeatureField** fields, int* fieldCount);
-
-        [LibraryImport(Library)]
-        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-        public static partial void skd_shim_dependencies(nint module, byte*** paths, int* count);
+        public static partial NativeReflection* skd_shim_reflect(nint module);
 
         [LibraryImport(Library)]
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
@@ -114,53 +124,95 @@ namespace ValveResourceFormat.Renderer.Shaders
     /// <param name="MemberOffsets">The byte offset of each member.</param>
     internal readonly record struct ShokadoGlobal(string Name, int Binding, int Size, string[] MemberNames, string[] MemberTypes, int[] MemberOffsets);
 
-    /// <summary>A native array of NUL terminated UTF-8 strings.</summary>
-    internal readonly unsafe struct Utf8Strings : IDisposable
+    /// <summary>Finds the modules a Bento source imports, and holds what the shim reads of them while it compiles.</summary>
+    internal sealed unsafe class ShokadoImports(IReadOnlyList<string> includeDirectories, IReadOnlyDictionary<string, string> generatedModules) : IDisposable
     {
-        private readonly byte** pointers;
-        private readonly int[] lengths;
+        private static readonly string[] Extensions = [".bento", ".sbc"];
 
-        /// <exception cref="ArgumentException">A string contains NUL.</exception>
-        public Utf8Strings(IReadOnlyList<string> texts)
+        private readonly List<nint> allocations = [];
+
+        /// <summary>The full paths of the module files found.</summary>
+        public List<string> Files { get; } = [];
+
+        /// <summary>The <c>skd_shim_resolve</c> callback, with a <see cref="GCHandle"/> of the imports as <paramref name="udata"/>.</summary>
+        [UnmanagedCallersOnly]
+        public static int Resolve(void* udata, byte* name, nuint nameLength, NativeSource* source)
         {
-            foreach (var text in texts)
+            var imports = (ShokadoImports)GCHandle.FromIntPtr((nint)udata).Target!;
+
+            return imports.Find(Encoding.UTF8.GetString(name, (int)nameLength), source) ? 1 : 0;
+        }
+
+        // A generated module comes before a file, and source before bytecode
+        private bool Find(string name, NativeSource* source)
+        {
+            if (generatedModules.TryGetValue(name, out var text))
             {
-                if (text.Contains('\0', StringComparison.Ordinal))
+                Fill(source, $"<memory>/{name}.bento", Encoding.UTF8.GetBytes(text));
+                return true;
+            }
+
+            foreach (var directory in includeDirectories)
+            {
+                foreach (var extension in Extensions)
                 {
-                    throw new ArgumentException("A string passed to the shim contains NUL.", nameof(texts));
+                    var path = Path.GetFullPath(Path.Combine(directory, name + extension));
+
+                    if (!File.Exists(path))
+                    {
+                        continue;
+                    }
+
+                    byte[] data;
+
+                    // An exception must not leave this unmanaged callback, so an unreadable file reads as missing
+                    try
+                    {
+                        data = File.ReadAllBytes(path);
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        continue;
+                    }
+
+                    Fill(source, path.Replace('\\', '/'), data);
+                    source->IsBytecode = extension == ".sbc" ? 1 : 0;
+                    Files.Add(path);
+                    return true;
                 }
             }
 
-            lengths = new int[texts.Count];
-            pointers = (byte**)NativeMemory.Alloc((nuint)Math.Max(texts.Count, 1), (nuint)sizeof(byte*));
-
-            for (var i = 0; i < texts.Count; i++)
-            {
-                var length = Encoding.UTF8.GetByteCount(texts[i]);
-                var buffer = (byte*)NativeMemory.Alloc((nuint)length + 1);
-
-                Encoding.UTF8.GetBytes(texts[i], new Span<byte>(buffer, length));
-                buffer[length] = 0;
-                pointers[i] = buffer;
-                lengths[i] = length;
-            }
+            return false;
         }
 
-        public byte** Pointers => pointers;
+        private void Fill(NativeSource* source, string path, byte[] data)
+        {
+            source->Path = Copy(Encoding.UTF8.GetBytes(path));
+            source->Data = Copy(data);
+            source->Length = (nuint)data.Length;
+            source->IsBytecode = 0;
+        }
 
-        public int Count => lengths.Length;
+        // A NUL terminated native copy, freed on dispose
+        private byte* Copy(byte[] bytes)
+        {
+            var copy = (byte*)NativeMemory.Alloc((nuint)bytes.Length + 1);
 
-        /// <summary>The length of one string in bytes, without the terminator.</summary>
-        public int GetLength(int index) => lengths[index];
+            bytes.CopyTo(new Span<byte>(copy, bytes.Length));
+            copy[bytes.Length] = 0;
+            allocations.Add((nint)copy);
+
+            return copy;
+        }
 
         public void Dispose()
         {
-            for (var i = 0; i < lengths.Length; i++)
+            foreach (var allocation in allocations)
             {
-                NativeMemory.Free(pointers[i]);
+                NativeMemory.Free((void*)allocation);
             }
 
-            NativeMemory.Free(pointers);
+            allocations.Clear();
         }
     }
 
@@ -227,12 +279,14 @@ namespace ValveResourceFormat.Renderer.Shaders
         private int users;
         private bool retired;
 
-        private ShokadoModule(nint handle)
+        private ShokadoModule(nint handle, string[] dependencies)
         {
+            var reflection = ShokadoNative.skd_shim_reflect(handle);
+
             this.handle = handle;
-            Dependencies = ReadDependencies(handle);
-            Entries = ReadEntries(handle);
-            Features = ReadFeatures(handle);
+            Dependencies = dependencies;
+            Entries = ReadEntries(reflection);
+            Features = ReadFeatures(reflection);
         }
 
         /// <summary>The fields of the feature blocks of the linked program, in declaration order.</summary>
@@ -251,14 +305,23 @@ namespace ValveResourceFormat.Renderer.Shaders
         /// <param name="generatedModules">Module source text by module name, which <c>import name;</c> finds before any file.</param>
         public static ShokadoModule Compile(string fullPath, string source, IReadOnlyList<string> includeDirectories, IReadOnlyDictionary<string, string> generatedModules)
         {
-            using var sourceText = new Utf8Strings([source]);
-            using var path = new Utf8Strings([fullPath]);
-            using var directories = new Utf8Strings(includeDirectories);
-            using var moduleNames = new Utf8Strings([.. generatedModules.Keys]);
-            using var moduleSources = new Utf8Strings([.. generatedModules.Values]);
+            using var imports = new ShokadoImports(includeDirectories, generatedModules);
+            var importsHandle = GCHandle.Alloc(imports);
+            var sourceText = Encoding.UTF8.GetBytes(source);
             byte* error = null;
+            nint module;
 
-            var module = ShokadoNative.skd_shim_compile(sourceText.Pointers[0], (nuint)sourceText.GetLength(0), path.Pointers[0], directories.Pointers, directories.Count, moduleNames.Pointers, moduleSources.Pointers, moduleNames.Count, &error);
+            try
+            {
+                fixed (byte* sourcePointer = sourceText)
+                {
+                    module = ShokadoNative.skd_shim_compile(sourcePointer, (nuint)sourceText.Length, fullPath, &ShokadoImports.Resolve, (void*)GCHandle.ToIntPtr(importsHandle), &error);
+                }
+            }
+            finally
+            {
+                importsHandle.Free();
+            }
 
             if (module == 0)
             {
@@ -267,7 +330,7 @@ namespace ValveResourceFormat.Renderer.Shaders
 
             try
             {
-                return new ShokadoModule(module);
+                return new ShokadoModule(module, [Path.GetFullPath(fullPath), .. imports.Files]);
             }
             catch
             {
@@ -276,33 +339,12 @@ namespace ValveResourceFormat.Renderer.Shaders
             }
         }
 
-        private static string[] ReadDependencies(nint module)
+        private static ShokadoEntry[] ReadEntries(NativeReflection* reflection)
         {
-            byte** paths;
-            int count;
+            var entries = reflection->Entries;
+            var result = new ShokadoEntry[reflection->EntryCount];
 
-            ShokadoNative.skd_shim_dependencies(module, &paths, &count);
-
-            var result = new string[count];
-
-            for (var i = 0; i < count; i++)
-            {
-                result[i] = Path.GetFullPath(Marshal.PtrToStringUTF8((nint)paths[i])!);
-            }
-
-            return result;
-        }
-
-        private static ShokadoEntry[] ReadEntries(nint module)
-        {
-            NativeEntry* entries;
-            int count;
-
-            ShokadoNative.skd_shim_entries(module, &entries, &count);
-
-            var result = new ShokadoEntry[count];
-
-            for (var i = 0; i < count; i++)
+            for (var i = 0; i < result.Length; i++)
             {
                 var name = Marshal.PtrToStringUTF8((nint)entries[i].Name)!;
                 var stage = entries[i].Stage switch
@@ -319,24 +361,20 @@ namespace ValveResourceFormat.Renderer.Shaders
             return result;
         }
 
-        private static ShaderLoader.BentoFeatureField[] ReadFeatures(nint module)
+        private static ShaderLoader.BentoFeatureField[] ReadFeatures(NativeReflection* reflection)
         {
-            NativeFeatureField* fields;
-            int count;
+            var fields = reflection->Features;
+            var result = new ShaderLoader.BentoFeatureField[reflection->FeatureCount];
 
-            ShokadoNative.skd_shim_features(module, &fields, &count);
-
-            var result = new ShaderLoader.BentoFeatureField[count];
-
-            for (var i = 0; i < count; i++)
+            for (var i = 0; i < result.Length; i++)
             {
                 var feature = Marshal.PtrToStringUTF8((nint)fields[i].Feature)!;
                 var name = Marshal.PtrToStringUTF8((nint)fields[i].Name)!;
 
                 result[i] = fields[i].Kind switch
                 {
-                    BooleanFeature => new ShaderLoader.BentoFeatureField(name, $"{feature}.{name}", IsBoolean: true, Max: 1),
-                    DomainFeature => new ShaderLoader.BentoFeatureField(name, $"{feature}.{name}", IsBoolean: false, (int)fields[i].Max, (int)fields[i].Low),
+                    BooleanFeature => new ShaderLoader.BentoFeatureField(name, IsBoolean: true, Max: 1),
+                    DomainFeature => new ShaderLoader.BentoFeatureField(name, IsBoolean: false, (int)fields[i].Max, (int)fields[i].Low),
                     _ => throw new ShaderLoader.ShaderCompilerException($"Feature field '{name}' of '{feature}' is neither a boolean nor a domain"),
                 };
             }
@@ -346,16 +384,15 @@ namespace ValveResourceFormat.Renderer.Shaders
 
         /// <summary>Generates the OpenGL SPIR-V words for one feature set, and lists the attributes and textures the entry point declares. Safe to call from several threads.</summary>
         /// <param name="entry">The name of the entry point to generate.</param>
-        /// <param name="names">The <c>Feature.Field</c> names.</param>
-        /// <param name="values">The value of each feature field.</param>
+        /// <param name="values">The value of each field of <see cref="Features"/>, in that order.</param>
         /// <exception cref="ObjectDisposedException">The module was retired.</exception>
-        public ShokadoStage Generate(string entry, string[] names, string[] values)
+        public ShokadoStage Generate(string entry, uint[] values)
         {
             Acquire();
 
             try
             {
-                return GenerateLeased(entry, names, values);
+                return GenerateLeased(entry, values);
             }
             finally
             {
@@ -363,18 +400,19 @@ namespace ValveResourceFormat.Renderer.Shaders
             }
         }
 
-        private ShokadoStage GenerateLeased(string entryName, string[] names, string[] values)
+        private ShokadoStage GenerateLeased(string entry, uint[] values)
         {
-            using var entry = new Utf8Strings([entryName]);
-            using var featureNames = new Utf8Strings(names);
-            using var featureValues = new Utf8Strings(values);
             uint* words = null;
             nuint wordCount = 0;
             NativeInput* inputs = null;
             var inputCount = 0;
             byte* error = null;
+            int result;
 
-            var result = ShokadoNative.skd_shim_generate(handle, entry.Pointers[0], featureNames.Pointers, featureValues.Pointers, names.Length, GLEnvironment.ShaderGenerationOptions, &words, &wordCount, &inputs, &inputCount, &error);
+            fixed (uint* featureValues = values)
+            {
+                result = ShokadoNative.skd_shim_generate(handle, entry, featureValues, GLEnvironment.ShaderGenerationOptions, &words, &wordCount, &inputs, &inputCount, &error);
+            }
 
             if (result != 0)
             {
@@ -431,16 +469,12 @@ namespace ValveResourceFormat.Renderer.Shaders
 
         private List<ShokadoGlobal> ReflectLeased()
         {
-            NativeGlobal* globals;
-            NativeMember* members;
-            int globalCount;
-            int memberCount;
+            var reflection = ShokadoNative.skd_shim_reflect(handle);
+            var globals = reflection->Globals;
+            var members = reflection->Members;
+            var result = new List<ShokadoGlobal>(reflection->GlobalCount);
 
-            ShokadoNative.skd_shim_reflect(handle, &globals, &globalCount, &members, &memberCount);
-
-            var result = new List<ShokadoGlobal>(globalCount);
-
-            for (var i = 0; i < globalCount; i++)
+            for (var i = 0; i < reflection->GlobalCount; i++)
             {
                 var global = globals[i];
                 var memberNames = new string[global.MemberCount];

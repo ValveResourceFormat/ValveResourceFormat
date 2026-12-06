@@ -20,7 +20,7 @@ extern "C" {
 
 typedef struct skd_shim_module skd_shim_module;
 
-/* One constant buffer global of the module. Strings live as long as the module. */
+/* One constant buffer global of the module. */
 typedef struct skd_shim_global {
 	const char* name;
 	uint32_t    binding;
@@ -42,7 +42,7 @@ enum {
 	SKD_SHIM_STAGE_COMPUTE = 3
 };
 
-/* One entry point of the module. The string lives as long as the module. */
+/* One entry point of the module that has a body. */
 typedef struct skd_shim_entry {
 	const char* name;
 	int32_t     stage; /* SKD_SHIM_STAGE_* */
@@ -55,14 +55,26 @@ enum {
 	SKD_SHIM_FEATURE_OTHER = 3
 };
 
-/* One field of a feature block of the program. The strings live as long as the module. */
+/* One field of a feature block of the linked program. */
 typedef struct skd_shim_feature_field {
-	const char* feature; /* as skd_shim_generate takes it, "Feature" or "module::Feature" */
+	const char* feature; /* "Feature" or "module::Feature" */
 	const char* name;
 	int32_t     kind; /* SKD_SHIM_FEATURE_* */
 	uint32_t    low;  /* smallest value, 0 for a boolean */
 	uint32_t    max;  /* largest value, 1 for a boolean */
 } skd_shim_feature_field;
+
+/* What a module declares, in declaration order. */
+typedef struct skd_shim_reflection {
+	const skd_shim_global*        globals;
+	const skd_shim_member*        members;
+	const skd_shim_entry*         entries;
+	const skd_shim_feature_field* features;
+	int32_t                       globalCount;
+	int32_t                       memberCount;
+	int32_t                       entryCount;
+	int32_t                       featureCount;
+} skd_shim_reflection;
 
 /* Kind of an entry point input. */
 enum {
@@ -91,12 +103,22 @@ typedef struct skd_shim_input {
 	int32_t  multisampled; /* texture */
 } skd_shim_input;
 
-/* Parses one Bento source and links its imports. `import name;` resolves to the moduleSources entry
-   named name, then along includeDirs, then the library directory, to name.bento or name.sbc.
+/* The module an import names. */
+typedef struct skd_shim_source {
+	const char* path;       /* shown in diagnostics */
+	const void* data;
+	size_t      length;
+	int32_t     isBytecode; /* a compiled .sbc module, not Bento source text */
+} skd_shim_source;
+
+/* Finds the module `import name;` names, where name is not terminated. Returns nonzero with *source filled
+   when there is one; its path and data stay valid until skd_shim_compile returns. */
+typedef int32_t (*skd_shim_resolve)(void* udata, const char* name, size_t nameLength, skd_shim_source* source);
+
+/* Parses one Bento source and links the modules it imports, each found once through resolve.
    Returns NULL and sets *errorOut (free with skd_shim_free) on failure. */
 SKD_SHIM_API skd_shim_module* skd_shim_compile(const char* source, size_t length, const char* fileName,
-	const char* const* includeDirs, int includeDirCount,
-	const char* const* moduleNames, const char* const* moduleSources, int moduleCount, char** errorOut);
+	skd_shim_resolve resolve, void* udata, char** errorOut);
 
 /* Extensions the host GL context has, as bits of the glOptions argument of skd_shim_generate. */
 enum {
@@ -110,34 +132,19 @@ enum {
 	SKD_SHIM_GL_SHADER_SUBGROUP_ROTATE = 1 << 7
 };
 
-/* Generates OpenGL 4.5 SPIR-V with every call inlined. featureNames are "Feature.Field", with boolean
-   values true or false and domain values as decimal integers. glOptions is a mask of SKD_SHIM_GL_*.
+/* Generates OpenGL 4.5 SPIR-V with every call inlined. featureValues holds one value per feature field
+   of skd_shim_reflect, in that order, nonzero for a true boolean. glOptions is a mask of SKD_SHIM_GL_*.
    Safe to call concurrently on one module.
    Returns 0 on success; *spirvOut and *inputsOut are freed with skd_shim_free. The inputs are the
-   attributes and textures the entry point declares once the features are applied. */
+   attributes and textures the entry point declares once the features are applied.
+   Sets *errorOut (free with skd_shim_free) on failure. */
 SKD_SHIM_API int skd_shim_generate(const skd_shim_module* module, const char* entry,
-	const char* const* featureNames, const char* const* featureValues, int featureCount, uint32_t glOptions,
+	const uint32_t* featureValues, uint32_t glOptions,
 	uint32_t** spirvOut, size_t* wordCountOut, skd_shim_input** inputsOut, int* inputCountOut,
 	char** errorOut);
 
-/* The constant buffer globals. Pointers stay valid until the module is freed. */
-SKD_SHIM_API void skd_shim_reflect(const skd_shim_module* module,
-	const skd_shim_global** globals, int* globalCount,
-	const skd_shim_member** members, int* memberCount);
-
-/* The entry points with a body. Pointers stay valid until the module is freed. */
-SKD_SHIM_API void skd_shim_entries(const skd_shim_module* module,
-	const skd_shim_entry** entries, int* entryCount);
-
-/* The feature fields of the linked program, in declaration order. Pointers stay valid until the module
-   is freed. */
-SKD_SHIM_API void skd_shim_features(const skd_shim_module* module,
-	const skd_shim_feature_field** fields, int* fieldCount);
-
-/* Every file the module was built from: its own file and each imported module that is a file,
-   transitively. Pointers stay valid until the module is freed. */
-SKD_SHIM_API void skd_shim_dependencies(const skd_shim_module* module,
-	const char* const** paths, int* count);
+/* The constant buffer globals, entry points and feature fields. Valid until the module is freed. */
+SKD_SHIM_API const skd_shim_reflection* skd_shim_reflect(const skd_shim_module* module);
 
 SKD_SHIM_API void skd_shim_free(void* pointer);
 SKD_SHIM_API void skd_shim_module_free(skd_shim_module* module);
