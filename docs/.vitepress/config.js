@@ -92,6 +92,7 @@ export default defineConfig({
         logo: {
             light: "/images/source2viewer.png",
             dark: "/images/source2viewer_dark.png",
+            alt: "Source 2 Viewer",
         },
 
         logoLink: { link: "https://s2v.app/", target: "_self" },
