@@ -461,11 +461,6 @@ namespace ValveResourceFormat.Renderer.Shaders
                 header.Append('\n');
             }
 
-            if (bindless)
-            {
-                header.Append(SceneTexturesLayout.BlockSource);
-            }
-
             header.Append(globalsLayout.BlockSource);
 
             var headerText = header.ToString();

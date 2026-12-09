@@ -143,20 +143,15 @@ namespace ValveResourceFormat.Renderer
             DrawBatch(requests, context);
         }
 
-        /// <summary>Makes the scene-wide textures readable for this pass, by handle or by texture unit.</summary>
+        /// <summary>Binds the scene-wide textures to their reserved texture units for this pass.</summary>
         private static void BindReservedTextures(Scene.RenderContext context)
         {
-            var sceneTextures = context.Scene.RendererContext.SceneTextures;
-
-            foreach (var (slot, name, texture) in context.Textures)
+            foreach (var (slot, _, texture) in context.Textures)
             {
-                if (!sceneTextures.SetTexture(name, texture))
-                {
-                    GL.BindTextureUnit((int)slot, texture.Handle);
-                }
+                GL.BindTextureUnit((int)slot, texture.Handle);
             }
 
-            context.Scene.LightingInfo.BindLightmapTextures(sceneTextures);
+            context.Scene.LightingInfo.BindLightmapTextures();
         }
 
         private ref struct Uniforms

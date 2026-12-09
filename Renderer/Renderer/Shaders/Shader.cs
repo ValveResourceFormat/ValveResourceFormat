@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO.Hashing;
-using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Extensions.Logging;
@@ -487,33 +486,9 @@ namespace ValveResourceFormat.Renderer.Shaders
             }
 
             AssignTextureUnits(samplers);
-            TrimReservedTextures();
-        }
 
-        /// <summary>
-        /// Narrows <see cref="ReservedTexturesUsed"/> down to what this variant kept. It is seeded from the
-        /// source, where a sampler behind a dropped combo still looks used.
-        /// </summary>
-        private void TrimReservedTextures()
-        {
-            // A sampler in the scene textures block has no uniform location; the linker instead leaves it
-            // out of the block's active members, which is the invalid index here.
-            string[] blockNames = [.. ReservedTexturesUsed.Where(SceneTexturesLayout.Contains)];
-            var blockIndices = new int[blockNames.Length];
-
-            if (blockNames.Length > 0)
-            {
-                GL.GetUniformIndices(Program, blockNames.Length, blockNames, blockIndices);
-            }
-
-            ReservedTexturesUsed.RemoveWhere(reserved =>
-            {
-                var block = Array.IndexOf(blockNames, reserved);
-
-                return block > -1
-                    ? blockIndices[block] == -1
-                    : ActiveUniformLocation(reserved) == -1;
-            });
+            // Seeded from the source, where a sampler behind a combo the linker dropped still looks used.
+            ReservedTexturesUsed.RemoveWhere(reserved => ActiveUniformLocation(reserved) == -1);
         }
 
         /// <summary>
@@ -530,10 +505,10 @@ namespace ValveResourceFormat.Renderer.Shaders
             {
                 var location = ActiveUniformLocation(driverName);
 
-                if (MaterialLoader.ReservedSamplerByName.TryGetValue(name, out var reserved))
+                if (MaterialLoader.ReservedTextureSlotByName.TryGetValue(name, out var slot))
                 {
-                    GL.ProgramUniform1(Program, location, (int)reserved.Slot);
-                    textureUnits[name] = (int)reserved.Slot;
+                    GL.ProgramUniform1(Program, location, (int)slot);
+                    textureUnits[name] = (int)slot;
                     continue;
                 }
 
@@ -575,7 +550,6 @@ namespace ValveResourceFormat.Renderer.Shaders
             GL.UseProgram(Program);
 
             Default.BindGlobals(this);
-            RendererContext.SceneTextures.Bind();
         }
 
         /// <summary>Sets a packed global uniform in this shader's own constant buffer.</summary>
@@ -664,33 +638,19 @@ namespace ValveResourceFormat.Renderer.Shaders
         }
 
 #if DEBUG
-        /// <summary>Checks every uniform block this program reads against the layout it was built from.</summary>
+        /// <summary>Checks the offsets <see cref="GlobalsLayout"/> computed against the driver's own std140 layout (debug builds only).</summary>
         private void VerifyGlobalsLayout()
         {
-            VerifyBlockLayout(GlobalsLayout.Members);
-
-            if (GLEnvironment.BindlessTextures)
-            {
-                VerifyBlockLayout(SceneTexturesLayout.Members);
-            }
-        }
-
-        /// <summary>
-        /// Both sides are std140 so the offsets have to agree, but getting it wrong corrupts every material
-        /// silently.
-        /// </summary>
-        private void VerifyBlockLayout(IReadOnlyDictionary<string, GlobalsMember> members)
-        {
-            if (members.Count == 0)
+            if (GlobalsLayout.Size == 0)
             {
                 return;
             }
 
-            var names = new string[members.Count];
+            var names = new string[GlobalsLayout.Members.Count];
             var expected = new int[names.Length];
             var i = 0;
 
-            foreach (var (name, constant) in members)
+            foreach (var (name, constant) in GlobalsLayout.Members)
             {
                 // The driver names an array by its first element
                 names[i] = constant.ArrayLength > 0 ? $"{name}[0]" : name;
@@ -806,8 +766,8 @@ namespace ValveResourceFormat.Renderer.Shaders
         /// </summary>
         /// <remarks>
         /// A packed sampler's handle goes into the constant buffer of <see cref="Default"/>, which a draw reads only
-        /// while no material is bound; set a material's textures on the material. A reserved one goes into the
-        /// shared buffer, and the rest are bound to their texture unit.
+        /// while no material is bound; set a material's textures on the material. The rest are bound to their
+        /// texture unit.
         /// </remarks>
         /// <param name="name">The sampler uniform name.</param>
         /// <param name="texture">The texture to sample.</param>
@@ -821,12 +781,6 @@ namespace ValveResourceFormat.Renderer.Shaders
 
             if (Default.SetTexture(name, texture))
             {
-                return true;
-            }
-
-            if (SceneTexturesLayout.Contains(name))
-            {
-                RendererContext.SceneTextures.SetTexture(name, texture);
                 return true;
             }
 

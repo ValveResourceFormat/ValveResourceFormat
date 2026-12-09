@@ -516,18 +516,6 @@ namespace ValveResourceFormat.Renderer.Shaders
                 if (uniformType.StartsWith("sampler", StringComparison.Ordinal) && MaterialLoader.IsReservedTexture(uniformName))
                 {
                     parsedData.ReservedTextures.Add(uniformName);
-
-                    // The block declaration and the null texture come from ReservedTextureSlots.
-                    var reserved = MaterialLoader.ReservedSamplerByName[uniformName];
-
-                    Debug.Assert(reserved.PerInstance || uniformType == GlobalsLayout.GetGlslName(reserved.Kind),
-                        $"'{uniformName}' is declared '{uniformType}' in '{file.Name}', but {nameof(ReservedTextureSlots)} says '{GlobalsLayout.GetGlslName(reserved.Kind)}'.");
-
-                    if (SceneTexturesLayout.Members.ContainsKey(uniformName))
-                    {
-                        AppendBindlessAlternative(file, line);
-                        return true;
-                    }
                 }
 
                 var arrayText = match.Groups["Array"].Value;

@@ -12,24 +12,13 @@ using ValveResourceFormat.Serialization.VfxEval;
 
 namespace ValveResourceFormat.Renderer.Materials
 {
-    /// <summary>
-    /// Names a sampler uniform the renderer supplies rather than a material. Names may share a slot when
-    /// their texture targets differ, since a unit holds one binding per target, or when no shader variant
-    /// declares both.
-    /// </summary>
-    /// <param name="name">The sampler uniform name.</param>
-    /// <param name="kind">The sampler type the shaders declare it as.</param>
-    [AttributeUsage(AttributeTargets.Field, AllowMultiple = true)]
-    public sealed class SamplerNameAttribute(string name, SamplerKind kind) : Attribute
+    /// <summary>Names the sampler uniforms bound to a <see cref="ReservedTextureSlots"/> member. Names may share a slot when their texture targets differ, since a unit holds one binding per target, or when no shader variant declares both.</summary>
+    /// <param name="names">The sampler uniform names bound to this slot.</param>
+    [AttributeUsage(AttributeTargets.Field)]
+    public sealed class SamplerNameAttribute(params string[] names) : Attribute
     {
-        /// <summary>The sampler uniform name.</summary>
-        public string Name { get; } = name;
-
-        /// <summary>The sampler type the shaders declare this name as.</summary>
-        public SamplerKind Kind { get; } = kind;
-
-        /// <summary>Rebound per draw, which keeps it on a texture unit instead of in the scene textures buffer.</summary>
-        public bool PerInstance { get; set; }
+        /// <summary>Gets the sampler uniform names bound to this slot.</summary>
+        public IReadOnlyList<string> Names { get; } = names;
     }
 
     /// <summary>
@@ -38,84 +27,76 @@ namespace ValveResourceFormat.Renderer.Materials
     public enum ReservedTextureSlots
     {
         /// <summary>BRDF lookup texture for PBR shading.</summary>
-        [SamplerName("g_tBRDFLookup", SamplerKind.Texture2DArray)]
+        [SamplerName("g_tBRDFLookup")]
         BRDFLookup = 0,
         /// <summary>Blue noise texture for dithering and randomization.</summary>
-        [SamplerName("g_tBlueNoise", SamplerKind.Texture2D)]
+        [SamplerName("g_tBlueNoise")]
         BlueNoise,
         /// <summary>Fog cube texture for atmospheric fog rendering.</summary>
-        [SamplerName("g_tFogCubeTexture", SamplerKind.TextureCube)]
+        [SamplerName("g_tFogCubeTexture")]
         FogCubeTexture,
         /// <summary>Baked irradiance, from the lightmap or the light probe volume.</summary>
-        [SamplerName("g_tIrradiance", SamplerKind.Texture2DArray)]
-        [SamplerName("g_tLPV_Irradiance", SamplerKind.Texture3D, PerInstance = true)]
+        [SamplerName("g_tIrradiance", "g_tLPV_Irradiance")]
         Lightmap1,
         /// <summary>Baked directional irradiance, whole, red split, or a luminance direction.</summary>
-        [SamplerName("g_tDirectionalIrradiance", SamplerKind.Texture2DArray)]
-        [SamplerName("g_tDirectionalIrradianceR", SamplerKind.Texture2DArray)]
-        [SamplerName("g_tDirectionalIrradianceLum", SamplerKind.Texture2DArray)]
+        [SamplerName("g_tDirectionalIrradiance", "g_tDirectionalIrradianceR", "g_tDirectionalIrradianceLum")]
         Lightmap2,
         /// <summary>Baked direct light indices, or green split directional irradiance.</summary>
-        [SamplerName("g_tDirectLightIndices", SamplerKind.Texture2DArray)]
-        [SamplerName("g_tLPV_Indices", SamplerKind.Texture3D, PerInstance = true)]
-        [SamplerName("g_tDirectionalIrradianceG", SamplerKind.Texture2DArray)]
+        [SamplerName("g_tDirectLightIndices", "g_tLPV_Indices", "g_tDirectionalIrradianceG")]
         Lightmap3,
         /// <summary>Baked direct light strengths, or blue split directional irradiance.</summary>
-        [SamplerName("g_tDirectLightStrengths", SamplerKind.Texture2DArray)]
-        [SamplerName("g_tLPV_Scalars", SamplerKind.Texture3D, PerInstance = true)]
-        [SamplerName("g_tDirectionalIrradianceB", SamplerKind.Texture2DArray)]
+        [SamplerName("g_tDirectLightStrengths", "g_tLPV_Scalars", "g_tDirectionalIrradianceB")]
         Lightmap4,
         /// <summary>Baked direct light shadows.</summary>
-        [SamplerName("g_tDirectLightShadows", SamplerKind.Texture2DArray)]
-        [SamplerName("g_tLPV_Shadows", SamplerKind.Texture3D, PerInstance = true)]
+        [SamplerName("g_tDirectLightShadows", "g_tLPV_Shadows")]
         Lightmap5,
         /// <summary>Lightmap irradiance debug chart.</summary>
-        [SamplerName("g_tLightmapDebugCharts", SamplerKind.Texture2DArray)]
+        [SamplerName("g_tLightmapDebugCharts")]
         Lightmap6,
-        /// <summary>Environment cubemap for reflections. Declared as a cube or a cube array by combo, and picked per draw.</summary>
-        [SamplerName("g_tEnvironmentMap", SamplerKind.TextureCube, PerInstance = true)]
+        /// <summary>Environment cubemap for reflections.</summary>
+        [SamplerName("g_tEnvironmentMap")]
         EnvironmentMap,
-        /// <summary>Shadow depth buffer for the sun, one layer per cascade.</summary>
-        [SamplerName("g_tShadowDepthBufferDepth", SamplerKind.Texture2DArrayShadow)]
+        /// <summary>Shadow depth buffer for primary shadow pass.</summary>
+        [SamplerName("g_tShadowDepthBufferDepth")]
         ShadowDepthBufferDepth,
         /// <summary>Shadow depth buffer for barn lights.</summary>
-        [SamplerName("g_tBarnLightShadowDepth", SamplerKind.Texture2DShadow, PerInstance = true)]
+        [SamplerName("g_tBarnLightShadowDepth")]
         BarnLightShadowDepth,
         /// <summary>Light cookie texture (clamped wrap mode).</summary>
-        [SamplerName("g_tLightCookieTexture", SamplerKind.Texture2DArray)]
+        [SamplerName("g_tLightCookieTexture")]
         LightCookieTexture,
         /// <summary>Light cookie texture (repeat wrap mode).</summary>
-        [SamplerName("g_tLightCookieTextureWrap", SamplerKind.Texture2DArray)]
+        [SamplerName("g_tLightCookieTextureWrap")]
         LightCookieTextureWrap,
         /// <summary>Scrolling wave normals and blotch mask.</summary>
-        [SamplerName("g_tWetnessWaves", SamplerKind.Texture2D)]
+        [SamplerName("g_tWetnessWaves")]
         WetnessWaves,
         /// <summary>Resolved opaque scene color for refraction.</summary>
-        [SamplerName("g_tSceneColor", SamplerKind.Texture2D)]
+        [SamplerName("g_tSceneColor")]
         SceneColor,
         /// <summary>Resolved scene depth buffer.</summary>
-        [SamplerName("g_tSceneDepth", SamplerKind.Texture2D, PerInstance = true)]
+        [SamplerName("g_tSceneDepth")]
         SceneDepth,
         /// <summary>Nearest depth of the resolved scene and the translucent surfaces in front of it.</summary>
-        [SamplerName("g_tTranslucentSceneDepth", SamplerKind.Texture2D)]
+        [SamplerName("g_tTranslucentSceneDepth")]
         TranslucentSceneDepth,
         /// <summary>Screen space water effects map written by the water effects layer.</summary>
-        [SamplerName("g_tWaterEffectsMap", SamplerKind.Texture2D, PerInstance = true)]
+        [SamplerName("g_tWaterEffectsMap")]
         WaterEffectsMap,
-        /// <summary>The scene morph composite atlas, see <see cref="MorphCompositeAtlas"/>.</summary>
-        [SamplerName("g_tCompositeMorphTextureAtlas", SamplerKind.Texture2D)]
+        /// <summary>The scene's morph composite atlas, see <see cref="MorphCompositeAtlas"/>.</summary>
+        [SamplerName("g_tCompositeMorphTextureAtlas")]
         MorphCompositeTexture,
         /// <summary>The volumetric fog volume of the view being drawn.</summary>
-        [SamplerName("g_tFogVolume", SamplerKind.Texture3D, PerInstance = true)]
+        [SamplerName("g_tFogVolume")]
         FogVolume,
         /// <summary>The gradient fog texture of the view being drawn.</summary>
-        [SamplerName("g_tGradientFogTexture", SamplerKind.Texture2D, PerInstance = true)]
+        [SamplerName("g_tGradientFogTexture")]
         GradientFogTexture,
         /// <summary>The volume texture whose slices are the cookies of per-pixel spot lights.</summary>
-        [SamplerName("g_tLightCookieVolume", SamplerKind.Texture3D, PerInstance = true)]
+        [SamplerName("g_tLightCookieVolume")]
         LightCookieVolume,
         /// <summary>Screen space ambient occlusion of the opaque scene, 1 where nothing occludes.</summary>
-        [SamplerName("g_tSsao", SamplerKind.Texture2D, PerInstance = true)]
+        [SamplerName("g_tSsao")]
         Ssao,
         /// <summary>Last reserved slot.</summary>
         Last = Ssao,

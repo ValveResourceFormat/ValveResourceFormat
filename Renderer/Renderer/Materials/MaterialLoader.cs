@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Collections.Frozen;
-using System.Collections.Immutable;
 using System.Diagnostics;
 using System.IO.Hashing;
 using System.Linq;
@@ -80,10 +79,6 @@ namespace ValveResourceFormat.Renderer.Materials
 
             RendererContext.TextureStreaming.CancelAllStreaming();
             RendererContext.TextureStreaming.DeleteStaging();
-
-            // The scene textures buffer outlives the scene and holds handles to what was just deleted. The
-            // next scene only overwrites the members it has a texture for.
-            RendererContext.ResetSceneTextures();
         }
 
         /// <summary>Returns a cached <see cref="RenderMaterial"/> for the given resource path and shader arguments, loading and caching it on first access.</summary>
@@ -580,46 +575,33 @@ namespace ValveResourceFormat.Renderer.Materials
             _ => throw new NotImplementedException($"Unsupported texture format {vformat}")
         };
 
-        /// <summary>A sampler uniform the renderer supplies, as declared on <see cref="ReservedTextureSlots"/>.</summary>
-        /// <param name="Name">The sampler uniform name.</param>
-        /// <param name="Kind">The sampler type the shaders declare it as.</param>
-        /// <param name="Slot">The texture unit it takes when it is not read through a handle.</param>
-        /// <param name="PerInstance">Rebound per draw, which keeps it on its texture unit.</param>
-        public readonly record struct ReservedSampler(string Name, SamplerKind Kind, ReservedTextureSlots Slot, bool PerInstance);
+        /// <summary>Gets the texture unit each reserved sampler uniform is bound to.</summary>
+        public static readonly FrozenDictionary<string, ReservedTextureSlots> ReservedTextureSlotByName = BuildReservedTextureSlotByName();
 
-        /// <summary>The reserved samplers in slot order.</summary>
-        public static readonly ImmutableArray<ReservedSampler> ReservedSamplers = BuildReservedSamplers();
-
-        /// <summary>The reserved samplers by uniform name.</summary>
-        public static readonly FrozenDictionary<string, ReservedSampler> ReservedSamplerByName =
-            ReservedSamplers.ToFrozenDictionary(static sampler => sampler.Name, StringComparer.Ordinal);
-
-        private static ImmutableArray<ReservedSampler> BuildReservedSamplers()
+        private static FrozenDictionary<string, ReservedTextureSlots> BuildReservedTextureSlotByName()
         {
-            var samplers = ImmutableArray.CreateBuilder<ReservedSampler>();
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var slotByName = new Dictionary<string, ReservedTextureSlots>(StringComparer.Ordinal);
 
             foreach (var field in typeof(ReservedTextureSlots).GetFields(BindingFlags.Public | BindingFlags.Static))
             {
+                var attribute = field.GetCustomAttribute<SamplerNameAttribute>();
+
+                if (attribute == null)
+                {
+                    continue; // Aliases such as Last carry no names of their own.
+                }
+
                 var slot = (ReservedTextureSlots)field.GetRawConstantValue()!;
 
-                // Aliases such as Last carry no names of their own.
-                foreach (var attribute in field.GetCustomAttributes<SamplerNameAttribute>())
+                foreach (var name in attribute.Names)
                 {
-                    if (!seen.Add(attribute.Name))
-                    {
-                        throw new InvalidOperationException($"Sampler '{attribute.Name}' is claimed by more than one {nameof(ReservedTextureSlots)}.");
-                    }
-
-                    samplers.Add(new ReservedSampler(attribute.Name, attribute.Kind, slot, attribute.PerInstance));
+                    // Add, not assign: two slots claiming one sampler name is a mistake worth failing on.
+                    slotByName.Add(name, slot);
                 }
             }
 
-            return samplers.DrainToImmutable();
+            return slotByName.ToFrozenDictionary(StringComparer.Ordinal);
         }
-
-        /// <summary>The texture unit the named reserved sampler is bound to.</summary>
-        public static ReservedTextureSlots GetReservedSlot(string uniformName) => ReservedSamplerByName[uniformName].Slot;
 
         /// <summary>The texture target a sampler of the given type reads from.</summary>
         public static TextureTarget GetTextureTarget(SamplerKind kind) => kind switch
@@ -634,7 +616,7 @@ namespace ValveResourceFormat.Renderer.Materials
         };
 
         /// <summary>Returns whether a uniform name is bound to one of the <see cref="ReservedTextureSlots"/>.</summary>
-        public static bool IsReservedTexture(string uniformName) => ReservedSamplerByName.ContainsKey(uniformName);
+        public static bool IsReservedTexture(string uniformName) => ReservedTextureSlotByName.ContainsKey(uniformName);
 
         /// <summary>
         /// Material invariant textures, requested by shaders. They become scene-wide textures.

@@ -537,8 +537,7 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
                 shader.SetUniform("g_vFogBarnLight", barnLightParams.AsSpan(0, barnLightCount));
             }
 
-            // The cookies of the last scene drawn are still bound, which a 3D sky view shares the fog with
-            scene.LightingInfo.BindLightCookies(scene.RendererContext.SceneTextures);
+            scene.LightingInfo.BindLightCookieVolume();
 
             GL.BindTextureUnit((int)ReservedTextureSlots.BarnLightShadowDepth, shadowDepth.Handle);
 
