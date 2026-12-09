@@ -54,10 +54,6 @@ namespace ValveResourceFormat.Renderer
         // A handle freezes the parameters of the texture object it was made from, for good
         private bool parametersFrozen;
 
-        // View over the mips in the base and max level, which the handles sample instead of a 2D texture
-        // whose levels have to change after its parameters froze
-        private int levelView;
-
         /// <summary>Gets a number that changes whenever <see cref="GetBindlessHandle"/> would return a different handle.</summary>
         public uint HandleVersion { get; private set; }
 
@@ -231,23 +227,9 @@ namespace ValveResourceFormat.Renderer
 
             baseMaxLevel = (baseLevel, maxLevel);
 
-            if (UsesLevelView)
-            {
-                ReleaseBindlessHandles();
-                HandleVersion++;
-
-                if (parametersFrozen)
-                {
-                    return;
-                }
-            }
-
             SetParameter(TextureParameterName.TextureBaseLevel, baseLevel);
             SetParameter(TextureParameterName.TextureMaxLevel, maxLevel);
         }
-
-        // Streamed textures change their levels while they are being sampled
-        private bool UsesLevelView => GLEnvironment.BindlessTextures && Target == TextureTarget.Texture2D && baseMaxLevel != null;
 
         /// <summary>Sets the maximum anisotropic filtering level.</summary>
         /// <param name="anisotropy">Maximum anisotropy, typically <see cref="GLEnvironment"/>'s supported maximum.</param>
@@ -287,63 +269,18 @@ namespace ValveResourceFormat.Renderer
                 return cached;
             }
 
-            var source = Handle;
-
-            if (UsesLevelView)
-            {
-                source = EnsureLevelView();
-            }
-            else
-            {
-                parametersFrozen = true;
-            }
+            parametersFrozen = true;
 
             if (sampler == 0)
             {
-                return bindlessHandle = MakeResident(GL.Arb.GetTextureHandle(source));
+                return bindlessHandle = MakeResident(GL.Arb.GetTextureHandle(Handle));
             }
 
-            var handle = MakeResident(GL.Arb.GetTextureSamplerHandle(source, sampler));
+            var handle = MakeResident(GL.Arb.GetTextureSamplerHandle(Handle, sampler));
             samplerHandles ??= [];
             samplerHandles.Add(sampler, handle);
 
             return handle;
-        }
-
-        private int EnsureLevelView()
-        {
-            if (levelView != 0)
-            {
-                return levelView;
-            }
-
-            var (baseLevel, maxLevel) = baseMaxLevel!.Value;
-            maxLevel = Math.Min(maxLevel, NumMipLevels - 1);
-
-            GL.GetTextureLevelParameter(Handle, 0, GetTextureParameter.TextureInternalFormat, out int internalFormat);
-
-            // A view needs a name without a target yet, which only the non-DSA path hands out
-            levelView = GL.GenTexture();
-            GL.TextureView(levelView, Target, Handle, (PixelInternalFormat)internalFormat, baseLevel, maxLevel - baseLevel + 1, 0, 1);
-
-            if (filtering is { } filter)
-            {
-                GL.TextureParameter(levelView, TextureParameterName.TextureMinFilter, (int)filter.Min);
-                GL.TextureParameter(levelView, TextureParameterName.TextureMagFilter, (int)filter.Mag);
-            }
-
-            if (wrapMode is { } wrap)
-            {
-                GL.TextureParameter(levelView, TextureParameterName.TextureWrapS, (int)wrap.S.ToGLTextureWrapMode());
-                GL.TextureParameter(levelView, TextureParameterName.TextureWrapT, (int)wrap.T.ToGLTextureWrapMode());
-            }
-
-            if (maxAnisotropy > 0f)
-            {
-                GL.TextureParameter(levelView, (TextureParameterName)ExtTextureFilterAnisotropic.TextureMaxAnisotropyExt, maxAnisotropy);
-            }
-
-            return levelView;
         }
 
         private static long MakeResident(long handle)
@@ -355,17 +292,6 @@ namespace ValveResourceFormat.Renderer
         }
 
         private void ReleaseBindlessHandles()
-        {
-            ReleaseResidentHandles();
-
-            if (levelView != 0)
-            {
-                GL.DeleteTexture(levelView);
-                levelView = 0;
-            }
-        }
-
-        private void ReleaseResidentHandles()
         {
             if (bindlessHandle != 0)
             {
