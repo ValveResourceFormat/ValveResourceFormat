@@ -279,13 +279,14 @@ namespace ValveResourceFormat.Renderer
         private ObjectLodInfo[]? lodDataCpu;
         private readonly List<SceneNode> nodeScratch = [];
         private List<OpenTK.Mathematics.Matrix3x4>? transformDataCpu;
-        private int transformUploadStart = int.MaxValue;
+
+        // Entries changed since the last upload of each CPU copy
+        private readonly DirtyBlocks instanceDirty = new();
+        private readonly DirtyBlocks transformDirty = new();
+
         private readonly List<SceneAggregate> lodAggregates = [];
         private uint[] activeLodBits = [];
         private int objectEntryCount;
-        private int firstDynamicId;
-        private int dynamicTransformStart;
-        private int dynamicDrawEntryStart;
         private int drawEntryEnd;
         private int morphAtlasLayoutVersion;
 
@@ -959,14 +960,11 @@ namespace ValveResourceFormat.Renderer
 
             var entryCount = (int)maxId + 1;
             objectEntryCount = entryCount;
-            firstDynamicId = entryCount;
 
-            // Mesh draw calls get entries of their own behind the node entries, since tint and skinning differ
-            // per draw. The dynamic nodes' draw entries come last, so the per frame refresh uploads one span.
+            // Mesh draw calls get entries of their own behind the node entries, since tint and skinning differ per draw
             var totalEntryCount = entryCount;
 
             AssignObjectIndices(staticNodes, ref totalEntryCount);
-            dynamicDrawEntryStart = totalEntryCount;
             AssignObjectIndices(dynamicNodes, ref totalEntryCount);
             drawEntryEnd = totalEntryCount;
 
@@ -986,6 +984,9 @@ namespace ValveResourceFormat.Renderer
             Array.Clear(instanceData, 0, totalEntryCount);
             Array.Clear(lodData, 0, entryCount);
 
+            // The draw entries written below mark their blocks, which the layout upload sends once more next frame
+            instanceDirty.Reset(totalEntryCount);
+
             transformDataCpu ??= new List<OpenTK.Mathematics.Matrix3x4>(capacity: CapacityFor(entryCount + 1));
             var transformData = transformDataCpu;
             transformData.Clear();
@@ -996,12 +997,6 @@ namespace ValveResourceFormat.Renderer
             for (var nodeIndex = 0; nodeIndex < nodes.Count; nodeIndex++)
             {
                 var node = nodes[nodeIndex];
-
-                if (nodeIndex == staticNodes.Count)
-                {
-                    firstDynamicId = (int)node.Id;
-                    dynamicTransformStart = transformData.Count;
-                }
 
                 var neverChangesTransform = nodeIndex < staticNodes.Count && node is not ModelSceneNode { SkinningTransformCount: > 0 };
 
@@ -1085,12 +1080,7 @@ namespace ValveResourceFormat.Renderer
 
             ActiveLodBitsGpu = Upload<uint>(ActiveLodBitsGpu, activeLodBits, ReservedBufferSlots.BufferSlot11, "ActiveLodBits");
 
-            transformUploadStart = int.MaxValue;
-
-            if (nodes.Count == staticNodes.Count)
-            {
-                dynamicTransformStart = transformData.Count;
-            }
+            transformDirty.Reset(transformData.Count);
 
             morphAtlasLayoutVersion = RendererContext.MorphAtlas.LayoutVersion;
         }
@@ -1151,6 +1141,7 @@ namespace ValveResourceFormat.Renderer
 
             foreach (var mesh in node.AllRenderableMeshes)
             {
+
                 var entry = entries[node.Id];
                 entry.MeshBoneData = InstanceDataStandard.PackMeshBoneData(mesh);
                 entry.MeshIndex = (uint)mesh.MeshIndex;
@@ -1164,21 +1155,35 @@ namespace ValveResourceFormat.Renderer
                     entry.MorphAtlasStride = (uint)composite.Width;
                 }
 
-                Write(entries, node.TintAlpha, mesh.DrawCallsOpaque, entry, morphed);
-                Write(entries, node.TintAlpha, mesh.DrawCallsOverlay, entry, morphed);
-                Write(entries, node.TintAlpha, mesh.DrawCallsBlended, entry, morphed);
+                WriteDrawCallEntries(entries, node.TintAlpha, mesh.DrawCallsOpaque, entry, morphed);
+                WriteDrawCallEntries(entries, node.TintAlpha, mesh.DrawCallsOverlay, entry, morphed);
+                WriteDrawCallEntries(entries, node.TintAlpha, mesh.DrawCallsBlended, entry, morphed);
             }
+        }
 
-            static void Write(InstanceDataStandard[] entries, Vector4 tint, List<DrawCall> calls, InstanceDataStandard entry, bool morphed)
+        private void WriteDrawCallEntries(InstanceDataStandard[] entries, Vector4 tint, List<DrawCall> calls, InstanceDataStandard entry, bool morphed)
+        {
+            foreach (var call in calls)
             {
-                foreach (var call in calls)
-                {
-                    entry.TintAlpha = PackTint(tint * call.TintColor);
-                    entry.MorphVertexIdOffset = morphed ? call.VertexIdOffset : -1;
+                entry.TintAlpha = PackTint(tint * call.TintColor);
+                entry.MorphVertexIdOffset = morphed ? call.VertexIdOffset : -1;
 
-                    entries[call.InstanceBufferIndex] = entry;
-                }
+                StoreIfChanged(entries, instanceDirty, (int)call.InstanceBufferIndex, entry);
             }
+        }
+
+        /// <summary>Stores <paramref name="value"/> at <paramref name="index"/> and marks it for upload, unless it is already there.</summary>
+        private static void StoreIfChanged<T>(Span<T> data, DirtyBlocks dirty, int index, in T value) where T : unmanaged
+        {
+            ref var slot = ref data[index];
+
+            if (MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in slot)).SequenceEqual(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value))))
+            {
+                return;
+            }
+
+            slot = value;
+            dirty.Mark(index);
         }
 
         /// <summary>
@@ -1198,14 +1203,11 @@ namespace ValveResourceFormat.Renderer
             instanceEntryWork.RebindEnvMaps = readsNodeBindings && LightingInfo.EnvMaps.Count > 0;
             dynamicNodeDispatch.Run(instanceEntryWork, dynamicNodes.Count);
 
-            var transforms = CollectionsMarshal.AsSpan(transformDataCpu);
-            var drawEntryStart = dynamicDrawEntryStart;
             var atlasVersion = RendererContext.MorphAtlas.LayoutVersion;
 
             if (morphAtlasLayoutVersion != atlasVersion)
             {
                 morphAtlasLayoutVersion = atlasVersion;
-                drawEntryStart = objectEntryCount;
 
                 foreach (var node in staticNodes)
                 {
@@ -1216,13 +1218,8 @@ namespace ValveResourceFormat.Renderer
                 }
             }
 
-            UploadRange(InstanceBufferGpu, instanceDataCpu, firstDynamicId, objectEntryCount);
-            UploadRange(InstanceBufferGpu, instanceDataCpu, drawEntryStart, drawEntryEnd);
-
-            // Static skinned models' bones sit before the dynamic span, so a change in them lowers the upload start
-            transformUploadStart = Math.Min(transformUploadStart, dynamicTransformStart);
-            UploadRange(TransformBufferGpu, transforms, transformUploadStart, transforms.Length);
-            transformUploadStart = int.MaxValue;
+            instanceDirty.Upload<InstanceDataStandard>(InstanceBufferGpu, instanceDataCpu.AsSpan(0, drawEntryEnd));
+            transformDirty.Upload<OpenTK.Mathematics.Matrix3x4>(TransformBufferGpu, CollectionsMarshal.AsSpan(transformDataCpu));
         }
 
         private void WriteInstanceEntries(SceneNode node, bool rebindProbes, bool rebindEnvMaps)
@@ -1239,13 +1236,20 @@ namespace ValveResourceFormat.Renderer
             }
 
             ref var entry = ref instanceDataCpu![node.Id];
-            entry.TintAlpha = EntryTint(node);
-            entry.LightingData = LightingEntry(node);
+            var tintAlpha = EntryTint(node);
+            var lightingData = LightingEntry(node);
+
+            if (entry.TintAlpha != tintAlpha || entry.LightingData != lightingData)
+            {
+                entry.TintAlpha = tintAlpha;
+                entry.LightingData = lightingData;
+                instanceDirty.Mark((int)node.Id);
+            }
 
             // An aggregate's slot starts its own run of instance transforms
             if (entry.TransformIndex != 0 && node is not SceneAggregate { InstanceTransforms.Count: > 0 })
             {
-                CollectionsMarshal.AsSpan(transformDataCpu)[(int)entry.TransformIndex] = node.Transform.To3x4();
+                StoreIfChanged(CollectionsMarshal.AsSpan(transformDataCpu), transformDirty, (int)entry.TransformIndex, node.Transform.To3x4());
             }
 
             if (node is MeshCollectionNode meshNode)
@@ -1282,14 +1286,6 @@ namespace ValveResourceFormat.Renderer
 
         private static SceneNodeLightingCache EnableLightingCache(SceneNode node)
             => node.LightingCache ??= new SceneNodeLightingCache();
-
-        private static void UploadRange<T>(StorageBuffer buffer, ReadOnlySpan<T> data, int start, int end) where T : unmanaged
-        {
-            if (end > start)
-            {
-                buffer.Update<T>(data[start..end], start * Unsafe.SizeOf<T>());
-            }
-        }
 
         // Light probe volume index in the low 16 bits, env map index in the high 16. Both arrays cap
         // far below 65535, so they share a word.
@@ -1350,21 +1346,7 @@ namespace ValveResourceFormat.Renderer
             Debug.Assert(boneStart + skinningSlots <= transforms.Length);
 
             model.WriteSkinningTransforms(transforms.Slice(boneStart, skinningSlots));
-
-            // Models are placed on several threads at once
-            var start = Volatile.Read(ref transformUploadStart);
-
-            while (boneStart < start)
-            {
-                var seen = Interlocked.CompareExchange(ref transformUploadStart, boneStart, start);
-
-                if (seen == start)
-                {
-                    break;
-                }
-
-                start = seen;
-            }
+            transformDirty.MarkRange(boneStart, skinningSlots);
         }
 
         /// <summary>
