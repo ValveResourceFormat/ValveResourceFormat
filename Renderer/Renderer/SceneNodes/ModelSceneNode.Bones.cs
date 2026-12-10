@@ -101,6 +101,8 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             {
                 renderer.SetSkinningActive(IsAnimated);
             }
+
+            DrawEntriesStale = true;
         }
 
         private void SetupSkinning()

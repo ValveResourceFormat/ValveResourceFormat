@@ -710,6 +710,8 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             {
                 renderer.SetSkinningActive(isPosed && IsAnimated);
             }
+
+            DrawEntriesStale = true;
         }
 
         /// <summary>

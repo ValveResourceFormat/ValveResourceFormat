@@ -737,5 +737,14 @@ namespace ValveResourceFormat.Renderer
         public List<RenderableMesh> RenderableMeshes { get; protected init; } = [];
 
         internal virtual List<RenderableMesh> AllRenderableMeshes => RenderableMeshes;
+
+        /// <summary>Gets or sets whether a mesh changed its skinning since the scene last wrote the draw entries.</summary>
+        internal bool DrawEntriesStale { get; set; } = true;
+
+        /// <summary>Gets or sets the tint and alpha the scene last wrote into the draw entries.</summary>
+        internal Vector4 WrittenDrawTint { get; set; }
+
+        /// <summary>Gets or sets whether a mesh has a morph composite, whose atlas rect can move any frame.</summary>
+        internal bool HasMorphComposite { get; set; }
     }
 }

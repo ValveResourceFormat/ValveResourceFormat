@@ -1139,8 +1139,13 @@ namespace ValveResourceFormat.Renderer
         {
             var entries = instanceDataCpu!;
 
+            node.DrawEntriesStale = false;
+            node.WrittenDrawTint = node.TintAlpha;
+            node.HasMorphComposite = false;
+
             foreach (var mesh in node.AllRenderableMeshes)
             {
+                node.HasMorphComposite |= mesh.FlexStateManager != null;
 
                 var entry = entries[node.Id];
                 entry.MeshBoneData = InstanceDataStandard.PackMeshBoneData(mesh);
@@ -1252,7 +1257,9 @@ namespace ValveResourceFormat.Renderer
                 StoreIfChanged(CollectionsMarshal.AsSpan(transformDataCpu), transformDirty, (int)entry.TransformIndex, node.Transform.To3x4());
             }
 
-            if (node is MeshCollectionNode meshNode)
+            // Draw call tints are fixed at load, so only these change what the draw entries hold
+            if (node is MeshCollectionNode meshNode
+                && (meshNode.DrawEntriesStale || meshNode.HasMorphComposite || meshNode.WrittenDrawTint != meshNode.TintAlpha))
             {
                 WriteDrawEntries(meshNode);
             }
