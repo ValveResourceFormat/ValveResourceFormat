@@ -14,19 +14,19 @@ internal sealed class DirtyBlocks
 
     private ulong[] bits = [];
 
-    /// <summary>Clears every mark and sizes the tracker for a buffer of <paramref name="elementCount"/> elements.</summary>
-    public void Reset(int elementCount)
+    /// <summary>Grows the tracker to cover a buffer of <paramref name="elementCount"/> elements, keeping the marks.</summary>
+    public void EnsureCapacity(int elementCount)
     {
         var words = MathUtils.DivideRoundUp(MathUtils.DivideRoundUp(elementCount, 1 << BlockShift), 64);
 
         if (bits.Length < words)
         {
-            bits = new ulong[words];
-            return;
+            Array.Resize(ref bits, words);
         }
-
-        Array.Clear(bits);
     }
+
+    /// <summary>Clears every mark, for when the whole buffer was uploaded.</summary>
+    public void Clear() => Array.Clear(bits);
 
     /// <summary>Marks the element at <paramref name="index"/> as changed.</summary>
     public void Mark(int index)

@@ -888,8 +888,7 @@ public sealed class SceneViewState
             depthMax = Math.Max(depthMax, center + extent);
         }
 
-        // IDs start at 1
-        visibleWords = MathUtils.DivideRoundUp(Scene.NodeCount + 1, 32);
+        visibleWords = MathUtils.DivideRoundUp(Math.Max(Scene.ObjectEntryCount, 1), 32);
 
         if (visibleBits.Length < visibleWords)
         {

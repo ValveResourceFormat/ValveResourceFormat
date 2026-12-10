@@ -178,6 +178,9 @@ namespace ValveResourceFormat.Renderer
         /// <summary>Gets or sets the slot of this node's transform in the scene transform buffer, 0 for none.</summary>
         internal uint TransformSlot { get; set; }
 
+        /// <summary>Gets or sets whether the scene holds this node in its dynamic partition.</summary>
+        internal bool IsDynamic { get; set; }
+
         /// <summary>
         /// Gets or sets the local-space axis-aligned bounding box. Setting this also updates <see cref="BoundingBox"/>.
         /// </summary>
