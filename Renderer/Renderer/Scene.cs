@@ -242,9 +242,13 @@ namespace ValveResourceFormat.Renderer
 
         private readonly List<SceneNode> staticNodesToUpdate = [];
 
-        internal IReadOnlyList<SceneNode> StaticNodes => staticNodes;
+        // Lights of each partition in the order they were added, so per frame light passes skip the other nodes
+        private readonly List<SceneLight> staticLights = [];
+        private readonly List<SceneLight> dynamicLights = [];
 
-        internal IReadOnlyList<SceneNode> DynamicNodes => dynamicNodes;
+        internal IReadOnlyList<SceneLight> StaticLights => staticLights;
+
+        internal IReadOnlyList<SceneLight> DynamicLights => dynamicLights;
 
         internal int NodeCount => staticNodes.Count + dynamicNodes.Count;
 
@@ -385,6 +389,12 @@ namespace ValveResourceFormat.Renderer
                     staticNodesToUpdate.Add(node);
                 }
             }
+
+            if (node is SceneLight light)
+            {
+                var lights = dynamic ? dynamicLights : staticLights;
+                lights.Add(light);
+            }
         }
 
         /// <summary>
@@ -416,6 +426,12 @@ namespace ValveResourceFormat.Renderer
             }
 
             node.DetachFromParent();
+
+            if (node is SceneLight light)
+            {
+                var lights = dynamic ? dynamicLights : staticLights;
+                lights.Remove(light);
+            }
 
             if (dynamic)
             {
@@ -501,6 +517,8 @@ namespace ValveResourceFormat.Renderer
             dynamicNodes.Clear();
             staticNodes.Clear();
             staticNodesToUpdate.Clear();
+            dynamicLights.Clear();
+            staticLights.Clear();
 
             foreach (var node in nodes)
             {

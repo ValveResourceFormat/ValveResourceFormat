@@ -833,24 +833,18 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
             var cameraPosition = camera.Location;
             UpdateFogFrustum(camera);
 
-            var staticNodes = scene.StaticNodes;
+            var staticLights = scene.StaticLights;
 
-            for (var i = 0; i < staticNodes.Count; i++)
+            for (var i = 0; i < staticLights.Count; i++)
             {
-                if (staticNodes[i] is SceneLight light)
-                {
-                    AddViewLight(light, cameraPosition);
-                }
+                AddViewLight(staticLights[i], cameraPosition);
             }
 
-            var dynamicNodes = scene.DynamicNodes;
+            var dynamicLights = scene.DynamicLights;
 
-            for (var i = 0; i < dynamicNodes.Count; i++)
+            for (var i = 0; i < dynamicLights.Count; i++)
             {
-                if (dynamicNodes[i] is SceneLight light)
-                {
-                    AddViewLight(light, cameraPosition);
-                }
+                AddViewLight(dynamicLights[i], cameraPosition);
             }
 
             lightCandidates.Sort(static (a, b) =>
@@ -987,24 +981,18 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
         // The lights that reach into the fog, the baked ones first and each group nearest first
         private void CollectNearbyLights(Scene scene, Vector3 cameraPosition)
         {
-            var staticNodes = scene.StaticNodes;
+            var staticLights = scene.StaticLights;
 
-            for (var i = 0; i < staticNodes.Count; i++)
+            for (var i = 0; i < staticLights.Count; i++)
             {
-                if (staticNodes[i] is SceneLight light)
-                {
-                    AddNearbyLight(light, cameraPosition);
-                }
+                AddNearbyLight(staticLights[i], cameraPosition);
             }
 
-            var dynamicNodes = scene.DynamicNodes;
+            var dynamicLights = scene.DynamicLights;
 
-            for (var i = 0; i < dynamicNodes.Count; i++)
+            for (var i = 0; i < dynamicLights.Count; i++)
             {
-                if (dynamicNodes[i] is SceneLight light)
-                {
-                    AddNearbyLight(light, cameraPosition);
-                }
+                AddNearbyLight(dynamicLights[i], cameraPosition);
             }
 
             lightCandidates.Sort(static (a, b) =>
