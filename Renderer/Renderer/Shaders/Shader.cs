@@ -771,15 +771,19 @@ namespace ValveResourceFormat.Renderer.Shaders
         /// </remarks>
         /// <param name="name">The sampler uniform name.</param>
         /// <param name="texture">The texture to sample.</param>
+        /// <param name="sampler">
+        /// A sampler object a packed sampler reads the texture through, or 0 for the texture's own parameters. A
+        /// sampler on a texture unit reads through whatever sampler object is bound to the unit.
+        /// </param>
         /// <returns><see langword="true"/> if the texture was set; otherwise <see langword="false"/>.</returns>
-        public bool SetTexture(string name, RenderTexture? texture)
+        public bool SetTexture(string name, RenderTexture? texture, int sampler = 0)
         {
             if (texture == null)
             {
                 return false;
             }
 
-            if (Default.SetTexture(name, texture))
+            if (Default.SetTexture(name, texture, sampler))
             {
                 return true;
             }

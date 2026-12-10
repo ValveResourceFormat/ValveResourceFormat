@@ -742,7 +742,10 @@ namespace ValveResourceFormat.Renderer.Materials
         /// SetUniform write. Returns false when the shader does not pack that sampler, leaving the caller to
         /// bind a texture unit.
         /// </summary>
-        internal bool SetTexture(string name, RenderTexture texture)
+        /// <param name="name">The sampler uniform name.</param>
+        /// <param name="texture">The texture to sample.</param>
+        /// <param name="sampler">A sampler object to read the texture through, or 0 for its own parameters.</param>
+        internal bool SetTexture(string name, RenderTexture texture, int sampler = 0)
         {
             AssertGlobalsAreForThisShader();
 
@@ -751,7 +754,7 @@ namespace ValveResourceFormat.Renderer.Materials
                 return false;
             }
 
-            EnsureGlobals(Shader).SetHandle(constant, ResolveSampler(Shader, constant, texture).GetBindlessHandle());
+            EnsureGlobals(Shader).SetHandle(constant, ResolveSampler(Shader, constant, texture).GetBindlessHandle(sampler));
             return true;
         }
 
