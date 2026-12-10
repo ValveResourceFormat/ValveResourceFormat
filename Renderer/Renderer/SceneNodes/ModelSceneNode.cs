@@ -322,6 +322,11 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             AnimationController.ModelToWorld = Transform;
             var animationUpdated = AnimationController.Update(context.Timestep);
 
+            if (AnimationController.HasEventSounds)
+            {
+                Scene.QueueEventSounds(this);
+            }
+
             if (!animationUpdated)
             {
                 return;
@@ -705,6 +710,8 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             {
                 renderer.SetSkinningActive(isPosed && IsAnimated);
             }
+
+            Scene.RewriteDrawEntries(this);
         }
 
         /// <summary>

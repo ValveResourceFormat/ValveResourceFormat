@@ -326,15 +326,14 @@ public class Timings
 
         region.Pending[slot] = false;
 
-        GL.GetQueryObject(region.EndQueries[slot], GetQueryObjectParam.QueryResultAvailable, out int available);
+        // A result that has not landed reads as zero
+        GL.GetQueryObject(region.StartQueries[slot], GetQueryObjectParam.QueryResultNoWait, out long startTimestampGpu);
+        GL.GetQueryObject(region.EndQueries[slot], GetQueryObjectParam.QueryResultNoWait, out long endTimestampGpu);
 
-        if (available == 0)
+        if (startTimestampGpu == 0 || endTimestampGpu == 0)
         {
             return false;
         }
-
-        GL.GetQueryObject(region.StartQueries[slot], GetQueryObjectParam.QueryResult, out long startTimestampGpu);
-        GL.GetQueryObject(region.EndQueries[slot], GetQueryObjectParam.QueryResult, out long endTimestampGpu);
 
         region.GpuMs = (endTimestampGpu - startTimestampGpu) / 1_000_000.0; // convert nanoseconds to milliseconds
         return true;

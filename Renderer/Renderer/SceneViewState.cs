@@ -76,12 +76,19 @@ public sealed class SceneViewState
 
     private readonly List<SceneNode> cullResults = [];
     private int staticCullCount;
+    private int staticPvsCulledCount;
+
+    // The Scene.IndirectFragmentSet indices in the frustum and PVS, for a view that leaves the fragments to the GPU cull
+    private readonly List<int> indirectFragments = [];
+    private int indirectFragmentPvsCulledCount;
 
     /// <summary>How many requests in the translucent list come from the static part of the cull results, which draw first.</summary>
     private int staticTranslucentCount;
     private readonly Plane[] lastFrustumPlanes = new Plane[6];
     private bool hasLastFrustum;
     private bool lastIncludedStatic;
+    private bool lastVisitedIndirectFragments;
+    private ReadOnlyMemory<byte> lastPvs;
     private int lastSpatialSetVersion = -1;
 
     /// <summary>One request list per <see cref="RenderPass"/>, looked up by array index as it is read for every draw.</summary>
@@ -135,7 +142,8 @@ public sealed class SceneViewState
     /// <summary>Visible nodes that draw themselves, listed once each however many passes they draw in.</summary>
     private readonly List<SceneNode> customBufferNodes = [];
 
-    private readonly HashSet<SceneAggregate> aggregatesWithVisibleFragments = [];
+    /// <summary>Aggregates queued for indirect draws this frame.</summary>
+    private readonly HashSet<SceneAggregate> visibleAggregates = [];
 
     private readonly Dictionary<DepthOnlyBucket, List<MeshBatchRenderer.Request>> depthOnlyDraws = CreateDepthOnlyBuckets();
 
@@ -239,20 +247,29 @@ public sealed class SceneViewState
     }
 
     /// <summary>
-    /// Returns all scene nodes whose bounding boxes intersect the given frustum, caching static results across frames when the frustum is unchanged.
+    /// Returns all scene nodes whose bounding boxes intersect the given frustum, caching static results across frames when the frustum and <see cref="Pvs"/> are unchanged.
     /// </summary>
     /// <param name="frustum">The view frustum to test against.</param>
     /// <param name="includeStatic">Whether to include static nodes.</param>
-    /// <returns>A list of scene nodes in the frustum, before the PVS and visibility box tests (valid until the next call to this method).</returns>
+    /// <returns>
+    /// A list of scene nodes in the frustum, static ones first (valid until the next call to this method). The static ones
+    /// already passed the <see cref="Pvs"/> test; no node passed the visibility box test yet. A camera view that draws
+    /// aggregates indirectly gets none of the fragments they draw.
+    /// </returns>
     public List<SceneNode> GetFrustumCullResults(Frustum frustum, bool includeStatic = true)
     {
+        // Without indirect draws the fragments draw one by one, and shadow views fit their depth range to them
+        var visitsIndirectFragments = collectsShadowCasters || !Scene.DrawMeshletsIndirect;
+
         // Optimization: Do not clear static culled results from last frame if the frustum did not change
-        if (!hasLastFrustum || lastIncludedStatic != includeStatic || !frustum.Planes.AsSpan().SequenceEqual(lastFrustumPlanes)
-            || lastSpatialSetVersion != Scene.SpatialSetVersion)
+        if (!hasLastFrustum || lastIncludedStatic != includeStatic || lastVisitedIndirectFragments != visitsIndirectFragments
+            || !frustum.Planes.AsSpan().SequenceEqual(lastFrustumPlanes) || !lastPvs.Equals(Pvs) || lastSpatialSetVersion != Scene.SpatialSetVersion)
         {
             frustum.Planes.CopyTo(lastFrustumPlanes, 0);
             hasLastFrustum = true;
             lastIncludedStatic = includeStatic;
+            lastVisitedIndirectFragments = visitsIndirectFragments;
+            lastPvs = Pvs;
             lastSpatialSetVersion = Scene.SpatialSetVersion;
 
             cullResults.Clear();
@@ -263,9 +280,22 @@ public sealed class SceneViewState
                 cullResults.Capacity = Math.Max(cullResults.Capacity, Scene.NodeCount + 100);
             }
 
+            staticPvsCulledCount = 0;
+            indirectFragmentPvsCulledCount = 0;
+            indirectFragments.Clear();
+
             if (includeStatic)
             {
-                Scene.StaticSet.Query(frustum, cullResults);
+                staticPvsCulledCount = Scene.StaticSet.Query(frustum, cullResults, Pvs.Span);
+
+                if (visitsIndirectFragments)
+                {
+                    staticPvsCulledCount += Scene.IndirectFragmentSet.Query(frustum, cullResults, Pvs.Span);
+                }
+                else
+                {
+                    indirectFragmentPvsCulledCount = Scene.IndirectFragmentSet.Query(frustum, indirectFragments, Pvs.Span);
+                }
             }
 
             staticCullCount = cullResults.Count;
@@ -287,6 +317,9 @@ public sealed class SceneViewState
         VisibilityBox,
     }
 
+    /// <param name="node">The node to test.</param>
+    /// <param name="pvs">The visibility row to test the node against, empty for a static node the cull results already tested.</param>
+    /// <param name="boxes">The visibility boxes to test the node against, if any.</param>
     private NodeCull TestNodeCull(SceneNode node, ReadOnlySpan<byte> pvs, VisibilityBoxCuller? boxes)
     {
         // A node faded out entirely is culled in every view, shadows included
@@ -381,6 +414,12 @@ public sealed class SceneViewState
             {
                 var material = request.Call.Material;
 
+                // The bloom amount map draws the aggregate through its indirect draws, as the opaque pass does
+                if (material.Shader.OverridesBloomAmount)
+                {
+                    bloomAmountRenderList.Add(request);
+                }
+
                 if (material.IsOverlay)
                 {
                     renderPass = RenderPass.StaticOverlay;
@@ -402,11 +441,10 @@ public sealed class SceneViewState
             }
         }
 
-        // A fragment of an aggregate drawn by indirect draws is queued here too, as those cannot draw into this map
         var isOpaqueDraw = renderPass is RenderPass.Opaque or RenderPass.OpaqueFragments;
         var isViewmodel = (request.Node.RenderPasses & CustomRenderPasses.Viewmodel) != 0;
 
-        if (isOpaqueDraw && !isViewmodel && request.Call.Material.Shader.OverridesBloomAmount)
+        if (isOpaqueDraw && !isViewmodel && request.Call.Material.Shader.OverridesBloomAmount && !IsDrawnByAggregate(request.Node))
         {
             bloomAmountRenderList.Add(request);
         }
@@ -541,12 +579,11 @@ public sealed class SceneViewState
         var visibleNodes = GetFrustumCullResults(frustum);
         var pvs = Pvs.Span;
 
-        PerfStats.Active.Count(Counter.SceneObjectInView, visibleNodes.Count);
+        PerfStats.Active.Count(Counter.SceneObjectInView, visibleNodes.Count + staticPvsCulledCount + indirectFragments.Count + indirectFragmentPvsCulledCount);
+        PerfStats.Active.Count(Counter.SceneObjectCulledByPvs, staticPvsCulledCount + indirectFragmentPvsCulledCount);
 
-        aggregatesWithVisibleFragments.Clear();
-
-        // Fragments of one aggregate are mostly adjacent, so this skips the repeated set lookups
-        SceneAggregate? lastFragmentParent = null;
+        visibleAggregates.Clear();
+        MarkIndirectFragments();
 
         var translucentList = renderLists[RenderPass.Translucent];
         staticTranslucentCount = 0;
@@ -563,7 +600,7 @@ public sealed class SceneViewState
             // The viewmodel is drawn at the eye, not where it is placed
             var boxes = (node.RenderPasses & CustomRenderPasses.Viewmodel) != 0 ? null : VisibilityBoxes;
 
-            switch (TestNodeCull(node, pvs, boxes))
+            switch (TestNodeCull(node, nodeIndex < staticCullCount ? default : pvs, boxes))
             {
                 case NodeCull.Hidden:
                     continue;
@@ -582,29 +619,9 @@ public sealed class SceneViewState
             // Most visible nodes of a world are fragments, so test the sealed type first
             if (node is SceneAggregate.Fragment fragment)
             {
-                var parent = fragment.Parent;
-
-                if (!parent.IsFragmentInActiveLod(fragment))
+                if (!fragment.Parent.IsFragmentInActiveLod(fragment))
                 {
                     continue;
-                }
-
-                if (parent != lastFragmentParent)
-                {
-                    lastFragmentParent = parent;
-
-                    var isFirstVisibleFragment = aggregatesWithVisibleFragments.Add(parent);
-
-                    // The first visible fragment queues the indirect draw of its aggregate
-                    if (isFirstVisibleFragment && IsDrawnByAggregate(fragment))
-                    {
-                        Add(new MeshBatchRenderer.Request
-                        {
-                            Mesh = parent.RenderMesh,
-                            Call = parent.RenderMesh.DrawCallsOpaque[0],
-                            Node = parent,
-                        }, RenderPass.OpaqueAggregate);
-                    }
                 }
 
                 Add(new MeshBatchRenderer.Request
@@ -669,6 +686,17 @@ public sealed class SceneViewState
                             Node = node,
                         }, RenderPass.Opaque);
                     }
+                }
+                else if (Scene.DrawMeshletsIndirect && aggregate.CanDrawIndirect)
+                {
+                    visibleAggregates.Add(aggregate);
+
+                    Add(new MeshBatchRenderer.Request
+                    {
+                        Mesh = aggregate.RenderMesh,
+                        Call = aggregate.RenderMesh.DrawCallsOpaque[0],
+                        Node = node,
+                    }, RenderPass.OpaqueAggregate);
                 }
             }
             else if (node is ShapeSceneNode { ToolsMaterial: { } toolsMaterial } && !Scene.IsDrawn(toolsMaterial, node))
@@ -767,6 +795,43 @@ public sealed class SceneViewState
         }
     }
 
+    /// <summary>
+    /// Marks the indirectly drawn fragments in the frustum that the PVS and visibility boxes keep, and adds their
+    /// texture demand. The GPU culls them, so the view only reads their nodes while measuring texture demand.
+    /// </summary>
+    private void MarkIndirectFragments()
+    {
+        if (!cpuVisibleActive && demandedTextures == null)
+        {
+            return;
+        }
+
+        var fragments = Scene.IndirectFragmentSet;
+        var boxes = VisibilityBoxes.IsActive ? VisibilityBoxes : null;
+
+        foreach (var index in indirectFragments)
+        {
+            if (boxes != null && boxes.IsCulled(fragments.GetBounds(index)))
+            {
+                PerfStats.Active.Count(Counter.SceneObjectCulledByVisibilityBox, 1);
+                continue;
+            }
+
+            var id = fragments.GetNodeId(index);
+
+            if (cpuVisibleActive && id < (uint)Scene.ObjectEntryCount)
+            {
+                MathUtils.SetBit(cpuVisibleBits, (int)id);
+            }
+
+            if (demandedTextures != null && fragments.GetNode(index) is SceneAggregate.Fragment { Visible: true } fragment
+                && fragment.Parent.IsFragmentInActiveLod(fragment) && Scene.IsDrawn(fragment.DrawCall.Material, fragment))
+            {
+                demandedTextures.AddDemand(fragment, fragment.DrawCall);
+            }
+        }
+    }
+
     private void EnsureIndirectDrawBuffers()
     {
         if (indirectLayoutVersion == Scene.IndirectLayoutVersion)
@@ -823,8 +888,7 @@ public sealed class SceneViewState
             depthMax = Math.Max(depthMax, center + extent);
         }
 
-        // IDs start at 1
-        visibleWords = MathUtils.DivideRoundUp(Scene.NodeCount + 1, 32);
+        visibleWords = MathUtils.DivideRoundUp(Math.Max(Scene.ObjectEntryCount, 1), 32);
 
         if (visibleBits.Length < visibleWords)
         {
@@ -846,10 +910,15 @@ public sealed class SceneViewState
         }
 
         var pvs = Pvs.Span;
+        var casterCandidates = GetFrustumCullResults(frustum, includeStatic);
 
-        foreach (var node in GetFrustumCullResults(frustum, includeStatic))
+        PerfStats.Active.Count(Counter.ShadowCasterCulledByPvs, staticPvsCulledCount);
+
+        for (var nodeIndex = 0; nodeIndex < casterCandidates.Count; nodeIndex++)
         {
-            switch (TestNodeCull(node, pvs, boxes))
+            var node = casterCandidates[nodeIndex];
+
+            switch (TestNodeCull(node, nodeIndex < staticCullCount ? default : pvs, boxes))
             {
                 case NodeCull.Hidden:
                     continue;
@@ -1438,7 +1507,7 @@ public sealed class SceneViewState
 
     /// <summary>
     /// Renders the opaque first-person viewmodel layer collected during <see cref="CollectSceneDrawCalls"/>.
-    /// Rendered after the main scene and its translucents. A reserved near depth range keeps the layer in front of world geometry.
+    /// Rendered before the main scene, so the world behind it is not shaded. A reserved near depth range keeps the layer in front of world geometry.
     /// </summary>
     /// <param name="renderContext">The render context for this pass, expected to use the dedicated viewmodel camera and depth range.</param>
     /// <param name="depthOnlyShader">Optional depth-only shader; <see langword="null"/> for a pass that replaces material shaders.</param>
@@ -1522,6 +1591,12 @@ public sealed class SceneViewState
     /// <param name="renderContext">The render context for this pass.</param>
     public void RenderBloomAmountLayer(Scene.RenderContext renderContext)
     {
+        // Reuses the indirect draws the opaque pass culled for this view
+        if (Scene.DrawMeshletsIndirect)
+        {
+            BindIndirectDrawBuffers();
+        }
+
         renderContext.RenderPass = RenderPass.Opaque;
         renderContext.Layer = RenderLayer.BloomAmount;
         MeshBatchRenderer.Render(bloomAmountRenderList, renderContext);
@@ -1598,7 +1673,7 @@ public sealed class SceneViewState
         foreach (var node in nodes)
         {
             if (IsDrawnByAggregate(node) && node is SceneAggregate.Fragment fragment
-                && aggregatesWithVisibleFragments.Contains(fragment.Parent) && fragment.Parent.IsFragmentInActiveLod(fragment)
+                && visibleAggregates.Contains(fragment.Parent) && fragment.Parent.IsFragmentInActiveLod(fragment)
                 && Scene.IsDrawn(fragment.DrawCall.Material, fragment))
             {
                 nodeDraws.Add(new MeshBatchRenderer.Request { Mesh = fragment.RenderMesh, Call = fragment.DrawCall, Node = fragment });

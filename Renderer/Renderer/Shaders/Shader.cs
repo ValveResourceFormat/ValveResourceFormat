@@ -80,6 +80,14 @@ namespace ValveResourceFormat.Renderer.Shaders
                 Default.IntParams.Clear();
                 Default.VectorParams.Clear();
                 Default.Matrices.Clear();
+                Default.Textures.Clear();
+
+                // Block members are not reported as uniforms, so unlike the loose samplers
+                // StoreUniformLocations picks up, these are seeded from the layout.
+                foreach (var sampler in value.Samplers)
+                {
+                    Default.Textures[sampler.Name] = MaterialLoader.GetDefaultTexture(sampler.Name, sampler.Sampler);
+                }
 
                 AddDefaults(value);
                 AddDefaults(expressionInputs);
@@ -753,15 +761,31 @@ namespace ValveResourceFormat.Renderer.Shaders
             return textureUnits.GetValueOrDefault(name, -1);
         }
 
-        /// <summary>Binds a texture to the unit of the named sampler uniform, returning <see langword="false"/> if the texture or sampler is absent.</summary>
+        /// <summary>
+        /// Points the named sampler at a texture, returning <see langword="false"/> if the texture or the sampler is absent.
+        /// </summary>
+        /// <remarks>
+        /// A packed sampler's handle goes into the constant buffer of <see cref="Default"/>, which a draw reads only
+        /// while no material is bound; set a material's textures on the material. The rest are bound to their
+        /// texture unit.
+        /// </remarks>
         /// <param name="name">The sampler uniform name.</param>
-        /// <param name="texture">The texture to bind.</param>
-        /// <returns><see langword="true"/> if the texture was bound; otherwise <see langword="false"/>.</returns>
-        public bool SetTexture(string name, RenderTexture? texture)
+        /// <param name="texture">The texture to sample.</param>
+        /// <param name="sampler">
+        /// A sampler object a packed sampler reads the texture through, or 0 for the texture's own parameters. A
+        /// sampler on a texture unit reads through whatever sampler object is bound to the unit.
+        /// </param>
+        /// <returns><see langword="true"/> if the texture was set; otherwise <see langword="false"/>.</returns>
+        public bool SetTexture(string name, RenderTexture? texture, int sampler = 0)
         {
             if (texture == null)
             {
                 return false;
+            }
+
+            if (Default.SetTexture(name, texture, sampler))
+            {
+                return true;
             }
 
             var unit = GetTextureUnit(name);

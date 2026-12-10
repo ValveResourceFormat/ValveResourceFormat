@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace ValveResourceFormat.Renderer
 {
     /// <summary>
@@ -7,12 +9,22 @@ namespace ValveResourceFormat.Renderer
     public class SpatialNodeSet
     {
         private SceneNode[] nodes = [];
+
+        // Node IDs at insertion, which the scene assigns before building its sets
+        private uint[] ids = [];
         private float[] centerX = [];
         private float[] centerY = [];
         private float[] centerZ = [];
         private float[] extentX = [];
         private float[] extentY = [];
         private float[] extentZ = [];
+
+        // Vis clusters of each node as a range of visClusters, empty for a node the PVS never culls
+        private int[] visClusterStart = [];
+        private int[] visClusterCount = [];
+        private readonly List<ushort> visClusters = [];
+
+        private readonly List<int> queryIndices = [];
 
         /// <summary>Gets the number of nodes in the set.</summary>
         public int Count { get; private set; }
@@ -30,18 +42,26 @@ namespace ValveResourceFormat.Renderer
             }
 
             Count = 0;
+            visClusters.Clear();
         }
 
         /// <summary>Adds a node to the set and records its current bounds.</summary>
-        public void Insert(SceneNode node)
+        /// <param name="node">The node to add.</param>
+        /// <param name="nodeVisClusters">The vis clusters the node touches, for a <see cref="Query(Frustum, List{int}, ReadOnlySpan{byte})"/> with a PVS. Empty for a node the PVS never culls.</param>
+        public void Insert(SceneNode node, ReadOnlySpan<ushort> nodeVisClusters = default)
         {
             ArgumentNullException.ThrowIfNull(node);
 
             EnsureCapacity(Count + 1);
 
             nodes[Count] = node;
+            ids[Count] = node.Id;
             node.SpatialSetIndex = Count;
             WriteBounds(Count, node.BoundingBox);
+
+            visClusterStart[Count] = visClusters.Count;
+            visClusterCount[Count] = nodeVisClusters.Length;
+            visClusters.AddRange(nodeVisClusters);
 
             Count++;
         }
@@ -89,20 +109,50 @@ namespace ValveResourceFormat.Renderer
             capacity = MathUtils.AlignUp(capacity, Vector<float>.Count);
 
             Array.Resize(ref nodes, capacity);
+            Array.Resize(ref ids, capacity);
             Array.Resize(ref centerX, capacity);
             Array.Resize(ref centerY, capacity);
             Array.Resize(ref centerZ, capacity);
             Array.Resize(ref extentX, capacity);
             Array.Resize(ref extentY, capacity);
             Array.Resize(ref extentZ, capacity);
+            Array.Resize(ref visClusterStart, capacity);
+            Array.Resize(ref visClusterCount, capacity);
+        }
+
+        /// <summary>Appends every node whose bounds intersect the frustum and that the PVS does not hide.</summary>
+        /// <param name="frustum">The frustum to test against.</param>
+        /// <param name="results">The list to append the nodes to.</param>
+        /// <param name="pvs">The visibility row to test the vis clusters given to <see cref="Insert"/> against, empty to skip the test.</param>
+        /// <returns>How many nodes in the frustum the PVS hid.</returns>
+        public int Query(Frustum frustum, List<SceneNode> results, ReadOnlySpan<byte> pvs = default)
+        {
+            ArgumentNullException.ThrowIfNull(results);
+
+            queryIndices.Clear();
+            var pvsCulled = Query(frustum, queryIndices, pvs);
+
+            foreach (var index in queryIndices)
+            {
+                results.Add(nodes[index]);
+            }
+
+            return pvsCulled;
         }
 
         /// <summary>
-        /// Appends every node whose bounds intersect the frustum, testing a vector of nodes at a time.
+        /// Appends the index of every node whose bounds intersect the frustum and that the PVS does not hide,
+        /// testing a vector of nodes at a time.
         /// </summary>
-        public void Query(Frustum frustum, List<SceneNode> results)
+        /// <param name="frustum">The frustum to test against.</param>
+        /// <param name="results">The list to append the indices to, for <see cref="GetNode"/>, <see cref="GetNodeId"/> and <see cref="GetBounds(int)"/>.</param>
+        /// <param name="pvs">The visibility row to test the vis clusters given to <see cref="Insert"/> against, empty to skip the test.</param>
+        /// <returns>How many nodes in the frustum the PVS hid.</returns>
+        public int Query(Frustum frustum, List<int> results, ReadOnlySpan<byte> pvs = default)
         {
             ArgumentNullException.ThrowIfNull(results);
+
+            var pvsCulled = 0;
 
             var planes = frustum.Planes;
             var width = Vector<float>.Count;
@@ -151,7 +201,7 @@ namespace ValveResourceFormat.Renderer
                 {
                     if (outside[lane] == 0)
                     {
-                        results.Add(nodes[i + lane]);
+                        AddIfInPvs(i + lane, pvs, results, ref pvsCulled);
                     }
                 }
             }
@@ -160,8 +210,24 @@ namespace ValveResourceFormat.Renderer
             {
                 if (frustum.Intersects(GetBounds(i)))
                 {
-                    results.Add(nodes[i]);
+                    AddIfInPvs(i, pvs, results, ref pvsCulled);
                 }
+            }
+
+            return pvsCulled;
+        }
+
+        private void AddIfInPvs(int index, ReadOnlySpan<byte> pvs, List<int> results, ref int pvsCulled)
+        {
+            var clusters = CollectionsMarshal.AsSpan(visClusters).Slice(visClusterStart[index], visClusterCount[index]);
+
+            if (Scene.IsInPvs(clusters, pvs))
+            {
+                results.Add(index);
+            }
+            else
+            {
+                pvsCulled++;
             }
         }
 
@@ -244,7 +310,14 @@ namespace ValveResourceFormat.Renderer
             return bounds;
         }
 
-        private AABB GetBounds(int index)
+        /// <summary>Gets the node at an index of the set.</summary>
+        public SceneNode GetNode(int index) => nodes[index];
+
+        /// <summary>Gets the ID of the node at an index of the set, without reading the node.</summary>
+        public uint GetNodeId(int index) => ids[index];
+
+        /// <summary>Gets the bounds stored for the node at an index of the set, without reading the node.</summary>
+        public AABB GetBounds(int index)
         {
             var center = new Vector3(centerX[index], centerY[index], centerZ[index]);
             var extent = new Vector3(extentX[index], extentY[index], extentZ[index]);

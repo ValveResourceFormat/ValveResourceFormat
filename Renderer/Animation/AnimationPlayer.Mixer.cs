@@ -315,7 +315,7 @@ namespace ValveResourceFormat.Renderer
 
             IsPaused = allPaused;
 
-            UpdateActiveClipSounds();
+            clipSoundsAdvanced = true;
 
             if (activeClip.Transition == ClipTransition.Crossfade && previousClip != null)
             {

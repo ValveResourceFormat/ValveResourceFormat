@@ -204,8 +204,27 @@ namespace ValveResourceFormat.Renderer.Materials
         /// Gets whether this material can perform early depth priming and then shade with Equal comparison.
         /// An alpha-tested material is primed even when it opts out of the depth prepass.
         /// </summary>
-        public bool CanPrimeDepth => !IsOverlay && !disableDepthTest && !HasInterior
-            && (IsAlphaTest || (IntParams.GetValueOrDefault("F_NO_Z_PREPASS") == 0 && IntParams.GetValueOrDefault("F_DISABLE_Z_PREPASS") == 0));
+        public bool CanPrimeDepth => !IsOverlay && !disableDepthTest && !HasInterior && (IsAlphaTest || !OptsOutOfZPrepass);
+
+        // Read per draw while collecting, so the two lookups are redone only when the int params change
+        private bool OptsOutOfZPrepass
+        {
+            get
+            {
+                if (optsOutOfZPrepassVersion != IntParams.Version || !optsOutOfZPrepassKnown)
+                {
+                    optsOutOfZPrepass = IntParams.GetValueOrDefault("F_NO_Z_PREPASS") != 0 || IntParams.GetValueOrDefault("F_DISABLE_Z_PREPASS") != 0;
+                    optsOutOfZPrepassVersion = IntParams.Version;
+                    optsOutOfZPrepassKnown = true;
+                }
+
+                return optsOutOfZPrepass;
+            }
+        }
+
+        private bool optsOutOfZPrepass;
+        private bool optsOutOfZPrepassKnown;
+        private uint optsOutOfZPrepassVersion;
 
         private readonly RendererContext? Context;
 
@@ -418,6 +437,33 @@ namespace ValveResourceFormat.Renderer.Materials
             EnsureGlobals(shader, attributes).Bind();
         }
 
+        // Rewrites the handles of textures whose storage or mip range changed since the fill, as streaming does
+        private static void RefreshSamplerHandles(Globals buffer, List<SamplerHandleSource> handles)
+        {
+            var sources = CollectionsMarshal.AsSpan(handles);
+
+            for (var i = 0; i < sources.Length; i++)
+            {
+                ref var source = ref sources[i];
+
+                if (source.Texture.HandleVersion == source.Version)
+                {
+                    continue;
+                }
+
+                source.Version = source.Texture.HandleVersion;
+                buffer.SetHandle(source.Member, source.Texture.GetBindlessHandle(source.Sampler));
+            }
+        }
+
+        internal struct SamplerHandleSource(GlobalsMember member, RenderTexture texture, int sampler)
+        {
+            public readonly GlobalsMember Member = member;
+            public readonly RenderTexture Texture = texture;
+            public readonly int Sampler = sampler;
+            public uint Version = texture.HandleVersion;
+        }
+
         /// <summary>A constant buffer and what it was last filled from.</summary>
         internal sealed class GlobalsState(Globals buffer)
         {
@@ -428,6 +474,7 @@ namespace ValveResourceFormat.Renderer.Materials
             public float EvaluatedTime { get; set; }
             public uint EvaluatedGlobalAttributesVersion { get; set; }
             public bool ExpressionsConstant { get; set; }
+            public List<SamplerHandleSource> SamplerHandles { get; } = [];
         }
 
         // Own buffer, or one baked with node attributes
@@ -450,14 +497,18 @@ namespace ValveResourceFormat.Renderer.Materials
 
                 buffer.BeginFill(layout);
                 SetParams(shader, buffer);
-            }
-            else if (state.ExpressionsConstant
-                || (state.EvaluatedTime == expressionContext.Time && state.EvaluatedGlobalAttributesVersion == globalAttributesVersion))
-            {
-                return buffer;
+                FillSamplerHandles(shader, layout, buffer, state.SamplerHandles);
             }
             else
             {
+                RefreshSamplerHandles(buffer, state.SamplerHandles);
+
+                if (state.ExpressionsConstant
+                    || (state.EvaluatedTime == expressionContext.Time && state.EvaluatedGlobalAttributesVersion == globalAttributesVersion))
+                {
+                    return buffer;
+                }
+
                 // Expressions that read time or attributes are evaluated again once per frame
                 buffer.BeginUpdate();
             }
@@ -519,6 +570,89 @@ namespace ValveResourceFormat.Renderer.Materials
                     buffer.SetMatrix(constant, value);
                 }
             }
+        }
+
+        /// <summary>
+        /// Writes a handle for every sampler the layout packs, not just the ones this material has a texture
+        /// for: the rest hold no handle at all, and sampling one of those is not survivable.
+        /// </summary>
+        private void FillSamplerHandles(Shader shader, GlobalsLayout layout, Globals buffer, List<SamplerHandleSource> handles)
+        {
+            handles.Clear();
+
+            if (layout.Samplers.Count == 0)
+            {
+                return;
+            }
+
+            var userConfigSampler = GetUserConfigSampler(shader);
+
+            foreach (var member in layout.Samplers)
+            {
+                if (!Textures.TryGetValue(member.Name, out var texture))
+                {
+                    shader.Default.Textures.TryGetValue(member.Name, out texture);
+                }
+
+                var sampler = userConfigSampler != 0 && shader.SamplerUserConfigUniforms.Contains(member.Name)
+                    ? userConfigSampler
+                    : 0;
+
+                var resolved = ResolveSampler(shader, member, texture);
+                buffer.SetHandle(member, resolved.GetBindlessHandle(sampler));
+                handles.Add(new SamplerHandleSource(member, resolved, sampler));
+            }
+        }
+
+        /// <summary>
+        /// The texture to sample through a packed sampler, substituting the null texture of its type for a
+        /// missing, wrong target or deleted one. Sampling any of those three is undefined.
+        /// </summary>
+        private static RenderTexture ResolveSampler(Shader shader, in GlobalsMember member, RenderTexture? texture)
+        {
+            if (texture == null)
+            {
+                return shader.MaterialLoader.GetNullTexture(member.Sampler);
+            }
+
+            // A zero handle is a texture the teardown order let the material outlive.
+            if (texture.Handle != 0 && texture.Target == MaterialLoader.GetTextureTarget(member.Sampler))
+            {
+                return texture;
+            }
+
+            Debug.Assert(texture.Handle == 0,
+                $"'{member.Name}' in '{shader.Name}' is a {member.Sampler} sampler, but a {texture.Target} texture was set on it.");
+
+            return shader.MaterialLoader.GetNullTexture(member.Sampler);
+        }
+
+        /// <summary>
+        /// The sampler object holding this material's address modes, which the <c>Sampler(UserConfig)</c>
+        /// samplers are read through, or 0 when the defaults will do.
+        /// </summary>
+        private int GetUserConfigSampler(Shader shader)
+        {
+            if (shader.SamplerUserConfigUniforms.Count == 0)
+            {
+                return 0;
+            }
+
+            var addressModeU = ToAddressMode(IntParams.GetValueOrDefault("g_nTextureAddressModeU"));
+            var addressModeV = ToAddressMode(IntParams.GetValueOrDefault("g_nTextureAddressModeV"));
+
+            // Wrapping on both axes is what the textures already do
+            if (addressModeU == RsTextureAddressMode.Wrap && addressModeV == RsTextureAddressMode.Wrap)
+            {
+                return 0;
+            }
+
+            return MaterialLoader.GetMaterialSampler(addressModeU, addressModeV);
+
+            static RsTextureAddressMode ToAddressMode(long mode)
+                => mode is >= 0 and <= (long)RsTextureAddressMode.MirrorOnce
+                    ? (RsTextureAddressMode)mode
+                    : RsTextureAddressMode.Wrap;
         }
 
         [Conditional("DEBUG")]
@@ -603,6 +737,27 @@ namespace ValveResourceFormat.Renderer.Materials
             }
         }
 
+        /// <summary>
+        /// Writes a packed sampler's handle into this material's buffer, lasting as long as any other
+        /// SetUniform write. Returns false when the shader does not pack that sampler, leaving the caller to
+        /// bind a texture unit.
+        /// </summary>
+        /// <param name="name">The sampler uniform name.</param>
+        /// <param name="texture">The texture to sample.</param>
+        /// <param name="sampler">A sampler object to read the texture through, or 0 for its own parameters.</param>
+        internal bool SetTexture(string name, RenderTexture texture, int sampler = 0)
+        {
+            AssertGlobalsAreForThisShader();
+
+            if (!Shader.GlobalsLayout.Members.TryGetValue(name, out var constant) || constant.Type != GlobalsType.Sampler)
+            {
+                return false;
+            }
+
+            EnsureGlobals(Shader).SetHandle(constant, ResolveSampler(Shader, constant, texture).GetBindlessHandle(sampler));
+            return true;
+        }
+
         /// <summary>Releases the GPU resources this material owns. Safe to call more than once.</summary>
         public void Delete()
         {
@@ -645,7 +800,10 @@ namespace ValveResourceFormat.Renderer.Materials
             depth.FloatParams["g_flAlphaTestReference"] = FloatParams.GetValueOrDefault("g_flAlphaTestReference", 0.5f);
 
             // Without a color texture the alpha test would sample whatever the unit was left holding
-            depthColorTexture = GetColorTexture() ?? Context?.MaterialLoader.GetDefaultColor();
+            depthColorTexture = GetColorTexture() ?? Shader.MaterialLoader.GetDefaultColor();
+
+            // A packed sampler reads its handle out of the depth material's buffer
+            depth.Textures["g_tColor"] = depthColorTexture;
 
             return depth;
         }
@@ -664,7 +822,7 @@ namespace ValveResourceFormat.Renderer.Materials
                 {
                     GetDepthMaterial(shader).BindGlobals(shader);
 
-                    if (depthColorTexture != null)
+                    if (depthColorTexture != null && !shader.GlobalsLayout.Members.ContainsKey("g_tColor"))
                     {
                         shader.SetTexture("g_tColor", depthColorTexture);
                     }
@@ -683,24 +841,9 @@ namespace ValveResourceFormat.Renderer.Materials
 
             boundSamplerUnits.Clear();
 
-            var userConfigSampler = 0;
-            if (shader.SamplerUserConfigUniforms.Count > 0)
-            {
-                var addressModeU = ToAddressMode(IntParams.GetValueOrDefault("g_nTextureAddressModeU"));
-                var addressModeV = ToAddressMode(IntParams.GetValueOrDefault("g_nTextureAddressModeV"));
+            var userConfigSampler = GetUserConfigSampler(shader);
 
-                // Wrapping on both axes is what the textures already do
-                if (addressModeU != RsTextureAddressMode.Wrap || addressModeV != RsTextureAddressMode.Wrap)
-                {
-                    userConfigSampler = MaterialLoader.GetMaterialSampler(addressModeU, addressModeV);
-                }
-
-                static RsTextureAddressMode ToAddressMode(long mode)
-                    => mode is >= 0 and <= (long)RsTextureAddressMode.MirrorOnce
-                        ? (RsTextureAddressMode)mode
-                        : RsTextureAddressMode.Wrap;
-            }
-
+            // Packed samplers have no texture unit, as they are read by handle from the buffer just bound
             foreach (var (name, defaultTexture) in shader.Default.Textures)
             {
                 var unit = shader.GetTextureUnit(name);

@@ -43,6 +43,10 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             lineBuffer = new LineBuffer(Scene.RendererContext, nameof(SkeletonSceneNode));
         }
 
+        // Labels bones with the shared text renderer
+        /// <inheritdoc/>
+        protected internal override bool UpdatesInParallel => false;
+
         /// <inheritdoc/>
         public override void Update(Scene.UpdateContext context)
         {

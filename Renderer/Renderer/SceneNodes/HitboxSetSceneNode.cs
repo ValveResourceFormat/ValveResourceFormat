@@ -121,6 +121,10 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             }
         }
 
+        // Reads the pose of a model that another worker may be placing
+        /// <inheritdoc/>
+        protected internal override bool UpdatesInParallel => false;
+
         /// <inheritdoc/>
         public override void Update(Scene.UpdateContext context)
         {
