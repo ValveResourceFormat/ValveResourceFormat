@@ -1350,11 +1350,6 @@ public abstract partial class BaseEntity
     /// <summary>
     /// Interpolates between the last two ticks and places the entity's nodes where that lands.
     /// </summary>
-    /// <remarks>
-    /// The spatial set entry is moved here rather than in <see cref="Scene.Update"/>, which measures a node's
-    /// bounds around the node's own update. This write happens before that loop runs, so it would measure
-    /// no change and leave the entry stale.
-    /// </remarks>
     internal void Update()
     {
         // A paused world has no span to interpolate across, and reading one would draw every entity at
@@ -1379,7 +1374,6 @@ public abstract partial class BaseEntity
         foreach (var node in placedNodes)
         {
             node.Transform = node.ApplyPlacementScale(GetPlacement(node, Transform));
-            Scene.DynamicSet.Update(node);
         }
     }
 

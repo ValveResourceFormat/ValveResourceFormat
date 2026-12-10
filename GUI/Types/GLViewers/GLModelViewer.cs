@@ -1392,7 +1392,6 @@ namespace GUI.Types.GLViewers
                 }
 
                 node.Transform = transform;
-                node.Scene.DynamicSet.Update(node);
             }
 
             Move(modelSceneNode, transform);

@@ -42,10 +42,29 @@ namespace ValveResourceFormat.Renderer
     public abstract class SceneNode
     {
         /// <summary>Gets or sets the color multiplier this node draws with, in gamma space.</summary>
-        public Vector3 Tint { get; set; } = Vector3.One;
+        public Vector3 Tint
+        {
+            get => tint;
+            set
+            {
+                tint = value;
+                Scene.WriteTint(this);
+            }
+        }
 
         /// <summary>Gets or sets the opacity this node draws with.</summary>
-        public float Alpha { get; set; } = 1f;
+        public float Alpha
+        {
+            get => alpha;
+            set
+            {
+                alpha = value;
+                Scene.WriteTint(this);
+            }
+        }
+
+        private Vector3 tint = Vector3.One;
+        private float alpha = 1f;
 
         /// <summary>Gets or sets <see cref="Tint"/> in XYZ and <see cref="Alpha"/> in W.</summary>
         public Vector4 TintAlpha
@@ -71,8 +90,15 @@ namespace ValveResourceFormat.Renderer
             get => transform;
             set
             {
+                // Hierarchies place their children every frame, mostly where they already are
+                if (transform == value)
+                {
+                    return;
+                }
+
                 transform = value;
                 BoundingBox = LocalBoundingBox.Transform(transform);
+                Scene.WriteTransform(this);
             }
         }
 
@@ -124,11 +150,33 @@ namespace ValveResourceFormat.Renderer
         /// Gets the world-space axis-aligned bounding box. Recomputed from <see cref="LocalBoundingBox"/> and
         /// <see cref="Transform"/> when either is set; nodes whose content lives in world space set it directly.
         /// </summary>
-        public AABB BoundingBox { get; protected set; }
+        public AABB BoundingBox
+        {
+            get => boundingBox;
+            protected set
+            {
+                boundingBox = value;
+                Scene.DynamicSet.Update(this);
+            }
+        }
+
+        private AABB boundingBox;
 
         /// <summary>Sets the transform without refitting the bounds, for a node whose bounds already hold every transform it takes.</summary>
         /// <param name="value">The new transform.</param>
-        protected void SetTransformWithinBounds(in Matrix4x4 value) => transform = value;
+        protected void SetTransformWithinBounds(in Matrix4x4 value)
+        {
+            if (transform == value)
+            {
+                return;
+            }
+
+            transform = value;
+            Scene.WriteTransform(this);
+        }
+
+        /// <summary>Gets or sets the slot of this node's transform in the scene transform buffer, 0 for none.</summary>
+        internal uint TransformSlot { get; set; }
 
         /// <summary>
         /// Gets or sets the local-space axis-aligned bounding box. Setting this also updates <see cref="BoundingBox"/>.
