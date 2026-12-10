@@ -1775,11 +1775,9 @@ namespace ValveResourceFormat.Renderer
                         ? []
                         : node.GetVisClusters(VoxelVisibility, WorldToVisibility);
 
-                    // A material that overrides its bloom amount also draws the fragment on its own
-                    var set = node is SceneAggregate.Fragment { Parent.CanDrawIndirect: true } fragment
-                        && !fragment.DrawCall.Material.Shader.OverridesBloomAmount
-                            ? IndirectFragmentSet
-                            : StaticSet;
+                    var set = node is SceneAggregate.Fragment { Parent.CanDrawIndirect: true }
+                        ? IndirectFragmentSet
+                        : StaticSet;
 
                     set.Insert(node, visClusters);
                 }

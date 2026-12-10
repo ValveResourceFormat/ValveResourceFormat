@@ -414,6 +414,12 @@ public sealed class SceneViewState
             {
                 var material = request.Call.Material;
 
+                // The bloom amount map draws the aggregate through its indirect draws, as the opaque pass does
+                if (material.Shader.OverridesBloomAmount)
+                {
+                    bloomAmountRenderList.Add(request);
+                }
+
                 if (material.IsOverlay)
                 {
                     renderPass = RenderPass.StaticOverlay;
@@ -435,11 +441,10 @@ public sealed class SceneViewState
             }
         }
 
-        // A fragment of an aggregate drawn by indirect draws is queued here too, as those cannot draw into this map
         var isOpaqueDraw = renderPass is RenderPass.Opaque or RenderPass.OpaqueFragments;
         var isViewmodel = (request.Node.RenderPasses & CustomRenderPasses.Viewmodel) != 0;
 
-        if (isOpaqueDraw && !isViewmodel && request.Call.Material.Shader.OverridesBloomAmount)
+        if (isOpaqueDraw && !isViewmodel && request.Call.Material.Shader.OverridesBloomAmount && !IsDrawnByAggregate(request.Node))
         {
             bloomAmountRenderList.Add(request);
         }
@@ -1587,6 +1592,12 @@ public sealed class SceneViewState
     /// <param name="renderContext">The render context for this pass.</param>
     public void RenderBloomAmountLayer(Scene.RenderContext renderContext)
     {
+        // Reuses the indirect draws the opaque pass culled for this view
+        if (Scene.DrawMeshletsIndirect)
+        {
+            BindIndirectDrawBuffers();
+        }
+
         renderContext.RenderPass = RenderPass.Opaque;
         renderContext.Layer = RenderLayer.BloomAmount;
         MeshBatchRenderer.Render(bloomAmountRenderList, renderContext);
