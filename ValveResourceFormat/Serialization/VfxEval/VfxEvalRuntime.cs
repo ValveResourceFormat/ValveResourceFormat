@@ -401,7 +401,8 @@ namespace ValveResourceFormat.Serialization.VfxEval
                 {
                     var t = stack.Pop();
                     var b = stack.Pop();
-                    stack.Push(Vector4.Lerp(stack.Pop(), b, t));
+                    var a = stack.Pop();
+                    stack.Push(b * t + (Vector4.One - t) * a);
                     break;
                 }
                 case ExpressionFunction.Dot4:
