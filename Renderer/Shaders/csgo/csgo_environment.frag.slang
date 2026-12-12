@@ -97,7 +97,7 @@ MaterialProperties_t GetMaterial(vec2 texCoord, vec3 vertexNormals)
 #endif
 
     // The vertex color mode is ignored without layers
-    vec3 albedo = layer.Albedo * mix(vec3(1.0), vVertexColorOut.rgb, layer.Height.g);
+    vec3 albedo = layer.Albedo * mix(vec3(1.0), vVertexColorOut.rgb, layer.TintMask);
     float occlusion = layer.Occlusion;
 
 #if (F_ALPHA_TEST == 1)
