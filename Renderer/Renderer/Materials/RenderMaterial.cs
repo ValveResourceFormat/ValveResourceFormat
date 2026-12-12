@@ -101,35 +101,14 @@ namespace ValveResourceFormat.Renderer.Materials
         /// <summary>Depth of the seasonal snow occlusion map, seen from above.</summary>
         [SamplerName("g_tSnowOcclusionDepth")]
         SnowOcclusionDepth,
-        /// <summary>Seasonal snow color.</summary>
-        [SamplerName("g_tSnowColor")]
-        SnowColor,
-        /// <summary>Seasonal snow normal and roughness.</summary>
-        [SamplerName("g_tSnowNormalRoughness")]
-        SnowNormalRoughness,
-        /// <summary>Seasonal snow depth modulation.</summary>
-        [SamplerName("g_tSnowModulation")]
-        SnowModulation,
-        /// <summary>Seasonal snow depth modulation normal.</summary>
-        [SamplerName("g_tSnowModulationNormal")]
-        SnowModulationNormal,
-        /// <summary>Seasonal snow overlay color.</summary>
-        [SamplerName("g_tSnowOverlayColor")]
-        SnowOverlayColor,
-        /// <summary>Seasonal snow overlay normal and roughness.</summary>
-        [SamplerName("g_tSnowOverlayNormalRoughness")]
-        SnowOverlayNormalRoughness,
-        /// <summary>Seasonal snow slush color.</summary>
-        [SamplerName("g_tSnowSlushColor")]
-        SnowSlushColor,
-        /// <summary>Seasonal snow slush height.</summary>
-        [SamplerName("g_tSnowSlushHeight")]
-        SnowSlushHeight,
-        /// <summary>Seasonal snow slush normal and roughness.</summary>
-        [SamplerName("g_tSnowSlushNormalRoughness")]
-        SnowSlushNormalRoughness,
+        /// <summary>Seasonal snow normals and roughness, and its overlay.</summary>
+        [SamplerName("g_tSnowDetail")]
+        SnowDetail,
+        /// <summary>Seasonal snow colors, depth modulation and slush.</summary>
+        [SamplerName("g_tSnowBase")]
+        SnowBase,
         /// <summary>Last reserved slot.</summary>
-        Last = SnowSlushNormalRoughness,
+        Last = SnowBase,
     }
 
     /// <summary>

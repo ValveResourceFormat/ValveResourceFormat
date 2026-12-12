@@ -35,15 +35,21 @@ uniform sampler2DShadow g_tSnowOcclusionDepth; // reserved
 #endif
 
 #if defined(SEASONAL_SNOW)
-uniform sampler2D g_tSnowColor; // reserved
-uniform sampler2D g_tSnowNormalRoughness; // reserved
-uniform sampler2D g_tSnowModulation; // reserved
-uniform sampler2D g_tSnowModulationNormal; // reserved
-uniform sampler2D g_tSnowOverlayColor; // reserved
-uniform sampler2D g_tSnowOverlayNormalRoughness; // reserved
-uniform sampler2D g_tSnowSlushColor; // reserved
-uniform sampler2D g_tSnowSlushHeight; // reserved
-uniform sampler2D g_tSnowSlushNormalRoughness; // reserved
+uniform sampler2DArray g_tSnowDetail; // reserved
+uniform sampler2DArray g_tSnowBase; // reserved
+
+// Layers of g_tSnowDetail
+#define SNOW_NORMAL_ROUGHNESS 0
+#define SNOW_OVERLAY_COLOR 1
+#define SNOW_OVERLAY_NORMAL_ROUGHNESS 2
+
+// Layers of g_tSnowBase
+#define SNOW_COLOR 0
+#define SNOW_MODULATION 1
+#define SNOW_MODULATION_NORMAL 2
+#define SNOW_SLUSH_COLOR 3
+#define SNOW_SLUSH_HEIGHT 4
+#define SNOW_SLUSH_NORMAL_ROUGHNESS 5
 
 // Maps 32 bits of the hash to 0 to 1
 const float SNOW_HASH_SCALE = 2.3283064e-10;
@@ -56,9 +62,9 @@ struct SnowMapping_t
     vec2 TexCoordDy;
 };
 
-vec4 SampleSnowTexture(sampler2D tex, SnowMapping_t mapping, float scale)
+vec4 SampleSnowTexture(sampler2DArray tex, int layer, SnowMapping_t mapping, float scale)
 {
-    return textureGrad(tex, mapping.TexCoord * scale, mapping.TexCoordDx * scale, mapping.TexCoordDy * scale);
+    return textureGrad(tex, vec3(mapping.TexCoord * scale, layer), mapping.TexCoordDx * scale, mapping.TexCoordDy * scale);
 }
 
 // Hemi-octahedral normal, without the flip of the tangent space y the material normal maps have
@@ -271,7 +277,7 @@ void ApplySeasonalSnow(inout MaterialProperties_t mat)
     SnowMapping_t mapping = SnowMapping_t(position.xy * vec2(1.0, -1.0), positionDx.xy * vec2(1.0, -1.0) * invFaceZ, positionDy.xy * vec2(1.0, -1.0) * invFaceZ);
 
     float modulationScale = g_vSnowModulation.x;
-    float modulation = saturate((SampleSnowTexture(g_tSnowModulation, mapping, modulationScale).x - 0.5) * g_vSnowTexturing.y + 0.5 + g_vSnowTexturing.x);
+    float modulation = saturate((SampleSnowTexture(g_tSnowBase, SNOW_MODULATION, mapping, modulationScale).x - 0.5) * g_vSnowTexturing.y + 0.5 + g_vSnowTexturing.x);
     float depth = g_vSnowCoverage.w * coverage * modulation;
 
     if (depth <= 0.0)
@@ -282,7 +288,7 @@ void ApplySeasonalSnow(inout MaterialProperties_t mat)
     float slushScale = g_vSnowTexturing.w;
     float slushAmount = saturate(depth / max(g_vSnowSlush.x, 1e-4));
     float softness = g_vSnowSlush.y;
-    float threshold = clamp(1.0 - SampleSnowTexture(g_tSnowSlushHeight, mapping, slushScale).x, 1e-4, 0.9999) * (1.0 - 2.0 * softness) + softness;
+    float threshold = clamp(1.0 - SampleSnowTexture(g_tSnowBase, SNOW_SLUSH_HEIGHT, mapping, slushScale).x, 1e-4, 0.9999) * (1.0 - 2.0 * softness) + softness;
     float reveal = (slushAmount == 1.0) ? 1.0 : smoothstep(-softness, softness, slushAmount - threshold);
 
     bool below = slushAmount < threshold;
@@ -314,15 +320,15 @@ void ApplySeasonalSnow(inout MaterialProperties_t mat)
 
     if (modulationNormalStrength > 0.0)
     {
-        vec3 modulationNormal = DecodeSnowNormal(SampleSnowTexture(g_tSnowModulationNormal, mapping, modulationScale).xy);
+        vec3 modulationNormal = DecodeSnowNormal(SampleSnowTexture(g_tSnowBase, SNOW_MODULATION_NORMAL, mapping, modulationScale).xy);
         baseNormal = normalize(reliefNormal + vec3(modulationNormal.xy, 0.0) * modulationNormalStrength);
     }
 
     float textureScale = g_vSnowTexturing.z;
-    vec4 snowNormalRoughness = SampleSnowTexture(g_tSnowNormalRoughness, mapping, textureScale);
+    vec4 snowNormalRoughness = SampleSnowTexture(g_tSnowDetail, SNOW_NORMAL_ROUGHNESS, mapping, textureScale);
     vec3 snowDetailNormal = DecodeSnowNormal(snowNormalRoughness.xy);
 
-    vec3 albedo = SampleSnowTexture(g_tSnowColor, mapping, textureScale).rgb;
+    vec3 albedo = SrgbGammaToLinear(SampleSnowTexture(g_tSnowBase, SNOW_COLOR, mapping, textureScale).rgb);
     vec3 normal = normalize(vec3(baseNormal.xy + snowDetailNormal.xy, abs(snowDetailNormal.z) * baseNormal.z));
     float roughness = snowNormalRoughness.z;
 
@@ -333,8 +339,8 @@ void ApplySeasonalSnow(inout MaterialProperties_t mat)
         mat2 rotation = mat2(vec2(g_vSnowOverlayRotation.x, -g_vSnowOverlayRotation.y), g_vSnowOverlayRotation.yx);
         SnowMapping_t overlayMapping = SnowMapping_t(mapping.TexCoord * rotation, mapping.TexCoordDx * rotation, mapping.TexCoordDy * rotation);
 
-        vec4 overlayNormalRoughness = SampleSnowTexture(g_tSnowOverlayNormalRoughness, overlayMapping, g_vSnowOverlay.w);
-        vec3 overlayColor = SampleSnowTexture(g_tSnowOverlayColor, overlayMapping, g_vSnowOverlay.w).rgb;
+        vec4 overlayNormalRoughness = SampleSnowTexture(g_tSnowDetail, SNOW_OVERLAY_NORMAL_ROUGHNESS, overlayMapping, g_vSnowOverlay.w);
+        vec3 overlayColor = SrgbGammaToLinear(SampleSnowTexture(g_tSnowDetail, SNOW_OVERLAY_COLOR, overlayMapping, g_vSnowOverlay.w).rgb);
 
         albedo = mix(albedo, albedo * 2.0 * overlayColor, g_vSnowOverlay.x * overlayWeight);
         normal = normalize(normal + vec3(DecodeSnowNormal(overlayNormalRoughness.xy).xy * rotation, 0.0) * (g_vSnowOverlay.y * overlayWeight));
@@ -343,11 +349,11 @@ void ApplySeasonalSnow(inout MaterialProperties_t mat)
 
     if (snowWeight < 1.0)
     {
-        vec4 slushNormalRoughness = SampleSnowTexture(g_tSnowSlushNormalRoughness, mapping, slushScale);
+        vec4 slushNormalRoughness = SampleSnowTexture(g_tSnowBase, SNOW_SLUSH_NORMAL_ROUGHNESS, mapping, slushScale);
         vec3 slushDetailNormal = DecodeSnowNormal(slushNormalRoughness.xy);
         vec3 slushNormal = normalize(vec3(baseNormal.xy + slushDetailNormal.xy, abs(slushDetailNormal.z) * baseNormal.z));
 
-        albedo = mix(SampleSnowTexture(g_tSnowSlushColor, mapping, slushScale).rgb, albedo, snowWeight);
+        albedo = mix(SrgbGammaToLinear(SampleSnowTexture(g_tSnowBase, SNOW_SLUSH_COLOR, mapping, slushScale).rgb), albedo, snowWeight);
         normal = normalize(mix(slushNormal, normal, snowWeight));
         roughness = mix(slushNormalRoughness.z, roughness, snowWeight);
     }

@@ -27,21 +27,14 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
         // Most flakes drawn in a frame
         private const int MaxSnowfallInstances = 0x100000;
 
-        private static readonly (ReservedTextureSlots Slot, string Name, string Param, bool Srgb)[] TextureParams =
-        [
-            (ReservedTextureSlots.SnowColor, "g_tSnowColor", "g_tColor", true),
-            (ReservedTextureSlots.SnowNormalRoughness, "g_tSnowNormalRoughness", "g_tNormalRoughness", false),
-            (ReservedTextureSlots.SnowModulation, "g_tSnowModulation", "g_tModulation", false),
-            (ReservedTextureSlots.SnowModulationNormal, "g_tSnowModulationNormal", "g_tModulationNormal", false),
-            (ReservedTextureSlots.SnowOverlayColor, "g_tSnowOverlayColor", "g_tOverlayColor", true),
-            (ReservedTextureSlots.SnowOverlayNormalRoughness, "g_tSnowOverlayNormalRoughness", "g_tOverlayNormalRoughness", false),
-            (ReservedTextureSlots.SnowSlushColor, "g_tSnowSlushColor", "g_tSlushColor", true),
-            (ReservedTextureSlots.SnowSlushHeight, "g_tSnowSlushHeight", "g_tSlushHeight", false),
-            (ReservedTextureSlots.SnowSlushNormalRoughness, "g_tSnowSlushNormalRoughness", "g_tSlushNormalRoughness", false),
-        ];
+        // Material textures by the layer citadel_snow.slang reads them from
+        private static readonly string[] DetailLayers = ["g_tNormalRoughness", "g_tOverlayColor", "g_tOverlayNormalRoughness"];
+        private static readonly string[] BaseLayers = ["g_tColor", "g_tModulation", "g_tModulationNormal", "g_tSlushColor", "g_tSlushHeight", "g_tSlushNormalRoughness"];
 
         private SeasonalSnowConstants constants;
 
+        private readonly RenderTexture detailTextures;
+        private readonly RenderTexture baseTextures;
         private readonly RenderMaterial? snowfallMaterial;
         private readonly StorageBuffer? snowfallColumns;
         private readonly int[] snowfallColumnData = [];
@@ -64,13 +57,10 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
             var materialLoader = scene.RendererContext.MaterialLoader;
             constants = CreateConstants(material);
 
-            foreach (var (slot, name, param, srgb) in TextureParams)
-            {
-                if (material.TextureParams.TryGetValue(param, out var path))
-                {
-                    Textures.Add((slot, name, materialLoader.GetTexture(path, srgb, anisotropicFiltering: true)));
-                }
-            }
+            detailTextures = PackTextures(material, DetailLayers, "SnowDetail", scene.RendererContext);
+            baseTextures = PackTextures(material, BaseLayers, "SnowBase", scene.RendererContext);
+            Textures.Add((ReservedTextureSlots.SnowDetail, "g_tSnowDetail", detailTextures));
+            Textures.Add((ReservedTextureSlots.SnowBase, "g_tSnowBase", baseTextures));
 
             OcclusionBuffer = Framebuffer.Prepare(nameof(OcclusionBuffer), OcclusionMapSize, OcclusionMapSize, 0, null, ImageFormat.D16);
             OcclusionBuffer.Initialize();
@@ -95,6 +85,61 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
 
             snowfallColumnData = new int[columnsAcross * columnsAcross * 4];
             snowfallColumns = StorageBuffer.Allocate<int>(ReservedBufferSlots.BufferSlot6, "SnowfallColumns", snowfallColumnData.Length, BufferUsage.Dynamic);
+        }
+
+        // Packs textures of the material into the layers of one array, stretched to the size of the largest
+        private static RenderTexture PackTextures(Material material, string[] layers, string label, RendererContext rendererContext)
+        {
+            var sources = new RenderTexture?[layers.Length];
+            var (width, height, mipCount) = (1, 1, 1);
+
+            for (var layer = 0; layer < layers.Length; layer++)
+            {
+                if (material.TextureParams.TryGetValue(layers[layer], out var path)
+                    && rendererContext.FileLoader.LoadFileCompiled(path) is { } resource)
+                {
+                    var source = rendererContext.MaterialLoader.LoadTexture(resource);
+                    sources[layer] = source;
+                    width = Math.Max(width, source.Width);
+                    height = Math.Max(height, source.Height);
+                    mipCount = Math.Max(mipCount, source.NumMipLevels);
+                }
+            }
+
+            var array = RenderTexture.Create3D(TextureTarget.Texture2DArray, width, height, layers.Length, ImageFormat.RGBA8888, mipCount, label);
+            array.SetWrapMode(RsTextureAddressMode.Wrap);
+            array.SetFiltering(TextureMinFilter.LinearMipmapLinear, TextureMagFilter.Linear);
+
+            if (MaterialLoader.MaxTextureMaxAnisotropy >= 4)
+            {
+                array.SetMaxAnisotropy(MaterialLoader.MaxTextureMaxAnisotropy);
+            }
+
+            var shader = rendererContext.ShaderLoader.LoadShader("pack_texture_layer");
+            shader.Use();
+
+            for (var layer = 0; layer < layers.Length; layer++)
+            {
+                if (sources[layer] is not { } source)
+                {
+                    continue;
+                }
+
+                shader.SetTexture("g_tSource", source);
+
+                for (var level = 0; level < mipCount; level++)
+                {
+                    shader.SetUniform("g_flSourceLevel", level - MathF.Log2((float)width / source.Width));
+                    GL.BindImageTexture(0, array.Handle, level, false, layer, TextureAccess.WriteOnly, SizedInternalFormat.Rgba8);
+                    GL.DispatchCompute(MathUtils.DivideRoundUp(MathUtils.MipLevelSize(width, level), 8), MathUtils.DivideRoundUp(MathUtils.MipLevelSize(height, level), 8), 1);
+                }
+
+                source.Delete();
+            }
+
+            GL.MemoryBarrier(MemoryBarrierFlags.TextureFetchBarrierBit);
+
+            return array;
         }
 
         /// <summary>Loads the snow of the game, or returns <see langword="null"/> when the game has none.</summary>
@@ -169,6 +214,8 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
         public void Delete()
         {
             OcclusionBuffer.Delete();
+            detailTextures.Delete();
+            baseTextures.Delete();
             snowfallColumns?.Delete();
         }
 
