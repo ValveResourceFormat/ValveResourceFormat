@@ -1420,6 +1420,20 @@ public abstract partial class BaseEntity
         Scene.Add(node, dynamic: true);
     }
 
+    /// <summary>Takes a node the entity owns out of the scene and deletes it.</summary>
+    internal void RemoveNode(SceneNode node)
+    {
+        if (!ownedNodes.Remove(node))
+        {
+            return;
+        }
+
+        placedNodes.Remove(node);
+        node.EntityInstance = null;
+        Scene.Remove(node, dynamic: true);
+        node.Delete();
+    }
+
     // The scene places these nodes after the parent model animates, so they never lag a frame behind it
     private void AttachToParentModel(SceneNodes.ModelSceneNode parentModel)
     {

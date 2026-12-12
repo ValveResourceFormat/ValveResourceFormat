@@ -112,6 +112,7 @@ public abstract partial class BaseModelEntity : BaseEntity
         var modelNode = new ModelSceneNode(Scene, model, Data?.GetStringProperty("skin"))
         {
             Name = modelName,
+            CreatesEventParticles = true,
             TintAlpha = tint,
         };
 

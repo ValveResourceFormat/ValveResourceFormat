@@ -342,7 +342,10 @@ namespace GUI.Types.GLViewers
 
             if (model != null)
             {
-                modelSceneNode = new ModelSceneNode(Scene, model);
+                modelSceneNode = new ModelSceneNode(Scene, model)
+                {
+                    CreatesEventParticles = true,
+                };
 
                 if (ModelViewerWithAnimGraphSupport)
                 {

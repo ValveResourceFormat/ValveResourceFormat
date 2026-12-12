@@ -110,6 +110,8 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             // AnimationController.Transform does not (see the doc comment of AnimationController.Transform).
             AnimationController.ResolvePosition = attachmentName => GetChildFrame(attachmentName).Translation;
             AnimationController.AnimationLookup = animationName => Animations.GetValueOrDefault(animationName);
+            AnimationController.SequenceEventFired += OnSequenceEvent;
+            AnimationController.ClipEventFired += OnClipEvent;
         }
 
         readonly struct CharacterEyeParameters
@@ -321,6 +323,8 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             UpdateAutoLod(context.Camera);
             AnimationController.ModelToWorld = Transform;
             var animationUpdated = AnimationController.Update(context.Timestep);
+
+            UpdateEventParticles();
 
             if (!animationUpdated)
             {
