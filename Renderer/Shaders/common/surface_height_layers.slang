@@ -18,6 +18,7 @@ const vec3 BiplanarV[3] = vec3[](Up, -Left, Up);
 
 struct BiplanarFrame_t
 {
+    mat3 Uv2ToMesh;
     ivec2 MajorAxes;    // which two components of the scaled position the major plane reads
     vec2 MajorUv;       // the plane the surface faces most
     vec2 MajorDdx;
@@ -46,6 +47,7 @@ BiplanarFrame_t GetBiplanarFrame(vec3 geometricNormal, vec3 positionWs)
     vec3 ddy = dFdyFine(scaled);
 
     BiplanarFrame_t frame;
+    frame.Uv2ToMesh = mat3(Forward, Left, Up);
     frame.MajorAxes = majorAxes;
     frame.MedianAxes = medianAxes;
     frame.MajorUv = vec2(scaled[majorAxes.x], scaled[majorAxes.y]);
@@ -113,6 +115,11 @@ vec3 LayerNormal(vec2 encoded, sampler2D normalTexture, int uvSet, vec2 scale, f
         layerNormal = DecodeHemiOctahedronNormal(encoded);
         // Rotate by the transpose, because the decode flips Y and mirrors the angle
         layerNormal.xy = vec2(dot(normalXform.xz, layerNormal.xy), dot(normalXform.yw, layerNormal.xy));
+
+        if (uvSet > 1)
+        {
+            layerNormal = frame.Uv2ToMesh * layerNormal;
+        }
     }
     else
     {

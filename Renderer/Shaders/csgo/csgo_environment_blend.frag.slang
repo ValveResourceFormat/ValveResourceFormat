@@ -390,6 +390,42 @@ vec2 DetailInheritedScale(int detailUvSet, vec2 layerScale)
     return (detailUvSet == -1) ? layerScale : vec2(1.0);
 }
 
+mat3 GetUv2ToMesh(vec2 texCoord, MaterialProperties_t mat)
+{
+    bool useUv2 = g_nUVSet1 > 1 || g_nUVSet2 > 1;
+    vec2 uv = g_nUVSet2 > 1 ? vTexCoord2.xy : (g_nUVSet1 > 1 ? texCoord : vec2(0.0));
+
+#if (F_ENABLE_LAYER_3 == 1)
+    bool hasLayer3 = saturate(vColorBlendValues.y * 1.1 - 0.05) > 0.0;
+    useUv2 = useUv2 || g_nUVSet3 > 1;
+    uv = hasLayer3 && g_nUVSet3 > 1 ? vTexCoord3.xy : uv;
+#endif
+
+#if (F_DETAIL_NORMAL == 1)
+    useUv2 = useUv2 || g_nDetailUVSet1 > 1 || g_nDetailUVSet2 > 1;
+    uv = g_nDetailUVSet1 > 1 ? vDetailTexCoords : uv;
+    uv = g_nDetailUVSet2 > 1 ? vTexCoord2.zw : uv;
+
+    #if (F_ENABLE_LAYER_3 == 1)
+        useUv2 = useUv2 || g_nDetailUVSet3 > 1;
+        uv = hasLayer3 && g_nDetailUVSet3 > 1 ? vTexCoord3.zw : uv;
+    #endif
+#endif
+
+    if (useUv2)
+    {
+        vec3 bitangent;
+        vec3 tangent = GetDerivedTangent(uv, mat.GeometricNormal, bitangent);
+        mat3 mesh = mat3(mat.Tangent, mat.Bitangent, mat.GeometricNormal);
+        if (abs(determinant(mesh)) > 1e-6 && dot(tangent, tangent) > 0.0)
+        {
+            return inverse(mesh) * mat3(tangent, bitangent, mat.GeometricNormal);
+        }
+    }
+
+    return mat3(Forward, Left, Up);
+}
+
 vec3 GetLayerNormal1(HeightLayer_t layer, BiplanarFrame_t biplanar, MaterialProperties_t mat)
 {
     vec3 normalTs = LayerNormal(layer.EncodedNormal, g_tNormal1, g_nUVSet1, g_vTexCoordScale1,
@@ -817,6 +853,8 @@ MaterialProperties_t GetMaterial(vec2 texCoord, vec3 vertexNormals)
     InitProperties(mat, vertexNormals, vFragPosition, vTangentOut.xyz, GetBitangent(vNormalOut, vTangentOut));
 
     BiplanarFrame_t biplanar = GetBiplanarFrame(mat.GeometricNormal, vFragPosition);
+
+    biplanar.Uv2ToMesh = GetUv2ToMesh(texCoord, mat);
 
     HeightLayer_t layer1 = SampleLayer1(texCoord, biplanar);
     HeightLayer_t layer2 = SampleLayer2(biplanar);

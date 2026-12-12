@@ -85,4 +85,31 @@ vec3 GetOverlayFactor(vec3 overlay, float darknessContrast, float brightnessCont
     return max(vec3(0.0), brighten + darken + vec3(1.0));
 }
 
+vec3 GetDerivedTangent(vec2 texCoord, vec3 normal, out vec3 bitangent)
+{
+    vec3 positionDdx = dFdxFine(vFragPosition);
+    vec3 positionDdy = dFdyFine(vFragPosition);
+
+    vec3 sigmaX = positionDdx - normal * dot(positionDdx, normal);
+    vec3 sigmaY = positionDdy - normal * dot(positionDdy, normal);
+    float handedness = (dot(positionDdy, cross(normal, positionDdx)) < 0.0) ? -1.0 : 1.0;
+
+    vec2 texCoordDdx = dFdxFine(texCoord);
+    vec2 texCoordDdy = dFdyFine(texCoord);
+
+    float area = dot(texCoordDdx, vec2(texCoordDdy.y, -texCoordDdy.x));
+    float winding = (area < 0.0) ? -1.0 : 1.0;
+
+    vec2 projection = vec2(texCoordDdy.y, -texCoordDdx.y) * winding;
+    vec3 tangent = sigmaX * projection.x + sigmaY * projection.y;
+
+    if (abs(area) > 0.0)
+    {
+        tangent = normalize(tangent);
+    }
+
+    bitangent = cross(normal, tangent) * (winding * handedness);
+    return tangent;
+}
+
 #endif

@@ -38,31 +38,9 @@ LayerMapping_t GetMeshMapping(vec2 texCoord)
 // Mikkelsen's screen space tangent frame, for UVs that aren't the mesh's own.
 LayerMapping_t GetDerivedMapping(vec2 texCoord, vec3 normal)
 {
-    vec3 positionDdx = dFdxFine(vFragPosition);
-    vec3 positionDdy = dFdyFine(vFragPosition);
-
-    vec3 sigmaX = positionDdx - normal * dot(positionDdx, normal);
-    vec3 sigmaY = positionDdy - normal * dot(positionDdy, normal);
-    float handedness = (dot(positionDdy, cross(normal, positionDdx)) < 0.0) ? -1.0 : 1.0;
-
-    vec2 texCoordDdx = dFdxFine(texCoord);
-    vec2 texCoordDdy = dFdyFine(texCoord);
-
-    float area = dot(texCoordDdx, vec2(texCoordDdy.y, -texCoordDdy.x));
-    float winding = (area < 0.0) ? -1.0 : 1.0;
-
-    vec2 projection = vec2(texCoordDdy.y, -texCoordDdx.y) * winding;
-    vec3 tangent = sigmaX * projection.x + sigmaY * projection.y;
-
-    if (abs(area) > 0.0)
-    {
-        tangent = normalize(tangent);
-    }
-
     LayerMapping_t mapping;
     mapping.TexCoord = texCoord;
-    mapping.Tangent = tangent;
-    mapping.Bitangent = cross(normal, tangent) * (winding * handedness);
+    mapping.Tangent = GetDerivedTangent(texCoord, normal, mapping.Bitangent);
     return mapping;
 }
 
