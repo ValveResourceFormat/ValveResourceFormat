@@ -382,8 +382,12 @@ namespace ValveResourceFormat.Serialization.VfxEval
         private static Vector4 FlooredModulo(Vector4 a, Vector4 b)
         {
             var quotient = a / b;
-            return (quotient - Map(quotient, MathF.Floor)) * b;
+            return (quotient - Vector4.Round(quotient, MidpointRounding.ToNegativeInfinity)) * b;
         }
+
+        // version without fma
+        private static Vector4 Lerp(Vector4 a, Vector4 b, Vector4 t)
+            => b * t + (Vector4.One - t) * a;
 
         private static bool CallFunction(ExpressionFunction function, ref ValueStack stack, IVfxEvalContext context)
         {
@@ -407,7 +411,7 @@ namespace ValveResourceFormat.Serialization.VfxEval
                 {
                     var t = stack.Pop();
                     var b = stack.Pop();
-                    stack.Push(Vector4.Lerp(stack.Pop(), b, t));
+                    stack.Push(Lerp(stack.Pop(), b, t));
                     break;
                 }
                 case ExpressionFunction.Dot4:
