@@ -219,6 +219,9 @@ public sealed class SceneViewState
     {
     }
 
+    /// <summary>Gets whether the casters are drawn into the snow occlusion map, which leaves out <see cref="RenderMaterial.NoSnowOcclusion"/> materials.</summary>
+    internal bool SnowOcclusion { get; init; }
+
     internal SceneViewState(Scene scene, bool shadowCasters)
     {
         ArgumentNullException.ThrowIfNull(scene);
@@ -944,7 +947,7 @@ public sealed class SceneViewState
 
     private void AddShadowCasterDraw(RenderableMesh mesh, DrawCall opaqueCall, SceneNode node, Dictionary<DepthOnlyBucket, List<MeshBatchRenderer.Request>> draws)
     {
-        if (!Scene.CastsShadows(opaqueCall.Material, node))
+        if (!Scene.CastsShadows(opaqueCall.Material, node) || (SnowOcclusion && opaqueCall.Material.NoSnowOcclusion))
         {
             return;
         }

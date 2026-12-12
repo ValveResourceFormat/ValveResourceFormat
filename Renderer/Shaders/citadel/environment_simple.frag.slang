@@ -11,6 +11,7 @@
 #define ENABLE_LPV_BLENDING 1
 
 #define SCREEN_SPACE_AO 1
+#define SEASONAL_SNOW 1
 
 #include "../common/surface_base_ps.slang"
 #include "../common/citadel.slang"

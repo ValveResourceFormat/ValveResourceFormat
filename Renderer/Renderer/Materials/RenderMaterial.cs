@@ -98,8 +98,38 @@ namespace ValveResourceFormat.Renderer.Materials
         /// <summary>Screen space ambient occlusion of the opaque scene, 1 where nothing occludes.</summary>
         [SamplerName("g_tSsao")]
         Ssao,
+        /// <summary>Depth of the seasonal snow occlusion map, seen from above.</summary>
+        [SamplerName("g_tSnowOcclusionDepth")]
+        SnowOcclusionDepth,
+        /// <summary>Seasonal snow color.</summary>
+        [SamplerName("g_tSnowColor")]
+        SnowColor,
+        /// <summary>Seasonal snow normal and roughness.</summary>
+        [SamplerName("g_tSnowNormalRoughness")]
+        SnowNormalRoughness,
+        /// <summary>Seasonal snow depth modulation.</summary>
+        [SamplerName("g_tSnowModulation")]
+        SnowModulation,
+        /// <summary>Seasonal snow depth modulation normal.</summary>
+        [SamplerName("g_tSnowModulationNormal")]
+        SnowModulationNormal,
+        /// <summary>Seasonal snow overlay color.</summary>
+        [SamplerName("g_tSnowOverlayColor")]
+        SnowOverlayColor,
+        /// <summary>Seasonal snow overlay normal and roughness.</summary>
+        [SamplerName("g_tSnowOverlayNormalRoughness")]
+        SnowOverlayNormalRoughness,
+        /// <summary>Seasonal snow slush color.</summary>
+        [SamplerName("g_tSnowSlushColor")]
+        SnowSlushColor,
+        /// <summary>Seasonal snow slush height.</summary>
+        [SamplerName("g_tSnowSlushHeight")]
+        SnowSlushHeight,
+        /// <summary>Seasonal snow slush normal and roughness.</summary>
+        [SamplerName("g_tSnowSlushNormalRoughness")]
+        SnowSlushNormalRoughness,
         /// <summary>Last reserved slot.</summary>
-        Last = Ssao,
+        Last = SnowSlushNormalRoughness,
     }
 
     /// <summary>
@@ -178,6 +208,9 @@ namespace ValveResourceFormat.Renderer.Materials
 
         /// <summary>Gets a value indicating whether geometry using this material should be excluded from shadow passes.</summary>
         public bool DoNotCastShadows { get; private set; }
+
+        /// <summary>Gets a value indicating whether geometry using this material is left out of the seasonal snow occlusion map.</summary>
+        public bool NoSnowOcclusion { get; private set; }
 
         /// <summary>Gets a value indicating whether this material uses any blending mode that requires back-to-front ordering.</summary>
         public bool IsTranslucent { get; private set; }
@@ -354,6 +387,7 @@ namespace ValveResourceFormat.Renderer.Materials
             IsToolsMaterial = attributes.ContainsKey("tools.toolsmaterial");
             BlocksLight = attributes.GetValueOrDefault("mapbuilder.blocklight") != 0;
             DoNotCastShadows = attributes.GetValueOrDefault("DoNotCastShadows") == 1;
+            NoSnowOcclusion = attributes.GetValueOrDefault("NoSnowOcclusion") != 0;
             IsCs2Water = attributes.GetValueOrDefault("bCsgoWater") == 1;
             IsSkyOccluder = ShaderName == "sky_occluder.vfx";
             isRenderBackfaces = shaderDataProvider.GetRenderBackfaces(material, IntParams);
