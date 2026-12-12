@@ -104,7 +104,7 @@ public static class EntityFactory
         // editor placeholder at the world origin. Ropes must never be treated as plain particle entities
         ["path_particle_rope"] = static (system, spawnInfo) => new PathParticleRopeEntity(system, spawnInfo),
         ["path_particle_rope_clientside"] = static (system, spawnInfo) => new PathParticleRopeEntity(system, spawnInfo),
-        ["citadel_zipline_path"] = static (system, spawnInfo) => new PathParticleRopeEntity(system, spawnInfo),
+        ["citadel_zipline_path"] = static (system, spawnInfo) => new CitadelZiplinePath(system, spawnInfo),
         ["post_processing_volume"] = static (system, spawnInfo) => new PostProcessingVolume(system, spawnInfo),
 
         // cameras and spawn points
