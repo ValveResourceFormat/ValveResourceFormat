@@ -123,18 +123,19 @@ public sealed class MaterialExtract
 
         foreach (var (texture, images) in textures)
         {
-            var unpacked = false;
-
             for (var i = 0; i < images.Count; i++)
             {
                 if ((i == 0 || !primaryKeys.Contains(images[i].TextureType)) && inputKeys.Add(images[i].TextureType))
                 {
                     inputs.Add((texture, images[i], i == 0));
-                    unpacked = true;
                 }
             }
+        }
 
-            if (!unpacked)
+        // A caching file loader returns the same resource for parameters that use the same texture
+        foreach (var (texture, _) in textures)
+        {
+            if (!inputs.Any(input => input.Texture == texture))
             {
                 texture?.Dispose();
             }
