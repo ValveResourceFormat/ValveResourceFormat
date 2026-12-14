@@ -355,6 +355,10 @@ namespace GUI.Utils
                 richTextBox.ForeColor = CurrentThemeColors.Contrast;
                 richTextBox.BorderStyle = BorderStyle.None;
             }
+            if (control is CheckBox checkBox)
+            {
+                checkBox.ForeColor = CurrentThemeColors.Contrast;
+            }
 
             foreach (Control childControl in control.Controls)
             {
