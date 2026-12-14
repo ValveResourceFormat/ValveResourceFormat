@@ -205,7 +205,8 @@ namespace ValveResourceFormat.Renderer
             Config config = new()
             {
                 IndirectDraw = context.Scene.DrawMeshletsIndirect
-                    && context.RenderPass is RenderPass.DepthOnly or RenderPass.OpaqueAggregate or RenderPass.StaticOverlay,
+                    && (context.RenderPass is RenderPass.DepthOnly or RenderPass.OpaqueAggregate or RenderPass.StaticOverlay
+                        || context.Layer == RenderLayer.BloomAmount),
             };
 
             var counters = PerfStats.Active;

@@ -419,7 +419,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             Shader.BeginUniformUpdate();
             VertexArray.Bind(VertexArrayHandle, Shader);
 
-            ParticleTextureLayer.Bind(Shader, Layers, layerBuffer, systemState, sheetCache);
+            ParticleTextureLayer.Bind(Shader, Layers, layerBuffer, systemState, sheetCache, clampSampler);
             BindMotionVectors(systemState);
 
             // Bound once every sheet of this draw is in, since adding one can replace the texture
@@ -466,8 +466,9 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             var baseTexture = Layers[0].Texture;
             var maxDistance = (float)MotionVectors.MotionVectorsMaxDistance;
             var rows = sheetCache.GetRows(MotionVectors);
+            var sampler = Layers[0].ClampUVs ? clampSampler : 0;
 
-            Shader.SetTexture(ParticleTextureLayer.MotionVectorsName, MotionVectors);
+            Shader.SetTexture(ParticleTextureLayer.MotionVectorsName, MotionVectors, sampler);
             Shader.SetUniform("g_vMotionVectorSheet", new Vector2(rows.FirstRow, rows.SequenceCount));
             Shader.SetUniform("g_vMotionVectorScale", new Vector2(
                 maxDistance * MotionVectorScaleU.NextNumber(systemState) / baseTexture.Width,

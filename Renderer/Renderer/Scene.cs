@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Microsoft.Extensions.Logging;
 using ValveResourceFormat.Blocks;
 using ValveResourceFormat.Renderer.Decals;
@@ -133,10 +134,26 @@ namespace ValveResourceFormat.Renderer
         public Matrix4x4 ToViewerWorld { get; internal set; } = Matrix4x4.Identity;
 
         /// <summary>Gets or sets the voxel visibility data.</summary>
-        public IWorldVisibility? VoxelVisibility { get; set; }
+        public IWorldVisibility? VoxelVisibility
+        {
+            get;
+            set
+            {
+                field = value;
+                StaticSet.Dirty = true;
+            }
+        }
 
         /// <summary>Gets or sets the transform from scene space into the space <see cref="VoxelVisibility"/> was compiled in.</summary>
-        public Matrix4x4 WorldToVisibility { get; set; } = Matrix4x4.Identity;
+        public Matrix4x4 WorldToVisibility
+        {
+            get;
+            set
+            {
+                field = value;
+                StaticSet.Dirty = true;
+            }
+        } = Matrix4x4.Identity;
 
         /// <summary>Gets the <c>info_visibility_box</c> volumes spawned in this scene.</summary>
         public VisibilityBoxSet VisibilityBoxes { get; } = new();
@@ -199,6 +216,12 @@ namespace ValveResourceFormat.Renderer
         /// <summary>Gets the flat spatial set holding static scene nodes.</summary>
         public SpatialNodeSet StaticSet { get; } = new();
 
+        /// <summary>
+        /// Gets the static fragments that only draw through the indirect draws of their aggregate, which the GPU
+        /// culls. Rebuilt with <see cref="StaticSet"/>, and holds none of its nodes.
+        /// </summary>
+        internal SpatialNodeSet IndirectFragmentSet { get; } = new();
+
         /// <summary>Gets the flat spatial set holding dynamic scene nodes.</summary>
         public SpatialNodeSet DynamicSet { get; } = new();
 
@@ -219,16 +242,31 @@ namespace ValveResourceFormat.Renderer
 
         private readonly List<SceneNode> staticNodesToUpdate = [];
 
-        internal IReadOnlyList<SceneNode> StaticNodes => staticNodes;
+        // Lights of each partition in the order they were added, so per frame light passes skip the other nodes
+        private readonly List<SceneLight> staticLights = [];
+        private readonly List<SceneLight> dynamicLights = [];
 
-        internal IReadOnlyList<SceneNode> DynamicNodes => dynamicNodes;
+        internal IReadOnlyList<SceneLight> StaticLights => staticLights;
+
+        internal IReadOnlyList<SceneLight> DynamicLights => dynamicLights;
 
         internal int NodeCount => staticNodes.Count + dynamicNodes.Count;
 
-        internal int ObjectEntryCount => objectEntryCount;
+        internal int ObjectEntryCount => instanceRanges.End;
 
         private readonly ParallelDispatch simulationDispatch = new();
         private SimulationWork? simulationWork;
+
+        // Passes over every dynamic node that are a few stores each, so claimed in large chunks
+        private readonly ParallelDispatch dynamicNodeDispatch = new(chunkSize: 256);
+        private LightingRebindWork? lightingRebindWork;
+
+        // Most roots place in well under a microsecond, so they are claimed in chunks that keep the claims uncontended
+        private readonly ParallelDispatch placementDispatch = new(chunkSize: 64);
+        private PlacementWork? placementWork;
+
+        // Models whose animation crossed sound events while placed, played once placement is done
+        private readonly List<ModelSceneNode> eventSoundNodes = [];
 
         private readonly List<(SceneNode Node, bool Dynamic)> pendingAdds = [];
         private readonly Dictionary<SceneNode, bool> pendingRemovals = [];
@@ -238,17 +276,27 @@ namespace ValveResourceFormat.Renderer
         private readonly HashSet<WorldLayer> disabledLayers = [];
         private InstanceDataStandard[]? instanceDataCpu;
         private ObjectLodInfo[]? lodDataCpu;
-        private readonly List<SceneNode> nodeScratch = [];
         private List<OpenTK.Mathematics.Matrix3x4>? transformDataCpu;
-        private int transformUploadStart = int.MaxValue;
+
+        // Entries changed since the last upload of each CPU copy
+        private readonly DirtyBlocks instanceDirty = new();
+        private readonly DirtyBlocks transformDirty = new();
+
         private readonly List<SceneAggregate> lodAggregates = [];
         private uint[] activeLodBits = [];
-        private int objectEntryCount;
-        private int firstDynamicId;
-        private int dynamicTransformStart;
-        private int dynamicDrawEntryStart;
-        private int drawEntryEnd;
-        private int morphAtlasLayoutVersion;
+
+        // Runs of a node's entry and its draw entries, and of a node's transform and its bones or instances
+        private readonly RangeAllocator instanceRanges = new();
+        private readonly RangeAllocator transformRanges = new();
+
+        // Node holding each instance entry, by id, so writes from a node that no longer holds one are dropped
+        private SceneNode?[] nodesById = [];
+
+        // Nodes added since they were last laid out, which get their entries at the next update
+        private readonly List<SceneNode> nodesToLayOut = [];
+
+        // Mesh nodes with a morph composite, whose atlas rect can move any frame
+        private readonly List<MeshCollectionNode> morphNodes = [];
 
         // Bound probes in precedence order: most indoor first, then smallest, so the first volume
         // containing a point is the best one
@@ -294,12 +342,13 @@ namespace ValveResourceFormat.Renderer
         /// </summary>
         public void Initialize()
         {
+            // Node ids come from the layout, and the spatial sets and indirect draws bake them
+            CreateInstanceTransformBuffers();
             UpdateSpatialSets();
-            UpdateNodeIndices();
             CreateBuffers();
             CalculateLightProbeBindings();
             CalculateEnvironmentMaps();
-            CreateInstanceTransformBuffers(); // after calculating envmap and lpv
+            WriteLightingEntries();
 
             UpdateBuffers();
 
@@ -335,6 +384,9 @@ namespace ValveResourceFormat.Renderer
                 node.LayerEnabled = AreLayersEnabled(node.Layers);
             }
 
+            node.IsDynamic = dynamic;
+            nodesToLayOut.Add(node);
+
             if (dynamic)
             {
                 dynamicNodes.Add(node);
@@ -349,6 +401,12 @@ namespace ValveResourceFormat.Renderer
                 {
                     staticNodesToUpdate.Add(node);
                 }
+            }
+
+            if (node is SceneLight light)
+            {
+                var lights = dynamic ? dynamicLights : staticLights;
+                lights.Add(light);
             }
         }
 
@@ -382,6 +440,21 @@ namespace ValveResourceFormat.Renderer
 
             node.DetachFromParent();
 
+            if (IsLaidOut(node))
+            {
+                FreeLayout(node);
+            }
+            else
+            {
+                nodesToLayOut.Remove(node);
+            }
+
+            if (node is SceneLight light)
+            {
+                var lights = dynamic ? dynamicLights : staticLights;
+                lights.Remove(light);
+            }
+
             if (dynamic)
             {
                 DynamicSet.Dirty = true;
@@ -412,33 +485,18 @@ namespace ValveResourceFormat.Renderer
         /// <summary>
         /// Resolves a scene-unique node ID to its partition type and local list index.
         /// </summary>
-        /// <param name="id">The scene-unique node ID assigned by <see cref="UpdateNodeIndices"/>.</param>
+        /// <param name="id">The scene-unique node ID, which the scene gives a node when it lays it out.</param>
         /// <returns>The node type and local index, or <c>(Unknown, -1)</c> if the ID is not found.</returns>
         public (NodeType Type, int LocalId) GetNodeTypeById(uint id)
         {
-            if (id > 0)
+            if (Find(id) is not { } node)
             {
-                var staticNodeIndex = (int)(id - 1);
-                var dynamicNodeIndex = staticNodeIndex - staticNodes.Count;
-
-                if (staticNodeIndex < staticNodes.Count)
-                {
-                    return (NodeType.Static, staticNodeIndex);
-                }
-                else if (dynamicNodeIndex < dynamicNodes.Count)
-                {
-                    return (NodeType.Dynamic, dynamicNodeIndex);
-                }
+                return (NodeType.Unknown, -1);
             }
 
-            return (NodeType.Unknown, -1);
-        }
-
-        internal SceneNode GetNodeById(uint id)
-        {
-            var index = (int)id - 1;
-
-            return index < staticNodes.Count ? staticNodes[index] : dynamicNodes[index - staticNodes.Count];
+            return node.IsDynamic
+                ? (NodeType.Dynamic, dynamicNodes.IndexOf(node))
+                : (NodeType.Static, staticNodes.IndexOf(node));
         }
 
         /// <summary>
@@ -466,6 +524,8 @@ namespace ValveResourceFormat.Renderer
             dynamicNodes.Clear();
             staticNodes.Clear();
             staticNodesToUpdate.Clear();
+            dynamicLights.Clear();
+            staticLights.Clear();
 
             foreach (var node in nodes)
             {
@@ -523,18 +583,12 @@ namespace ValveResourceFormat.Renderer
         /// <returns>The matching <see cref="SceneNode"/>, or <see langword="null"/> if not found.</returns>
         public SceneNode? Find(uint id)
         {
-            var (type, localId) = GetNodeTypeById(id);
-
-            if (type == NodeType.Static)
+            if (id >= (uint)nodesById.Length)
             {
-                return staticNodes[localId];
-            }
-            else if (type == NodeType.Dynamic)
-            {
-                return dynamicNodes[localId];
+                return null;
             }
 
-            return null;
+            return nodesById[id];
         }
 
         /// <summary>
@@ -621,6 +675,65 @@ namespace ValveResourceFormat.Renderer
             }
         }
 
+        /// <summary>Binds each moved dynamic node to the light probe volume and env map at its new position.</summary>
+        private sealed class LightingRebindWork(Scene scene) : IParallelWork
+        {
+            public bool RebindProbes;
+            public bool RebindEnvMaps;
+
+            public void Execute(int index) => scene.RebindMovedNodeLighting(scene.dynamicNodes[index], RebindProbes, RebindEnvMaps);
+        }
+
+        /// <summary>
+        /// Places the root hierarchies whose nodes all update in parallel, and collects the other roots for the
+        /// calling thread to place after.
+        /// </summary>
+        private sealed class PlacementWork(Scene scene) : IParallelWork
+        {
+            private UpdateContext context;
+
+            // Indices of the roots left to the calling thread, grown to the node count so workers never resize it
+            private int[] serialRoots = [];
+            private int serialRootCount;
+
+            public void Begin(UpdateContext updateContext, int count)
+            {
+                context = updateContext;
+                serialRootCount = 0;
+
+                if (serialRoots.Length < count)
+                {
+                    serialRoots = new int[count];
+                }
+            }
+
+            public void Execute(int index)
+            {
+                var node = scene.PlacedNodeAt(index);
+
+                if (node.Parent != null)
+                {
+                    return;
+                }
+
+                if (PlacesInParallel(node))
+                {
+                    node.UpdateHierarchy(context);
+                    return;
+                }
+
+                serialRoots[Interlocked.Increment(ref serialRootCount) - 1] = index;
+            }
+
+            /// <summary>Gets the roots left to the calling thread, in scene order.</summary>
+            public ReadOnlySpan<int> TakeSerialRoots()
+            {
+                var roots = serialRoots.AsSpan(0, serialRootCount);
+                roots.Sort();
+                return roots;
+            }
+        }
+
         /// <summary>Runs the two passes after placement, for the nodes that take part in them.</summary>
         private void SimulateNodes(UpdateContext updateContext)
         {
@@ -688,24 +801,21 @@ namespace ValveResourceFormat.Renderer
 
             LightingInfo.StoreChangedLights();
 
-            foreach (var node in dynamicNodes)
+            if (StaticSet.Dirty)
             {
-                DynamicSet.Update(node);
-            }
-
-            if (StaticSet.Dirty || DynamicSet.Dirty)
-            {
-                // Indirect draw commands bake node ids, so recreate them only after reindexing
-                var staticDirty = StaticSet.Dirty;
-
-                UpdateSpatialSets();
-                UpdateNodeIndices();
+                // A static node was disabled, enabled, added or removed. Indirect draw commands and the spatial
+                // sets bake node ids, so they are recreated after the layout.
                 CreateInstanceTransformBuffers();
+                UpdateSpatialSets();
+                CreateIndirectDrawBuffers(true);
+            }
+            else
+            {
+                LayOutAddedNodes();
 
-                if (staticDirty)
+                if (DynamicSet.Dirty)
                 {
-                    // a static node was disabled, enabled, added, or removed
-                    CreateIndirectDrawBuffers(true);
+                    UpdateSpatialSets();
                 }
             }
 
@@ -721,25 +831,74 @@ namespace ValveResourceFormat.Renderer
 
         private void UpdateNodes(Scene.UpdateContext updateContext)
         {
-            foreach (var node in staticNodesToUpdate)
+            var count = staticNodesToUpdate.Count + dynamicNodes.Count;
+
+            if (RendererContext.ParallelSimulation)
             {
-                if (node.Parent == null)
+                placementWork ??= new PlacementWork(this);
+                placementWork.Begin(updateContext, count);
+                placementDispatch.Run(placementWork, count);
+
+                foreach (var index in placementWork.TakeSerialRoots())
                 {
-                    node.UpdateHierarchy(updateContext);
+                    PlacedNodeAt(index).UpdateHierarchy(updateContext);
+                }
+            }
+            else
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    var node = PlacedNodeAt(i);
+
+                    // Child nodes are placed by their parent
+                    if (node.Parent == null)
+                    {
+                        node.UpdateHierarchy(updateContext);
+                    }
                 }
             }
 
-            foreach (var node in dynamicNodes)
+            foreach (var node in eventSoundNodes)
             {
-                if (node.Parent != null)
-                {
-                    continue; // child nodes are updated by their parent
-                }
-
-                node.UpdateHierarchy(updateContext);
+                node.AnimationController.PlayEventSounds();
             }
+
+            eventSoundNodes.Clear();
 
             SimulateNodes(updateContext);
+        }
+
+        // Static nodes to update first, then the dynamic ones
+        private SceneNode PlacedNodeAt(int index)
+            => index < staticNodesToUpdate.Count ? staticNodesToUpdate[index] : dynamicNodes[index - staticNodesToUpdate.Count];
+
+        private static bool PlacesInParallel(SceneNode node)
+        {
+            if (!node.UpdatesInParallel)
+            {
+                return false;
+            }
+
+            var children = node.Children;
+
+            for (var i = 0; i < children.Count; i++)
+            {
+                if (!PlacesInParallel(children[i]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>Queues a model to play the sound events its animation crossed, once every hierarchy is placed.</summary>
+        internal void QueueEventSounds(ModelSceneNode node)
+        {
+            lock (eventSoundNodes)
+            {
+                eventSoundNodes.Add(node);
+            }
         }
 
         /// <summary>Allocates GPU uniform and storage buffers for lighting, environment maps, light probes, frustum planes, and indirect draws.</summary>
@@ -758,31 +917,29 @@ namespace ValveResourceFormat.Renderer
 
         private static int CapacityFor(int count) => (int)BitOperations.RoundUpToPowerOf2((uint)Math.Max(64, count + (count / 10)));
 
+        /// <summary>
+        /// Lays out every node again, static first: gives each one its instance entry, draw entries and transforms,
+        /// and uploads the whole buffers.
+        /// </summary>
         private void CreateInstanceTransformBuffers()
         {
-            nodeScratch.Clear();
-            nodeScratch.AddRange(staticNodes);
-            nodeScratch.AddRange(dynamicNodes);
+            instanceRanges.Reset(1);
+            transformRanges.Reset(1);
+            nodesToLayOut.Clear();
+            morphNodes.Clear();
+            Array.Clear(nodesById);
 
-            var nodes = nodeScratch;
+            transformDataCpu ??= [];
+            transformDataCpu.Clear();
 
-            if (nodes.Count == 0)
-            {
-                return;
-            }
-
-            var maxId = 0u;
-
-            foreach (var node in nodes)
-            {
-                maxId = Math.Max(maxId, node.Id);
-            }
+            // Reserve index 0 for identity transform
+            transformDataCpu.Add(Matrix4x4.Identity.To3x4());
 
             // Setups are numbered scene wide so a fragment can name its own with a single index
             lodAggregates.Clear();
             var lodSetupCount = 0;
 
-            foreach (var node in nodes)
+            foreach (var node in staticNodes)
             {
                 if (node is SceneAggregate { LodSetups.Length: > 0 } lodAggregate)
                 {
@@ -792,122 +949,28 @@ namespace ValveResourceFormat.Renderer
                 }
             }
 
-            var entryCount = (int)maxId + 1;
-            objectEntryCount = entryCount;
-            firstDynamicId = entryCount;
-
-            // Mesh draw calls get entries of their own behind the node entries, since tint and skinning differ
-            // per draw. The dynamic nodes' draw entries come last, so the per frame refresh uploads one span.
-            var totalEntryCount = entryCount;
-
-            AssignObjectIndices(staticNodes, ref totalEntryCount);
-            dynamicDrawEntryStart = totalEntryCount;
-            AssignObjectIndices(dynamicNodes, ref totalEntryCount);
-            drawEntryEnd = totalEntryCount;
-
-            if (instanceDataCpu == null || instanceDataCpu.Length < totalEntryCount)
+            foreach (var node in staticNodes)
             {
-                instanceDataCpu = new InstanceDataStandard[CapacityFor(totalEntryCount)];
+                LayOut(node);
             }
 
-            if (lodDataCpu == null || lodDataCpu.Length < entryCount)
+            foreach (var node in dynamicNodes)
             {
-                lodDataCpu = new ObjectLodInfo[CapacityFor(entryCount)];
+                LayOut(node);
             }
 
-            var instanceData = instanceDataCpu;
-            var lodData = lodDataCpu;
-
-            Array.Clear(instanceData, 0, totalEntryCount);
-            Array.Clear(lodData, 0, entryCount);
-
-            transformDataCpu ??= new List<OpenTK.Mathematics.Matrix3x4>(capacity: CapacityFor(entryCount + 1));
-            var transformData = transformDataCpu;
-            transformData.Clear();
-
-            // Reserve index 0 for identity transform
-            transformData.Add(Matrix4x4.Identity.To3x4());
-
-            for (var nodeIndex = 0; nodeIndex < nodes.Count; nodeIndex++)
+            if (instanceDataCpu == null)
             {
-                var node = nodes[nodeIndex];
-
-                if (nodeIndex == staticNodes.Count)
-                {
-                    firstDynamicId = (int)node.Id;
-                    dynamicTransformStart = transformData.Count;
-                }
-
-                var neverChangesTransform = nodeIndex < staticNodes.Count && node is not ModelSceneNode { SkinningTransformCount: > 0 };
-
-                uint transformIndex;
-
-                if (node is SceneAggregate { InstanceTransforms.Count: > 0 } aggregateWithInstances)
-                {
-                    transformIndex = (uint)transformData.Count;
-
-                    foreach (var instanceTransform in aggregateWithInstances.InstanceTransforms)
-                    {
-                        transformData.Add(instanceTransform);
-                    }
-                }
-                else if ((node.AdditionalFlags & SceneNodeFlags.PreTransformedVertices) != 0 || (neverChangesTransform && node.Transform.IsIdentity))
-                {
-                    transformIndex = 0;
-                }
-                else
-                {
-                    transformIndex = (uint)transformData.Count;
-                    transformData.Add(node.Transform.To3x4());
-                }
-
-                if (node is ModelSceneNode skinnedModel)
-                {
-                    AppendSkinningTransforms(skinnedModel, transformIndex, transformData);
-                }
-
-                // Everything else keeps a zero mask, which the cull shader reads as always drawn
-                if (node is SceneAggregate.Fragment { LodGroupMask: > 0 } lodFragment && lodFragment.LodSetupIndex >= 0)
-                {
-                    if (lodFragment.LodSetupIndex >= lodFragment.Parent.LodSetups.Length)
-                    {
-                        throw new InvalidDataException($"LOD setup index {lodFragment.LodSetupIndex} is out of range of {lodFragment.Parent.LodSetups.Length} setups");
-                    }
-
-                    lodData[node.Id] = new ObjectLodInfo
-                    {
-                        LodGroupMask = lodFragment.LodGroupMask,
-                        LodSetupIndex = (uint)(lodFragment.Parent.LodSetupBase + lodFragment.LodSetupIndex),
-                    };
-                }
-
-                instanceData[node.Id] = new InstanceDataStandard
-                {
-                    TintAlpha = EntryTint(node),
-                    TransformIndex = transformIndex,
-                    Identification = node.Id,
-                    MorphVertexIdOffset = -1,
-                    LightingData = LightingEntry(node),
-                    MeshIndex = NodeMeshIndex(node),
-                };
-
-                if (node is MeshCollectionNode meshNode)
-                {
-                    WriteDrawEntries(meshNode);
-                }
+                return;
             }
 
             ClutterCuller?.Delete();
-            ClutterCuller = nodes.OfType<SceneClutter>().ToList() is { Count: > 0 } clutterNodes
-                ? new ClutterCuller(RendererContext, clutterNodes, instanceData)
+            ClutterCuller = staticNodes.OfType<SceneClutter>().ToList() is { Count: > 0 } clutterNodes
+                ? new ClutterCuller(RendererContext, clutterNodes, instanceDataCpu)
                 : null;
 
-            InstanceBufferGpu = Upload<InstanceDataStandard>(InstanceBufferGpu, instanceData.AsSpan(0, totalEntryCount),
-                ReservedBufferSlots.Instances, nameof(ReservedBufferSlots.Instances));
-            TransformBufferGpu = Upload<OpenTK.Mathematics.Matrix3x4>(TransformBufferGpu, CollectionsMarshal.AsSpan(transformData),
-                ReservedBufferSlots.Transforms, nameof(ReservedBufferSlots.Transforms));
-            ObjectLodGpu = Upload<ObjectLodInfo>(ObjectLodGpu, lodData.AsSpan(0, entryCount),
-                ReservedBufferSlots.BufferSlot15, "ObjectLod");
+            UploadAllEntries();
+            UploadAllTransforms();
 
             var setupCount = Math.Max(1, lodSetupCount);
 
@@ -919,15 +982,208 @@ namespace ValveResourceFormat.Renderer
             Array.Fill(activeLodBits, 1u);
 
             ActiveLodBitsGpu = Upload<uint>(ActiveLodBitsGpu, activeLodBits, ReservedBufferSlots.BufferSlot11, "ActiveLodBits");
+        }
 
-            transformUploadStart = int.MaxValue;
-
-            if (nodes.Count == staticNodes.Count)
+        /// <summary>Gives the dynamic nodes added since the last layout their entries, leaving every other node where it is.</summary>
+        private void LayOutAddedNodes()
+        {
+            if (nodesToLayOut.Count == 0)
             {
-                dynamicTransformStart = transformData.Count;
+                return;
             }
 
-            morphAtlasLayoutVersion = RendererContext.MorphAtlas.LayoutVersion;
+            // A scene that was empty when it was laid out has no buffers to add to yet
+            if (instanceDataCpu == null)
+            {
+                CreateInstanceTransformBuffers();
+                return;
+            }
+
+            foreach (var node in nodesToLayOut)
+            {
+                LayOut(node);
+            }
+
+            nodesToLayOut.Clear();
+        }
+
+        /// <summary>Takes the entry and transform runs of a node and writes them.</summary>
+        private void LayOut(SceneNode node)
+        {
+            var meshNode = node as MeshCollectionNode;
+            var drawEntryCount = meshNode != null ? CountDrawCalls(meshNode) : 0;
+
+            // The node entry comes first, then one per mesh draw call, since tint and skinning differ per draw
+            var id = instanceRanges.Allocate(1 + drawEntryCount);
+            node.Id = (uint)id;
+            EnsureEntryCapacity(instanceRanges.End);
+
+            nodesById[id] = node;
+
+            if (meshNode != null)
+            {
+                AssignDrawEntryIndices(meshNode, id + 1);
+            }
+
+            var transformIndex = LayOutTransforms(node);
+
+            // An aggregate's slot starts its own run of instance transforms, which its transform does not replace
+            node.TransformSlot = node is SceneAggregate { InstanceTransforms.Count: > 0 } ? 0 : transformIndex;
+
+            // Everything else keeps a zero mask, which the cull shader reads as always drawn
+            lodDataCpu![id] = default;
+
+            if (node is SceneAggregate.Fragment { LodGroupMask: > 0 } lodFragment && lodFragment.LodSetupIndex >= 0)
+            {
+                if (lodFragment.LodSetupIndex >= lodFragment.Parent.LodSetups.Length)
+                {
+                    throw new InvalidDataException($"LOD setup index {lodFragment.LodSetupIndex} is out of range of {lodFragment.Parent.LodSetups.Length} setups");
+                }
+
+                lodDataCpu[id] = new ObjectLodInfo
+                {
+                    LodGroupMask = lodFragment.LodGroupMask,
+                    LodSetupIndex = (uint)(lodFragment.Parent.LodSetupBase + lodFragment.LodSetupIndex),
+                };
+            }
+
+            instanceDataCpu![id] = new InstanceDataStandard
+            {
+                TintAlpha = EntryTint(node),
+                TransformIndex = transformIndex,
+                Identification = node.Id,
+                MorphVertexIdOffset = -1,
+                LightingData = LightingEntry(node),
+                MeshIndex = NodeMeshIndex(node),
+            };
+
+            instanceDirty.MarkRange(id, 1 + drawEntryCount);
+
+            if (meshNode == null)
+            {
+                return;
+            }
+
+            WriteDrawEntries(meshNode);
+
+            if (meshNode.AllRenderableMeshes.Exists(static mesh => mesh.FlexStateManager != null))
+            {
+                morphNodes.Add(meshNode);
+            }
+        }
+
+        /// <summary>Takes and writes a node's transform run, and returns its start, or 0 for a node drawn with the identity.</summary>
+        private uint LayOutTransforms(SceneNode node)
+        {
+            if (node is SceneAggregate { InstanceTransforms.Count: > 0 } aggregateWithInstances)
+            {
+                var instances = aggregateWithInstances.InstanceTransforms;
+                var instancesStart = AllocateTransforms(instances.Count);
+                CollectionsMarshal.AsSpan(instances).CopyTo(CollectionsMarshal.AsSpan(transformDataCpu)[instancesStart..]);
+
+                return (uint)instancesStart;
+            }
+
+            var skinningSlots = node is ModelSceneNode model ? model.SkinningTransformCount : 0;
+            var neverChangesTransform = !node.IsDynamic && skinningSlots == 0;
+
+            if ((node.AdditionalFlags & SceneNodeFlags.PreTransformedVertices) != 0 || (neverChangesTransform && node.Transform.IsIdentity))
+            {
+                return 0;
+            }
+
+            var start = AllocateTransforms(1 + skinningSlots);
+            var transforms = CollectionsMarshal.AsSpan(transformDataCpu);
+            transforms[start] = node.Transform.To3x4();
+
+            if (skinningSlots > 0)
+            {
+                var bones = transforms.Slice(start + 1, skinningSlots);
+                bones.Clear();
+                ((ModelSceneNode)node).WriteSkinningTransforms(bones);
+            }
+
+            return (uint)start;
+        }
+
+        private int AllocateTransforms(int count)
+        {
+            var start = transformRanges.Allocate(count);
+            var end = transformRanges.End;
+
+            if (transformDataCpu!.Count < end)
+            {
+                CollectionsMarshal.SetCount(transformDataCpu, end);
+            }
+
+            transformDirty.EnsureCapacity(transformDataCpu.Count);
+            transformDirty.MarkRange(start, count);
+
+            return start;
+        }
+
+        /// <summary>Gives back the runs of a node leaving the scene.</summary>
+        private void FreeLayout(SceneNode node)
+        {
+            var id = (int)node.Id;
+            var transformIndex = instanceDataCpu![id].TransformIndex;
+
+            if (transformIndex != 0)
+            {
+                transformRanges.Free((int)transformIndex);
+            }
+
+            instanceRanges.Free(id);
+            nodesById[id] = null;
+            node.TransformSlot = 0;
+
+            if (node is MeshCollectionNode meshNode)
+            {
+                morphNodes.Remove(meshNode);
+            }
+        }
+
+        private void EnsureEntryCapacity(int count)
+        {
+            if (nodesById.Length >= count)
+            {
+                return;
+            }
+
+            var capacity = CapacityFor(count);
+            Array.Resize(ref nodesById, capacity);
+            Array.Resize(ref instanceDataCpu, capacity);
+            Array.Resize(ref lodDataCpu, capacity);
+            instanceDirty.EnsureCapacity(capacity);
+        }
+
+        private void UploadAllEntries()
+        {
+            var count = instanceRanges.End;
+
+            InstanceBufferGpu = Upload<InstanceDataStandard>(InstanceBufferGpu, instanceDataCpu.AsSpan(0, count),
+                ReservedBufferSlots.Instances, nameof(ReservedBufferSlots.Instances));
+            ObjectLodGpu = Upload<ObjectLodInfo>(ObjectLodGpu, lodDataCpu.AsSpan(0, count),
+                ReservedBufferSlots.BufferSlot15, "ObjectLod");
+
+            instanceDirty.Clear();
+        }
+
+        private void UploadAllTransforms()
+        {
+            TransformBufferGpu = Upload<OpenTK.Mathematics.Matrix3x4>(TransformBufferGpu, CollectionsMarshal.AsSpan(transformDataCpu),
+                ReservedBufferSlots.Transforms, nameof(ReservedBufferSlots.Transforms));
+
+            transformDirty.Clear();
+        }
+
+        /// <summary>Writes the lighting entry of every node, once the scene's light probe and env map bindings are known.</summary>
+        private void WriteLightingEntries()
+        {
+            foreach (var node in AllNodes)
+            {
+                WriteLightingEntry(node);
+            }
         }
 
         internal static StorageBuffer Upload<T>(StorageBuffer? buffer, ReadOnlySpan<T> data, ReservedBufferSlots slot, string name)
@@ -944,22 +1200,26 @@ namespace ValveResourceFormat.Renderer
             return buffer;
         }
 
-        // Gives each draw call of the mesh nodes an object entry of its own, from nextIndex on
-        private static void AssignObjectIndices(List<SceneNode> nodes, ref int nextIndex)
+        private static int CountDrawCalls(MeshCollectionNode node)
         {
-            foreach (var node in nodes)
-            {
-                if (node is not MeshCollectionNode meshNode)
-                {
-                    continue;
-                }
+            var count = 0;
 
-                foreach (var mesh in meshNode.AllRenderableMeshes)
-                {
-                    Assign(mesh.DrawCallsOpaque, ref nextIndex);
-                    Assign(mesh.DrawCallsOverlay, ref nextIndex);
-                    Assign(mesh.DrawCallsBlended, ref nextIndex);
-                }
+            foreach (var mesh in node.AllRenderableMeshes)
+            {
+                count += mesh.DrawCallsOpaque.Count + mesh.DrawCallsOverlay.Count + mesh.DrawCallsBlended.Count;
+            }
+
+            return count;
+        }
+
+        // Gives each draw call of a mesh node an entry of its own, from nextIndex on
+        private static void AssignDrawEntryIndices(MeshCollectionNode node, int nextIndex)
+        {
+            foreach (var mesh in node.AllRenderableMeshes)
+            {
+                Assign(mesh.DrawCallsOpaque, ref nextIndex);
+                Assign(mesh.DrawCallsOverlay, ref nextIndex);
+                Assign(mesh.DrawCallsBlended, ref nextIndex);
             }
 
             static void Assign(List<DrawCall> calls, ref int nextIndex)
@@ -986,6 +1246,7 @@ namespace ValveResourceFormat.Renderer
 
             foreach (var mesh in node.AllRenderableMeshes)
             {
+
                 var entry = entries[node.Id];
                 entry.MeshBoneData = InstanceDataStandard.PackMeshBoneData(mesh);
                 entry.MeshIndex = (uint)mesh.MeshIndex;
@@ -999,21 +1260,35 @@ namespace ValveResourceFormat.Renderer
                     entry.MorphAtlasStride = (uint)composite.Width;
                 }
 
-                Write(entries, node.TintAlpha, mesh.DrawCallsOpaque, entry, morphed);
-                Write(entries, node.TintAlpha, mesh.DrawCallsOverlay, entry, morphed);
-                Write(entries, node.TintAlpha, mesh.DrawCallsBlended, entry, morphed);
+                WriteDrawCallEntries(entries, node.TintAlpha, mesh.DrawCallsOpaque, entry, morphed);
+                WriteDrawCallEntries(entries, node.TintAlpha, mesh.DrawCallsOverlay, entry, morphed);
+                WriteDrawCallEntries(entries, node.TintAlpha, mesh.DrawCallsBlended, entry, morphed);
             }
+        }
 
-            static void Write(InstanceDataStandard[] entries, Vector4 tint, List<DrawCall> calls, InstanceDataStandard entry, bool morphed)
+        private void WriteDrawCallEntries(InstanceDataStandard[] entries, Vector4 tint, List<DrawCall> calls, InstanceDataStandard entry, bool morphed)
+        {
+            foreach (var call in calls)
             {
-                foreach (var call in calls)
-                {
-                    entry.TintAlpha = PackTint(tint * call.TintColor);
-                    entry.MorphVertexIdOffset = morphed ? call.VertexIdOffset : -1;
+                entry.TintAlpha = PackTint(tint * call.TintColor);
+                entry.MorphVertexIdOffset = morphed ? call.VertexIdOffset : -1;
 
-                    entries[call.InstanceBufferIndex] = entry;
-                }
+                StoreIfChanged(entries, instanceDirty, (int)call.InstanceBufferIndex, entry);
             }
+        }
+
+        /// <summary>Stores <paramref name="value"/> at <paramref name="index"/> and marks it for upload, unless it is already there.</summary>
+        private static void StoreIfChanged<T>(Span<T> data, DirtyBlocks dirty, int index, in T value) where T : unmanaged
+        {
+            ref var slot = ref data[index];
+
+            if (MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in slot)).SequenceEqual(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value))))
+            {
+                return;
+            }
+
+            slot = value;
+            dirty.Mark(index);
         }
 
         /// <summary>
@@ -1026,64 +1301,106 @@ namespace ValveResourceFormat.Renderer
                 return;
             }
 
-            var transforms = CollectionsMarshal.AsSpan(transformDataCpu);
             var readsNodeBindings = LightingInfo.LightmapGameVersionNumber < 2;
             var rebindProbes = readsNodeBindings && boundLightProbes is { Count: > 0 };
             var rebindEnvMaps = readsNodeBindings && LightingInfo.EnvMaps.Count > 0;
 
-            foreach (var node in dynamicNodes)
+            if (rebindProbes || rebindEnvMaps)
             {
-                // Nodes the last layout has not seen have no entries yet
-                if (node.Id == 0 || node.Id >= objectEntryCount)
-                {
-                    continue;
-                }
-
-                if (rebindProbes || rebindEnvMaps)
-                {
-                    RebindMovedNodeLighting(node, rebindProbes, rebindEnvMaps);
-                }
-
-                ref var entry = ref instanceDataCpu[node.Id];
-                entry.TintAlpha = EntryTint(node);
-                entry.LightingData = LightingEntry(node);
-
-                // An aggregate's slot starts its own run of instance transforms
-                if (entry.TransformIndex != 0 && node is not SceneAggregate { InstanceTransforms.Count: > 0 })
-                {
-                    transforms[(int)entry.TransformIndex] = node.Transform.To3x4();
-                }
-
-                if (node is MeshCollectionNode meshNode)
-                {
-                    WriteDrawEntries(meshNode);
-                }
+                lightingRebindWork ??= new LightingRebindWork(this);
+                lightingRebindWork.RebindProbes = rebindProbes;
+                lightingRebindWork.RebindEnvMaps = rebindEnvMaps;
+                dynamicNodeDispatch.Run(lightingRebindWork, dynamicNodes.Count);
             }
 
-            var drawEntryStart = dynamicDrawEntryStart;
-            var atlasVersion = RendererContext.MorphAtlas.LayoutVersion;
-
-            if (morphAtlasLayoutVersion != atlasVersion)
+            foreach (var node in morphNodes)
             {
-                morphAtlasLayoutVersion = atlasVersion;
-                drawEntryStart = objectEntryCount;
-
-                foreach (var node in staticNodes)
-                {
-                    if (node is MeshCollectionNode meshNode && node.Id != 0 && node.Id < objectEntryCount)
-                    {
-                        WriteDrawEntries(meshNode);
-                    }
-                }
+                WriteDrawEntries(node);
             }
 
-            UploadRange(InstanceBufferGpu, instanceDataCpu, firstDynamicId, objectEntryCount);
-            UploadRange(InstanceBufferGpu, instanceDataCpu, drawEntryStart, drawEntryEnd);
+            // Nodes laid out since the buffers were sized can outgrow them
+            if (InstanceBufferGpu.Size < instanceRanges.End * Unsafe.SizeOf<InstanceDataStandard>())
+            {
+                UploadAllEntries();
+            }
+            else
+            {
+                instanceDirty.Upload<InstanceDataStandard>(InstanceBufferGpu, instanceDataCpu.AsSpan(0, instanceRanges.End));
+            }
 
-            // Static skinned models' bones sit before the dynamic span, so a change in them lowers the upload start
-            transformUploadStart = Math.Min(transformUploadStart, dynamicTransformStart);
-            UploadRange(TransformBufferGpu, transforms, transformUploadStart, transforms.Length);
-            transformUploadStart = int.MaxValue;
+            if (TransformBufferGpu.Size < transformDataCpu.Count * Unsafe.SizeOf<OpenTK.Mathematics.Matrix3x4>())
+            {
+                UploadAllTransforms();
+            }
+            else
+            {
+                transformDirty.Upload<OpenTK.Mathematics.Matrix3x4>(TransformBufferGpu, CollectionsMarshal.AsSpan(transformDataCpu));
+            }
+        }
+
+        // Whether the node holds the entry of its id in the last layout
+        private bool IsLaidOut(SceneNode node) => node.Id < (uint)nodesById.Length && ReferenceEquals(nodesById[node.Id], node);
+
+        internal SceneNode GetNodeById(uint id) => nodesById[id]!;
+
+        /// <summary>Copies a node's transform into its slot of the transform buffer.</summary>
+        internal void WriteTransform(SceneNode node)
+        {
+            if (node.TransformSlot == 0 || !IsLaidOut(node))
+            {
+                return;
+            }
+
+            StoreIfChanged(CollectionsMarshal.AsSpan(transformDataCpu), transformDirty, (int)node.TransformSlot, node.Transform.To3x4());
+        }
+
+        /// <summary>Copies a node's tint and alpha into its instance entry and draw entries.</summary>
+        internal void WriteTint(SceneNode node)
+        {
+            if (!IsLaidOut(node))
+            {
+                return;
+            }
+
+            ref var entry = ref instanceDataCpu![node.Id];
+            var tintAlpha = EntryTint(node);
+
+            if (entry.TintAlpha != tintAlpha)
+            {
+                entry.TintAlpha = tintAlpha;
+                instanceDirty.Mark((int)node.Id);
+            }
+
+            if (node is MeshCollectionNode meshNode)
+            {
+                WriteDrawEntries(meshNode);
+            }
+        }
+
+        /// <summary>Rewrites the draw entries of a mesh node whose meshes changed their skinning.</summary>
+        internal void RewriteDrawEntries(MeshCollectionNode node)
+        {
+            if (IsLaidOut(node))
+            {
+                WriteDrawEntries(node);
+            }
+        }
+
+        private void WriteLightingEntry(SceneNode node)
+        {
+            if (!IsLaidOut(node))
+            {
+                return;
+            }
+
+            ref var entry = ref instanceDataCpu![node.Id];
+            var lightingData = LightingEntry(node);
+
+            if (entry.LightingData != lightingData)
+            {
+                entry.LightingData = lightingData;
+                instanceDirty.Mark((int)node.Id);
+            }
         }
 
         private void RebindMovedNodeLighting(SceneNode node, bool rebindProbes, bool rebindEnvMaps)
@@ -1110,18 +1427,12 @@ namespace ValveResourceFormat.Renderer
                     lightingCache.SetEnvMap(envMap);
                 }
             }
+
+            WriteLightingEntry(node);
         }
 
         private static SceneNodeLightingCache EnableLightingCache(SceneNode node)
             => node.LightingCache ??= new SceneNodeLightingCache();
-
-        private static void UploadRange<T>(StorageBuffer buffer, ReadOnlySpan<T> data, int start, int end) where T : unmanaged
-        {
-            if (end > start)
-            {
-                buffer.Update<T>(data[start..end], start * Unsafe.SizeOf<T>());
-            }
-        }
 
         // Light probe volume index in the low 16 bits, env map index in the high 16. Both arrays cap
         // far below 65535, so they share a word.
@@ -1146,27 +1457,6 @@ namespace ValveResourceFormat.Renderer
         // Content can author out-of-range tints; the packed byte color can only represent [0, 1]
         private static uint PackTint(Vector4 tint) => Color32.FromVector4Clamped(tint).PackedValue;
 
-        private static void AppendSkinningTransforms(ModelSceneNode model, uint transformIndex,
-            List<OpenTK.Mathematics.Matrix3x4> transformData)
-        {
-            model.TransformSlot = transformIndex;
-
-            var skinningSlots = model.SkinningTransformCount;
-
-            if (skinningSlots == 0)
-            {
-                return;
-            }
-
-            var runStart = (int)transformIndex + 1;
-            CollectionsMarshal.SetCount(transformData, runStart + skinningSlots);
-
-            var run = CollectionsMarshal.AsSpan(transformData).Slice(runStart, skinningSlots);
-            run.Clear();
-
-            model.WriteSkinningTransforms(run);
-        }
-
         internal void UpdateSkinningTransforms(ModelSceneNode model)
         {
             var skinningSlots = model.SkinningTransformCount;
@@ -1182,8 +1472,7 @@ namespace ValveResourceFormat.Renderer
             Debug.Assert(boneStart + skinningSlots <= transforms.Length);
 
             model.WriteSkinningTransforms(transforms.Slice(boneStart, skinningSlots));
-
-            transformUploadStart = Math.Min(transformUploadStart, boneStart);
+            transformDirty.MarkRange(boneStart, skinningSlots);
         }
 
         /// <summary>
@@ -1452,9 +1741,13 @@ namespace ValveResourceFormat.Renderer
                 return true;
             }
 
-            var clusters = node.GetVisClusters(VoxelVisibility, WorldToVisibility);
+            return IsInPvs(node.GetVisClusters(VoxelVisibility, WorldToVisibility), visibilityRow);
+        }
 
-            if (clusters.IsEmpty)
+        /// <summary>Gets whether any of the vis clusters is visible in the row, or either of them is empty.</summary>
+        internal static bool IsInPvs(ReadOnlySpan<ushort> clusters, ReadOnlySpan<byte> visibilityRow)
+        {
+            if (clusters.IsEmpty || visibilityRow.IsEmpty)
             {
                 return true;
             }
@@ -1568,19 +1861,18 @@ namespace ValveResourceFormat.Renderer
         /// <returns><see langword="true"/> if the node was found and its set was dirtied; <see langword="false"/> if the node is not part of this scene.</returns>
         public bool MarkParentSetDirty(SceneNode node)
         {
-            var nodeType = GetNodeTypeById(node.Id).Type;
-            if (nodeType == NodeType.Unknown)
+            if (!IsLaidOut(node) && !nodesToLayOut.Contains(node))
             {
                 return false;
             }
 
-            if (nodeType == NodeType.Static)
+            if (node.IsDynamic)
             {
-                StaticSet.Dirty = true;
+                DynamicSet.Dirty = true;
             }
             else
             {
-                DynamicSet.Dirty = true;
+                StaticSet.Dirty = true;
             }
 
             return true;
@@ -1594,13 +1886,25 @@ namespace ValveResourceFormat.Renderer
             if (StaticSet.Dirty)
             {
                 StaticSet.Clear();
+                IndirectFragmentSet.Clear();
 
                 foreach (var node in staticNodes)
                 {
-                    if (node.LayerEnabled)
+                    if (!node.LayerEnabled)
                     {
-                        StaticSet.Insert(node);
+                        continue;
                     }
+
+                    // Static nodes never move, so the set holds their clusters for the PVS test of its queries
+                    var visClusters = VoxelVisibility == null || (node.Flags & ObjectTypeFlags.DisableVisCulling) != 0
+                        ? []
+                        : node.GetVisClusters(VoxelVisibility, WorldToVisibility);
+
+                    var set = node is SceneAggregate.Fragment { Parent.CanDrawIndirect: true }
+                        ? IndirectFragmentSet
+                        : StaticSet;
+
+                    set.Insert(node, visClusters);
                 }
 
                 StaticSet.Dirty = false;
@@ -1619,24 +1923,6 @@ namespace ValveResourceFormat.Renderer
                 }
 
                 DynamicSet.Dirty = false;
-            }
-        }
-
-        /// <summary>Assigns sequential scene-unique IDs to all static and dynamic nodes, starting at 1 (0 is reserved as an invalid ID).</summary>
-        public void UpdateNodeIndices()
-        {
-            uint index = 1;
-
-            foreach (var node in staticNodes)
-            {
-                node.Id = index;
-                index++;
-            }
-
-            foreach (var node in dynamicNodes)
-            {
-                node.Id = index;
-                index++;
             }
         }
 
@@ -2010,6 +2296,7 @@ namespace ValveResourceFormat.Renderer
                 }
 
                 StaticSet.Query(envMap.BoundingBox, nodes);
+                IndirectFragmentSet.Query(envMap.BoundingBox, nodes);
                 DynamicSet.Query(envMap.BoundingBox, nodes);
 
                 foreach (var node in nodes)
@@ -2066,6 +2353,7 @@ namespace ValveResourceFormat.Renderer
             }
 
             AssignEnvironmentMaps(node, EnableLightingCache(node), overlapping);
+            WriteLightingEntry(node);
         }
 
         private readonly List<SceneEnvMap> overlappingEnvMaps = [];
@@ -2315,6 +2603,8 @@ namespace ValveResourceFormat.Renderer
                 lpvBuffer?.Delete();
                 envMapBuffer?.Delete();
                 simulationDispatch.Dispose();
+                dynamicNodeDispatch.Dispose();
+                placementDispatch.Dispose();
                 LightingInfo.DisposeBarnLights();
                 LightingInfo.DeleteProbeAtlas();
                 LightingInfo.DeleteEnvMapArray();

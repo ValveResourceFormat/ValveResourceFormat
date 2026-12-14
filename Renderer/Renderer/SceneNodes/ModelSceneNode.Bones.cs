@@ -32,8 +32,6 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         internal int SkinningTransformCount
             => remappingTable.Length == 0 ? 0 : BoneTransformStart - 1 + remappingTable.Length;
 
-        internal uint TransformSlot { get; set; }
-
         internal void WriteSkinningTransforms(Span<OpenTK.Mathematics.Matrix3x4> destination)
         {
             if (!IsAnimated)
@@ -101,6 +99,8 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             {
                 renderer.SetSkinningActive(IsAnimated);
             }
+
+            Scene.RewriteDrawEntries(this);
         }
 
         private void SetupSkinning()

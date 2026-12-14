@@ -22,7 +22,8 @@ void CalculateShading(inout LightingTerms_t lighting, vec3 lightVector, vec3 lig
 // Builds the volumetric fog volume of a view in two passes. Pass 0 lights every froxel of the grid as the average
 // of fixed points spread inside it. Pass 1 walks the slices of every pixel column from the camera outwards, reads
 // the lit froxels with a filter over their neighbours, and accumulates the in-scattered light and the remaining
-// transmittance. The volume is read as scatter.rgb + color * transmittance.a.
+// transmittance. The volume is read as scatter.rgb + color * transmittance.a. Pass 2, when there is a depth prepass,
+// runs first and caps the slices of each column at the furthest surface the scene can sample them from.
 #define D_PASS 0
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -35,6 +36,19 @@ uniform sampler3D g_tFogLighting;
 
 // Baked light of the fog, over the box of the fog controller
 uniform sampler3D g_tFogIrradiance;
+
+// Number of slices of each column that are lit and integrated, written by pass 2
+#if D_PASS == 2
+layout(binding = 2, r32f) uniform writeonly image2D g_tFogSliceCountOut;
+#else
+layout(binding = 2, r32f) uniform readonly image2D g_tFogSliceCount;
+#endif
+
+// Resolved depth of the depth prepass, read by pass 2
+uniform sampler2D g_tFogSceneDepth;
+
+// Whether pass 2 wrote the slice counts, otherwise every column has all slices
+uniform int g_nFogSliceCountValid;
 
 uniform vec3 g_vFogGridSize;
 
@@ -612,6 +626,15 @@ vec4 GetFilteredFroxel(ivec3 vFroxel, ivec3 vGridSize)
     return vSum / float(nTapCount);
 }
 
+int GetColumnSliceCount(ivec2 vColumn, int nGridDepth)
+{
+#if D_PASS == 2
+    return nGridDepth;
+#else
+    return g_nFogSliceCountValid != 0 ? int(imageLoad(g_tFogSliceCount, vColumn).r) : nGridDepth;
+#endif
+}
+
 void IntegrateColumn(ivec2 vColumn, ivec3 vGridSize)
 {
     vec3 vRay = GetFogRay(vec2(vColumn) + 0.5, vec2(vGridSize.xy));
@@ -621,7 +644,9 @@ void IntegrateColumn(ivec2 vColumn, ivec3 vGridSize)
     float flOpticalDepth = 0.0;
     float flPreviousDepth = 0.0;
 
-    for (int nSlice = 0; nSlice < vGridSize.z; nSlice++)
+    int nSliceCount = GetColumnSliceCount(vColumn, vGridSize.z);
+
+    for (int nSlice = 0; nSlice < nSliceCount; nSlice++)
     {
         float flDepth = GetSliceDepth((float(nSlice) + 0.5) / float(vGridSize.z));
         vec4 vFroxel = GetFilteredFroxel(ivec3(vColumn, nSlice), vGridSize);
@@ -637,10 +662,97 @@ void IntegrateColumn(ivec2 vColumn, ivec3 vGridSize)
     }
 }
 
+#if D_PASS == 2
+// Columns a column is widened by on each side: one for the bilinear reads of the volume, one for the filter of pass 1
+const int SLICE_COUNT_HALO = 2;
+const int HALO_TILE_SIZE = 8 + 2 * SLICE_COUNT_HALO;
+
+// Furthest depth under each column of the group and its halo, reverse Z
+shared float s_ColumnDepth[HALO_TILE_SIZE][HALO_TILE_SIZE];
+
+// Slices up to the one holding a view depth, plus one for the bilinear read along the ray and one for the filter
+int GetSliceCountForDepth(float flDepth, int nGridDepth)
+{
+    // Sky, cleared and viewmodel depths sit outside the scene range, and do not cap the column
+    float flSceneNear = max(g_flViewportMinZ, g_flViewportMaxZ);
+    float flSceneFar = min(g_flViewportMinZ, g_flViewportMaxZ);
+
+    if (flDepth <= flSceneFar || flDepth >= flSceneNear)
+    {
+        return nGridDepth;
+    }
+
+    float flNormalizedDepth = RemapValClamped(flDepth, g_flViewportMinZ, g_flViewportMaxZ, 0.0, 1.0);
+    float flViewDepth = 1.0 / fma(flNormalizedDepth, g_vInvProjRow3.z, g_vInvProjRow3.w);
+    float flSliceDepth = (flViewDepth - g_vFogNearRange.x) / g_vFogNearRange.y;
+
+    if (flSliceDepth >= 1.0)
+    {
+        return nGridDepth;
+    }
+
+    flSliceDepth = max(flSliceDepth, 0.0);
+    float flSlice = g_vFogDepthWarp.x > 0.0
+        ? log2(flSliceDepth * g_vFogDepthWarp.x + 1.0) * g_vFogDepthWarp.y
+        : sqrt(flSliceDepth);
+
+    return min(int(ceil(flSlice * float(nGridDepth))) + 2, nGridDepth);
+}
+
+void CountColumnSlices(ivec2 vGroupOrigin, ivec2 vLocal, ivec3 vGridSize)
+{
+    ivec2 vDepthSize = textureSize(g_tFogSceneDepth, 0);
+
+    for (int i = vLocal.y * 8 + vLocal.x; i < HALO_TILE_SIZE * HALO_TILE_SIZE; i += 64)
+    {
+        ivec2 vHalo = ivec2(i % HALO_TILE_SIZE, i / HALO_TILE_SIZE);
+        ivec2 vColumn = clamp(vGroupOrigin + vHalo - SLICE_COUNT_HALO, ivec2(0), vGridSize.xy - 1);
+        ivec2 vFirst = vColumn * vDepthSize / vGridSize.xy;
+        ivec2 vEnd = min(((vColumn + 1) * vDepthSize + vGridSize.xy - 1) / vGridSize.xy, vDepthSize);
+
+        float flFurthest = 1.0;
+
+        for (int y = vFirst.y; y < vEnd.y; y++)
+        {
+            for (int x = vFirst.x; x < vEnd.x; x++)
+            {
+                flFurthest = min(flFurthest, texelFetch(g_tFogSceneDepth, ivec2(x, y), 0).r);
+            }
+        }
+
+        s_ColumnDepth[vHalo.y][vHalo.x] = flFurthest;
+    }
+
+    barrier();
+
+    float flFurthest = 1.0;
+
+    for (int y = 0; y <= 2 * SLICE_COUNT_HALO; y++)
+    {
+        for (int x = 0; x <= 2 * SLICE_COUNT_HALO; x++)
+        {
+            flFurthest = min(flFurthest, s_ColumnDepth[vLocal.y + y][vLocal.x + x]);
+        }
+    }
+
+    ivec2 vColumn = vGroupOrigin + vLocal;
+
+    if (all(lessThan(vColumn, vGridSize.xy)))
+    {
+        imageStore(g_tFogSliceCountOut, vColumn, vec4(GetSliceCountForDepth(flFurthest, vGridSize.z)));
+    }
+}
+#endif
+
 void main()
 {
     ivec3 vGridSize = ivec3(g_vFogGridSize);
     ivec3 vFroxel = ivec3(gl_GlobalInvocationID);
+
+#if D_PASS == 2
+    CountColumnSlices(ivec2(gl_WorkGroupID.xy) * 8, ivec2(gl_LocalInvocationID.xy), vGridSize);
+    return;
+#endif
 
     if (any(greaterThanEqual(vFroxel.xy, vGridSize.xy)))
     {
@@ -648,6 +760,11 @@ void main()
     }
 
 #if D_PASS == 0
+    if (vFroxel.z >= GetColumnSliceCount(vFroxel.xy, vGridSize.z))
+    {
+        return;
+    }
+
     LightFroxel(vFroxel, vGridSize);
 #else
     IntegrateColumn(vFroxel.xy, vGridSize);

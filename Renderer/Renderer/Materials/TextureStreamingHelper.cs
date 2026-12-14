@@ -455,8 +455,12 @@ namespace ValveResourceFormat.Renderer.Materials
             var lastMip = bits.MipCount == 1 ? bits.Mip : stream.Mips[stream.NextMip + bits.MipCount - 1];
 
             // Made once for the whole way to the target, instead of growing a level at a time: every growth
-            // is a new allocation, and the driver does not hand the old ones back
-            var storageLevel = Math.Min(lastMip.ChainLevel, stream.TargetChainLevel);
+            // is a new allocation, and the driver does not hand the old ones back. With bindless the storage
+            // holds only the arrived levels instead: a handle freezes the base level that hides the rest,
+            // and AMD drivers make no handles for views that start past the first mips.
+            var storageLevel = GLEnvironment.BindlessTextures
+                ? lastMip.ChainLevel
+                : Math.Min(lastMip.ChainLevel, stream.TargetChainLevel);
 
             if (storageLevel < stream.AllocatedChainLevel)
             {

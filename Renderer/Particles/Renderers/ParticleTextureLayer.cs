@@ -138,10 +138,12 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         /// <summary>
         /// Binds the chain's textures and <paramref name="buffer"/>, after writing the per draw values of
         /// every layer into it: blend, distortion, zoom, uv scale, offset and rotation, and the rows of the
-        /// layer's sheet in <paramref name="sheets"/>, where they are added the first time.
+        /// layer's sheet in <paramref name="sheets"/>, where they are added the first time. A clamping layer whose
+        /// sampler is packed reads through <paramref name="clampSampler"/>; on a texture unit it gets the sampler
+        /// from <see cref="BindClampSamplers"/>.
         /// </summary>
         public static void Bind(Shader shader, ParticleTextureLayer[] layers, UniformBuffer<ParticleTextureLayerArray> buffer,
-            ParticleSystemState systemState, ParticleSheetCache sheets)
+            ParticleSystemState systemState, ParticleSheetCache sheets, int clampSampler)
         {
             shader.SetUniform("g_nLayerCount", layers.Length);
 
@@ -154,8 +156,9 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
                 var source = layers[layer];
                 ref var data = ref block[layer];
                 var zoomScale = source.ZoomScale.NextNumber(systemState);
+                var sampler = source.ClampUVs ? clampSampler : 0;
 
-                shader.SetTexture(TextureNames[layer], source.Texture);
+                shader.SetTexture(TextureNames[layer], source.Texture, sampler);
                 data.Blend = source.Blend.NextNumber(systemState);
                 data.Distortion = source.Distortion.NextNumber(systemState);
                 data.ZoomScale = MathUtils.Wrap(zoomScale, 0f, 10f);

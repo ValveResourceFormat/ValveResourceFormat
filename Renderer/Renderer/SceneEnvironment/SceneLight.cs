@@ -9,8 +9,15 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment;
 /// </summary>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CLightComponent">CLightComponent</seealso>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CBarnLight">CBarnLight</seealso>
-public class SceneLight(Scene scene) : SceneNode(scene)
+public class SceneLight : SceneNode
 {
+    /// <summary>Initializes a light that only lights the scene, drawing nothing of its own.</summary>
+    /// <param name="scene">The scene the light belongs to.</param>
+    public SceneLight(Scene scene) : base(scene)
+    {
+        RenderPasses = CustomRenderPasses.None;
+    }
+
     /// <summary>
     ///     Source 2 light entity class names.
     /// </summary>

@@ -220,6 +220,12 @@ namespace ValveResourceFormat.Renderer
             return bindPose;
         }
 
+        /// <inheritdoc cref="AnimationPlayer.HasEventSounds"/>
+        public bool HasEventSounds => player.HasEventSounds;
+
+        /// <inheritdoc cref="AnimationPlayer.PlayEventSounds"/>
+        public void PlayEventSounds() => player.PlayEventSounds();
+
         /// <summary>
         /// Advances the animation by <paramref name="timeStep"/> seconds and recomputes bone poses.
         /// </summary>

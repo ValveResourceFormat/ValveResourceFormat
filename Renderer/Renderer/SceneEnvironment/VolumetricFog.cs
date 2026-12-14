@@ -179,6 +179,10 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
         private RenderTexture? volume;
         private Shader? shader;
         private Shader? integrateShader;
+        private Shader? sliceCountShader;
+
+        // Slices each column lights and integrates, capped at the furthest surface of the depth prepass
+        private RenderTexture? sliceCounts;
 
         // The light and density of each froxel, written by the first pass and integrated by the second
         private RenderTexture? lighting;
@@ -413,7 +417,8 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
         /// <param name="camera">The view the fog is built for.</param>
         /// <param name="shadowDepth">The shadow atlas of the scene's spot lights.</param>
         /// <param name="fogShadowDepth">The atlas the <see cref="ShadowFaces"/> were rendered into, or <see langword="null"/> if there are none.</param>
-        public void Render(Scene scene, Camera camera, RenderTexture shadowDepth, RenderTexture? fogShadowDepth)
+        /// <param name="sceneDepth">The resolved depth of this frame's depth prepass, to skip the froxels behind it, or <see langword="null"/> to build all of them.</param>
+        public void Render(Scene scene, Camera camera, RenderTexture shadowDepth, RenderTexture? fogShadowDepth, RenderTexture? sceneDepth = null)
         {
             var cameraPosition = camera.Location;
             var hasPreparedLights = lightsPrepared;
@@ -431,6 +436,7 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
 
             shader ??= rendererContext.ShaderLoader.LoadShader("volumetric_fog");
             integrateShader ??= rendererContext.ShaderLoader.LoadShader("volumetric_fog", ("D_PASS", 1));
+            sliceCountShader ??= rendererContext.ShaderLoader.LoadShader("volumetric_fog", ("D_PASS", 2));
 
             if (volume == null)
             {
@@ -467,6 +473,10 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
 
             var scatteringFadeIn = new Vector4(scattering, 0f, fadeScale, fadeBias);
 
+            var groupsX = MathUtils.DivideRoundUp(GridWidth, 8);
+            var groupsY = MathUtils.DivideRoundUp(GridHeight, 8);
+            var sliceCountValid = sceneDepth != null ? 1 : 0;
+
             void SetGridUniforms(Shader fogShader)
             {
                 fogShader.SetUniform("g_vFogGridSize", gridSize);
@@ -474,6 +484,25 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
                 fogShader.SetUniform("g_vFogDepthWarp", depthWarp);
                 fogShader.SetUniform("g_vFogScatteringFadeIn", scatteringFadeIn);
                 fogShader.SetUniform("g_nFogLightStorageIs8Bit", lightStorageIs8Bit ? 1 : 0);
+                fogShader.SetUniform("g_nFogSliceCountValid", sliceCountValid);
+            }
+
+            if (sceneDepth != null)
+            {
+                sliceCounts ??= RenderTexture.Create(GridWidth, GridHeight, ImageFormat.R32F, "VolumetricFogSliceCounts");
+
+                sliceCountShader.Use();
+                SetGridUniforms(sliceCountShader);
+
+                sliceCountShader.SetTexture("g_tFogSceneDepth", sceneDepth);
+                GL.BindImageTexture(2, sliceCounts.Handle, 0, false, 0, TextureAccess.WriteOnly, SizedInternalFormat.R32f);
+                GL.DispatchCompute(groupsX, groupsY, 1);
+                GL.MemoryBarrier(MemoryBarrierFlags.ShaderImageAccessBarrierBit);
+            }
+
+            if (sliceCounts != null)
+            {
+                GL.BindImageTexture(2, sliceCounts.Handle, 0, false, 0, TextureAccess.ReadOnly, SizedInternalFormat.R32f);
             }
 
             shader.Use();
@@ -524,9 +553,6 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
             }
 
             shader.SetTexture("g_tFogShadowDepth", fogShadowAtlas);
-
-            var groupsX = MathUtils.DivideRoundUp(GridWidth, 8);
-            var groupsY = MathUtils.DivideRoundUp(GridHeight, 8);
 
             GL.BindImageTexture(1, lighting.Handle, 0, true, 0, TextureAccess.WriteOnly, SizedInternalFormat.Rgba16f);
             GL.DispatchCompute(groupsX, groupsY, gridDepth);
@@ -807,24 +833,18 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
             var cameraPosition = camera.Location;
             UpdateFogFrustum(camera);
 
-            var staticNodes = scene.StaticNodes;
+            var staticLights = scene.StaticLights;
 
-            for (var i = 0; i < staticNodes.Count; i++)
+            for (var i = 0; i < staticLights.Count; i++)
             {
-                if (staticNodes[i] is SceneLight light)
-                {
-                    AddViewLight(light, cameraPosition);
-                }
+                AddViewLight(staticLights[i], cameraPosition);
             }
 
-            var dynamicNodes = scene.DynamicNodes;
+            var dynamicLights = scene.DynamicLights;
 
-            for (var i = 0; i < dynamicNodes.Count; i++)
+            for (var i = 0; i < dynamicLights.Count; i++)
             {
-                if (dynamicNodes[i] is SceneLight light)
-                {
-                    AddViewLight(light, cameraPosition);
-                }
+                AddViewLight(dynamicLights[i], cameraPosition);
             }
 
             lightCandidates.Sort(static (a, b) =>
@@ -961,24 +981,18 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
         // The lights that reach into the fog, the baked ones first and each group nearest first
         private void CollectNearbyLights(Scene scene, Vector3 cameraPosition)
         {
-            var staticNodes = scene.StaticNodes;
+            var staticLights = scene.StaticLights;
 
-            for (var i = 0; i < staticNodes.Count; i++)
+            for (var i = 0; i < staticLights.Count; i++)
             {
-                if (staticNodes[i] is SceneLight light)
-                {
-                    AddNearbyLight(light, cameraPosition);
-                }
+                AddNearbyLight(staticLights[i], cameraPosition);
             }
 
-            var dynamicNodes = scene.DynamicNodes;
+            var dynamicLights = scene.DynamicLights;
 
-            for (var i = 0; i < dynamicNodes.Count; i++)
+            for (var i = 0; i < dynamicLights.Count; i++)
             {
-                if (dynamicNodes[i] is SceneLight light)
-                {
-                    AddNearbyLight(light, cameraPosition);
-                }
+                AddNearbyLight(dynamicLights[i], cameraPosition);
             }
 
             lightCandidates.Sort(static (a, b) =>
@@ -1335,6 +1349,9 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
 
             lighting?.Delete();
             lighting = null;
+
+            sliceCounts?.Delete();
+            sliceCounts = null;
 
             volumeBuffer?.Delete();
             volumeBuffer = null;

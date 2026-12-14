@@ -603,6 +603,18 @@ namespace ValveResourceFormat.Renderer.Materials
             return slotByName.ToFrozenDictionary(StringComparer.Ordinal);
         }
 
+        /// <summary>The texture target a sampler of the given type reads from.</summary>
+        public static TextureTarget GetTextureTarget(SamplerKind kind) => kind switch
+        {
+            SamplerKind.Texture2D or SamplerKind.Texture2DShadow => TextureTarget.Texture2D,
+            SamplerKind.Texture2DArrayShadow => TextureTarget.Texture2DArray,
+            SamplerKind.Texture3D => TextureTarget.Texture3D,
+            SamplerKind.TextureCube => TextureTarget.TextureCubeMap,
+            SamplerKind.Texture2DArray => TextureTarget.Texture2DArray,
+            SamplerKind.TextureCubeArray => TextureTarget.TextureCubeMapArray,
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+        };
+
         /// <summary>Returns whether a uniform name is bound to one of the <see cref="ReservedTextureSlots"/>.</summary>
         public static bool IsReservedTexture(string uniformName) => ReservedTextureSlotByName.ContainsKey(uniformName);
 
@@ -659,6 +671,124 @@ namespace ValveResourceFormat.Renderer.Materials
 
         /// <summary>Returns a lazily created 1x1 solid white colour texture, a neutral fallback albedo.</summary>
         public RenderTexture GetDefaultColor() => DefaultColor ??= CreateSolidTexture(255, 255, 255);
+
+        private readonly Dictionary<SamplerKind, RenderTexture> NullTextures = [];
+
+        /// <summary>
+        /// The texture a sampler of the given type falls back to when there is nothing to put there. Every
+        /// packed sampler gets one rather than being left unwritten, since sampling a handle of the wrong
+        /// target is undefined.
+        /// </summary>
+        public RenderTexture GetNullTexture(SamplerKind kind)
+        {
+            switch (kind)
+            {
+                case SamplerKind.Texture2D:
+                    return GetErrorTexture();
+
+                case SamplerKind.Texture3D:
+                    return GetDefaultVolume();
+
+                default:
+                    if (!NullTextures.TryGetValue(kind, out var texture))
+                    {
+                        texture = CreateNullTexture(kind);
+                        NullTextures.Add(kind, texture);
+                    }
+
+                    return texture;
+            }
+        }
+
+        private static RenderTexture CreateNullTexture(SamplerKind kind)
+        {
+            if (kind is SamplerKind.Texture2DShadow or SamplerKind.Texture2DArrayShadow)
+            {
+                return CreateNullShadowTexture(layered: kind == SamplerKind.Texture2DArrayShadow);
+            }
+
+            var (target, depth) = kind switch
+            {
+                SamplerKind.TextureCube => (TextureTarget.TextureCubeMap, 6),
+                SamplerKind.Texture2DArray => (TextureTarget.Texture2DArray, 1),
+                SamplerKind.TextureCubeArray => (TextureTarget.TextureCubeMapArray, 6),
+                _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+            };
+
+            var texture = new RenderTexture(target, 1, 1, depth, 1, $"NullTexture{kind}");
+            texture.SetFiltering(TextureMinFilter.Nearest, TextureMagFilter.Nearest);
+            texture.SetWrapMode(RsTextureAddressMode.Clamp);
+
+            // Cube faces go through the layered entry points, same as array slices.
+            var texels = new byte[depth * 3];
+
+            for (var i = 0; i < depth; i++)
+            {
+                texels[(i * 3) + 0] = 100;
+                texels[(i * 3) + 1] = 25;
+                texels[(i * 3) + 2] = 75;
+            }
+
+            if (target == TextureTarget.TextureCubeMap)
+            {
+                GL.TextureStorage2D(texture.Handle, 1, SizedInternalFormat.Rgb8, 1, 1);
+            }
+            else
+            {
+                GL.TextureStorage3D(texture.Handle, 1, SizedInternalFormat.Rgb8, 1, 1, depth);
+            }
+
+            GL.TextureSubImage3D(texture.Handle, 0, 0, 0, 0, 1, 1, depth, PixelFormat.Rgb, PixelType.UnsignedByte, texels);
+
+            return texture;
+        }
+
+        /// <summary>One texel at maximum depth, so the comparison passes and nothing ends up shadowed.</summary>
+        private static RenderTexture CreateNullShadowTexture(bool layered)
+        {
+            var target = layered ? TextureTarget.Texture2DArray : TextureTarget.Texture2D;
+
+            var texture = new RenderTexture(target, 1, 1, 1, 1, layered ? "NullTextureShadowArray" : "NullTextureShadow");
+            texture.SetFiltering(TextureMinFilter.Nearest, TextureMagFilter.Nearest);
+            texture.SetWrapMode(RsTextureAddressMode.Clamp);
+            texture.SetParameter(TextureParameterName.TextureCompareMode, (int)TextureCompareMode.CompareRToTexture);
+            texture.SetParameter(TextureParameterName.TextureCompareFunc, (int)DepthFunction.Lequal);
+
+            float[] farDepth = [1f];
+
+            if (layered)
+            {
+                GL.TextureStorage3D(texture.Handle, 1, SizedInternalFormat.DepthComponent32f, 1, 1, 1);
+                GL.TextureSubImage3D(texture.Handle, 0, 0, 0, 0, 1, 1, 1, PixelFormat.DepthComponent, PixelType.Float, farDepth);
+            }
+            else
+            {
+                GL.TextureStorage2D(texture.Handle, 1, SizedInternalFormat.DepthComponent32f, 1, 1);
+                GL.TextureSubImage2D(texture.Handle, 0, 0, 0, 1, 1, PixelFormat.DepthComponent, PixelType.Float, farDepth);
+            }
+
+            return texture;
+        }
+
+        /// <summary>
+        /// The texture a shader's sampler starts out with. Two dimensional samplers get a stand-in picked
+        /// from the name, everything else the null texture of its type.
+        /// </summary>
+        public RenderTexture GetDefaultTexture(string uniformName, SamplerKind kind = SamplerKind.None)
+        {
+            if (kind is not SamplerKind.None and not SamplerKind.Texture2D)
+            {
+                return GetNullTexture(kind);
+            }
+
+            return uniformName switch
+            {
+                _ when uniformName.Contains("color", StringComparison.OrdinalIgnoreCase) => GetErrorTexture(),
+                _ when uniformName.Contains("normal", StringComparison.OrdinalIgnoreCase) => GetDefaultNormal(),
+                _ when uniformName.Contains("mask", StringComparison.OrdinalIgnoreCase) => GetDefaultMask(),
+                _ => GetErrorTexture(),
+            };
+        }
 
         /// <summary>
         /// Returns the texture that names a label in its color, such as that of a tools material, an entity volume or

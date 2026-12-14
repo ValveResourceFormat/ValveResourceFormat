@@ -169,9 +169,20 @@ public sealed class TiledCullFeeder
     /// <param name="batch">Batch index.</param>
     public int BinnedCount(int batch) => batchBinnedCount[batch];
 
-    /// <summary>First slot of a batch in the item array before <see cref="End"/> packs them together.</summary>
-    private static int FirstSlot(int batch)
-        => batch == BatchBarnLights ? 0 : MaxBarnLightItems + ((batch - 1) * MaxItemsPerBatch);
+    /// <summary>First slot of a batch, right after the whole masks of the batches before it, which must already be added.</summary>
+    private int FirstSlot(int batch)
+    {
+        Debug.Assert(batchItemCount.AsSpan(batch + 1).IndexOfAnyExcept(0) < 0, "Batches must be added in index order");
+
+        var slot = 0;
+
+        for (var before = 0; before < batch; before++)
+        {
+            slot += MathUtils.DivideRoundUp(batchItemCount[before], ItemsPerMask) * ItemsPerMask;
+        }
+
+        return slot;
+    }
 
     /// <summary>Whether an item projected to nothing and can never match a tile or a bin.</summary>
     private static bool IsRejected(in CullItem item) => item.DepthMin > item.DepthMax;
@@ -441,8 +452,8 @@ public sealed class TiledCullFeeder
     }
 
     /// <summary>
-    /// Lays the batches out back to back in the item and bits buffers, padding each tail so the tile
-    /// pass's unconditional load stays in bounds. Call once every batch is added.
+    /// Lays the batches out back to back in the bits buffer and pads each tail in the item buffer, so the
+    /// tile pass's unconditional load stays in bounds. Call once every batch is added.
     /// </summary>
     public void End()
     {
@@ -459,12 +470,6 @@ public sealed class TiledCullFeeder
         {
             var count = batchItemCount[batch];
             var masks = MathUtils.DivideRoundUp(count, ItemsPerMask);
-            var source = FirstSlot(batch);
-
-            if (source != itemCursor)
-            {
-                Array.Copy(items, source, items, itemCursor, count);
-            }
 
             items.AsSpan(itemCursor + count, (masks * ItemsPerMask) - count).Fill(RejectAll);
 
