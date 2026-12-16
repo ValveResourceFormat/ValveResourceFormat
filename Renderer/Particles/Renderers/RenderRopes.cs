@@ -23,8 +23,6 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
     {
         private const string DefaultTextureName = "materials/particle/base_trail.vtex";
 
-        /// <summary>The shared quad index buffer covers 65532 indices, six per quad.</summary>
-        private const int MaxQuads = 65532 / 6;
         private const int MaxSubdivisions = 128;
 
         /// <summary>
@@ -93,7 +91,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         {
             public int ParticleIndex;
 
-            /// <summary>The bits of the split field, which segments are told apart by.</summary>
+            /// <summary>The bits of the split field, which identify the segment.</summary>
             public int SegmentBits;
 
             public Vector3 Position;
@@ -204,9 +202,9 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         }
 
         /// <summary>
-        /// Writes each particle's place in its rope segment to <see cref="ParticleField.RopeSegmentData"/>:
-        /// how many particles of the segment come before it in x, that as a fraction of the segment's
-        /// last place in y, and the last place in z. Segments are told apart by the bits of their value.
+        /// Writes the place of each particle within its rope segment to <see cref="ParticleField.RopeSegmentData"/>.
+        /// X is the number of particles of the segment before it, y is x as a fraction of the last place
+        /// of the segment, and z is that last place. Segments are told apart by the bits of the split field value.
         /// Also groups the particles by segment into <see cref="segmentOrder"/>, keeping the walk order
         /// within each segment and ordering the segments by where each first appears in the walk.
         /// </summary>
@@ -445,8 +443,8 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             using var nodeBuffer = new RentedBuffer<RopeNode>(particleBag.Count);
             var nodeCount = CollectNodes(particleBag, systemState, camera, nodeBuffer.Span);
 
-            // A frame with no radius or alpha scale returns before the carried V offset sees a new first
-            // particle, where only a collection of fewer than two particles should skip it
+            // A radius or alpha scale of 0 also returns here, before CarryVOffset sees a new first
+            // particle. Only a collection of fewer than two particles should skip it.
             if (nodeCount < 2)
             {
                 return 0;
@@ -463,7 +461,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             // A first layer showing a sheet places its frames by the card coordinate, and V stays 0
             var lengthV = !Layers[0].HasSheet;
 
-            var maxQuads = Math.Min(MaxQuads, segmentCount * subdivisions);
+            var maxQuads = Math.Min(QuadIndexBuffer.SharedQuadCount, segmentCount * subdivisions);
             var quadCount = 0;
             var arcLength = (scrollRate * systemState.Age) + vOffsetAccumulator;
 
@@ -592,9 +590,10 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
 
         /// <summary>
         /// Writes the four corners between two samples of the segment that starts at
-        /// <paramref name="segmentStart"/>, which every corner takes its particle values from. The
-        /// samples lie <paramref name="startT"/> and <paramref name="endT"/> along the segment, which
-        /// places them along the card, and have the raw V <paramref name="vStart"/> and <paramref name="vEnd"/>.
+        /// <paramref name="segmentStart"/>. Every corner takes its particle values from that particle.
+        /// The samples lie <paramref name="startT"/> and <paramref name="endT"/> along the segment,
+        /// which places them along the card. They have the raw V <paramref name="vStart"/> and
+        /// <paramref name="vEnd"/>.
         /// </summary>
         private static void WriteQuad(Span<SpritecardVertex> vertices, int quadIndex, in RopeNode segmentStart,
             in RibbonSample start, in RibbonSample end, float startT, float endT, float vStart, float vEnd, float sheetAge)
@@ -603,7 +602,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             var startCornerY = 1f - (2f * startT);
             var endCornerY = 1f - (2f * endT);
 
-            // A rope hands over no random value, and the system's age in place of the particle's
+            // The random value is 0 and the sheet age is the system age instead of the particle age
             var sheetInputs = new Vector4(0f, segmentStart.ExtraData1, sheetAge, segmentStart.ExtraData2);
 
             var quadStart = quadIndex * 4;
@@ -664,11 +663,11 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             SetViewAngleFadeUniforms(FadesByViewAngle);
 
             // A rope does not zoom between sheet frames
-            Shader.SetUniform2("uFrameZoom", Vector2.One);
+            Shader.SetUniform("g_vFrameZoom", Vector2.One);
 
             // TODO: Where the V clamp applies is not known; it holds the mapped V to 0-1
-            Shader.SetUniform2("uRopeVMapping", vMapping);
-            Shader.SetUniform1("uClampV", clampV);
+            Shader.SetUniform("g_vRopeVMapping", vMapping);
+            Shader.SetUniform("g_bClampV", clampV);
 
             base.SetDrawUniforms(systemState);
         }

@@ -3,13 +3,16 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using ValveKeyValue;
 using ValveResourceFormat.Blocks;
 using ValveResourceFormat.IO;
+using ValveResourceFormat.Particles;
 using ValveResourceFormat.ResourceTypes.ModelAnimation;
 using ValveResourceFormat.ResourceTypes.ModelData;
 using ValveResourceFormat.ResourceTypes.ModelData.Attachments;
 using ValveResourceFormat.ResourceTypes.ModelFlex;
+using ValveResourceFormat.ResourceTypes.RubikonPhysics.Softbody;
 using ValveResourceFormat.Serialization.KeyValues;
 
 namespace ValveResourceFormat.ResourceTypes
@@ -103,21 +106,30 @@ namespace ValveResourceFormat.ResourceTypes
         }
 
         /// <summary>
-        /// Gets the flex controllers for this model.
+        /// Gets the flex controllers for this model: those of its own morph block, otherwise those
+        /// passed to <see cref="SetExternalMorphData"/>.
         /// </summary>
         public FlexController[] FlexControllers
         {
             get
             {
                 cachedFlexControllers ??= GetFlexControllers();
-                return cachedFlexControllers;
+                return cachedFlexControllers.Length > 0 ? cachedFlexControllers : ExternalFlexControllers ?? cachedFlexControllers;
             }
         }
+
+        /// <summary>
+        /// Gets the pins of the procedural cloth roots of the skeleton. A root is pinned to the first animated bone
+        /// on the parent chain of the cloth control node of the root, or else to <see cref="Skeleton.ClothSimulationRoot"/>.
+        /// Cloth roots without an anchor have no pin.
+        /// </summary>
+        public ClothRootPin[] ClothRootPins => cachedClothRootPins ??= GetClothRootPins();
 
         private List<AnimationBase>? CachedAnimations;
         private KVObject? cachedKeyValues;
         private Skeleton? cachedSkeleton;
         private FlexController[]? cachedFlexControllers;
+        private ClothRootPin[]? cachedClothRootPins;
         private EmbeddedSequenceGroup? cachedSequenceGroup;
         private SequenceAnimation[]? cachedEmbeddedAnimations;
         private List<ModelMesh>? cachedEmbeddedMeshes;
@@ -125,7 +137,15 @@ namespace ValveResourceFormat.ResourceTypes
         private BoneConstraint[]? cachedBoneConstraints;
         private BoneRemapTable? cachedBoneRemapTable;
         private ModelMeshGroups? cachedMeshGroups;
+        private ModelConfigList? cachedConfigs;
         private (string Identifier, string GraphPath)[]? cachedAnimGraph2References;
+
+        private const int OwnMeshIndex = -1;
+        private readonly Lock ExternalMeshDataLock = new();
+        private FlexController[]? ExternalFlexControllers;
+        private int ExternalFlexControllersMeshIndex = int.MaxValue;
+        private int HitboxSetsMeshIndex = int.MaxValue;
+        private int AttachmentsMeshIndex = int.MaxValue;
 
         /// <summary>
         /// Gets the hitbox sets for this model.
@@ -136,6 +156,105 @@ namespace ValveResourceFormat.ResourceTypes
         /// Gets the attachments for this model.
         /// </summary>
         public Dictionary<string, Attachment> Attachments { get; private set; } = [];
+
+        private ClothRootPin[] GetClothRootPins()
+        {
+            var skeleton = Skeleton;
+            var clothRoots = skeleton.Roots.Where(static root => root.IsProceduralCloth).ToArray();
+            if (clothRoots.Length == 0)
+            {
+                return [];
+            }
+
+            var fallbackAnchor = skeleton.ClothSimulationRoot?.Index ?? -1;
+
+            var nodeNames = Array.Empty<string>();
+            var nodeAnchors = Array.Empty<int>();
+            var feModel = GetEmbeddedPhys()?.FeModel;
+            if (feModel != null)
+            {
+                nodeNames = feModel.CtrlName;
+                nodeAnchors = GetClothNodeAnchors(skeleton, feModel);
+            }
+
+            var inverseBindPose = BindPoseModelObject.GetInverseBindPose(this);
+            var pins = new List<ClothRootPin>(clothRoots.Length);
+
+            foreach (var root in clothRoots)
+            {
+                var anchor = fallbackAnchor;
+                var node = Array.IndexOf(nodeNames, root.Name);
+                if (node >= 0 && nodeAnchors[node] >= 0)
+                {
+                    anchor = nodeAnchors[node];
+                }
+
+                if (anchor < 0)
+                {
+                    continue;
+                }
+
+                pins.Add(new ClothRootPin(root.Index, anchor, root.BindPose * inverseBindPose[anchor]));
+            }
+
+            return [.. pins];
+        }
+
+        private static int[] GetClothNodeAnchors(Skeleton skeleton, FeModel feModel)
+        {
+            var nodeNames = feModel.CtrlName;
+            var nodeCount = nodeNames.Length;
+
+            var parents = new int[nodeCount];
+            Array.Fill(parents, -1);
+
+            foreach (var offset in feModel.CtrlOffsets)
+            {
+                if (offset.CtrlChild >= 0 && offset.CtrlChild < nodeCount)
+                {
+                    parents[offset.CtrlChild] = offset.CtrlParent;
+                }
+            }
+
+            var skelParents = feModel.SkelParents;
+            for (var node = 0; node < skelParents.Length && node < nodeCount; node++)
+            {
+                if (skelParents[node] >= 0)
+                {
+                    parents[node] = skelParents[node];
+                }
+            }
+
+            var animatedBones = new int[nodeCount];
+            for (var node = 0; node < nodeCount; node++)
+            {
+                var boneIndex = skeleton.GetBoneIndex(nodeNames[node]);
+                var isAnimated = boneIndex >= 0 && !skeleton.Bones[boneIndex].IsProceduralCloth;
+                animatedBones[node] = isAnimated ? boneIndex : -1;
+            }
+
+            var anchors = new int[nodeCount];
+            Array.Fill(anchors, -1);
+
+            for (var node = 0; node < nodeCount; node++)
+            {
+                var parent = parents[node];
+
+                // Bounded by the node count, so a cyclic parent chain cannot loop forever
+                for (var depth = 0; depth < nodeCount && parent >= 0 && parent < nodeCount; depth++)
+                {
+                    if (animatedBones[parent] >= 0)
+                    {
+                        anchors[node] = animatedBones[parent];
+                        break;
+                    }
+
+                    parent = parents[parent];
+                }
+            }
+
+            return anchors;
+        }
 
         private FlexController[] GetFlexControllers()
         {
@@ -154,7 +273,7 @@ namespace ValveResourceFormat.ResourceTypes
                 var max = d.GetFloatProperty("max");
                 return new FlexController(name, type, min, max);
             });
-            return flexControllers.ToArray();
+            return [.. flexControllers];
         }
 
         /// <inheritdoc/>
@@ -164,41 +283,67 @@ namespace ValveResourceFormat.ResourceTypes
 
             if (Resource.GetBlockByType(BlockType.MDAT) is Mesh mesh)
             {
-                HitboxSets = mesh.HitboxSets;
-                Attachments = mesh.Attachments;
+                SetHitboxesAndAttachments(mesh, OwnMeshIndex);
             }
         }
 
         /// <summary>
-        /// Populates cached flex controller data from an externally loaded morph resource.
+        /// Supplies flex controllers from the morph set of one of the model's meshes, for a model whose own morph block has none.
         /// </summary>
-        /// <param name="morph">The morph data whose flex controllers should be reused.</param>
-        public void SetExternalMorphData(Morph? morph)
+        /// <remarks>
+        /// Of the morph sets passed in, the one of the lowest mesh index that has flex controllers supplies them,
+        /// whatever order they are passed in.
+        /// </remarks>
+        /// <param name="morph">The mesh's morph set, with its flex data loaded.</param>
+        /// <param name="meshIndex">The index of the mesh in the model.</param>
+        public void SetExternalMorphData(Morph? morph, int meshIndex)
         {
-            // The model's own morph block wins; otherwise use the morph set its meshes carry (separate vmorf).
-            if (FlexControllers.Length == 0)
+            if (morph is not { FlexControllers.Length: > 0 })
             {
-                cachedFlexControllers = morph?.FlexControllers;
+                return;
+            }
+
+            lock (ExternalMeshDataLock)
+            {
+                if (meshIndex < ExternalFlexControllersMeshIndex)
+                {
+                    ExternalFlexControllers = morph.FlexControllers;
+                    ExternalFlexControllersMeshIndex = meshIndex;
+                }
             }
         }
 
         /// <summary>
-        /// Populates flex controllers, hitbox sets and attachments the model does not have from an external mesh resource.
+        /// Supplies the flex controllers, hitbox sets and attachments the model does not have itself from one of its
+        /// meshes that lives in its own resource.
         /// </summary>
+        /// <remarks>
+        /// Of the meshes passed in, the one of the lowest mesh index that carries each of them supplies it,
+        /// whatever order they are passed in.
+        /// </remarks>
         /// <param name="mesh">The mesh providing supplemental data.</param>
-        public void SetExternalMeshData(Mesh mesh)
+        /// <param name="meshIndex">The index of the mesh in the model.</param>
+        public void SetExternalMeshData(Mesh mesh, int meshIndex)
         {
-            SetExternalMorphData(mesh.MorphData);
+            SetExternalMorphData(mesh.MorphData, meshIndex);
+            SetHitboxesAndAttachments(mesh, meshIndex);
+        }
 
-            // Like the embedded MDAT case, the first mesh that carries hitboxes or attachments supplies them.
-            if (HitboxSets.Count == 0)
+        private void SetHitboxesAndAttachments(Mesh mesh, int meshIndex)
+        {
+            lock (ExternalMeshDataLock)
             {
-                HitboxSets = mesh.HitboxSets;
-            }
+                if (mesh.HitboxSets.Count > 0 && meshIndex < HitboxSetsMeshIndex)
+                {
+                    HitboxSets = mesh.HitboxSets;
+                    HitboxSetsMeshIndex = meshIndex;
+                }
 
-            if (Attachments.Count == 0)
-            {
-                Attachments = mesh.Attachments;
+                if (mesh.Attachments.Count > 0 && meshIndex < AttachmentsMeshIndex)
+                {
+                    Attachments = mesh.Attachments;
+                    AttachmentsMeshIndex = meshIndex;
+                }
             }
         }
 
@@ -207,6 +352,43 @@ namespace ValveResourceFormat.ResourceTypes
         /// This is used to remap bone indices in the mesh <see cref="VBIB"/> to bone indices of the model skeleton.
         /// </summary>
         public int[]? GetRemapTable(int meshIndex) => BoneRemapTable.GetMeshTable(meshIndex);
+
+        /// <summary>
+        /// Gets the inverse bind pose a mesh is skinned with, one matrix per bone of the mesh's slice of the
+        /// remap table. A bone is skinned by its pose times the mesh's own inverse bind pose, not the model skeleton's.
+        /// </summary>
+        /// <param name="mesh">The mesh to get the inverse bind pose of.</param>
+        /// <param name="meshIndex">The index of the mesh in the model.</param>
+        /// <param name="modelInverseBindPose">
+        /// The inverse bind pose of every model bone, used for a mesh that does not carry one for every bone it addresses.
+        /// </param>
+        /// <returns>One matrix per mesh bone, indexed like the mesh's remap table slice.</returns>
+        public Matrix4x4[] GetSkinningInverseBindPose(Mesh mesh, int meshIndex, ReadOnlySpan<Matrix4x4> modelInverseBindPose)
+        {
+            var remapTable = GetRemapTable(meshIndex);
+            if (remapTable == null)
+            {
+                return [];
+            }
+
+            var meshInverseBindPose = mesh.ReadInverseBindPose();
+            if (meshInverseBindPose != null && meshInverseBindPose.Length == remapTable.Length)
+            {
+                return meshInverseBindPose;
+            }
+
+            var inverseBindPose = new Matrix4x4[remapTable.Length];
+
+            for (var i = 0; i < remapTable.Length; i++)
+            {
+                var modelBone = remapTable[i];
+                var modelBoneExists = modelBone >= 0 && modelBone < modelInverseBindPose.Length;
+
+                inverseBindPose[i] = modelBoneExists ? modelInverseBindPose[modelBone] : Matrix4x4.Identity;
+            }
+
+            return inverseBindPose;
+        }
 
         /// <summary>
         /// Gets the model's bone remap table, which maps the bone indices a mesh's <c>BLENDINDICES</c>
@@ -218,6 +400,11 @@ namespace ValveResourceFormat.ResourceTypes
         /// Gets the model's mesh groups, and the body groups their names encode.
         /// </summary>
         public ModelMeshGroups MeshGroups => cachedMeshGroups ??= new ModelMeshGroups(Data);
+
+        /// <summary>
+        /// Gets the model's configs, which assemble it from attached models, material groups and colors.
+        /// </summary>
+        public ModelConfigList Configs => cachedConfigs ??= new ModelConfigList(Data.GetSubCollection("m_pModelConfigList"));
 
         /// <summary>
         /// Gets the model's references to meshes that live in their own vmesh. Slots filled by an
@@ -273,19 +460,16 @@ namespace ValveResourceFormat.ResourceTypes
         /// meshes alike.
         /// </remarks>
         public IEnumerable<ModelMesh> GetEmbeddedMeshes()
-        {
-            if (cachedEmbeddedMeshes != null)
-            {
-                return cachedEmbeddedMeshes;
-            }
+            => LazyInitializer.EnsureInitialized(ref cachedEmbeddedMeshes, ParseEmbeddedMeshes);
 
+        private List<ModelMesh> ParseEmbeddedMeshes()
+        {
             var ctrl = Resource.GetBlockByType(BlockType.CTRL) as BinaryKV3;
             var embeddedMeshes = ctrl?.Data.Root.GetArray("embedded_meshes");
 
             if (embeddedMeshes == null)
             {
-                cachedEmbeddedMeshes = [];
-                return cachedEmbeddedMeshes;
+                return [];
             }
 
             var meshes = new List<ModelMesh>(embeddedMeshes.Count);
@@ -328,8 +512,7 @@ namespace ValveResourceFormat.ResourceTypes
                 meshes.Add(new ModelMesh(mesh, meshIndex, name, LodInfo.GetMeshMask(meshIndex)));
             }
 
-            cachedEmbeddedMeshes = meshes;
-            return cachedEmbeddedMeshes;
+            return meshes;
         }
 
         private ModelMesh ParseEmbeddedMesh2(KVObject embeddedMesh)
@@ -557,7 +740,7 @@ namespace ValveResourceFormat.ResourceTypes
                     continue;
                 }
 
-                var sequenceName = animation.Name.StartsWith('@') ? animation.Name[1..] : animation.Name;
+                var sequenceName = animation.Name.StartsWith('@', StringComparison.Ordinal) ? animation.Name[1..] : animation.Name;
 
                 sequenceAnimation.IsAdditive |= additiveSequences.Contains(sequenceName);
             }
@@ -575,8 +758,8 @@ namespace ValveResourceFormat.ResourceTypes
         /// </summary>
         /// <returns>Enumerable of material group names and their materials.</returns>
         public IEnumerable<(string Name, string[] Materials)> GetMaterialGroups()
-           => Data.GetArray("m_materialGroups")
-                .Select(group => (group.GetStringProperty("m_name"), group.GetArray<string>("m_materials")));
+           => (Data.GetArray("m_materialGroups") ?? [])
+                .Select(group => (group.GetStringProperty("m_name"), group.GetArray<string>("m_materials") ?? []));
 
         /// <summary>
         /// Gets the material attributes the anim graph is allowed to drive, with their channel count
@@ -599,8 +782,8 @@ namespace ValveResourceFormat.ResourceTypes
                 return null;
             }
 
-            using var ms = new MemoryStream(Encoding.UTF8.GetBytes(keyvaluesString));
-            return KVDocumentExtensions.ParseKV3(ms).Root;
+            using var stream = new StringStream(keyvaluesString, Encoding.UTF8);
+            return KVDocumentExtensions.ParseKV3(stream).Root;
         }
     }
 }

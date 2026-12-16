@@ -113,11 +113,13 @@ uniform bool g_bCapturingScreenshot = false;
 uniform bool g_bVisualizeTiling = false;
 uniform vec2 g_vViewportSize;
 uniform vec2 g_vViewportPosition;
+uniform vec2 g_vTextureUvScale = vec2(1.0);
 uniform float g_flScale = 1.0;
 uniform int g_nChannelSplitMode;
 uniform int g_nCubemapProjectionType;
 uniform int g_nSpriteSheetMode = 0;
 uniform vec4 g_vSpriteFrameMinMax = vec4(0.0, 0.0, 1.0, 1.0);
+uniform vec4 g_vSpriteCroppedMinMax = vec4(0.0, 0.0, 1.0, 1.0);
 
 #define g_bCubeEquiRectangularProjection (g_nCubemapProjectionType == 1)
 #define g_bCubeCubicProjection (g_nCubemapProjectionType == 2)
@@ -144,7 +146,6 @@ vec3 CheckerboardPattern(vec2 vScreenCoords)
 
     vec2 vTexCoord = vScreenCoords * g_vViewportSize / vSizeInPixels;
     vec2 vCell = floor(vTexCoord);
-    vec2 vFrac = fract(vTexCoord);
 
     vec3 vColor = mix(color1, color2, mod(vCell.x + vCell.y, 2.0));
 
@@ -168,6 +169,7 @@ void main()
     #endif
 
     vec3 vBackgroundColor = vec3(0.0);
+    bool bOutsideCubeFaces = false;
     int nColorSliceBoundsIndex = 0;
     vec2 vSheetBoundsCoord = vec2(0.0);
 
@@ -175,7 +177,6 @@ void main()
     {
         if (!g_bCapturingScreenshot)
         {
-            vScreenCoords.y = 1.0 - vScreenCoords.y;
             vBackgroundColor = CheckerboardPattern(vScreenCoords);
         }
 
@@ -225,13 +226,18 @@ void main()
         {
             vTexCoord.xy /= vec2(4, 3);
             vSampleCoords.xyz = CubicProjection(vTexCoord.xy);
+            bOutsideCubeFaces = dot(vSampleCoords.xyz, vSampleCoords.xyz) == 0.0;
         }
         else
         {
             vSampleCoords.xyz = GetCubemapFaceCoords(vTexCoord.xy, g_nSelectedCubeFace);
         }
+    #elif S_TYPE_TEXTURE2D == 1
+        // Repeat only the actual rect of a block padded texture when tiling
+        vec2 vSampleCoords = fract(vTexCoord) * g_vTextureUvScale;
     #else
-        #define vSampleCoords vTexCoord
+        vec3 vSampleCoords = vTexCoord;
+        vSampleCoords.xy = fract(vSampleCoords.xy) * g_vTextureUvScale;
     #endif
 
     vec4 vColor = textureLod(g_tInputTexture, vSampleCoords, float(g_nSelectedMip));
@@ -287,23 +293,39 @@ void main()
         GetColorIndex(g_nSelectedChannels, 3)
     );
 
-    // Single channel texture write to RGB
-    bool bSingleChannel = (vRemapIndices.yzw == uvec3(0xFF));
-    if (bSingleChannel)
+    vColorOutput = vec4(0, 0, 0, 1);
+    for (uint i = 0u; i < 4u; i++)
     {
-        vColorOutput = vec4(vec3(vColor[vRemapIndices.x]), 1.0);
+        if (vRemapIndices[i] != 0xFF)
+        {
+            vColorOutput[i] = vColor[vRemapIndices[i]];
+        }
     }
-    else
-    {
-        bvec4 bWriteMask = bvec4(vRemapIndices.x != 0xFF, vRemapIndices.y != 0xFF, vRemapIndices.z != 0xFF, vRemapIndices.w != 0xFF);
-        vec4 vRemappedColor = vec4(vColor[vRemapIndices.x], vColor[vRemapIndices.y], vColor[vRemapIndices.z], vColor[vRemapIndices.w]);
 
-        vColorOutput = mix(vec4(0, 0, 0, 1), vRemappedColor, bWriteMask);
+    // Single channel texture write to RGB
+    if (vRemapIndices.yzw == uvec3(0xFF))
+    {
+        vColorOutput = vec4(vColorOutput.rrr, 1.0);
     }
 
     if (g_bTextureViewer)
     {
         float flBackgroundMix = 1.0;
+
+        if (g_bSpriteSheetCropToFrame)
+        {
+            bool bWithinCroppedArt = all(greaterThanEqual(vTexCoord.xy, g_vSpriteCroppedMinMax.xy)) && all(lessThanEqual(vTexCoord.xy, g_vSpriteCroppedMinMax.zw));
+
+            if (!bWithinCroppedArt)
+            {
+                vColorOutput.a = 0.0;
+            }
+        }
+
+        if (bOutsideCubeFaces)
+        {
+            vColorOutput.a = 0.0;
+        }
 
         const float flMaxUv = g_bVisualizeTiling ? 2.0 : 1.0;
         vec2 vBoundsCoord = g_bSpriteSheetCropToFrame ? vSheetBoundsCoord : vTexCoord.xy;
@@ -332,8 +354,8 @@ void main()
 
         if (g_bSpriteSheetOutlineFrame)
         {
-            vec2 vMin = g_vSpriteFrameMinMax.xy;
-            vec2 vMax = g_vSpriteFrameMinMax.zw;
+            vec2 vMin = g_vSpriteCroppedMinMax.xy;
+            vec2 vMax = g_vSpriteCroppedMinMax.zw;
             vec2 vThickness = fwidth(vTexCoord.xy) * 1.5;
 
             bool bInsideX = vTexCoord.x >= vMin.x - vThickness.x && vTexCoord.x <= vMax.x + vThickness.x;

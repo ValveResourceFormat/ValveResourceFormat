@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
+using GUI.Types.GLViewers;
 using GUI.Utils;
 using Windows.Win32;
 using Windows.Win32.Foundation;
@@ -270,7 +271,7 @@ namespace GUI.Controls
                     }
 
                     var nativeY = point.Y - GetDisplayTabRect(index).Y + GetTabRect(index).Y;
-                    m.LParam = (nint)((nativeY << 16) | (point.X & 0xffff));
+                    m.LParam = (nativeY << 16) | (point.X & 0xffff);
                     break;
             }
 
@@ -386,6 +387,17 @@ namespace GUI.Controls
             if (IsHandleCreated && !Disposing && !IsDisposed)
             {
                 BeginInvoke(() => CalculateTabWidth());
+            }
+        }
+
+        // A viewer on a tab that is no longer shown is detached from the render loop
+        protected override void OnDeselected(TabControlEventArgs e)
+        {
+            base.OnDeselected(e);
+
+            if (e.TabPage != null)
+            {
+                RenderLoopThread.UnsetIfInside(e.TabPage);
             }
         }
 
@@ -553,7 +565,6 @@ namespace GUI.Controls
 
             if (ImageList != null && ImageList.Images.Count > 0)
             {
-                // Center image vertically within tab
                 var imageCenteringOffset = (tabRect.Height - imageSize) / 2;
 
                 // Use centering offset as horizontal padding for visual consistency

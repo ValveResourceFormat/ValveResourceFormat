@@ -192,7 +192,8 @@ public class GLTextureDecoder : IHardwareTextureDecoder, IDisposable
 
         var framebufferFormat = request.Bitmap.ColorType switch
         {
-            HdrBitmapColorType => (ImageFormat?)HDRFormat,
+            HalfHdrBitmapColorType => (ImageFormat?)ImageFormat.RGBA16161616F,
+            HdrBitmapColorType => HDRFormat,
             DefaultBitmapColorType => LDRFormat,
             _ => null,
         };
@@ -214,15 +215,15 @@ public class GLTextureDecoder : IHardwareTextureDecoder, IDisposable
 
         // Render the texture at requested mip level size,
         // reading pixels back to the bitmap below will crop it
-        var blockWidth = Math.Max(inputTexture.Width >> request.Mip, 1);
-        var blockHeight = Math.Max(inputTexture.Height >> request.Mip, 1);
+        var blockWidth = MathUtils.MipLevelSize(inputTexture.Width, request.Mip);
+        var blockHeight = MathUtils.MipLevelSize(inputTexture.Height, request.Mip);
 
         if (Framebuffer.Width < blockWidth || Framebuffer.Height < blockHeight)
         {
             Framebuffer.Resize(blockWidth, blockHeight);
         }
 
-        GL.Viewport(0, 0, blockWidth, blockHeight);
+        GraphicsContext.RenderState.SetViewport(0, 0, blockWidth, blockHeight);
         Framebuffer.BindAndClear(FramebufferTarget.DrawFramebuffer);
         GL.DepthMask(false);
         GL.Disable(EnableCap.DepthTest);
@@ -232,7 +233,7 @@ public class GLTextureDecoder : IHardwareTextureDecoder, IDisposable
 
         shader.Use();
 
-        shader.SetTexture(0, "g_tInputTexture", inputTexture);
+        shader.SetTexture("g_tInputTexture", inputTexture);
         shader.SetUniform("g_vViewportSize", new Vector2(blockWidth, blockHeight));
         shader.SetUniform("g_vInputTextureSize", new Vector4(
             blockWidth, blockHeight, inputTexture.Depth, inputTexture.NumMipLevels
@@ -247,17 +248,9 @@ public class GLTextureDecoder : IHardwareTextureDecoder, IDisposable
         GL.BindVertexArray(RendererContext.MeshBufferCache.EmptyVAO);
         GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
 
-        var pixels = request.Bitmap.GetPixels(out var outputLength);
-        var isHdr = Framebuffer.ColorFormat == ImageFormat.RGBA32323232F;
-        var readFormat = MaterialLoader.GetImageExportFormat(isHdr);
-        var fbBytesPerPixel = isHdr ? 16 : 4;
-        var fbRegionLength = request.Bitmap.Width * request.Bitmap.Height * fbBytesPerPixel;
-
-        if (fbRegionLength > outputLength)
-        {
-            RendererContext.Logger.LogWarning("Bitmap is too small to copy framebuffer contents to");
-            return false;
-        }
+        var pixels = request.Bitmap.GetPixels();
+        var isHdr = Framebuffer.ColorFormat != LDRFormat;
+        var readFormat = isHdr ? Framebuffer.ColorFormat.Value : MaterialLoader.GetImageExportFormat(hdr: false);
 
         Framebuffer.Bind(FramebufferTarget.ReadFramebuffer);
         GL.ReadBuffer(ReadBufferMode.ColorAttachment0);
@@ -274,6 +267,11 @@ public class GLTextureDecoder : IHardwareTextureDecoder, IDisposable
 
     private void Dispose_ThreadResources()
     {
+        Framebuffer?.Delete();
+        Framebuffer = null;
+
+        RendererContext.Dispose();
+
         GraphicsContext?.End();
         NativeWindowFactory.Destroy(GLWindowContext);
     }
@@ -281,7 +279,7 @@ public class GLTextureDecoder : IHardwareTextureDecoder, IDisposable
     private void Exit()
     {
         GLWindowContext?.Close();  // signal the thread that it should exit
-        decodeQueue.CompleteAdding(); // mark the thread as done
+        decodeQueue.CompleteAdding();
         GLThread.Join(); // wait for the thread to exit
     }
 

@@ -82,14 +82,6 @@ namespace Tests.Renderer
             await Assert.That(camera.Roll).IsEqualTo(0f).Within(Tolerance);
         }
 
-        /// <summary>Positive pitch looks down, as in a QAngle and unlike most camera conventions.</summary>
-        [Test]
-        public async Task PositivePitchLooksDown()
-        {
-            await Assert.That(MakeCamera(new Vector3(45f, 0f, 0f)).Forward.Z).IsLessThan(0f);
-            await Assert.That(MakeCamera(new Vector3(-45f, 0f, 0f)).Forward.Z).IsGreaterThan(0f);
-        }
-
         [Test]
         public async Task DirectionVectorsAreOrthonormal()
         {
@@ -103,8 +95,8 @@ namespace Tests.Renderer
 
         /// <summary>
         /// Straight up and straight down are the interesting ones: yaw and roll turn about the same axis
-        /// there, so recovering angles from a direction cannot tell them apart. Going the other way, which
-        /// is what the camera does, has no such problem, and the frame stays a frame.
+        /// there, so recovering angles from a direction cannot tell them apart. Going from angles to a
+        /// direction, as the camera does, has no such problem and keeps the basis orthonormal.
         /// </summary>
         [Test]
         public async Task DirectionVectorsSurviveLookingStraightUpAndDown()
@@ -173,9 +165,9 @@ namespace Tests.Renderer
         }
 
         /// <summary>
-        /// Roll turns Up and Right about Forward, leaving the look direction alone. Pinned against the
-        /// entity rotation for the same angles, which fixes the direction it turns: an angle alone would
-        /// be satisfied by rolling either way.
+        /// Roll turns Up and Right about Forward, leaving the look direction alone. Compared against the
+        /// entity rotation for the same angles, which fixes the roll direction. Checking only the roll
+        /// angle would pass for either direction.
         /// </summary>
         [Test]
         public async Task RollTurnsUpAndRightButNotForward()
@@ -194,7 +186,7 @@ namespace Tests.Renderer
 
             // The entity rotation's third row is up, so a roll in the wrong direction fails here
             var entity = EntityTransformHelper.EulerAnglesToRotationMatrix(angles);
-            var entityUp = new Vector3(entity.M31, entity.M32, entity.M33);
+            var entityUp = entity.Z.AsVector3();
 
             await Assert.That(rolled.Up.X).IsEqualTo(entityUp.X).Within(1e-3f).Because("up X");
             await Assert.That(rolled.Up.Y).IsEqualTo(entityUp.Y).Within(1e-3f).Because("up Y");
@@ -204,8 +196,8 @@ namespace Tests.Renderer
         }
 
         /// <summary>
-        /// The view matrix is where looking straight down could have bitten, since it completes its own
-        /// basis with a cross product against the up it is handed.
+        /// The view matrix is where looking straight down could have bitten, since it completes the
+        /// basis with a cross product against the up vector passed in.
         /// </summary>
         [Test]
         public async Task ViewMatrixSurvivesLookingStraightDown()

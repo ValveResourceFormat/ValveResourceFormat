@@ -297,13 +297,10 @@ namespace ValveResourceFormat.Particles
         /// <summary>Copies the current particles as the state before the step about to run.</summary>
         internal void CapturePreviousStep()
         {
-            if (previousStep == null)
+            previousStep ??= new ParticleBuffer(current.Capacity, StoredFields & blendedFieldMask)
             {
-                previousStep = new ParticleBuffer(current.Capacity, StoredFields & blendedFieldMask)
-                {
-                    Constants = current.Constants,
-                };
-            }
+                Constants = current.Constants,
+            };
 
             previousStep.Copy(current, 0, 0, Count);
             previousStep.Time = current.Time;
@@ -376,7 +373,7 @@ namespace ValveResourceFormat.Particles
             return span;
         }
 
-        private static void Blend(Span<float> previous, Span<float> current, Span<float> blended, float fraction)
+        private static void Blend(ReadOnlySpan<float> previous, ReadOnlySpan<float> current, Span<float> blended, float fraction)
             => TensorPrimitives.Lerp(previous, current, fraction, blended);
 
         private static void Blend(Span<Vector3> previous, Span<Vector3> current, Span<Vector3> blended, float fraction)

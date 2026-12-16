@@ -1,3 +1,4 @@
+using OpenTK.Graphics.OpenGL;
 using ValveResourceFormat.Renderer.SceneEnvironment;
 
 namespace ValveResourceFormat.Renderer.World
@@ -32,14 +33,14 @@ namespace ValveResourceFormat.Renderer.World
         public LinearFog? LinearFog { get; set; }
 
         /// <summary>
-        /// Gets or sets a value indicating whether what is drawn takes the <see cref="LinearFog"/> as its gradient fog,
+        /// Gets or sets a value indicating whether objects take the <see cref="LinearFog"/> as their gradient fog,
         /// as in Dota, where the fog controller fogs the whole scene.
         /// </summary>
         public bool ObjectsUseLinearFog { get; set; }
 
         /// <summary>
         /// Sets this to the fog a 3D sky view draws with: the sky map's own gradient fog when it has an
-        /// active one, otherwise the world's, and always the world's cubemap fog.
+        /// active one, otherwise the world's, and always the world's cubemap and volumetric fog.
         /// </summary>
         /// <param name="world">The fog of the map the sky belongs to.</param>
         /// <param name="sky">The fog of the sky map.</param>
@@ -51,11 +52,12 @@ namespace ValveResourceFormat.Renderer.World
             GradientFog = ownGradientFog ? sky.GradientFog : world.GradientFog;
             CubeFogActive = world.CubeFogActive;
             CubemapFog = world.CubemapFog;
+            Volumetric = world.Volumetric;
         }
 
         /// <summary>
-        /// Sets this to the fog a <c>sky_camera_volume</c> sky is drawn with: the world cubemap fog only. Gradient
-        /// fog is found by the world groups a view draws, and a volume sky has none of its own.
+        /// Sets this to the fog a <c>sky_camera_volume</c> sky is drawn with: the world cubemap and volumetric fog
+        /// only. Gradient fog is found by the world groups a view draws, and a volume sky has none of its own.
         /// </summary>
         /// <param name="world">The fog of the map the sky belongs to.</param>
         internal void SetToVolumeSkyView(WorldFogInfo world)
@@ -64,6 +66,7 @@ namespace ValveResourceFormat.Renderer.World
             GradientFog = null;
             CubeFogActive = world.CubeFogActive;
             CubemapFog = world.CubemapFog;
+            Volumetric = world.Volumetric;
         }
 
         /// <summary>
@@ -73,7 +76,18 @@ namespace ValveResourceFormat.Renderer.World
         {
             if (Volumetric?.Volume is { } volume)
             {
-                OpenTK.Graphics.OpenGL.GL.BindTextureUnit((int)Materials.ReservedTextureSlots.FogVolume, volume.Handle);
+                GL.BindTextureUnit((int)ReservedTextureSlots.FogVolume, volume.Handle);
+            }
+        }
+
+        /// <summary>
+        /// Binds the gradient fog texture to its texture unit, for the shaders that fog with one.
+        /// </summary>
+        internal void BindGradientFogTexture()
+        {
+            if (GradientFogActive && GradientFog?.Texture is { } texture)
+            {
+                GL.BindTextureUnit((int)ReservedTextureSlots.GradientFogTexture, texture.Handle);
             }
         }
 
@@ -83,13 +97,14 @@ namespace ValveResourceFormat.Renderer.World
         /// <param name="viewConstants">The view constants buffer to update.</param>
         /// <param name="viewerFogEnabled">Whether fog rendering is enabled in the viewer settings.</param>
         /// <param name="fogSpace">Converts authored distances and heights into the view's space.</param>
-        public void SetFogUniforms(Buffers.ViewConstants viewConstants, bool viewerFogEnabled, FogSpace fogSpace)
+        /// <param name="viewForward">The direction the view looks in, which a <see cref="LinearFog"/> that blends two colors reads.</param>
+        public void SetFogUniforms(ViewConstants viewConstants, bool viewerFogEnabled, FogSpace fogSpace, Vector3 viewForward = default)
         {
             viewConstants.VolumetricFogActive = viewerFogEnabled && Volumetric is { Volume: not null };
 
             if (ObjectsUseLinearFog && LinearFog is { MaxDensity: > 0f } linearFog)
             {
-                SetLinearFogUniforms(viewConstants, viewerFogEnabled, linearFog, fogSpace);
+                SetLinearFogUniforms(viewConstants, viewerFogEnabled, linearFog, fogSpace, viewForward);
                 return;
             }
 
@@ -98,7 +113,9 @@ namespace ValveResourceFormat.Renderer.World
 
             if (Volumetric != null)
             {
-                viewConstants.VolumetricFogNearRange = Volumetric.NearRange;
+                var nearRange = Volumetric.NearRange;
+                viewConstants.VolumetricFogNearRange = new Vector2(fogSpace.Distance(nearRange.X), fogSpace.Distance(nearRange.Y));
+                viewConstants.VolumetricFogDepthWarp = Volumetric.DepthWarp;
             }
 
             if (GradientFogActive && GradientFog != null)
@@ -119,9 +136,10 @@ namespace ValveResourceFormat.Renderer.World
         }
 
         // The gradient fog of the shaders covers a pixel by pow(saturate(distance * scale + bias), exponent) times its
-        // opacity. The height term is a constant 1 here, so the culling height is unused. Without a range after the
-        // start every pixel is fully in the fog, which the culling distance must not skip.
-        private static void SetLinearFogUniforms(Buffers.ViewConstants viewConstants, bool viewerFogEnabled, LinearFog fog, FogSpace fogSpace)
+        // opacity, with a height term of a constant 1. Linear fog culls nothing: FOG_CULLING_BELOW_HEIGHT and
+        // FOG_CULLING_FIXED_HEIGHT_SIDE test the horizontal distance to the start, which would leave the ground below
+        // a high camera unfogged.
+        private static void SetLinearFogUniforms(ViewConstants viewConstants, bool viewerFogEnabled, LinearFog fog, FogSpace fogSpace, Vector3 viewForward)
         {
             var start = fogSpace.Distance(fog.Start);
             var end = fogSpace.Distance(fog.End);
@@ -131,10 +149,9 @@ namespace ValveResourceFormat.Renderer.World
             viewConstants.GradientFogActive = viewerFogEnabled;
             viewConstants.CubeFogActive = false;
             viewConstants.GradientFogBiasAndScale = new Vector4(bias, 1f, scale, 0f);
-            viewConstants.GradientFogColor_Opacity = new Vector4(fog.Color, fog.MaxDensity);
+            viewConstants.GradientFogColor_Opacity = new Vector4(fog.GetColor(viewForward), fog.MaxDensity);
             viewConstants.GradientFogExponents = new Vector2(fog.Exponent, 1f);
-            var cullingDistance = end > start ? start * start : float.MinValue;
-            viewConstants.GradientFogCullingParams = new Vector2(cullingDistance, float.PositiveInfinity);
+            viewConstants.GradientFogCullingParams = new Vector2(float.MinValue, float.PositiveInfinity);
         }
     }
 }

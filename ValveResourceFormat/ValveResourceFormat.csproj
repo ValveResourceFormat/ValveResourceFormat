@@ -9,10 +9,10 @@
     <IsAotCompatible Condition="'$(Configuration)' != 'Debug'">true</IsAotCompatible>
     <NoWarn>$(NoWarn);NU5104;CS8002</NoWarn>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <GenerateDocumentationFile Condition="'$(Configuration)' != 'Debug'">true</GenerateDocumentationFile>
   </PropertyGroup>
   <ItemGroup>
-      <EmbeddedResource Include="Utils\RobotoAscii.ttf" />
+      <EmbeddedResource Include="Utils\ManropeAscii.ttf" />
       <EmbeddedResource Include="Utils\vfx_zstd_2bc2fa87.bin" />
       <EmbeddedResource Include="Utils\vfx_zstd_255df362.bin" />
       <EmbeddedResource Include="IO\Fgd\entity_classes.kv3" />
@@ -20,18 +20,16 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="K4os.Compression.LZ4" Version="1.3.8" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="$(BundledNETCoreAppPackageVersion)" />
     <PackageReference Include="SharpGLTF.Core" Version="1.0.7" />
-    <PackageReference Include="SkiaSharp" Version="4.153.1" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.153.1" />
+    <PackageReference Include="SkiaSharp" Version="4.156.1" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.156.1" />
     <PackageReference Include="System.IO.Hashing" Version="$(BundledNETCoreAppPackageVersion)" />
     <PackageReference Include="System.Numerics.Tensors" Version="$(BundledNETCoreAppPackageVersion)" />
     <PackageReference Include="TinyBCSharp" Version="0.1.2" />
-    <PackageReference Include="ValveKeyValue" Version="0.73.0.538" />
+    <PackageReference Include="ValveKeyValue" Version="0.80.0.542" />
     <PackageReference Include="ValvePak" Version="7.2.0.221" />
     <PackageReference Include="Vortice.SpirvCross" Version="1.6.0" />
-    <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
-    <PackageReference Include="KeyValues2" Version="2.0.0-rc2" />
+    <PackageReference Include="KeyValues2" Version="2.0.0-rc3" />
   </ItemGroup>
   <ItemGroup>
     <None Include="README.md" Pack="true" PackagePath="\" />

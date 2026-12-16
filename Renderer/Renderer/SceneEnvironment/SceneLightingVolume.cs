@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using OpenTK.Graphics.OpenGL;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
@@ -5,13 +6,13 @@ using ValveResourceFormat.Serialization.KeyValues;
 namespace ValveResourceFormat.Renderer.SceneEnvironment;
 
 /// <summary>
-/// Adds the baked lighting of a cubemap or light probe volume entity to a scene, from the entity's keyvalues: its
-/// environment map, and its light probe. Compiled maps and source maps both use it, and each sets the
-/// <see cref="SceneNode.EntityData"/> of the nodes to the entity they belong to.
+/// Adds the baked lighting of a cubemap or light probe volume entity to a scene, from the keyvalues of the entity: an
+/// environment map and a light probe. Compiled maps and source maps both use it. Each sets the
+/// <see cref="SceneNode.EntityData"/> of the nodes to the entity.
 /// </summary>
 /// <remarks>
-/// Entity scale does not resize a volume: its baked probe grid is the unscaled box over the voxel size,
-/// and objects bound to it by their precomputed handshake only fall inside it at that size.
+/// Entity scale does not resize a volume: the baked probe grid is the unscaled box over the voxel size,
+/// and objects bound to the volume by a precomputed handshake only fall inside it at that size.
 /// </remarks>
 public static class SceneLightingVolume
 {
@@ -20,10 +21,7 @@ public static class SceneLightingVolume
     private static Volume ReadVolume(EntityLump.Entity entity, bool isSphere)
     {
         // The handshake baked objects name this volume by, 0 when it has none
-        if (!int.TryParse(entity.GetStringProperty("handshake"), out var handShake))
-        {
-            handShake = entity.GetInt32Property("handshake");
-        }
+        var handShake = entity.GetInt32Property("handshake");
 
         AABB bounds;
         Vector3 edgeFadeDists;
@@ -47,10 +45,10 @@ public static class SceneLightingVolume
     /// <param name="scene">The scene.</param>
     /// <param name="entity">The keyvalues of the entity.</param>
     /// <param name="transform">Where the entity is placed, without its scale.</param>
-    /// <param name="layerName">Visibility layer of the entity.</param>
+    /// <param name="layers">Visibility layers of the entity.</param>
     /// <param name="isSphere">Whether the volume is a sphere of <c>influenceradius</c> rather than a box.</param>
     /// <returns>The environment map, or <see langword="null"/> when the entity names no texture.</returns>
-    public static SceneEnvMap? AddEnvironmentMap(Scene scene, EntityLump.Entity entity, in Matrix4x4 transform, string? layerName, bool isSphere)
+    public static SceneEnvMap? AddEnvironmentMap(Scene scene, EntityLump.Entity entity, in Matrix4x4 transform, ImmutableArray<WorldLayer> layers, bool isSphere)
     {
         ArgumentNullException.ThrowIfNull(scene);
         ArgumentNullException.ThrowIfNull(entity);
@@ -64,9 +62,17 @@ public static class SceneLightingVolume
         var envMapTexture = scene.RendererContext.MaterialLoader.GetTexture(cubemapTextureName, true);
         var arrayIndex = entity.GetInt32Property("array_index");
 
+        AABB? projectionBounds = null;
+
+        if (entity.ContainsKey("boxproject_mins") && entity.ContainsKey("boxproject_maxs"))
+        {
+            projectionBounds = new AABB(entity.GetVector3Property("boxproject_mins"), entity.GetVector3Property("boxproject_maxs"));
+        }
+
         var envMap = new SceneEnvMap(scene, volume.Bounds)
         {
-            LayerName = layerName,
+            ProjectionBounds = projectionBounds,
+            Layers = layers,
             Transform = transform,
             HandShake = volume.HandShake,
             ArrayIndex = arrayIndex,
@@ -89,11 +95,11 @@ public static class SceneLightingVolume
     /// <param name="scene">The scene.</param>
     /// <param name="entity">The keyvalues of the entity.</param>
     /// <param name="transform">Where the entity is placed, without its scale.</param>
-    /// <param name="layerName">Visibility layer of the entity.</param>
+    /// <param name="layers">Visibility layers of the entity.</param>
     /// <param name="isSphere">Whether the volume is a sphere of <c>influenceradius</c> rather than a box.</param>
     /// <param name="fadesAtEdges">Whether the probe fades out over the edge fade distances, otherwise it ends at its box.</param>
     /// <returns>The light probe.</returns>
-    public static SceneLightProbe AddLightProbe(Scene scene, EntityLump.Entity entity, in Matrix4x4 transform, string? layerName, bool isSphere, bool fadesAtEdges)
+    public static SceneLightProbe AddLightProbe(Scene scene, EntityLump.Entity entity, in Matrix4x4 transform, ImmutableArray<WorldLayer> layers, bool isSphere, bool fadesAtEdges)
     {
         ArgumentNullException.ThrowIfNull(scene);
         ArgumentNullException.ThrowIfNull(entity);
@@ -106,22 +112,23 @@ public static class SceneLightingVolume
 
         var lightProbe = new SceneLightProbe(scene, volume.Bounds)
         {
-            LayerName = layerName,
+            Layers = layers,
             Transform = transform,
             HandShake = volume.HandShake,
+            LightGroups = SceneLightProbe.ParseLightGroups(entity.GetStringProperty("lightgroup")),
             Irradiance = LoadTexture("lightprobetexture", srgbRead: true),
             IndoorOutdoorLevel = volume.IndoorOutdoorLevel,
             EdgeFadeDists = fadesAtEdges ? volume.EdgeFadeDists : Vector3.Zero,
             VoxelSize = entity.GetFloatProperty("voxel_size"),
 
             AtlasSize = new Vector3(
-                entity.GetFloatProperty("light_probe_size_x"),
-                entity.GetFloatProperty("light_probe_size_y"),
-                entity.GetFloatProperty("light_probe_size_z")),
+                entity.GetInt32Property("light_probe_size_x"),
+                entity.GetInt32Property("light_probe_size_y"),
+                entity.GetInt32Property("light_probe_size_z")),
             AtlasOffset = new Vector3(
-                entity.GetFloatProperty("light_probe_atlas_x"),
-                entity.GetFloatProperty("light_probe_atlas_y"),
-                entity.GetFloatProperty("light_probe_atlas_z")),
+                entity.GetInt32Property("light_probe_atlas_x"),
+                entity.GetInt32Property("light_probe_atlas_y"),
+                entity.GetInt32Property("light_probe_atlas_z")),
         };
 
         // A texture the volume was baked without reads as no direct light and no shadow

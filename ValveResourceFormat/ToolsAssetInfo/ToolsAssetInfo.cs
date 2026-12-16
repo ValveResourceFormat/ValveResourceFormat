@@ -409,7 +409,7 @@ namespace ValveResourceFormat.ToolsAssetInfo
         /// <param name="filename">The file to open and read.</param>
         public void Read(string filename)
         {
-            using var fs = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 64 * 1024, FileOptions.SequentialScan);
+            using var fs = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.SequentialScan);
 
             Read(fs);
         }
@@ -426,14 +426,14 @@ namespace ValveResourceFormat.ToolsAssetInfo
 
             if (magic == MAGIC2)
             {
-                if (Version < 11 || Version > 16)
+                if (Version is < 11 or > 16)
                 {
                     throw new UnexpectedMagicException("Unexpected version", Version, nameof(Version));
                 }
             }
             else if (magic == MAGIC)
             {
-                if (Version < 8 || Version > 10)
+                if (Version is < 8 or > 10)
                 {
                     throw new UnexpectedMagicException("Unexpected version (old magic)", Version, nameof(Version));
                 }
@@ -553,19 +553,17 @@ namespace ValveResourceFormat.ToolsAssetInfo
 
                 if (currentPos < alignedPos)
                 {
-                    var paddingBytes = alignedPos - currentPos;
+                    Span<byte> padding = stackalloc byte[(int)(alignedPos - currentPos)];
+                    reader.ReadExactly(padding);
 
-                    for (var i = 0; i < paddingBytes; i++)
+                    if (padding.ContainsAnyExcept((byte)0))
                     {
-                        if (reader.ReadByte() != 0)
-                        {
-                            throw new InvalidDataException("Alignment padding contains non-zero bytes");
-                        }
+                        throw new InvalidDataException("Alignment padding contains non-zero bytes");
                     }
                 }
 
                 var kv3magic = reader.ReadUInt32();
-                reader.BaseStream.Position -= 4; // rewind
+                reader.BaseStream.Position -= 4;
 
                 if (!BinaryKV3.IsBinaryKV3(kv3magic))
                 {

@@ -31,7 +31,13 @@ public class VfxStaticComboVcsEntry
     /// <summary>
     /// Unserializes the static combo data.
     /// </summary>
-    public VfxStaticComboData Unserialize()
+    public VfxStaticComboData Unserialize() => Unserialize(readBytecode: true);
+
+    /// <summary>
+    /// Unserializes the static combo data. Without <paramref name="readBytecode"/>, the shader files are left
+    /// with empty bytecode, for callers that only need the rest of the combo.
+    /// </summary>
+    internal VfxStaticComboData Unserialize(bool readBytecode)
     {
         if (ResourceData is not null)
         {
@@ -40,24 +46,46 @@ public class VfxStaticComboVcsEntry
                 StaticComboId,
                 ResourceData.AllAttributes,
                 ResourceData.ByteCodeDescArray,
-                ParentProgramData
+                ParentProgramData,
+                readBytecode
             );
         }
 
         // CVfxStaticComboData::Unserialize
-        var dataReader = ParentProgramData.DataReader;
-        Debug.Assert(dataReader != null);
+        using var pooledStream = OpenUncompressedData();
+        return new VfxStaticComboData(pooledStream, StaticComboId, ParentProgramData, readBytecode);
+    }
 
-        dataReader.BaseStream.Position = FileOffset;
+    private PooledMemoryStream OpenUncompressedData()
+    {
+        // Same lock as the static combo cache, as the data reader is shared
+        lock (ParentProgramData)
+        {
+            var dataReader = ParentProgramData.DataReader;
+            Debug.Assert(dataReader != null);
 
-        using var pooledStream = GetUncompressedStaticComboDataStream(dataReader);
-        pooledStream.Position = 0;
-        return new VfxStaticComboData(pooledStream, StaticComboId, ParentProgramData);
+            dataReader.BaseStream.Position = FileOffset;
+
+            var pooledStream = GetUncompressedStaticComboDataStream(dataReader);
+            pooledStream.Position = 0;
+            return pooledStream;
+        }
     }
 
     /// <summary>
-    /// Decompresses the static combo data stream.
+    /// Unserializes only the attributes of the static combo, without reading its shader files or dynamic combo data.
     /// </summary>
+    internal VfxShaderAttribute[] UnserializeAttributes()
+    {
+        if (ResourceData is not null)
+        {
+            return VfxStaticComboData.GetAttributes(ResourceData.ComboData, ResourceData.AllAttributes);
+        }
+
+        using var pooledStream = OpenUncompressedData();
+        return VfxStaticComboData.ReadAttributes(pooledStream, ParentProgramData);
+    }
+
     internal static PooledMemoryStream GetUncompressedStaticComboDataStream(BinaryReader reader)
     {
         var compressionTypeOrSize = reader.ReadInt32();
@@ -103,23 +131,17 @@ public class VfxStaticComboVcsEntry
             case 2: // ZStd without dictionary
             case 3: // ZStd with dictionary 1
             case 5: // ZStd with dictionary 2
-                using (var zstdDecompressor = new ZstdSharp.Decompressor())
+            {
+                var dictionary = compressionType switch
                 {
-                    var dictionary = compressionType switch
-                    {
-                        3 => ZstdDictionary.GetDictionary_2bc2fa87(),
-                        5 => ZstdDictionary.GetDictionary_255df362(),
-                        _ => null,
-                    };
+                    3 => ZstdDictionary.GetDictionary_2bc2fa87(),
+                    5 => ZstdDictionary.GetDictionary_255df362(),
+                    _ => null,
+                };
 
-                    if (dictionary != null)
-                    {
-                        zstdDecompressor.LoadDictionary(dictionary);
-                    }
-
-                    BinaryKV3.DecompressZSTD(zstdDecompressor, reader, stream.BufferSpan, compressedSize);
-                }
+                BinaryKV3.DecompressZSTD(reader, stream.BufferSpan, compressedSize, dictionary);
                 break;
+            }
 
             case 4: // Raw LZ4 block, not an LZ4 frame
                 BinaryKV3.DecompressLZ4(reader, stream.BufferSpan, compressedSize);

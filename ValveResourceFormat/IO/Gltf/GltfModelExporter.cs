@@ -4,13 +4,13 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using System.Threading;
 using SharpGLTF.Memory;
 using SharpGLTF.Schema2;
 using ValveKeyValue;
 using ValveResourceFormat.NavMesh;
+using ValveResourceFormat.Particles;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.ResourceTypes.ModelAnimation;
 using ValveResourceFormat.Serialization.KeyValues;
@@ -76,8 +76,8 @@ namespace ValveResourceFormat.IO
         public bool ComposeAdditiveAnimations { get; set; }
 
         /// <summary>
-        /// Gets or sets a value indicating whether animation keys that linear interpolation of the
-        /// kept keys reproduces within a small tolerance are dropped. When false, every frame is written.
+        /// Gets or sets a value indicating whether animation keys are dropped when linear interpolation of the
+        /// remaining keys reproduces them within a small tolerance. When false, every frame is written.
         /// </summary>
         public bool ReduceAnimationKeyframes { get; set; } = true;
 
@@ -103,8 +103,8 @@ namespace ValveResourceFormat.IO
         private bool SkipToolsMaterials;
         private readonly Dictionary<string, bool> ToolsMaterialCache = [];
         private readonly Dictionary<(string Name, Vector4 TintColor), Mesh> ExportedMeshes = [];
-        private readonly Dictionary<Node[], Skin> ExportedSkins = [];
-        private readonly List<(PhysAggregateData Phys, string? Classname, Matrix4x4 Transform)> PhysicsToExport = [];
+        private readonly Dictionary<(Node[] Joints, Matrix4x4[] InverseBindPose), Skin> ExportedSkins = new(SkinKeyComparer.Instance);
+        private readonly List<(PhysAggregateData Phys, string? Classname, bool DrawsMeshes, Matrix4x4 Transform)> PhysicsToExport = [];
         private bool IsExporting;
 
         /// <summary>
@@ -331,16 +331,16 @@ namespace ValveResourceFormat.IO
 
             var exportedPhysics = CreateModelRoot(resourceName, out var scenePhysics);
 
-            foreach (var (phys, className, transform) in PhysicsToExport)
+            foreach (var (phys, className, drawsMeshes, transform) in PhysicsToExport)
             {
-                LoadPhysicsMeshes(exportedPhysics, scenePhysics, phys, transform, className);
+                LoadPhysicsMeshes(exportedPhysics, scenePhysics, phys, transform, className, drawsMeshes);
             }
 
             string? physFileName = null;
 
             if (fileName != null)
             {
-                var lastDot = fileName.LastIndexOf('.');
+                var lastDot = fileName.LastIndexOf('.', StringComparison.Ordinal);
                 Debug.Assert(lastDot >= 0);
                 physFileName = $"{fileName.AsSpan(0, lastDot)}_physics{fileName.AsSpan(lastDot)}";
             }
@@ -370,7 +370,7 @@ namespace ValveResourceFormat.IO
 
                 if (fileName != null)
                 {
-                    var lastDot = fileName.LastIndexOf('.');
+                    var lastDot = fileName.LastIndexOf('.', StringComparison.Ordinal);
                     Debug.Assert(lastDot >= 0);
                     physFileName = $"{fileName.AsSpan(0, lastDot)}_physics{fileName.AsSpan(lastDot)}";
                 }
@@ -441,7 +441,7 @@ namespace ValveResourceFormat.IO
                 //if (ExportAnimations)
                 {
                     var animation = new ResourceTypes.ModelAnimation.ClipAnimation(clip);
-                    var animationWriter = new AnimationWriter(skeletonData, []) { ComposeAdditive = ComposeAdditiveAnimations, ReduceKeyframes = ReduceAnimationKeyframes };
+                    var animationWriter = new AnimationWriter(skeletonData, [], []) { ComposeAdditive = ComposeAdditiveAnimations, ReduceKeyframes = ReduceAnimationKeyframes };
                     animationWriter.WriteAnimation(exportedModel, joints, animation, ClipAnimationName(clip.Name));
                 }
             }
@@ -494,7 +494,9 @@ namespace ValveResourceFormat.IO
             // When exporting map entities, only export the default animation
             if (entity != null)
             {
-                var entityAnimation = entity.GetStringProperty("startinganim") ?? entity.GetStringProperty("defaultanim") ?? entity.GetStringProperty("idleanim");
+                var entityAnimation = entity.GetNonEmptyStringProperty("startinganim")
+                    ?? entity.GetNonEmptyStringProperty("defaultanim")
+                    ?? entity.GetNonEmptyStringProperty("idleanim");
                 if (entityAnimation != null)
                 {
                     animationFilter = [
@@ -506,15 +508,13 @@ namespace ValveResourceFormat.IO
 
             var meshes = LoadModelMeshes(model, name).ToList();
 
-            // Animation frames are sized from flex controllers, so read them before writing animations.
-            // The model's morph block wins; a model with its morph set in a separate vmorf falls back to its meshes'.
-            if (model.FlexControllers.Length == 0)
+            // Animation frames are sized from flex controllers and secondary skeletons are placed on attachments,
+            // so read them before writing animations. Morph data in the model wins. When the model has none, it is
+            // loaded from the separate vmorf of each mesh.
+            foreach (var m in meshes)
             {
-                foreach (var m in meshes)
-                {
-                    m.Mesh.LoadExternalMorphData(FileLoader);
-                    model.SetExternalMorphData(m.Mesh.MorphData);
-                }
+                m.Mesh.LoadExternalMorphData(FileLoader);
+                model.SetExternalMeshData(m.Mesh, m.MeshIndex);
             }
 
             var (skeletonNode, joints) = CreateGltfSkeleton(scene, model.Skeleton, name);
@@ -524,7 +524,8 @@ namespace ValveResourceFormat.IO
                 Debug.Assert(joints != null);
 
                 var animations = model.GetAllAnimations(FileLoader);
-                var animationWriter = new AnimationWriter(model.Skeleton, model.FlexControllers) { ComposeAdditive = ComposeAdditiveAnimations, ReduceKeyframes = ReduceAnimationKeyframes };
+                var animationWriter = new AnimationWriter(model.Skeleton, model.FlexControllers, model.ClothRootPins) { ComposeAdditive = ComposeAdditiveAnimations, ReduceKeyframes = ReduceAnimationKeyframes };
+                var writtenNames = new HashSet<string>();
 
                 foreach (var animation in animations)
                 {
@@ -535,10 +536,11 @@ namespace ValveResourceFormat.IO
                     }
 
                     animationWriter.WriteAnimation(exportedModel, joints, animation);
+                    writtenNames.Add(animation.Name);
                     CancellationToken.ThrowIfCancellationRequested();
                 }
 
-                WriteAnimationGraphClips(exportedModel, scene, model, joints!, animationFilter);
+                WriteAnimationGraphClips(exportedModel, scene, model, joints, animationFilter, writtenNames);
             }
 
             var nodeTransform = GetPlacementTransform(transform);
@@ -555,11 +557,13 @@ namespace ValveResourceFormat.IO
             {
                 entityExtras = new JsonObject();
 
-                foreach (var (key, value) in entity.Children)
+                foreach (var (key, value) in entity.Properties)
                 {
                     entityExtras[key] = KeyValueToJson(value);
                 }
             }
+
+            var modelInverseBindPose = BindPoseModelObject.GetInverseBindPose(model);
 
             foreach (var m in meshes)
             {
@@ -582,7 +586,10 @@ namespace ValveResourceFormat.IO
 
                 var drawCallMaterials = GetDrawCallMaterials(m.Mesh, m.MeshIndex, skinMaterialTable, materialOverrides ?? []);
                 var boneRemapTable = model.GetRemapTable(m.MeshIndex);
-                var node = AddMeshNode(exportedModel, scene, meshName, tintColor, m.Mesh, m.Mesh.VBIB, joints, out var meshNode, boneRemapTable, drawCallMaterials);
+                var skinInverseBindPose = joints != null
+                    ? GetSkinInverseBindPose(model, m.Mesh, m.MeshIndex, modelInverseBindPose)
+                    : null;
+                var node = AddMeshNode(exportedModel, scene, meshName, tintColor, m.Mesh, m.Mesh.VBIB, joints, out var meshNode, boneRemapTable, drawCallMaterials, skinInverseBindPose);
                 if (node != null)
                 {
                     node.WorldMatrix = nodeTransform;
@@ -667,17 +674,17 @@ namespace ValveResourceFormat.IO
             var skeleton = renderSkeleton != null ? Skeleton.FromRenderSkeleton(renderSkeleton) : null;
             var (_, joints) = skeleton != null ? CreateGltfSkeleton(scene, skeleton, name) : (null, null);
 
-            // The mesh's own blend indices already address its render skeleton directly.
+            // Blend indices of the mesh already address the render skeleton directly.
             var identityRemapTable = joints != null ? Enumerable.Range(0, skeleton!.Bones.Length).ToArray() : null;
 
-            AddMeshNode(exportedModel, scene, name, Vector4.One, mesh, mesh.VBIB, joints, meshNode: out _, identityRemapTable);
+            AddMeshNode(exportedModel, scene, name, Vector4.One, mesh, mesh.VBIB, joints, meshNode: out _, identityRemapTable, inverseBindPose: mesh.ReadInverseBindPose());
 
             WriteModelFile(exportedModel, fileName);
         }
 
         private Node? AddMeshNode(ModelRoot exportedModel, Scene scene, string name, Vector4 tintColor,
             VMesh mesh, Blocks.VBIB vbib, Node[]? joints, out Node? meshNode, int[]? boneRemapTable = null,
-            Dictionary<KVObject, string>? drawCallMaterials = null)
+            Dictionary<KVObject, string>? drawCallMaterials = null, Matrix4x4[]? inverseBindPose = null)
         {
             meshNode = null;
 
@@ -699,19 +706,17 @@ namespace ValveResourceFormat.IO
 
             var hasVertexJoints = exportedMesh.Primitives.All(primitive => primitive.GetVertexAccessor("JOINTS_0") != null);
 
-            if (joints == null || !hasVertexJoints)
+            if (joints == null || inverseBindPose == null || !hasVertexJoints)
             {
                 newNode.Mesh = exportedMesh;
                 return newNode;
             }
 
-            // Inverse bind matrices are taken from the joints' current world matrices, so the skin
-            // must be bound before the skeleton node is placed.
-            if (!ExportedSkins.TryGetValue(joints, out var skin))
+            if (!ExportedSkins.TryGetValue((joints, inverseBindPose), out var skin))
             {
                 skin = exportedModel.CreateSkin();
-                skin.BindJoints(Matrix4x4.Identity, joints);
-                ExportedSkins.Add(joints, skin);
+                skin.BindJoints(ToGltfInverseBindMatrices(joints, inverseBindPose));
+                ExportedSkins.Add((joints, inverseBindPose), skin);
             }
 
             newNode.Mesh = exportedMesh;

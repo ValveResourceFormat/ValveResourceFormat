@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using ValveKeyValue;
 using ValveResourceFormat.Serialization.KeyValues;
 
@@ -202,7 +203,7 @@ public class VfxVariableDescription : ShaderDataBlock
             DefaultInputTexture = data.GetStringProperty("m_defaultInputTexture");
             OutputTextureFormat = (ImageFormat)data.GetUInt32Property("m_outputTextureFormat");
             ChannelCount = data.GetInt32Property("m_nChannelCount");
-            ChannelInfoIndices = data.GetArray<int>("m_nChannelInfoIndex")!;
+            ChannelInfoIndices = data.GetArray<int>("m_nChannelInfoIndex");
             InputColorSpace = data.GetInt32Property("m_inputColorSpace");
             MinPrecisionBits = data.GetInt32Property("m_nMinPrecisionBits");
 
@@ -269,30 +270,12 @@ public class VfxVariableDescription : ShaderDataBlock
 
         DefaultInputTexture = ReadStringWithMaxLength(datareader, 64);
 
-        for (var i = 0; i < 4; i++)
-        {
-            IntDefs[i] = datareader.ReadInt32();
-        }
-        for (var i = 0; i < 4; i++)
-        {
-            IntMins[i] = datareader.ReadInt32();
-        }
-        for (var i = 0; i < 4; i++)
-        {
-            IntMaxs[i] = datareader.ReadInt32();
-        }
-        for (var i = 0; i < 4; i++)
-        {
-            FloatDefs[i] = datareader.ReadSingle();
-        }
-        for (var i = 0; i < 4; i++)
-        {
-            FloatMins[i] = datareader.ReadSingle();
-        }
-        for (var i = 0; i < 4; i++)
-        {
-            FloatMaxs[i] = datareader.ReadSingle();
-        }
+        datareader.ReadExactly(MemoryMarshal.AsBytes(IntDefs.AsSpan()));
+        datareader.ReadExactly(MemoryMarshal.AsBytes(IntMins.AsSpan()));
+        datareader.ReadExactly(MemoryMarshal.AsBytes(IntMaxs.AsSpan()));
+        datareader.ReadExactly(MemoryMarshal.AsBytes(FloatDefs.AsSpan()));
+        datareader.ReadExactly(MemoryMarshal.AsBytes(FloatMins.AsSpan()));
+        datareader.ReadExactly(MemoryMarshal.AsBytes(FloatMaxs.AsSpan()));
 
         FixupIntMinsMaxs();
 
@@ -341,16 +324,25 @@ public class VfxVariableDescription : ShaderDataBlock
     {
         StringToken.Store(name);
 
+        if (GetNameWithoutTypePrefix(name) is { } unprefixedName)
+        {
+            StringToken.Store(unprefixedName);
+        }
+
+        return name;
+    }
+
+    internal static string? GetNameWithoutTypePrefix(string name)
+    {
         foreach (var prefix in TypePrefixes)
         {
             if (name.Length > prefix.Length && name.StartsWith(prefix, StringComparison.Ordinal))
             {
-                StringToken.Store(name.AsSpan(prefix.Length));
-                break;
+                return name[prefix.Length..];
             }
         }
 
-        return name;
+        return null;
     }
 
     private void FixupIntMinsMaxs()

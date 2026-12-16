@@ -75,7 +75,7 @@ public class PickingTexture : Framebuffer
         GL.Finish();
 
         var x = request.X;
-        var y = Height - 1 - request.Y; // flip y
+        var y = request.Y;
         var pixelInfo = new PixelInfo();
         var depth = 0f;
 
@@ -85,7 +85,7 @@ public class PickingTexture : Framebuffer
         GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, FboHandle);
 
         GL.NamedFramebufferReadBuffer(FboHandle, ReadBufferMode.ColorAttachment0);
-        GL.ReadPixels(x, y, 1, 1, ColorFormat!.Value.ToGLPixelFormat(), ColorFormat.Value.ToGLPixelType(), ref pixelInfo);
+        GL.ReadPixels(x, y, 1, 1, ColorFormat.Value.ToGLPixelFormat(), ColorFormat.Value.ToGLPixelType(), ref pixelInfo);
         GL.NamedFramebufferReadBuffer(FboHandle, ReadBufferMode.None);
 
         GL.ReadPixels(x, y, 1, 1, PixelFormat.DepthComponent, PixelType.Float, ref depth);

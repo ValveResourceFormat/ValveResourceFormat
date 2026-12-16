@@ -10,12 +10,13 @@ using SkiaSharp;
 namespace ValveResourceFormat.IO;
 
 /// <summary>
-/// Writes RGBA float32 images as scanline OpenEXR files with ZIP compression.
+/// Writes RGBA float16 and float32 images as scanline OpenEXR files with ZIP compression.
 /// </summary>
 internal static class ExrWriter
 {
     private const int Magic = 20000630;
     private const int Version = 2;
+    private const int PixelTypeHalf = 1;
     private const int PixelTypeFloat = 2;
     private const byte CompressionZip = 3;
     private const int LinesPerBlock = 16;
@@ -29,8 +30,11 @@ internal static class ExrWriter
     private static readonly int[] ChannelSourceIndices = [3, 2, 1, 0];
     private static readonly string[] ChannelNames = ["A", "B", "G", "R"];
 
+    private readonly record struct EncodedBlock(byte[] Buffer, int Length);
+
     /// <summary>
-    /// Encodes tightly packed RGBA float pixels, top row first, as an EXR file.
+    /// Encodes tightly packed RGBA half or float pixels, top row first, as an EXR file.
+    /// Half pixels are stored as HALF channels and float pixels as FLOAT channels.
     /// </summary>
     public static byte[] Write(SKPixmap pixels)
     {
@@ -40,45 +44,72 @@ internal static class ExrWriter
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
 
-        if (pixels.GetPixelSpan<SKColorF>().Length != width * height)
+        var colorType = pixels.ColorType;
+
+        if (colorType is not SKColorType.RgbaF16 and not SKColorType.RgbaF32)
+        {
+            throw new ArgumentException($"Pixels must be RgbaF16 or RgbaF32, got {colorType}.", nameof(pixels));
+        }
+
+        var isHalf = colorType == SKColorType.RgbaF16;
+        var channelSize = isHalf ? sizeof(ushort) : sizeof(float);
+
+        if (pixels.GetPixelSpan<byte>().Length != width * height * ChannelCount * channelSize)
         {
             throw new ArgumentException("Pixel data does not match the image size.", nameof(pixels));
         }
 
-        var header = WriteHeader(width, height);
-        var blockCount = (height + LinesPerBlock - 1) / LinesPerBlock;
-        var blocks = new byte[blockCount][];
+        var header = WriteHeader(width, height, isHalf ? PixelTypeHalf : PixelTypeFloat);
+        var blockCount = MathUtils.DivideRoundUp(height, LinesPerBlock);
+        var blocks = new EncodedBlock[blockCount];
 
-        // Blocks are independent and each is stored by its index, so the output does not depend on timing
-        Parallel.For(0, blockCount, blockIndex => blocks[blockIndex] = EncodeBlock(pixels, blockIndex * LinesPerBlock));
-
-        var offsetTableSize = blockCount * sizeof(long);
-        var totalSize = header.Length + offsetTableSize;
-
-        foreach (var block in blocks)
+        try
         {
-            totalSize += block.Length;
+            // Blocks are independent and each is stored by its index, so the output does not depend on timing.
+            Parallel.For(0, blockCount, blockIndex =>
+            {
+                blocks[blockIndex] = EncodeBlock(pixels, channelSize, blockIndex * LinesPerBlock);
+            });
+
+            var offsetTableSize = blockCount * sizeof(long);
+            var totalSize = header.Length + offsetTableSize;
+
+            foreach (var block in blocks)
+            {
+                totalSize += block.Length;
+            }
+
+            var result = new byte[totalSize];
+            header.CopyTo(result, 0);
+
+            var offsetTablePosition = header.Length;
+            var dataPosition = header.Length + offsetTableSize;
+
+            for (var blockIndex = 0; blockIndex < blockCount; blockIndex++)
+            {
+                BinaryPrimitives.WriteInt64LittleEndian(result.AsSpan(offsetTablePosition), dataPosition);
+                offsetTablePosition += sizeof(long);
+
+                var block = blocks[blockIndex];
+                block.Buffer.AsSpan(0, block.Length).CopyTo(result.AsSpan(dataPosition));
+                dataPosition += block.Length;
+            }
+
+            return result;
         }
-
-        var result = new byte[totalSize];
-        header.CopyTo(result, 0);
-
-        var offsetTablePosition = header.Length;
-        var dataPosition = header.Length + offsetTableSize;
-
-        foreach (var block in blocks)
+        finally
         {
-            BinaryPrimitives.WriteInt64LittleEndian(result.AsSpan(offsetTablePosition), dataPosition);
-            offsetTablePosition += sizeof(long);
-
-            block.CopyTo(result, dataPosition);
-            dataPosition += block.Length;
+            foreach (var block in blocks)
+            {
+                if (block.Buffer != null)
+                {
+                    ArrayPool<byte>.Shared.Return(block.Buffer);
+                }
+            }
         }
-
-        return result;
     }
 
-    private static byte[] WriteHeader(int width, int height)
+    private static byte[] WriteHeader(int width, int height, int pixelType)
     {
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);
@@ -98,7 +129,7 @@ internal static class ExrWriter
         foreach (var name in ChannelNames)
         {
             WriteNullTerminated(writer, name);
-            writer.Write(PixelTypeFloat);
+            writer.Write(pixelType);
 
             // pLinear followed by three reserved bytes
             writer.Write((byte)1);
@@ -160,43 +191,46 @@ internal static class ExrWriter
     }
 
     /// <summary>
-    /// Builds one block: the first scanline number, the data size, and the data.
+    /// Builds one block in an array rented from the shared pool: the first scanline number, the data size, and the data.
     /// </summary>
-    private static byte[] EncodeBlock(SKPixmap pixels, int firstLine)
+    private static EncodedBlock EncodeBlock(SKPixmap pixels, int channelSize, int firstLine)
     {
         var width = pixels.Width;
         var lineCount = Math.Min(LinesPerBlock, pixels.Height - firstLine);
-        var rawSize = lineCount * ChannelCount * width * sizeof(float);
+        var rawSize = lineCount * ChannelCount * width * channelSize;
 
-        var raw = ArrayPool<byte>.Shared.Rent(rawSize);
-        var scratch = ArrayPool<byte>.Shared.Rent(rawSize);
+        using var raw = new RentedBuffer<byte>(rawSize);
+        using var scratch = new RentedBuffer<byte>(rawSize);
 
-        try
+        // One byte smaller than raw, so compression fails exactly when the block would not shrink
+        using var destination = new RentedBuffer<byte>(rawSize - 1);
+
+        if (channelSize == sizeof(ushort))
         {
-            var rgba = MemoryMarshal.Cast<SKColorF, float>(pixels.GetPixelSpan<SKColorF>());
-            var rawSpan = raw.AsSpan(0, rawSize);
-
-            DeinterleaveChannels(rgba, width, firstLine, lineCount, rawSpan);
-
-            using var stream = new MemoryStream();
-            var data = CompressZip(rawSpan, scratch.AsSpan(0, rawSize), stream);
-
-            var block = new byte[BlockHeaderSize + data.Length];
-            BinaryPrimitives.WriteInt32LittleEndian(block, firstLine);
-            BinaryPrimitives.WriteInt32LittleEndian(block.AsSpan(sizeof(int)), data.Length);
-            data.CopyTo(block.AsSpan(BlockHeaderSize));
-
-            return block;
+            var rgba = MemoryMarshal.Cast<byte, Half>(pixels.GetPixelSpan<byte>());
+            DeinterleaveChannels(rgba, width, firstLine, lineCount, raw.Span);
         }
-        finally
+        else
         {
-            ArrayPool<byte>.Shared.Return(raw);
-            ArrayPool<byte>.Shared.Return(scratch);
+            var rgba = MemoryMarshal.Cast<byte, float>(pixels.GetPixelSpan<byte>());
+            DeinterleaveChannels(rgba, width, firstLine, lineCount, raw.Span);
         }
+
+        var data = CompressZip(raw.Span, scratch.Span, destination.Span);
+
+        var blockSize = BlockHeaderSize + data.Length;
+        var block = ArrayPool<byte>.Shared.Rent(blockSize);
+        BinaryPrimitives.WriteInt32LittleEndian(block, firstLine);
+        BinaryPrimitives.WriteInt32LittleEndian(block.AsSpan(sizeof(int)), data.Length);
+        data.CopyTo(block.AsSpan(BlockHeaderSize));
+
+        return new EncodedBlock(block, blockSize);
     }
 
-    private static void DeinterleaveChannels(ReadOnlySpan<float> rgba, int width, int firstLine, int lineCount, Span<byte> destination)
+    private static void DeinterleaveChannels<T>(ReadOnlySpan<T> rgba, int width, int firstLine, int lineCount, Span<byte> destination)
+        where T : unmanaged
     {
+        var output = MemoryMarshal.Cast<byte, T>(destination);
         var position = 0;
 
         for (var line = 0; line < lineCount; line++)
@@ -207,19 +241,18 @@ internal static class ExrWriter
             {
                 for (var x = 0; x < width; x++)
                 {
-                    var value = rgba[rowStart + x * ChannelCount + sourceIndex];
-                    BinaryPrimitives.WriteSingleLittleEndian(destination[position..], value);
-                    position += sizeof(float);
+                    output[position] = rgba[rowStart + x * ChannelCount + sourceIndex];
+                    position++;
                 }
             }
         }
     }
 
     /// <summary>
-    /// Returns the data to store for <paramref name="raw"/>: the bytes compressed into <paramref name="stream"/>,
+    /// Returns the data to store for <paramref name="raw"/>: the bytes compressed into <paramref name="destination"/>,
     /// or <paramref name="raw"/> itself when compression does not shrink it.
     /// </summary>
-    private static ReadOnlySpan<byte> CompressZip(ReadOnlySpan<byte> raw, Span<byte> scratch, MemoryStream stream)
+    private static ReadOnlySpan<byte> CompressZip(ReadOnlySpan<byte> raw, Span<byte> scratch, Span<byte> destination)
     {
         // Even bytes go to the first half and odd bytes to the second, so similar bytes sit together
         var half = raw.Length / 2;
@@ -236,17 +269,12 @@ internal static class ExrWriter
             scratch[i] = (byte)(scratch[i] - scratch[i - 1] + 128);
         }
 
-        using (var zlib = new ZLibStream(stream, CompressionLevel.Optimal, leaveOpen: true))
+        if (!ZLibEncoder.TryCompress(scratch, destination, out var written))
         {
-            zlib.Write(scratch);
-        }
-
-        // A block that did not shrink is stored as it was, which is how readers tell the two apart
-        if (stream.Length >= raw.Length)
-        {
+            // A block that did not shrink is stored as it was, which is how readers tell the two apart
             return raw;
         }
 
-        return stream.GetBuffer().AsSpan(0, (int)stream.Length);
+        return destination[..written];
     }
 }

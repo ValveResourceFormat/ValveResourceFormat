@@ -15,8 +15,9 @@ public static class TwoBoneSolver
     {
         var skeleton = pose.Skeleton;
 
-        // Set up bone indices
-        Span<int> boneIndices = stackalloc int[3];
+        const int NumBonesInChain = 3;
+
+        Span<int> boneIndices = stackalloc int[NumBonesInChain];
         boneIndices[2] = effectorBoneIdx;
         for (var i = 1; i >= 0; --i)
         {
@@ -24,11 +25,8 @@ public static class TwoBoneSolver
             Debug.Assert(boneIndices[i] != -1);
         }
 
-        const int NumBonesInChain = 3;
-        var startBoneIdx = boneIndices[0];
-
         // The parent of the start of the chain, needed to calculate the local transforms
-        var baseParentIndex = skeleton.GetParentBoneIndex(startBoneIdx);
+        var baseParentIndex = skeleton.GetParentBoneIndex(boneIndices[0]);
         var baseParentTransform = baseParentIndex != -1 ? pose.GetModelSpaceTransform(baseParentIndex) : Transform.Identity;
 
         Span<Transform> modelSpaceTransforms = stackalloc Transform[NumBonesInChain];
@@ -39,7 +37,6 @@ public static class TwoBoneSolver
             prevTransform = modelSpaceTransforms[i];
         }
 
-        // Blend effector target
         var hasBlendWeight = blendWeight != 1f;
         if (hasBlendWeight && blendMode == IKBlendMode.Effector)
         {
@@ -54,26 +51,20 @@ public static class TwoBoneSolver
 
         Solve(modelSpaceTransforms, modelSpaceChainReferenceTransforms, targetTransform, chainRotationWeight);
 
-        // Blend results back into the pose, computing relative transforms in reverse order
-        if (hasBlendWeight && blendMode == IKBlendMode.Pose)
+        // Write the results back into the pose as relative transforms, in reverse order
+        var blendPose = hasBlendWeight && blendMode == IKBlendMode.Pose;
+
+        for (var i = NumBonesInChain - 1; i >= 0; i--)
         {
-            for (var i = NumBonesInChain - 1; i > 0; i--)
+            var parentTransform = i > 0 ? modelSpaceTransforms[i - 1] : baseParentTransform;
+            var localTransform = TransformMath.Delta(parentTransform, modelSpaceTransforms[i]);
+
+            if (blendPose)
             {
-                var localTransformPostIK = TransformMath.Delta(modelSpaceTransforms[i - 1], modelSpaceTransforms[i]);
-                pose.SetTransform(boneIndices[i], TransformMath.SLerp(pose.GetTransform(boneIndices[i]), localTransformPostIK, blendWeight));
+                localTransform = TransformMath.SLerp(pose.GetTransform(boneIndices[i]), localTransform, blendWeight);
             }
 
-            var startLocalTransformPostIK = TransformMath.Delta(baseParentTransform, modelSpaceTransforms[0]);
-            pose.SetTransform(startBoneIdx, TransformMath.SLerp(pose.GetTransform(boneIndices[0]), startLocalTransformPostIK, blendWeight));
-        }
-        else
-        {
-            for (var i = NumBonesInChain - 1; i > 0; i--)
-            {
-                pose.SetTransform(boneIndices[i], TransformMath.Delta(modelSpaceTransforms[i - 1], modelSpaceTransforms[i]));
-            }
-
-            pose.SetTransform(startBoneIdx, TransformMath.Delta(baseParentTransform, modelSpaceTransforms[0]));
+            pose.SetTransform(boneIndices[i], localTransform);
         }
     }
 
@@ -88,7 +79,7 @@ public static class TwoBoneSolver
         var length2 = v2.Length();
         var lenHDesired = vHDesired.Length();
 
-        if (MathF.Abs(length1) <= TransformMath.Epsilon || length2 == 0f)
+        if (length1 <= TransformMath.Epsilon || length2 <= TransformMath.Epsilon)
         {
             return false;
         }
@@ -101,8 +92,8 @@ public static class TwoBoneSolver
         var theta = MathF.Acos(cosTheta);
 
         // The desired bend in the mid joint that puts the end effector at the required distance from the chain root
-        var cosThetaDesired = Math.Clamp(((length1 * length1) + (length2 * length2) - (lenHDesired * lenHDesired)) / (2f * length1 * length2), -1f, 1f);
-        var thetaDesired = MathF.Acos(cosThetaDesired);
+        var cosThetaDesired = ((length1 * length1) + (length2 * length2) - (lenHDesired * lenHDesired)) / (2f * length1 * length2);
+        var thetaDesired = MathUtils.SafeAcos(cosThetaDesired);
 
         // How much we need to rotate in the mid joint
         var thetaDelta = thetaDesired - theta;

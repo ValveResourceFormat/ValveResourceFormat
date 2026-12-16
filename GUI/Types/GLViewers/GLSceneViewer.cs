@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using GUI.Controls;
@@ -32,6 +34,8 @@ namespace GUI.Types.GLViewers
 
         protected internal ScenePicker? Picker { get; private set; }
 
+        protected Framebuffer? MainFramebuffer;
+
         /// <summary>The nodes selected in this viewer, drawn with an outline and helpers.</summary>
         protected internal SelectionSet Selection { get; } = new();
 
@@ -41,7 +45,7 @@ namespace GUI.Types.GLViewers
         protected QuadOverdraw? QuadOverdrawRenderer { get; set; }
 
         public Scene Scene { get; }
-        public VrfGuiContext GuiContext;
+        public readonly VrfGuiContext GuiContext;
 
         /// <summary>Optional sound event player, created by viewers that play scene audio.</summary>
         protected SoundEventPlayer? soundPlayer;
@@ -55,10 +59,7 @@ namespace GUI.Types.GLViewers
             get => soundPlayer?.Mute ?? false;
             set
             {
-                if (soundPlayer != null)
-                {
-                    soundPlayer.Mute = value;
-                }
+                soundPlayer?.Mute = value;
             }
         }
 
@@ -66,12 +67,9 @@ namespace GUI.Types.GLViewers
         private bool ShowLightBackground;
         private bool ShowSolidBackground;
 
-        private bool showStaticOctree;
-        private bool showDynamicOctree;
         private bool showVisDebug;
         protected bool ShowSpeed { get; set; }
         private bool showPhysicsTraces;
-        private PhysicsTraceDebugRenderer? physicsTraceRenderer;
 
         private enum PerfDisplay
         {
@@ -84,11 +82,15 @@ namespace GUI.Types.GLViewers
         private PerfDisplay perfDisplay;
         private ComboBox? perfDisplayComboBox;
 
-        private volatile HashSet<string>? chosenLayers;
+        // Input.WalkMode as of the last OnUpdate
+        private bool wasWalkMode;
+
+        private volatile LayerChoice? layerChoice;
+        private readonly ConditionalWeakTable<SceneNode, object?> nodesHiddenByKey = [];
         private volatile bool visibilityDirty;
         private string? currentRenderMode;
 
-        /// <summary>Gets whether the viewer has its own switches for what of the tools is drawn.</summary>
+        /// <summary>Gets whether the viewer has its own switches for the visibility of tools.</summary>
         protected virtual bool HasToolsVisibilityControls => false;
 
         /// <summary>Gets the mode shown at the top of the viewport and its colour, or <see langword="null"/> to show none.</summary>
@@ -99,14 +101,16 @@ namespace GUI.Types.GLViewers
         private ComboBox? renderModeComboBox;
         private ComboBox? cubemapColorsComboBox;
         private bool isCubemapsRenderMode;
-        private InfiniteGrid? baseGrid;
+        private readonly ToolGeometry overlayShapes = new();
+        private readonly ToolRenderContext overlayContext;
         private SelectionVisuals? selectionVisuals;
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "Disposed in DisposeGraphics")]
         private ToolsPass? toolsPass;
 
-        /// <summary>What tools-only content the view draws, which decides the tools materials the renderer draws.</summary>
+        /// <summary>Which tools-only content the view draws. It is the draw filter for tools materials.</summary>
         protected ToolsVisibility Tools { get; } = new();
 
-        /// <summary>The editor entities of the view, which draw what Hammer shows of them.</summary>
+        /// <summary>The Hammer helpers of the entities of the view.</summary>
         protected HammerEntityVisuals EntityVisuals { get; }
 
         static readonly TimeSpan FpsUpdateTimeSpan = TimeSpan.FromSeconds(0.1);
@@ -137,17 +141,16 @@ namespace GUI.Types.GLViewers
             TextRenderer = new(rendererContext, Renderer.Camera);
             crosshairRenderer = new CrosshairRenderer(rendererContext);
             Scene = Renderer.Scene;
+            overlayContext = new ToolRenderContext(overlayShapes);
 
 #if DEBUG
             ShaderHotReload.ShadersReloaded += OnHotReload;
 #endif
         }
 
-        public override void Dispose()
+        protected override void DisposeGraphics()
         {
-            // Delete GL resources before the base disposes the GL context
-            physicsTraceRenderer?.Delete();
-            physicsTraceRenderer = null;
+            overlayShapes.Delete();
 
             selectionVisuals?.Delete();
             selectionVisuals = null;
@@ -158,13 +161,18 @@ namespace GUI.Types.GLViewers
             Picker?.Delete();
             Picker = null;
 
-            soundPlayer?.Dispose();
-            soundPlayer = null;
-
             QuadOverdrawRenderer?.Dispose();
             QuadOverdrawRenderer = null;
 
             Renderer?.Dispose();
+
+            base.DisposeGraphics();
+        }
+
+        public override void Dispose()
+        {
+            soundPlayer?.Dispose();
+            soundPlayer = null;
 
             base.Dispose();
 
@@ -186,6 +194,8 @@ namespace GUI.Types.GLViewers
         {
             Debug.Assert(UiControl != null);
 
+            UpdateMoveSpeedLabel();
+
             using (UiControl.BeginGroup("Debug"))
             {
                 UiControl.AddCheckBox("Lock Cull Frustum", false, (v) =>
@@ -194,8 +204,6 @@ namespace GUI.Types.GLViewers
                     Renderer.LockedCullPosition = v ? Renderer.Camera.Location : null;
                 });
 
-                UiControl.AddCheckBox("Show Static Octree", showStaticOctree, (v) => showStaticOctree = v);
-                UiControl.AddCheckBox("Show Dynamic Octree", showDynamicOctree, (v) => showDynamicOctree = v);
                 if (!HasToolsVisibilityControls)
                 {
                     UiControl.AddCheckBox("Show Tools", Tools.ShowTools, (v) => Tools.ShowTools = v);
@@ -296,7 +304,7 @@ namespace GUI.Types.GLViewers
             sunAngles.X = Math.Clamp(sunAngles.X, 0f, 89f);
             sunAngles.Y = MathUtils.Wrap(sunAngles.Y, 0f, 360f);
 
-            Scene.LightingInfo.SetSunDirectionFromAngles(new Vector3(sunAngles.X, sunAngles.Y, 0f));
+            Scene.LightingInfo.SetSunDirectionFromAngles(sunAngles.AsVector3());
         }
 
         public virtual void PostSceneLoad()
@@ -307,6 +315,8 @@ namespace GUI.Types.GLViewers
             }
 
             Input.PhysicsWorld = Renderer.EntitySystem.PhysicsWorld;
+            var sceneBounds = GetSceneBounds();
+            Input.SetMoveSpeedRange(sceneBounds.Size.MaxComponent());
 
             if (Scene.FogInfo.CubeFogActive)
             {
@@ -320,20 +330,7 @@ namespace GUI.Types.GLViewers
 
             if (Scene.AllNodes.Any() && this is not GLWorldViewer)
             {
-                var first = true;
-                var bbox = new AABB();
-
-                foreach (var node in Scene.AllNodes)
-                {
-                    if (first)
-                    {
-                        first = false;
-                        bbox = node.BoundingBox;
-                        continue;
-                    }
-
-                    bbox = bbox.Union(node.BoundingBox);
-                }
+                var bbox = sceneBounds;
 
                 // If there is no bbox, LookAt will break camera, so +1 to location
                 var offset = bbox.Max.MaxComponent() + 1f * 1.5f;
@@ -348,12 +345,40 @@ namespace GUI.Types.GLViewers
                 Input.Camera.SetLocation(location);
                 Input.Camera.LookAt(bbox.Center);
             }
-
-            Scene.StaticOctree.DebugRenderer = new(Scene.StaticOctree, Scene.RendererContext, false);
-            Scene.DynamicOctree.DebugRenderer = new(Scene.DynamicOctree, Scene.RendererContext);
         }
 
         protected abstract void LoadScene();
+
+        /// <summary>Gets the bounds of the scene, which the free-flight speed is scaled to.</summary>
+        protected virtual AABB GetSceneBounds()
+        {
+            var first = true;
+            var bbox = new AABB();
+
+            foreach (var node in Scene.AllNodes)
+            {
+                // Nodes drawn wherever the camera looks have a box covering everything
+                var size = node.BoundingBox.Size;
+                if (!float.IsFinite(size.X + size.Y + size.Z))
+                {
+                    continue;
+                }
+
+                if (first)
+                {
+                    first = false;
+                    bbox = node.BoundingBox;
+                    continue;
+                }
+
+                bbox = bbox.Union(node.BoundingBox);
+            }
+
+            return bbox;
+        }
+
+        private void UpdateMoveSpeedLabel()
+            => SetMoveSpeedOrZoomLabel(string.Create(CultureInfo.InvariantCulture, $"Move speed: {Input.MoveSpeed:0} u/s (scroll to change)"));
 
         /// <summary>Handles a resolved pick, with the GL context current. Viewers that do nothing with picks leave this empty.</summary>
         protected virtual void OnPicked(PickResult result)
@@ -397,9 +422,9 @@ namespace GUI.Types.GLViewers
 
             var size = bbox.Size * 1.25f;
 
-            // Framed by what the bounds cover from where the camera will be: their longest axis would
-            // stand a cable or a trigger brush off by its own length. The floor keeps something player
-            // sized from filling the view with nothing around it to place it by.
+            // Frame the bounds as seen from the camera direction. Their longest axis would place a cable or
+            // a trigger brush as far away as it is long. The minimum distance keeps something player
+            // sized from filling the view with nothing around it to judge its size by.
             var framing = Input.Camera.GetFramingDistance(size, -CameraPlacement.PreferredDirection(size));
             var distance = Math.Max(framing, 192f);
             var location = CameraPlacement.FindOrbitPosition(Renderer.EntitySystem.PhysicsWorld, center, distance, size);
@@ -409,9 +434,23 @@ namespace GUI.Types.GLViewers
             Input.Camera.LookAt(center);
         }
 
+        protected override void TrimRenderTargets()
+        {
+            base.TrimRenderTargets();
+            MainFramebuffer?.Resize(1, 1, NumSamples);
+            Renderer.TrimRenderTargets();
+            Picker?.Resize(1, 1);
+            toolsPass?.ReleaseOutput();
+        }
+
         protected override void OnResize(int w, int h)
         {
             base.OnResize(w, h);
+
+            if (w > 0 && h > 0)
+            {
+                MainFramebuffer?.Resize(w, h, NumSamples);
+            }
 
             Renderer.Camera.SetViewportSize(w, h);
 
@@ -430,15 +469,15 @@ namespace GUI.Types.GLViewers
                 return;
             }
 
-            var modifier = Input.OnMouseWheel(delta);
+            Input.OnMouseWheel(delta);
 
             if (Input.OrbitMode)
             {
-                SetMoveSpeedOrZoomLabel($"Orbit distance: {modifier:0.0} (scroll to change)");
+                SetMoveSpeedOrZoomLabel(string.Create(CultureInfo.InvariantCulture, $"Orbit distance: {Input.OrbitDistance:0.0} (scroll to change)"));
             }
             else
             {
-                SetMoveSpeedOrZoomLabel($"Move speed: {modifier:0.0}x (scroll to change)");
+                UpdateMoveSpeedLabel();
             }
         }
 
@@ -507,6 +546,15 @@ namespace GUI.Types.GLViewers
         {
             base.OnGLLoad();
 
+            MainFramebuffer = Framebuffer.Prepare(nameof(MainFramebuffer),
+                4, 4,
+                NumSamples,
+                ImageFormat.RGBA16161616F,
+                ImageFormat.D32FS8
+            );
+
+            MainFramebuffer.Initialize();
+
             ReportLoadingStatus("Preparing renderer…");
 
             frametimeQuery1 = GraphicsDevice.CreateQuery(QueryTarget.TimeElapsed, "Frame Time Query");
@@ -519,9 +567,6 @@ namespace GUI.Types.GLViewers
             TextRenderer.Load();
             Renderer.Postprocess.Load(NumSamples);
 
-            baseGrid = new InfiniteGrid(Scene);
-            Debug.Assert(MainFramebuffer != null);
-
             selectionVisuals = new(Selection, EntityVisuals, Tools, Scene.RendererContext);
             toolsPass = new(Scene.RendererContext, MainFramebuffer);
             Picker = new(Scene.RendererContext, OnPicked);
@@ -532,12 +577,12 @@ namespace GUI.Types.GLViewers
             var shadowQuality = Settings.Config.ShadowResolution;
             Renderer.ShadowTextureSize = Math.Min(shadowQuality, 2048);
             Renderer.SunCascadeCount = shadowQuality >= 4096 ? 3 : 2;
-            Renderer.Settings.StaticSunShadows = shadowQuality >= 2048; // High and Very High
+            Renderer.Settings.StaticSunShadows = shadowQuality >= 1024; // All but Low
             Renderer.Initialize();
 
             Renderer.MainFramebuffer = MainFramebuffer;
 
-            MainFramebuffer!.Bind(FramebufferTarget.Framebuffer);
+            MainFramebuffer.Bind(FramebufferTarget.Framebuffer);
 
             var timer = Stopwatch.StartNew();
             PreSceneLoad();
@@ -545,6 +590,7 @@ namespace GUI.Types.GLViewers
             timer.Stop();
             Log.Debug(GetType().Name, $"Loading scene time: {timer.Elapsed}, shader variants: {Scene.RendererContext.ShaderLoader.ShaderCount}, materials: {Scene.RendererContext.MaterialLoader.MaterialCount}");
 
+            Scene.RendererContext.CancellationToken.ThrowIfCancellationRequested();
             ReportLoadingStatus("Initializing scene…");
 
             PostSceneLoad();
@@ -582,11 +628,15 @@ namespace GUI.Types.GLViewers
 
             try
             {
+                var cancellationToken = Scene.RendererContext.CancellationToken;
+                cancellationToken.ThrowIfCancellationRequested();
+
                 // A non-zero delta so that particles actually simulate
                 OnPaint(1f / 60f);
 
                 foreach (var particleNode in Scene.AllNodes.OfType<ParticleSceneNode>())
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     particleNode.Prewarm(Renderer.Camera);
                 }
             }
@@ -650,6 +700,7 @@ namespace GUI.Types.GLViewers
             //         && Vector3.DistanceSquared(hit.HitPosition, sound) > OcclusionEndMargin * OcclusionEndMargin;
 
             soundPlayer.Suspended = true; // start with fade-in
+            soundPlayer.Mute = Automation.Automation.IsEnabled;
             soundPlayer.Volume = Settings.Config.Volume;
             soundPlayer.MixGroupVolume["Weapons"] = 0.7f;
             soundPlayer.MixGroupVolume["Foley"] = 0.5f;
@@ -693,7 +744,6 @@ namespace GUI.Types.GLViewers
             // physics and teleports stay frozen until the mouse moves back over the viewport.
             if (MouseOverRenderArea || Input.ForceUpdate || Input.WalkMode)
             {
-                Input.MouseSensitivity = Settings.Config.MouseSensitivity;
                 Input.SmoothCameraEnabled = Settings.Config.SmoothCameraEnabled;
 
                 var pressedKeys = ConsumeCurrentlyPressedKeysForUpdate();
@@ -713,16 +763,8 @@ namespace GUI.Types.GLViewers
                 var wheelDelta = ConsumePendingMouseWheelDelta();
 
                 Input.MouseSensitivity = Settings.Config.MouseSensitivity;
-                var wasWalkMode = Input.WalkMode;
                 Input.Tick(frameTime, pressedKeys, new Vector2(mouseDelta.X, mouseDelta.Y), Renderer.Camera);
                 LastMouseDelta = mouseDelta;
-
-                // cancel unintentional selection
-                if (!wasWalkMode && Input.WalkMode)
-                {
-                    Selection.Clear();
-                    OnWalkModeEntered();
-                }
 
                 // Walk mode and mouse look aim with the mouse, so they hold the cursor. Leaving both,
                 // pausing, escape, or the viewport losing focus hands it back.
@@ -733,6 +775,21 @@ namespace GUI.Types.GLViewers
                 var alreadyHoldingCursor = GrabbedMouse;
 
                 GrabbedMouse = wantsMouseLook && (alreadyHoldingCursor || MouseOverRenderArea);
+            }
+
+            var walkMode = Input.WalkMode;
+
+            if (walkMode != wasWalkMode)
+            {
+                wasWalkMode = walkMode;
+
+                // Cancel unintentional selection
+                if (walkMode)
+                {
+                    Selection.Clear();
+                }
+
+                OnWalkModeChanged(walkMode);
             }
         }
 
@@ -770,8 +827,12 @@ namespace GUI.Types.GLViewers
             });
         }
 
-        /// <summary>Draws viewer specific lines over the scene, after the frame's camera is final.</summary>
-        protected virtual void RenderOverlayLines(Scene.RenderContext renderContext)
+        /// <summary>
+        /// Draws viewer specific shapes over the scene, once per frame after the camera is final. They are drawn
+        /// with the tools of the main scene, whether or not tools are shown.
+        /// </summary>
+        /// <param name="context">Receives the shapes, in world space.</param>
+        protected virtual void UpdateOverlayShapes(ToolRenderContext context)
         {
         }
 
@@ -787,15 +848,25 @@ namespace GUI.Types.GLViewers
             }, renderContext.Camera, depthMask: true);
         }
 
-        protected override void BlitFramebufferToScreen()
+        protected override void PresentFrame()
         {
-            Debug.Assert(MainFramebuffer != null);
-            Debug.Assert(GLDefaultFramebuffer != null);
+            Debug.Assert(Backbuffer != null);
+            Debug.Assert(toolsPass != null);
 
-            Debug.Assert(toolsPass != null && selectionVisuals != null);
+            toolsPass.Present(Backbuffer);
+        }
 
-            // The tools are drawn over the final image, so they keep their colors whatever the exposure
-            toolsPass.Render(Renderer, GLDefaultFramebuffer, selectionVisuals, TextRenderer);
+        private void UpdateOverlays()
+        {
+            overlayShapes.Clear();
+            overlayContext.Reset();
+
+            if (showPhysicsTraces && !Renderer.EntitySystem.PhysicsWorld.IsEmpty)
+            {
+                PhysicsTraceDebugRenderer.Draw(overlayContext, Renderer.EntitySystem.PhysicsWorld, Input, Renderer.Camera);
+            }
+
+            UpdateOverlayShapes(overlayContext);
         }
 
         protected override void OnBufferSwapped(double blockedMs, double framePeriodMs)
@@ -808,6 +879,7 @@ namespace GUI.Types.GLViewers
             Debug.Assert(MainFramebuffer != null);
             Debug.Assert(Picker != null);
             Debug.Assert(selectionVisuals != null);
+            Debug.Assert(toolsPass != null);
 
             Renderer.PerfStats.Capture = perfDisplay == PerfDisplay.Stats || CaptureStats;
             Renderer.PerfStats.Timings.Capture = perfDisplay == PerfDisplay.Timings || CaptureStats;
@@ -856,12 +928,14 @@ namespace GUI.Types.GLViewers
                     }, Renderer.Camera);
                 }
                 selectionVisuals.Update(renderContext, updateContext);
+                UpdateOverlays();
             }
 
             // After the update, so the listener is placed with this frame's camera vectors rather than
             // this frame's position and last frame's facing
             UpdateSoundPlayer();
 
+            toolsPass.ShowGrid = ShowBaseGrid;
             Renderer.ForceResolveSceneDepth = ShowBaseGrid || !Selection.IsEmpty;
 
             var quadOverdrawThisFrame = false;
@@ -900,43 +974,20 @@ namespace GUI.Types.GLViewers
                 }
             }
 
-            using (new GLDebugGroup("Lines Render"))
+            if (ShowBaseGrid)
             {
-                RenderOverlayLines(renderContext);
+                // Match the grid shader's axis colors
+                var xAxisColor = new Color32(0.9f, 0.2f, 0.2f, 1f);
+                var yAxisColor = new Color32(0.2f, 0.8f, 0.2f, 1f);
 
-                if (showStaticOctree && Scene.StaticOctree.DebugRenderer != null)
-                {
-                    Scene.StaticOctree.DebugRenderer.Render();
-                }
+                // Just past the grid's origin square
+                const float labelDistance = 128f + 16f;
 
-                if (showDynamicOctree && Scene.DynamicOctree.DebugRenderer != null)
-                {
-                    Scene.DynamicOctree.DebugRenderer.Render();
-                }
-
-                if (Renderer.Settings.OcclusionDebugEnabled && Scene.OcclusionDebug != null)
-                {
-                    Scene.OcclusionDebug.Render();
-                }
-
-                if (showPhysicsTraces && !Renderer.EntitySystem.PhysicsWorld.IsEmpty)
-                {
-                    physicsTraceRenderer ??= new PhysicsTraceDebugRenderer(Scene.RendererContext);
-                    physicsTraceRenderer.Render(Renderer.EntitySystem.PhysicsWorld, Input, Renderer.Camera);
-                }
-
-                if (ShowBaseGrid && baseGrid != null)
-                {
-                    baseGrid.Render();
-
-                    DrawWorldSpaceText("+X", 10f, Vector3.UnitX * 120f, Color32.Red, renderContext);
-                    DrawWorldSpaceText("-X", 10f, -Vector3.UnitX * 120f, Color32.Red, renderContext);
-                    DrawWorldSpaceText("+Y", 10f, Vector3.UnitY * 120f, Color32.Green, renderContext);
-                    DrawWorldSpaceText("-Y", 10f, -Vector3.UnitY * 120f, Color32.Green, renderContext);
-                }
+                DrawWorldSpaceText("+X", 10f, Vector3.UnitX * labelDistance, xAxisColor, renderContext);
+                DrawWorldSpaceText("-X", 10f, -Vector3.UnitX * labelDistance, xAxisColor, renderContext);
+                DrawWorldSpaceText("+Y", 10f, Vector3.UnitY * labelDistance, yAxisColor, renderContext);
+                DrawWorldSpaceText("-Y", 10f, -Vector3.UnitY * labelDistance, yAxisColor, renderContext);
             }
-
-            GL.EndQuery(QueryTarget.TimeElapsed);
 
             if (Paused)
             {
@@ -982,7 +1033,11 @@ namespace GUI.Types.GLViewers
                 DrawLowerCornerText(fpsText, Color32.White);
             }
 
-            BlitFramebufferToScreen();
+            // The tools and overlays are drawn over the final image, so they keep their colors whatever the exposure
+            toolsPass.Render(Renderer, selectionVisuals, overlayShapes, TextRenderer);
+            PresentFrame();
+
+            GL.EndQuery(QueryTarget.TimeElapsed);
 
             if (Input.ShowCrosshair)
             {
@@ -1124,7 +1179,7 @@ namespace GUI.Types.GLViewers
 
             renderModeComboBox = UiControl.AddToolbarSelection(OnRenderModeSelected, "Render mode");
 
-            // Hands the keyboard back to the viewport, which the dropdown took
+            // The dropdown took keyboard focus. Return it to the viewport
             renderModeComboBox.DropDownClosed += (_, _) => GLControl?.Focus();
 
             SetAvailableRenderModes();
@@ -1203,7 +1258,7 @@ namespace GUI.Types.GLViewers
                     renderModes.Add(mode);
                 }
 
-                renderModeComboBox.BeginUpdate();
+                using var _ = renderModeComboBox.SuspendPainting();
                 renderModeComboBox.Items.Clear();
 
                 foreach (var renderMode in renderModes)
@@ -1213,24 +1268,62 @@ namespace GUI.Types.GLViewers
 
                 renderModeCurrentIndex = -10;
                 renderModeComboBox.SelectedIndex = selectedIndex;
-                renderModeComboBox.EndUpdate();
             }
         }
 
-        /// <summary>Called on the render thread when the camera starts walking as the player.</summary>
-        protected virtual void OnWalkModeEntered()
+        /// <summary>Called on the render thread when the camera starts or stops walking as the player.</summary>
+        /// <param name="walk">Whether the camera now walks as the player.</param>
+        protected virtual void OnWalkModeChanged(bool walk)
         {
         }
 
-        /// <summary>Shows the chosen layers from the next frame.</summary>
-        protected void SetEnabledLayers(HashSet<string> layers)
+        // The layers the sidebar lists, and which of them are checked
+        private sealed record LayerChoice(IReadOnlyCollection<WorldLayer> Listed, HashSet<WorldLayer> Chosen);
+
+        /// <summary>
+        /// Shows the chosen layers and hides the other listed layers, from the next frame. Layers that
+        /// are not listed are left as they are.
+        /// </summary>
+        protected void SetEnabledLayers(IReadOnlyCollection<WorldLayer> listedLayers, HashSet<WorldLayer> chosenLayers)
         {
-            chosenLayers = layers;
+            layerChoice = new LayerChoice(listedLayers, chosenLayers);
             RequestVisibilityUpdate();
         }
 
         /// <summary>
-        /// Reapplies what is shown at the start of the next frame. Nodes are added and removed on the render
+        /// Adds the layers to the sidebar as checkable items nested by the slashes in their names, and shows the
+        /// checked layers.
+        /// </summary>
+        /// <param name="name">The title of the box.</param>
+        /// <param name="layers">The layers to list, in order.</param>
+        /// <param name="isEnabled">Whether a layer starts shown.</param>
+        /// <param name="foldGroups">Whether the groups start folded away, except those of layers that start expanded.</param>
+        protected GLViewerTreeSelectionControl AddLayersTree(string name, IReadOnlyCollection<WorldLayer> layers, Func<WorldLayer, bool> isEnabled, bool foldGroups = false)
+        {
+            Debug.Assert(UiControl != null);
+
+            // The tree finds items by their paths ignoring case, so layers named apart only by case share one
+            var layersByName = layers.ToLookup(static layer => layer.Name, StringComparer.OrdinalIgnoreCase);
+
+            var tree = UiControl.AddTreeSelection(
+                name,
+                layersByName.Select(static group => group.Key),
+                shown => SetEnabledLayers(layers, [.. shown.SelectMany(path => layersByName[path])]),
+                path => layersByName[path].Any(isEnabled),
+                foldGroups);
+
+            foreach (var layer in layers.Where(static layer => layer.StartsExpanded))
+            {
+                tree.Expand(layer.Name);
+            }
+
+            SetEnabledLayers(layers, [.. layers.Where(isEnabled)]);
+
+            return tree;
+        }
+
+        /// <summary>
+        /// Reapplies node visibility at the start of the next frame. Nodes are added and removed on the render
         /// thread, so they are only walked there.
         /// </summary>
         protected void RequestVisibilityUpdate() => visibilityDirty = true;
@@ -1247,19 +1340,22 @@ namespace GUI.Types.GLViewers
         /// <summary>Applies the chosen layers. Runs on the render thread.</summary>
         protected virtual void ApplyVisibility()
         {
-            if (chosenLayers is not { } layers)
+            if (layerChoice is not { } choice)
             {
                 return;
             }
 
+            var shown = FilterLayers(choice.Chosen);
+
             foreach (var scene in Renderer.Scenes)
             {
-                scene.SetEnabledLayers(FilterLayers(layers));
+                scene.SetLayersEnabled(choice.Listed.Where(shown.Contains), true);
+                scene.SetLayersEnabled(choice.Listed.Where(layer => !shown.Contains(layer)), false);
             }
         }
 
         /// <summary>Narrows the chosen layers to the ones that end up shown.</summary>
-        protected virtual HashSet<string> FilterLayers(HashSet<string> layers) => layers;
+        protected virtual HashSet<WorldLayer> FilterLayers(HashSet<WorldLayer> layers) => layers;
 
         // Only shown in the Cubemaps render mode; the choice is kept for when that mode is selected again
         private void ApplyCubemapColors()
@@ -1322,12 +1418,34 @@ namespace GUI.Types.GLViewers
 
         protected override void OnKeyDown(Keys keyData)
         {
+            if (keyData == Keys.U || (keyData == Keys.Delete && Selection.Nodes.Count == 0))
+            {
+                // Shows everything hidden with Delete, which can no longer be picked to show it again
+                foreach (var (node, _) in nodesHiddenByKey)
+                {
+                    node.Visible = true;
+                }
+
+                nodesHiddenByKey.Clear();
+
+                return;
+            }
+
             if (keyData == Keys.Delete)
             {
                 // Hides the selection, or shows it again
                 foreach (var node in Selection.Nodes)
                 {
-                    node.LayerEnabled = !node.LayerEnabled;
+                    node.Visible = !node.Visible;
+
+                    if (node.Visible)
+                    {
+                        nodesHiddenByKey.Remove(node);
+                    }
+                    else
+                    {
+                        nodesHiddenByKey.AddOrUpdate(node, null);
+                    }
                 }
 
                 return;
@@ -1344,7 +1462,7 @@ namespace GUI.Types.GLViewers
 
             if (keyData == Keys.Tab && perfDisplayComboBox != null)
             {
-                // Cycle through the perf display modes (the callback updates perfDisplay)
+                // The callback updates perfDisplay
                 perfDisplayComboBox.SelectedIndex = (perfDisplayComboBox.SelectedIndex + 1) % perfDisplayComboBox.Items.Count;
             }
 
@@ -1354,8 +1472,6 @@ namespace GUI.Types.GLViewers
 #if DEBUG
         private void OnHotReload(object? sender, string? e)
         {
-            using var lockedGl = MakeCurrent();
-
             if (renderModeComboBox != null)
             {
                 SetAvailableRenderModes(true);

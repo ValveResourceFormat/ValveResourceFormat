@@ -44,7 +44,7 @@ internal abstract class PointKeyHelper : EntityHelper
     /// <param name="isLocal">Whether the point is in the space of the entity, rather than in world space.</param>
     private protected PointKeyHelper(IHelperOwner owner, HelperDeclaration declaration, bool isLocal) : base(owner, declaration)
     {
-        PointKey = GetArgument(0)?.ToLowerInvariant() ?? DefaultPointKey;
+        PointKey = GetArgument(0) ?? DefaultPointKey;
         IsLocal = isLocal;
         DrawUnselected = HasArgument("draw_unselected");
         HideIfZero = HasArgument("hideifzero");
@@ -56,7 +56,8 @@ internal abstract class PointKeyHelper : EntityHelper
     {
         if (DrawUnselected)
         {
-            AddShapes();
+            // A point in the world stays where it is
+            AddShapes(IsLocal ? ShapePlacement.Entity : ShapePlacement.World);
         }
     }
 
@@ -81,7 +82,7 @@ internal abstract class PointKeyHelper : EntityHelper
     // Until the key holds all three numbers the point is the origin of the entity, as a point in its space
     private Vector3? ReadPoint()
     {
-        var isRead = KeyValueScanner.TryReadVector(GetStringKey(PointKey), out var point);
+        var isRead = ValueParsing.TryParseVector3(GetStringKey(PointKey), out var point);
 
         if (isRead && !IsLocal)
         {
@@ -96,7 +97,7 @@ internal abstract class PointKeyHelper : EntityHelper
         return Vector3.Transform(point, Owner.RigidTransform);
     }
 
-    // Whether the first model of the entity has a list of what it breaks into
+    // Whether the first model of the entity has a break_list
     private bool HasBreakableModel()
     {
         if (Owner.Helpers.OfType<ModelHelper>().FirstOrDefault() is not { ModelName: { } modelName })

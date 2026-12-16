@@ -27,6 +27,18 @@ T pow2<T : IFloat>(T val)
     return val * val;
 }
 
+// Normalized device coordinates to the uv of a rendered target, whose row 0 is the top of the picture
+vec2 NdcToScreenUv(vec2 ndc)
+{
+    return vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+}
+
+// The uv of a rendered target to normalized device coordinates
+vec2 ScreenUvToNdc(vec2 uv)
+{
+    return vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+}
+
 // Guards against pow(0, 0) = NaN by clamping the base off zero.
 float SafePow(float base, float exponent)
 {
@@ -64,6 +76,71 @@ float GetLuma(vec3 color) { return dot(color, LumaWeights); }
 
 vec3 GetLuma(vec3 r, vec3 g, vec3 b) { return mat3(r, g, b) * LumaWeights; }
 vec4 GetLuma(vec4 r, vec4 g, vec4 b) { return mat3x4(r, g, b) * LumaWeights; }
+
+vec3 RgbToHsv(vec3 color)
+{
+    float value = Max3(color);
+    float range = value - Min3(color);
+
+    if (range == 0.0)
+    {
+        return vec3(0.0, 0.0, value);
+    }
+
+    vec3 distances = (vec3(value) - color) / range;
+    float hue;
+
+    if (color.r >= value)
+    {
+        hue = distances.b - distances.g;
+    }
+    else if (color.g >= value)
+    {
+        hue = distances.r - distances.b + 2.0;
+    }
+    else
+    {
+        hue = distances.g - distances.r + 4.0;
+    }
+
+    return vec3(fract(hue / 6.0), range / value, value);
+}
+
+vec3 HsvToRgb(vec3 hsv)
+{
+    float scaledHue = hsv.x * 6.0;
+    float sector = floor(scaledHue);
+    float fraction = scaledHue - sector;
+
+    float value = hsv.z;
+    float p = value * (1.0 - hsv.y);
+    float q = value * (1.0 - hsv.y * fraction);
+    float t = value * (1.0 - hsv.y * (1.0 - fraction));
+
+    // A hue outside of 0 to 1 is not wrapped, a sector past 4 is the last one
+    if (sector == 0.0)
+    {
+        return vec3(value, t, p);
+    }
+    if (sector == 1.0)
+    {
+        return vec3(q, value, p);
+    }
+    if (sector == 2.0)
+    {
+        return vec3(p, value, t);
+    }
+    if (sector == 3.0)
+    {
+        return vec3(p, q, value);
+    }
+    if (sector == 4.0)
+    {
+        return vec3(t, p, value);
+    }
+
+    return vec3(value, p, q);
+}
 
 vec3 SrgbGammaToLinear(vec3 color)
 {
@@ -124,7 +201,6 @@ vec3 DecodeRGBM(vec4 color)
 
 vec3 DecodeBakedLightRGBM(vec4 color)
 {
-    color.rgb = SrgbLinearToGamma(color.rgb);
     return pow2(DecodeRGBM(color));
 }
 
@@ -137,24 +213,89 @@ vec2 RotateVector2D(vec2 vectorInput, float rotation)
     return vec2(dot(vec2(cosRot, -sinRot), vectorInput), dot(vec2(sinRot, cosRot), vectorInput));
 }
 
+// Texture coordinate transform rows, each (u factor, v factor, unused, offset)
+vec2 ApplyTexCoordXform(vec2 texCoord, vec4 xform0, vec4 xform1)
+{
+    return vec2(dot(xform0.xy, texCoord) + xform0.w, dot(xform1.xy, texCoord) + xform1.w);
+}
+
+// Texture coordinate transform as a row-major 2x2 matrix, then an offset
+vec2 ApplyTexCoordXform(vec2 texCoord, vec4 xform, vec2 offset)
+{
+    return vec2(dot(xform.xy, texCoord), dot(xform.zw, texCoord)) + offset;
+}
+
+/* Expressions
+// Transform rows that scale about the origin and rotate about the center
+float4 TexCoordXform0(float rotation, float2 scale, float2 center, float2 offset)
+{
+    float r = radians(rotation);
+    float c = cos(r);
+    float s = sin(r);
+    return float4(c * scale.x, -s * scale.y, 0, center.x + offset.x + s * center.y - c * center.x);
+}
+
+float4 TexCoordXform1(float rotation, float2 scale, float2 center, float2 offset)
+{
+    float r = radians(rotation);
+    float c = cos(r);
+    float s = sin(r);
+    return float4(s * scale.x, c * scale.y, 0, center.y + offset.y - (s * center.x + c * center.y));
+}
+
+// Transform rows of CS2 generic shaders, where the v row also adds center x
+float4 SecondaryTexCoordXform0(float rotation, float2 scale, float2 center, float2 offset)
+{
+    float r = radians(rotation);
+    float c = cos(r);
+    float s = sin(r);
+    return float4(c * scale.x, -s * scale.y, 0, center.x + offset.x + s * scale.y * center.y - c * scale.x * center.x);
+}
+
+float4 SecondaryTexCoordXform1(float rotation, float2 scale, float2 center, float2 offset)
+{
+    float r = radians(rotation);
+    float c = cos(r);
+    float s = sin(r);
+    return float4(s * scale.x, c * scale.y, 0, center.y + offset.y + s * scale.x * center.x - c * scale.y * center.y);
+}
+
+// Scale and rotation about the texture center as a row-major 2x2 matrix, and the offset after it
+float4 TexCoordMatrix(float rotation, float2 scale)
+{
+    float r = radians(rotation);
+    float c = cos(r);
+    float s = sin(r);
+    return scale.xxyy * float4(c, -s, s, c);
+}
+
+float2 TexCoordMatrixOffset(float rotation, float2 scale, float2 offset)
+{
+    float r = radians(rotation);
+    float c = cos(r);
+    float s = sin(r);
+    return offset + 0.5 * (1.0 - scale * float2(c - s, s + c));
+}
+
+// Rotation as a row-major 2x2 matrix
+float4 RotationMatrix2D(float rotation)
+{
+    float r = radians(rotation);
+    float c = cos(r);
+    float s = sin(r);
+    return float4(c, -s, s, c);
+}
+
+// Contrast, saturation and brightness around the average texture color, then tint
+float4x4 TextureColorAdjust(float3 tint, float3 contrastSaturationBrightness, float4 texture)
+{
+    return MatrixMultiply(MatrixColorTint2(tint, 1), MatrixColorCorrect2(contrastSaturationBrightness, TextureAverageColor(texture)));
+}
+*/
+
 vec2 RotateVector2D(vec2 vectorInput, float rotation, vec2 scale, vec2 offset)
 {
     return scale * RotateVector2D(vectorInput - vec2(0.5), rotation) + vec2(0.5) + offset;
-}
-
-// The secondary texture transform of the CS2 generic shaders. The v row adds the center's x
-// where a plain rotation around the center would subtract it.
-vec2 TransformSecondaryTexCoord(vec2 texCoord, float rotation, vec2 scale, vec2 offset, vec2 center)
-{
-    float rotationRadians = radians(rotation);
-    float sinRot = sin(rotationRadians);
-    float cosRot = cos(rotationRadians);
-
-    vec2 centered = texCoord - center;
-    float u = cosRot * scale.x * centered.x - sinRot * scale.y * centered.y;
-    float v = sinRot * scale.x * (texCoord.x + center.x) + cosRot * scale.y * centered.y;
-
-    return vec2(u, v) + center + offset;
 }
 
 vec4 QuaternionMultiplication( vec4 q1, vec4 q2 )
@@ -190,6 +331,13 @@ float RemapValClamped( float flOldVal, float flOldMin, float flOldMax, float flN
 
 	// Map 0-1 range into new min/max
 	return ( flValNormalized * ( flNewMax - flNewMin ) ) + flNewMin;
+}
+
+// The texel scaled to the range, which may be given with its ends in either order
+float RemapByRange(float texel, vec2 range)
+{
+    float scale = max(range.x, range.y) - range.x;
+    return texel * scale + range.x;
 }
 
 float ApplyBlendModulation(float blendFactor, float blendMask, float blendSoftness)

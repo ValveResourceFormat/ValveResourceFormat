@@ -3,6 +3,7 @@
 #ifndef VRF_LIGHT_CULL_INCLUDE
 #define VRF_LIGHT_CULL_INCLUDE
 
+#include "utils.slang"
 #include "view_constants.slang"
 
 layout(std430, binding = 4) readonly buffer LightCullBitsBuffer
@@ -39,7 +40,7 @@ vec2 GetCullPixelFromPosition(vec3 positionWs)
     vec4 cullClip = g_matWorldToProjection * vec4(positionWs, 1.0);
     vec2 cullNdc = cullClip.xy / max(cullClip.w, 1e-6);
 
-    return ((cullNdc * 0.5) + 0.5) * g_vViewportSize;
+    return NdcToScreenUv(cullNdc) * g_vViewportSize;
 }
 
 CullLookup_t GetCullLookup(vec3 positionWs)
@@ -50,8 +51,8 @@ CullLookup_t GetCullLookup(vec3 positionWs)
 #else
     vec2 cullPixelVs = gl_FragCoord.xy;
 
-    // A pass that displaces the vertex in clip space rasterizes somewhere other than where the world
-    // position it shades with projects, so its gl_FragCoord names the wrong tile.
+    // A pass that displaces vertices in clip space rasterizes at a pixel other than the projection of the world
+    // position it shades, so gl_FragCoord gives the wrong tile.
     if (g_bCullFromShadedPosition)
     {
         cullPixelVs = GetCullPixelFromPosition(positionWs);
@@ -144,7 +145,7 @@ uint GetCullMaskWord(CullMasks_t masks, uint word)
 {
     uint mask = g_CullBits[masks.m_nTileWord + word] & g_CullBits[masks.m_nBinWord + word];
 
-#ifdef GL_KHR_shader_subgroup_arithmetic
+#if defined(GL_KHR_shader_subgroup_arithmetic) && !defined(VRF_VERTEX_STAGE)
     mask = subgroupOr(mask);
 #endif
 

@@ -5,8 +5,9 @@
 
 #include "light_cull.slang"
 #include "lighting_common.slang"
+#include "shadow_pcf.slang"
 
-// A light that is not a point never shines sharper than a roughness of its own
+// A light that is not a point never shines sharper than minRoughness
 void ApplyMinRoughness(inout MaterialProperties_t mat, float minRoughness)
 {
     mat.IsometricRoughness = max(mat.IsometricRoughness, minRoughness);
@@ -93,34 +94,6 @@ float BarnLightFade(float x)
 uniform sampler2DArray g_tLightCookieTexture; // ClampToBorder, reserved
 uniform sampler2DArray g_tLightCookieTextureWrap; // Wrap, reserved
 
-// We currently have a separate shadow map for all barn lights
-uniform sampler2DShadow g_tBarnLightShadowDepth; // reserved
-
-// Fixed 3x3 gaussian weights
-float ComputeBarnLightShadow_PCF_3x3_Gaussian(vec2 shadowUV, float shadowRef, vec2 texelSize)
-{
-    float shadow = dot(vec4(
-        textureLod(g_tBarnLightShadowDepth, vec3(shadowUV + texelSize * vec2( 1.0,  1.0), shadowRef), 0.0),
-        textureLod(g_tBarnLightShadowDepth, vec3(shadowUV + texelSize * vec2(-1.0,  1.0), shadowRef), 0.0),
-        textureLod(g_tBarnLightShadowDepth, vec3(shadowUV + texelSize * vec2( 1.0, -1.0), shadowRef), 0.0),
-        textureLod(g_tBarnLightShadowDepth, vec3(shadowUV + texelSize * vec2(-1.0, -1.0), shadowRef), 0.0)
-    ), vec4(0.25));
-
-    if (shadow == 0.0 || shadow == 1.0)
-        return shadow;
-
-    shadow *= 0.2996;
-    shadow += dot(vec4(
-        textureLod(g_tBarnLightShadowDepth, vec3(shadowUV + texelSize * vec2( 1.0,  0.0), shadowRef), 0.0),
-        textureLod(g_tBarnLightShadowDepth, vec3(shadowUV + texelSize * vec2(-1.0,  0.0), shadowRef), 0.0),
-        textureLod(g_tBarnLightShadowDepth, vec3(shadowUV + texelSize * vec2( 0.0, -1.0), shadowRef), 0.0),
-        textureLod(g_tBarnLightShadowDepth, vec3(shadowUV + texelSize * vec2( 0.0,  1.0), shadowRef), 0.0)
-    ), vec4(0.1236));
-    shadow += textureLod(g_tBarnLightShadowDepth, vec3(shadowUV, shadowRef), 0.0) * 0.206;
-
-    return shadow;
-}
-
 float GetBarnLightVisibility(BarnLightConstants barnLight, vec4 bakedShadow)
 {
     float visibility = saturate(1.0 - dot(bakedShadow, barnLight.m_vBarnLightBakedShadowMask));
@@ -133,7 +106,7 @@ float GetBarnLightVisibility(BarnLightConstants barnLight, vec4 bakedShadow)
     return visibility;
 }
 
-// Whether the position is inside the light's frustum and volume, with its position in the frustum
+// Whether the position is inside the light's frustum and volume. ndc is the position in the frustum
 bool GetBarnLightNdc(BarnLightConstants barnLight, vec3 positionWS, out vec3 ndc)
 {
     vec4 clipPos = barnLight.m_mBarnFrustum * vec4(positionWS, 1.0);
@@ -270,15 +243,15 @@ vec2 ApplyBarnCookieTransform(BarnLightConstants barnLight, vec2 cookieUV)
 }
 
 // A positive cookie index projects a cookie through the frustum, a negative one wraps a cookie around the light.
-// Without a cookie the light has a soft edge.
-vec3 GetBarnLightCookie(BarnLightConstants barnLight, vec3 ndc, vec3 lightDir)
+// Without a cookie the light has a soft edge. lod: mip level of the cookie to read.
+vec3 GetBarnLightCookie(BarnLightConstants barnLight, vec3 ndc, vec3 lightDir, float lod)
 {
     if (barnLight.m_vBarnLightColor_flCookie.w > 0.0)
     {
         vec2 cookieUV = ndc.xy * vec2(-0.5, -0.5) + vec2(0.5);
         cookieUV = ApplyBarnCookieTransform(barnLight, cookieUV);
         float layer = barnLight.m_vBarnLightColor_flCookie.w - 1.0;
-        return textureLod(g_tLightCookieTexture, vec3(cookieUV, layer), 0.0).rgb;
+        return textureLod(g_tLightCookieTexture, vec3(cookieUV, layer), lod).rgb;
     }
 
     if (barnLight.m_vBarnLightColor_flCookie.w < 0.0)
@@ -291,7 +264,7 @@ vec3 GetBarnLightCookie(BarnLightConstants barnLight, vec3 ndc, vec3 lightDir)
         cookieUV = ApplyBarnCookieTransform(barnLight, cookieUV);
 
         float layer = -barnLight.m_vBarnLightColor_flCookie.w - 1.0;
-        return textureLod(g_tLightCookieTextureWrap, vec3(cookieUV, layer), 0.0).rgb;
+        return textureLod(g_tLightCookieTextureWrap, vec3(cookieUV, layer), lod).rgb;
     }
 
     return vec3(GetBarnLightSoftEdge(barnLight, ndc.xy));
@@ -304,18 +277,17 @@ float GetBarnLightShadow(BarnLightConstants barnLight, vec3 ndc)
         return 1.0;
     }
 
-    vec2 shadowUV = ndc.xy;
+    vec2 shadowUV = vec2(ndc.x, -ndc.y);
     if ((barnLight.m_nPathTraceIndex_BarnLightFlags & BARN_LIGHT_FLAG_SWAPPED_SHADOW_AXES) != 0u)
     {
-        shadowUV = ndc.yx * vec2(1.0, -1.0);
+        shadowUV = ndc.yx;
     }
 
     vec2 texelSize = 1.0 / vec2(textureSize(g_tBarnLightShadowDepth, 0));
     shadowUV = shadowUV * barnLight.m_vBarnLightShadowOffsetScale.zw
              + barnLight.m_vBarnLightShadowOffsetScale.xy;
 
-    const float g_flShadowCascadeReceiverDepthBias = -0.000015;
-    float shadowRef = saturate(ndc.z + g_flShadowCascadeReceiverDepthBias);
+    float shadowRef = saturate(ndc.z + SHADOW_RECEIVER_DEPTH_BIAS);
 
     float shadow = ComputeBarnLightShadow_PCF_3x3_Gaussian(shadowUV, shadowRef, texelSize);
 
@@ -374,7 +346,7 @@ void CalculateBarnLighting(inout LightingTerms_t lighting, in MaterialProperties
             * visibility
             * attenuation;
 
-        lightColor *= GetBarnLightCookie(barnLight, ndc, lightDir);
+        lightColor *= GetBarnLightCookie(barnLight, ndc, lightDir, 0.0);
 
         if (lightColor == vec3(0.0))
         {

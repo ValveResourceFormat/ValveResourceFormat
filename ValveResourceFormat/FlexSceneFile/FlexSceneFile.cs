@@ -114,8 +114,6 @@ namespace ValveResourceFormat.FlexSceneFile
         {
             using var reader = new BinaryReader(input, Encoding.UTF8, true);
 
-            var startPosition = reader.BaseStream.Position;
-
             var magic = reader.ReadInt32();
             if (magic != MAGIC)
             {
@@ -152,7 +150,7 @@ namespace ValveResourceFormat.FlexSceneFile
         /// <param name="filename">The file to open and read.</param>
         public void Read(string filename)
         {
-            using var fs = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var fs = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 
             Read(fs);
         }

@@ -26,8 +26,8 @@ namespace ValveResourceFormat.IO
             this.fe = fe;
 
             var initPose = fe.InitPose;
-            InitPosePositions = [.. initPose.Select(static p => p.Position)];
-            InitPoseRotations = [.. initPose.Select(static p => p.Orientation)];
+            InitPosePositions = Array.ConvertAll(initPose, static p => p.Position);
+            InitPoseRotations = Array.ConvertAll(initPose, static p => p.Orientation);
 
             Quads = ReadNodeIndexArray(fe.Quads.Select(static q => q.Nodes), 4);
             Tris = ReadNodeIndexArray(fe.Tris.Select(static t => t.Nodes), 3);
@@ -230,7 +230,7 @@ namespace ValveResourceFormat.IO
         internal IReadOnlyDictionary<int, int[]> FitMatrixTargets { get; }
 
         /// <summary>Gets the control nodes named by any twist constraint (<c>m_Twists</c>).</summary>
-        internal IReadOnlySet<int> TwistNodes => twistNodes ??= fe.Twists.SelectMany(static twist => (int[])[twist.NodeOrient, twist.NodeEnd]).ToHashSet();
+        internal IReadOnlySet<int> TwistNodes => twistNodes ??= [.. fe.Twists.SelectMany(static twist => (int[])[twist.NodeOrient, twist.NodeEnd])];
 
         /// <summary>Gets whether the cloth carries per-node local force or rotation values.</summary>
         internal bool HasPerNodeLocalForce => fe.LocalForces.Length > 0 || fe.LocalRotations.Length > 0;
@@ -249,7 +249,7 @@ namespace ValveResourceFormat.IO
 
         /// <summary>Returns whether a control-node name is a generated cloth proxy node rather than a skeleton bone.</summary>
         internal static bool IsProxyNodeName(string? name)
-            => string.IsNullOrEmpty(name) || name.StartsWith('$');
+            => string.IsNullOrEmpty(name) || name.StartsWith('$', StringComparison.Ordinal);
 
         /// <summary>Returns whether <paramref name="node"/> is a static (pinned) node, with zero inverse mass.</summary>
         internal bool IsStatic(int node)

@@ -7,9 +7,9 @@ in vec4 vTEXCOORD2;
 in vec4 vTEXCOORD3;
 in vec4 vTEXCOORD4;
 
-uniform int bCompositeNormals;
-uniform vec2 vAtlasOrigin; // the composite's rect within an atlas field, in texels
-uniform vec2 vAtlasFieldSize;
+uniform int g_nCompositeNormals;
+uniform vec2 g_vAtlasOrigin; // the composite's rect within an atlas field, in texels
+uniform vec2 g_vAtlasFieldSize;
 
 out vec4 offsetsPositionSpeed;
 out vec4 rangesPositionSpeed;
@@ -29,6 +29,6 @@ void main()
 
     // Positions are texels of the morph set, whose rows are the rect's texel rows. Both fields together span
     // [-1, 1], so the left one is one unit wide and shifting by one lands the normal/wrinkle field beside it.
-    vec2 texel = vPOSITION.xy + vAtlasOrigin;
-    gl_Position = vec4(texel.x / vAtlasFieldSize.x - 1.0 + float(bCompositeNormals), texel.y / vAtlasFieldSize.y * 2.0 - 1.0, 1.0, 1.0);
+    vec2 texel = vPOSITION.xy + g_vAtlasOrigin;
+    gl_Position = vec4(texel.x / g_vAtlasFieldSize.x - 1.0 + float(g_nCompositeNormals), 1.0 - texel.y / g_vAtlasFieldSize.y * 2.0, 1.0, 1.0);
 }

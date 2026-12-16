@@ -1,12 +1,13 @@
 using ValveKeyValue;
+using ValveResourceFormat.Serialization.KeyValues;
 
 namespace ValveResourceFormat.Particles.Upgrade;
 
 /// <summary>
 /// Folds the control points of six classes into lowercase m_transformInput members: the
-/// single-CP position setter, the three model-bound classes, which also gain a clamped
-/// m_modelInput, the normal-align initializer, and velocity-from-CP, which builds a
-/// m_velocityInput as a CP value or delta.
+/// single-CP position setter, the three model-bound classes (which also gain a clamped
+/// m_modelInput), the normal-align initializer, and velocity-from-CP (which builds a
+/// m_velocityInput as a CP value or delta).
 /// </summary>
 internal sealed class Vpcf56ToVpcf57 : ParticleUpgradeStep
 {
@@ -17,12 +18,12 @@ internal sealed class Vpcf56ToVpcf57 : ParticleUpgradeStep
     {
         UpgradeKV.WalkObjects(root, static node =>
         {
-            switch (node.GetString("_class", ""))
+            switch (node.GetStringProperty("_class", ""))
             {
                 case "C_OP_SetSingleControlPointPosition":
                 {
                     var cp = unchecked((int)node.TakeInt("m_nHeadLocation", 0));
-                    var useWorld = node.GetBool("m_bUseWorldLocation", false);
+                    var useWorld = node.GetParticleBooleanProperty("m_bUseWorldLocation");
                     node.Remove("m_bUseWorldLocation");
 
                     if (useWorld)

@@ -104,7 +104,7 @@ namespace GUI.Forms
             label3.Name = "label3";
             label3.Size = new System.Drawing.Size(463, 57);
             label3.TabIndex = 10;
-            label3.Text = "This is open-source software under the MIT license.\r\nThis project is not affiliated with Valve Software.\r\nSource 2 is a trademark and/or registered trademark of Valve Corporation.";
+            label3.Text = "This is open-source software under the MIT license.\r\nThis project is not affiliated with Valve Corporation.\r\nSource is a trademark and/or registered trademark of Valve Corporation.";
             // 
             // icon
             // 

@@ -192,11 +192,6 @@ internal sealed class FlexRecovery
         var terms = new List<Node>();
         Flatten(sub.Right, terms);
 
-        if (terms.Count == 0)
-        {
-            return node;
-        }
-
         foreach (var term in terms)
         {
             if (term is not OpNode { Op: FlexOpCode.Mul } product
@@ -381,7 +376,7 @@ internal sealed class FlexRecovery
 
         var selector = new CtrlNode(nway.Selector);
 
-        Node Clamped(Node numerator, float span)
+        static Node Clamped(Node numerator, float span)
             => new OpNode(FlexOpCode.Min,
                 new OpNode(FlexOpCode.Max,
                     new OpNode(FlexOpCode.Div, numerator, new ConstNode(span)),

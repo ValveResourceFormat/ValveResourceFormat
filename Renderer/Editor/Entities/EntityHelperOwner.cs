@@ -1,17 +1,17 @@
+using System.Collections.Immutable;
 using System.Linq;
 using ValveResourceFormat.IO.Fgd;
 using ValveResourceFormat.Renderer.Editor.Helpers;
 using ValveResourceFormat.Renderer.Editor.ToolRender;
 using ValveResourceFormat.Renderer.Entities;
-using ValveResourceFormat.Renderer.World;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
 
 namespace ValveResourceFormat.Renderer.Editor.Entities;
 
 /// <summary>
-/// An entity of a compiled map as the helpers of its class see it. The game draws what an entity of the
-/// game shows, so only the helpers that stand in for an entity in the editor are added to the scene.
+/// An entity of a compiled map as the helpers of its class see it. The game draws the entity, so only the
+/// helpers that stand in for it in the editor are added to the scene.
 /// </summary>
 internal sealed class EntityHelperOwner : IHelperOwner
 {
@@ -24,8 +24,8 @@ internal sealed class EntityHelperOwner : IHelperOwner
     private readonly HammerEntityVisuals visuals;
 
     /// <summary>
-    /// Gets or sets the nodes that are placed at the entity, while they are held back for the entity to take
-    /// one as its own, or <see langword="null"/> when every node is given to the entity as it is added.
+    /// Gets or sets the nodes placed at the entity while they are held back so the entity can take one as its
+    /// stand-in, or <see langword="null"/> when every node is given to the entity as it is added.
     /// </summary>
     public List<SceneNode>? PlacedNodes { get; set; }
 
@@ -41,12 +41,12 @@ internal sealed class EntityHelperOwner : IHelperOwner
 
     public Matrix4x4 RigidTransform => entity.RigidTransform;
 
-    public string LayerName => entity.LayerName ?? string.Empty;
+    public ImmutableArray<WorldLayer> Layers => entity.Layers;
 
-    /// <summary>Gets or sets the node the helpers stand in for the entity with, which the entity took as its own.</summary>
+    /// <summary>Gets or sets the stand-in node the entity took from the nodes of the helpers.</summary>
     public SceneNode? StandIn { get; set; }
 
-    // What the game draws the entity with, unless the helpers stand in for it
+    // The root node is what the game draws for the entity, unless the helpers stand in for it
     public AABB? LocalBounds => entity.RootNode is { IsPointMarker: false } root ? root.LocalBoundingBox : null;
 
     public AABB? ContentBounds => entity.RootNode is { IsPointMarker: false } root && root != StandIn ? root.BoundingBox : null;
@@ -70,16 +70,15 @@ internal sealed class EntityHelperOwner : IHelperOwner
 
     public void AddNode(SceneNode node, bool followsEntity = false)
     {
-        // The game draws a compiled map, so the shapes only the editor draws are never on the layer of the entity
-        if (node is ToolSceneNode && node.LayerName == null)
+        // The game draws a compiled map, so the shapes only the editor draws are never shown with the entity alone
+        if (node is ToolSceneNode && node.Layers.Length == 0)
         {
-            node.LayerName = HammerEntityVisuals.MarkerLayerName;
+            node.Layers = [HammerEntityVisuals.MarkerLayer];
         }
 
-        // What a template spawns stays grouped with it, at the size it has in the map
-        if (entity.LayerName == WorldLoader.TemplateLayerName && node.LayerName is HammerEntityVisuals.MarkerLayerName)
+        // What a template spawns is shown at the size it has in the map
+        if (entity.Layers.Contains(WorldLayer.Templates) && node.Layers.Contains(HammerEntityVisuals.MarkerLayer))
         {
-            node.LayerName = WorldLoader.TemplateLayerName;
             node.KeepsMarkerSize = false;
         }
 
@@ -110,7 +109,7 @@ internal sealed class EntityHelperOwner : IHelperOwner
             .Where(found => !found.IsRemoved && found.Data != null && found.Classname.Equals(classname, StringComparison.OrdinalIgnoreCase))
             .Select(visuals.GetEntity);
 
-    // A node the compiler keeps as an entity of its own names its path by the id of the path, and its place along it
+    // A path node the compiler keeps as an entity names its path with path_uniqueid and its place along it with path_index
     public IHelperOwner? Path
         => entity.Data?.GetStringProperty(PathIdKey) is { } pathId
             ? FindInLump(found => found.ContainsKey(PathNodesKey) && found.GetStringProperty(HammerIdKey) == pathId)

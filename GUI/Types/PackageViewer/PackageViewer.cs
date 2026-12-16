@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -297,7 +296,7 @@ namespace GUI.Types.PackageViewer
                         try
                         {
                             var replacedEntry = package.FindEntry(entryPath);
-                            using var stream = File.OpenRead(pathOnDisk);
+                            using var stream = File.Open(pathOnDisk, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                             var entry = package.AddFile(entryPath, stream, multiChunk);
 
                             addedFiles.Add((entry, replacedEntry != null && package.RemoveFile(replacedEntry) ? replacedEntry : null));
@@ -315,26 +314,27 @@ namespace GUI.Types.PackageViewer
 
             var replacedFiles = new HashSet<PackageEntry>();
 
-            treeView.BeginUpdate();
-
-            foreach (var (entry, replacedEntry) in addedFiles)
+            using (treeView.mainTreeView.SuspendPainting())
             {
-                if (replacedEntry != null)
+                foreach (var (entry, replacedEntry) in addedFiles)
                 {
-                    treeView.RemoveFileNode(replacedEntry);
-                    replacedFiles.Add(replacedEntry);
-                }
+                    if (replacedEntry != null)
+                    {
+                        treeView.RemoveFileNode(replacedEntry);
+                        replacedFiles.Add(replacedEntry);
+                    }
 
-                treeView.AddFileNode(entry);
+                    treeView.AddFileNode(entry);
+                }
             }
 
-            treeView.EndUpdate();
             folder.CreatedNode?.Expand();
             treeView.RefreshListView(replacedFiles);
 
             if (failedFiles.Count > 0)
             {
-                _ = AppMessageDialogs.ShowMessageAsync(string.Create(CultureInfo.InvariantCulture, $"Failed to add {failedFiles.Count} files:\n{ListLines(failedFiles, 10)}"), "Failed to add files", MessageIcon.Error);
+                var failedSuffix = failedFiles.Count == 1 ? "file" : "files";
+                _ = AppMessageDialogs.ShowMessageAsync(string.Create(CultureInfo.InvariantCulture, $"Failed to add {failedFiles.Count} {failedSuffix}:\n{ListLines(failedFiles, 10)}"), "Failed to add files", MessageIcon.Error);
             }
 
             if (addedFiles.Count > 0)
@@ -361,38 +361,38 @@ namespace GUI.Types.PackageViewer
             var removedFiles = new HashSet<PackageEntry>();
             var refusedFolders = new List<string>();
 
-            TreeView.BeginUpdate();
-
-            foreach (var item in items)
+            using (TreeView.mainTreeView.SuspendPainting())
             {
-                if (item.PackageEntry is { } entry)
+                foreach (var item in items)
                 {
-                    if (package.RemoveFile(entry))
+                    if (item.PackageEntry is { } entry)
                     {
-                        removedFiles.Add(entry);
-                        TreeView.RemoveFileNode(entry);
-                    }
-                }
-                else if (item.PkgNode is { Parent: not null } folder)
-                {
-                    var folderPath = GetFolderPath(folder);
-
-                    if (TreeViewWithSearchResults.EnumerateFiles(folder).Any())
-                    {
-                        if (!IsNormalizedFolderPath(folderPath))
+                        if (package.RemoveFile(entry))
                         {
-                            refusedFolders.Add(folderPath);
-                            continue;
+                            removedFiles.Add(entry);
+                            TreeView.RemoveFileNode(entry);
+                        }
+                    }
+                    else if (item.PkgNode is { Parent: not null } folder)
+                    {
+                        var folderPath = GetFolderPath(folder);
+
+                        if (TreeViewWithSearchResults.EnumerateFiles(folder).Any())
+                        {
+                            if (!IsNormalizedFolderPath(folderPath))
+                            {
+                                refusedFolders.Add(folderPath);
+                                continue;
+                            }
+
+                            removedFiles.UnionWith(package.RemoveDirectory(folderPath));
                         }
 
-                        removedFiles.UnionWith(package.RemoveDirectory(folderPath));
+                        TreeView.RemoveFolderNode(folder);
                     }
-
-                    TreeView.RemoveFolderNode(folder);
                 }
             }
 
-            TreeView.EndUpdate();
             TreeView.RefreshListView(removedFiles);
 
             if (removedFiles.Count > 0)
@@ -477,10 +477,9 @@ namespace GUI.Types.PackageViewer
                 return;
             }
 
-            treeView.BeginUpdate();
+            using var _ = treeView.mainTreeView.SuspendPainting();
             treeView.RemoveFileNode(entry, oldDirectoryPath, oldPath);
             treeView.AddFileNode(entry);
-            treeView.EndUpdate();
             treeView.RefreshListView();
 
             HasUnsavedChanges = true;
@@ -560,15 +559,13 @@ namespace GUI.Types.PackageViewer
                 }
             }
 
-            treeView.BeginUpdate();
+            using var _ = treeView.mainTreeView.SuspendPainting();
             treeView.RemoveFolderNode(folder, oldFilePaths);
 
             foreach (var file in movedFiles)
             {
                 treeView.AddFileNode(file);
             }
-
-            treeView.EndUpdate();
 
             foreach (var emptyFolder in emptyFolders)
             {
@@ -590,7 +587,7 @@ namespace GUI.Types.PackageViewer
             => folderPath.Length > 0 && Package.NormalizeDirectoryPath(folderPath) == folderPath;
 
         private static string GetNotNormalizedFolderMessage(string folderPath, string action)
-            => $"\"{folderPath}\" can not be {action} because its stored name is not normalized, such as having upper case letters.";
+            => $"\"{folderPath}\" cannot be {action} because its stored name is not normalized, such as having upper case letters.";
 
         private static void ShowRenameFailure(string message)
             => _ = AppMessageDialogs.ShowMessageAsync(message, "Failed to rename", MessageIcon.Warning);
@@ -673,7 +670,8 @@ namespace GUI.Types.PackageViewer
                             Length = length,
                         };
 
-                        var bytes = ArrayPool<byte>.Shared.Rent((int)newEntry.TotalLength);
+                        using var rented = new RentedBuffer<byte>((int)newEntry.TotalLength);
+                        var bytes = rented.ByteArray;
 
                         try
                         {
@@ -751,14 +749,11 @@ namespace GUI.Types.PackageViewer
                                 newEntry.TypeName = "txt";
                             }
                         }
-                        finally
-                        {
-                            ArrayPool<byte>.Shared.Return(bytes);
-                        }
 
                         hiddenFiles.Add(newEntry);
 
-                        progress.SetProgress($"Found {hiddenFiles.Count} files ({HumanReadableByteSizeFormatter.Format(totalSlackSize)}) so far…");
+                        var hiddenSuffix = hiddenFiles.Count == 1 ? "file" : "files";
+                        progress.SetProgress($"Found {hiddenFiles.Count} {hiddenSuffix} ({HumanReadableByteSizeFormatter.Format(totalSlackSize)}) so far…");
                     }
                 }
 

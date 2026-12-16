@@ -1,12 +1,9 @@
 using System.Diagnostics;
 using System.Linq;
+using Microsoft.Extensions.Logging;
 using OpenTK.Graphics.OpenGL;
 using ValveResourceFormat.Blocks;
 using ValveResourceFormat.ResourceTypes;
-
-#if DEBUG
-using Microsoft.Extensions.Logging;
-#endif
 
 namespace ValveResourceFormat.Renderer
 {
@@ -154,14 +151,14 @@ namespace ValveResourceFormat.Renderer
 
         private static bool UsesAnyBuffer(VAOKey key, int[] bufferHandles)
         {
-            if (Array.IndexOf(bufferHandles, key.IndexBuffer) >= 0)
+            if (bufferHandles.Contains(key.IndexBuffer))
             {
                 return true;
             }
 
             foreach (var handle in key.VertexBuffers)
             {
-                if (Array.IndexOf(bufferHandles, handle) >= 0)
+                if (bufferHandles.Contains(handle))
                 {
                     return true;
                 }
@@ -187,8 +184,8 @@ namespace ValveResourceFormat.Renderer
         }
 
         /// <summary>Returns a cached VAO for the given buffers, creating it if necessary. Locations are
-        /// canonical, so it is valid for every shader that draws these buffers. Keyed by what a VAO
-        /// fundamentally is, so callers never need to invent a unique name to keep unrelated geometry from
+        /// canonical, so it is valid for every shader that draws these buffers. Keyed by the input signature
+        /// hash and the buffer handles, so callers never need to invent a unique name to keep unrelated geometry from
         /// colliding, and identical layouts dedupe automatically.</summary>
         /// <param name="vertexBuffers">Vertex buffer bindings for the draw call.</param>
         /// <param name="inputSignature">Material input signature mapping buffer semantics to shader attribute names.</param>
@@ -215,7 +212,7 @@ namespace ValveResourceFormat.Renderer
         }
 
         /// <summary>Builds a new VAO for the given buffers without caching it. Each attribute takes the
-        /// canonical location of its material input signature name, or of its own buffer semantic when the
+        /// canonical location of its signature name, or of the buffer semantic when the
         /// signature is absent or names something unknown.</summary>
         /// <param name="vertexBuffers">Vertex buffer bindings for the draw call.</param>
         /// <param name="inputSignature">Material input signature mapping buffer semantics to shader attribute names.</param>
@@ -229,7 +226,6 @@ namespace ValveResourceFormat.Renderer
             var newVaoHandle = GraphicsDevice.CreateVertexArray(debugLabel ?? string.Empty);
             VertexArray.StartRecording(newVaoHandle);
 
-            // Check for non-indexed geometry
             if (idxIndex != 0)
             {
                 GL.VertexArrayElementBuffer(newVaoHandle, idxIndex);
@@ -242,7 +238,6 @@ namespace ValveResourceFormat.Renderer
 
             var bindingIndex = 0;
             var boundLocations = 0;
-            vertexBuffers = AddMissingAttributes(vertexBuffers);
 
             foreach (var curVertexBuffer in vertexBuffers)
             {
@@ -252,54 +247,43 @@ namespace ValveResourceFormat.Renderer
                 {
                     var attributeLocation = VertexAttributeLocations.Resolve(inputSignature, attribute, out var insgElemName);
 
-                    // Unknown, or a location an earlier buffer already took, which the table's aliases allow
+                    // Unknown, or a location already taken by an earlier buffer through an alias of the location table
                     if (attributeLocation == -1 || (boundLocations & (1 << attributeLocation)) != 0)
                     {
-#if DEBUG
                         if (attributeLocation == -1 && !string.IsNullOrEmpty(insgElemName))
                         {
                             RendererContext.Logger.LogDebug("Attribute {SemanticName} ({SemanticIndex}) has no canonical location (insg: {InsgElemName})", attribute.SemanticName, attribute.SemanticIndex, insgElemName);
                         }
-#endif
+
                         continue;
                     }
 
-                    boundLocations |= 1 << attributeLocation;
+                    BindAttribute(attributeLocation, attribute, bindingIndex);
 
-                    GL.EnableVertexArrayAttrib(newVaoHandle, attributeLocation);
-                    GL.VertexArrayAttribBinding(newVaoHandle, attributeLocation, bindingIndex);
-                    VertexArray.SetAttribFormat(newVaoHandle, attributeLocation, attribute.Format, (int)attribute.Offset);
+                    foreach (var aliasLocation in VertexAttributeLocations.ResolveAliases(inputSignature, attribute, attributeLocation))
+                    {
+                        if ((boundLocations & (1 << aliasLocation)) != 0)
+                        {
+                            continue;
+                        }
+
+                        BindAttribute(aliasLocation, attribute, bindingIndex);
+                    }
                 }
 
                 bindingIndex++;
             }
 
             return newVaoHandle;
-        }
 
-        private VertexDrawBuffer[] AddMissingAttributes(VertexDrawBuffer[] vertexBuffers)
-        {
-            // Shaders read white where a mesh has no COLOR stream, matching the engine default
-            if (!vertexBuffers.Any(vb => vb.InputLayoutFields.Any(f => f.SemanticName == "COLOR" && f.SemanticIndex == 0)))
+            void BindAttribute(int location, VBIB.RenderInputLayoutField attribute, int binding)
             {
-                var defaultColor = new VertexDrawBuffer
-                {
-                    Handle = VectorOneVertexBuffer,
-                    ElementSizeInBytes = 0, // required for the singular attribute to apply to all vertices
-                    InputLayoutFields =
-                    [
-                        new VBIB.RenderInputLayoutField
-                        {
-                            SemanticName = "COLOR",
-                            Format = DXGI_FORMAT.R32G32B32A32_FLOAT,
-                        },
-                    ],
-                };
+                boundLocations |= 1 << location;
 
-                vertexBuffers = [.. vertexBuffers, defaultColor];
+                GL.EnableVertexArrayAttrib(newVaoHandle, location);
+                GL.VertexArrayAttribBinding(newVaoHandle, location, binding);
+                VertexArray.SetAttribFormat(newVaoHandle, location, attribute.Format, (int)attribute.Offset);
             }
-
-            return vertexBuffers;
         }
     }
 }

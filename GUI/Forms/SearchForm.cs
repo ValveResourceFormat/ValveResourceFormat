@@ -33,7 +33,7 @@ namespace GUI.Forms
         /// Gets the search as entered by the user.
         /// </summary>
         public SearchRequest Request => new(
-            new(findTextBox.Text, (PackageSearchType)searchTypeComboBox.SelectedIndex, matchCaseCheckBox.Checked, wholeWordCheckBox.Checked, regexCheckBox.Checked),
+            new(findTextBox.Text, (PackageSearchType)searchTypeComboBox.SelectedIndex, matchCaseCheckBox.Checked, wholeWordCheckBox.Checked, regexCheckBox.Checked, allWordsCheckBox.Checked),
             onlyInFolderCheckBox.Checked ? folder : null,
             extensionComboBox.SelectedIndex > 0 ? (string)extensionComboBox.SelectedItem! : null,
             filterKeyComboBox.SelectedItem is FilterKeyEntry entry ? entry.Key : null,
@@ -55,6 +55,7 @@ namespace GUI.Forms
             matchCaseCheckBox.CheckedChanged += (_, _) => UpdateState();
             wholeWordCheckBox.CheckedChanged += (_, _) => UpdateState();
             regexCheckBox.CheckedChanged += (_, _) => UpdateState();
+            allWordsCheckBox.CheckedChanged += (_, _) => UpdateState();
             onlyInFolderCheckBox.CheckedChanged += (_, _) => UpdateState();
             extensionComboBox.SelectedIndexChanged += (_, _) => UpdateState();
         }
@@ -65,6 +66,7 @@ namespace GUI.Forms
             var error = PackageSearch.GetError(request.Query);
 
             matchCaseCheckBox.Enabled = wholeWordCheckBox.Enabled = regexCheckBox.Enabled = request.Query.Type != PackageSearchType.FileContentsHex;
+            allWordsCheckBox.Enabled = regexCheckBox.Enabled && !regexCheckBox.Checked;
             hintLabel.Text = error;
             findButton.Enabled = error == null && request is not { Query.Text: "", Folder: null, Extension: null, FilterKey: null };
 
@@ -91,12 +93,11 @@ namespace GUI.Forms
             onlyInFolderCheckBox.Checked |= onlyInFolder;
 
             var selected = extensionComboBox.Text;
-            extensionComboBox.BeginUpdate();
+            using var _ = extensionComboBox.SuspendPainting();
             extensionComboBox.Items.Clear();
             extensionComboBox.Items.Add("Any extension");
             extensionComboBox.Items.AddRange(package.Entries?.Keys.Order(NumericComparer).ToArray() ?? []);
             extensionComboBox.SelectedIndex = Math.Max(0, extensionComboBox.FindStringExact(selected));
-            extensionComboBox.EndUpdate();
 
             UpdateState();
         }
@@ -126,13 +127,11 @@ namespace GUI.Forms
                 return;
             }
 
-            // Show loading state
-            filterKeyComboBox.BeginUpdate();
+            using var _ = filterKeyComboBox.SuspendPainting();
             filterKeyComboBox.Items.Clear();
             filterKeyComboBox.Items.Add("Loading asset info\u2026");
             filterKeyComboBox.SelectedIndex = 0;
             filterKeyComboBox.Enabled = false;
-            filterKeyComboBox.EndUpdate();
 
             filterValueComboBox.Items.Clear();
             filterValueComboBox.Visible = false;
@@ -155,7 +154,7 @@ namespace GUI.Forms
             lastPopulatedKeysHash = keys?.GetHashCode() ?? 0;
             var hasKeys = keys != null && keys.Count > 0;
 
-            filterKeyComboBox.BeginUpdate();
+            using var _ = filterKeyComboBox.SuspendPainting();
             filterKeyComboBox.Items.Clear();
 
             if (hasKeys)
@@ -174,20 +173,17 @@ namespace GUI.Forms
                 filterKeyComboBox.Enabled = false;
             }
 
-            filterKeyComboBox.EndUpdate();
-
             filterValueComboBox.Items.Clear();
             filterValueComboBox.Visible = false;
         }
 
         private void FilterKeyComboBox_SelectedIndexChanged(object? sender, EventArgs e)
         {
-            filterValueComboBox.BeginUpdate();
+            using var _ = filterValueComboBox.SuspendPainting();
             filterValueComboBox.Items.Clear();
 
             if (filterKeyComboBox.SelectedItem is not FilterKeyEntry entry)
             {
-                filterValueComboBox.EndUpdate();
                 filterValueComboBox.Visible = false;
                 return;
             }
@@ -195,7 +191,6 @@ namespace GUI.Forms
             filterValueComboBox.Items.Add("(Any value)");
             filterValueComboBox.Items.AddRange([.. entry.Values]);
             filterValueComboBox.SelectedIndex = 0;
-            filterValueComboBox.EndUpdate();
             filterValueComboBox.Visible = true;
         }
 

@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Text;
 using ValveKeyValue;
 using ValveResourceFormat.Animation;
 using ValveResourceFormat.ResourceTypes;
@@ -21,11 +20,7 @@ internal static class NmGraphExtractExtensions
         return node.GetStringProperty(key);
     }
 
-    public static long GetInt64Property(this KVObject node, string key, long defaultValue)
-        => node.TryGetValue(key, out var value) && !value.IsNull
-            ? node.GetIntegerProperty(key, defaultValue)
-            : defaultValue;
-
+    // A missing or null key throws, where GetFloatProperty returns a default
     public static float GetRequiredFloatProperty(this KVObject node, string key)
     {
         if (!node.TryGetValue(key, out var value) || value.IsNull)
@@ -96,7 +91,7 @@ public sealed partial class NmGraphExtract : IDisposable
 
         return new ContentFile
         {
-            Data = Encoding.UTF8.GetBytes(document.ToKV3String()),
+            Data = document.ToKV3Bytes(),
             FileName = _resource.FileName is not null && _resource.FileName.EndsWith(GameFileLoader.CompiledFileSuffix, StringComparison.Ordinal)
                 ? _resource.FileName[..^2]
                 : _resource.FileName ?? "graph.vnmgraph",
@@ -134,7 +129,7 @@ public sealed partial class NmGraphExtract : IDisposable
         }
 
         var rootNode = BuildFlowNode(_definition.RootNodeIdx, graphBuilder);
-        var resultNode = CreatePoseResultNode("root/result");
+        var resultNode = CreatePoseResultNode();
 
         graphBuilder.Nodes.Add(resultNode);
         graphBuilder.Connect(rootNode.GetStringProperty("m_ID"), GetOutputPinId(rootNode, 0), resultNode.GetStringProperty("m_ID"), GetInputPinId(resultNode, 0));
@@ -217,7 +212,7 @@ public sealed partial class NmGraphExtract : IDisposable
         {
             childNode = BuildFlowNode(childNodeIndex, graphBuilder);
         }
-        var resultNode = CreateResultNode(resultClassName, $"virtual:{nodeIndex}/result", "Out", resultType);
+        var resultNode = CreateResultNode(resultClassName, "Out", resultType);
 
         graphBuilder.Nodes.Add(resultNode);
         graphBuilder.Connect(childNode.GetStringProperty("m_ID"), GetOutputPinId(childNode, 0), resultNode.GetStringProperty("m_ID"), GetInputPinId(resultNode, 0));
@@ -322,7 +317,7 @@ public sealed partial class NmGraphExtract : IDisposable
     {
         var graphBuilder = new FlowGraphBuilder($"nested-sm:{childStateMachineNodeIndex}", "BlendTree");
         var childNode = BuildStateMachineNode(childStateMachineNodeIndex);
-        var resultNode = CreatePoseResultNode($"nested-sm:{childStateMachineNodeIndex}/result");
+        var resultNode = CreatePoseResultNode();
 
         graphBuilder.Nodes.Add(childNode);
         graphBuilder.Nodes.Add(resultNode);
@@ -333,7 +328,7 @@ public sealed partial class NmGraphExtract : IDisposable
     private KVObject BuildStateLayerGraph(int stateNodeIndex, StateNode state)
     {
         var graphBuilder = new FlowGraphBuilder($"state-layer:{stateNodeIndex}", "ValueTree");
-        var resultNode = CreateStateLayerResultNode($"state-layer:{stateNodeIndex}/result");
+        var resultNode = CreateStateLayerResultNode();
         graphBuilder.Nodes.Add(resultNode);
 
         short[] layerInputs = [state.LayerWeightNodeIdx, state.LayerRootMotionWeightNodeIdx, state.LayerBoneMaskNodeIdx];
@@ -360,7 +355,7 @@ public sealed partial class NmGraphExtract : IDisposable
     private KVObject BuildEntryOverrideGraph(int stateMachineNodeIndex, StateMachineNode.StateDefinition[] stateDefinitions, IReadOnlyDictionary<int, KVObject> stateNodes)
     {
         var graphBuilder = new FlowGraphBuilder($"entry-override:{stateMachineNodeIndex}", "EntryOverrideTree");
-        var resultNode = CreateEntryOverrideConditionsNode(stateMachineNodeIndex);
+        var resultNode = CreateEntryOverrideConditionsNode();
         graphBuilder.Nodes.Add(resultNode);
 
         var pinToStateMapping = KVObject.Array();
@@ -371,7 +366,7 @@ public sealed partial class NmGraphExtract : IDisposable
             var stateNodeId = stateNodes[stateNodeIndex].GetStringProperty("m_ID");
 
             var pin = CreatePin(stateName, "Bool", isDynamicPin: true);
-            var resultPins = resultNode["m_inputPins"]!;
+            var resultPins = resultNode["m_inputPins"];
             resultPins.Add(pin);
             pinToStateMapping.Add(stateNodeId);
 
@@ -576,7 +571,6 @@ public sealed partial class NmGraphExtract : IDisposable
                     return new
                     {
                         SourceStateNodeIndex = sourceStateNodeIndex,
-                        TargetStateIndex = targetStateIndex,
                         TargetStateNodeIndex = (int)stateDefinitions[targetStateIndex].StateNodeIdx,
                         ConditionNodeIndex = conditionNodeIndex,
                         TransitionNodeIndex = transitionNodeIndex,
@@ -613,7 +607,6 @@ public sealed partial class NmGraphExtract : IDisposable
                 GroupKind = groupKind,
                 GroupPath = transition.GroupPath,
                 SourceStateNodeIndex = transition.SourceStateNodeIndex,
-                TargetStateIndex = transition.TargetStateIndex,
                 TargetStateNodeIndex = transition.TargetStateNodeIndex,
                 ConditionNodeIndex = transition.ConditionNodeIndex,
                 TransitionNodeIndex = transition.TransitionNodeIndex,
@@ -639,7 +632,7 @@ public sealed partial class NmGraphExtract : IDisposable
     {
         var graphBuilder = new FlowGraphBuilder(graphKey, "BlendTree");
         var rootNode = BuildFlowNode(rootNodeIndex, graphBuilder);
-        var resultNode = CreatePoseResultNode($"{graphKey}/result");
+        var resultNode = CreatePoseResultNode();
 
         graphBuilder.Nodes.Add(resultNode);
         graphBuilder.Connect(rootNode.GetStringProperty("m_ID"), GetOutputPinId(rootNode, 0), resultNode.GetStringProperty("m_ID"), GetInputPinId(resultNode, 0));
@@ -685,7 +678,7 @@ public sealed partial class NmGraphExtract : IDisposable
         return compiledClass.Stem switch
         {
             "StateMachine" => BuildStateMachineNode(nodeIndex),
-            "ReferencedGraph" => CreateReferencedGraphNode(nodeIndex, GetDefinition<ReferencedGraphNode>(nodeIndex)),
+            "ReferencedGraph" => CreateReferencedGraphNode(nodeIndex),
             "Selector" when GetDefinition<SelectorNode>(nodeIndex) is var selector
                 => CreateSelectorNode("CNmGraphDocSelectorNode", nodeIndex, selector.OptionNodeIndices, selector.ConditionNodeIndices),
             "ClipSelector" or "AnimationClipSelector" when GetDefinition<ClipSelectorNode>(nodeIndex) is var selector
@@ -762,7 +755,7 @@ public sealed partial class NmGraphExtract : IDisposable
                     ? CreateConstBoneTargetNode(nodeIndex, target.BoneID.Name)
                     : CreateConstTargetNode(nodeIndex, compiledNode),
             // An older class that carries the bone name directly
-            "ConstBoneTarget" => CreateConstBoneTargetNode(nodeIndex, GetOptionalString(compiledNode, "m_boneName")),
+            "ConstBoneTarget" => CreateConstBoneTargetNode(nodeIndex, compiledNode.GetStringProperty("m_boneName", "")),
             "ConstFloat" => CreateConstFloatNode(nodeIndex, GetDefinition<ConstFloatNode>(nodeIndex)),
             "ConstBool" => CreateConstValueNode(GetConstDocNodeClassName("Bool"), nodeIndex, "Bool", "m_bValue", GetDefinition<ConstBoolNode>(nodeIndex).Value),
             "ConstID" => CreateConstValueNode(GetConstDocNodeClassName("ID"), nodeIndex, "ID", "m_value", GetDefinition<ConstIDNode>(nodeIndex).Value.Name),
@@ -971,7 +964,7 @@ public sealed partial class NmGraphExtract : IDisposable
                 for (var i = 0; i < layerBlend.LayerDefinition.Length; i++)
                 {
                     var layer = layerBlend.LayerDefinition[i];
-                    var layerNode = CreateLayerBlendInputNode(nodeIndex, i, layer);
+                    var layerNode = CreateLayerBlendInputNode(i, layer);
                     graphBuilder.Nodes.Add(layerNode);
                     graphBuilder.Connect(layerNode.GetStringProperty("m_ID"), GetOutputPinId(layerNode, 0), node.GetStringProperty("m_ID"), GetInputPinId(node, i + 1));
 
@@ -1059,7 +1052,7 @@ public sealed partial class NmGraphExtract : IDisposable
 
         for (var i = 0; i < inputKeys.Length; i++)
         {
-            ConnectIfValid((int)compiledNode.GetInt64Property(inputKeys[i], -1), node, i, graphBuilder);
+            ConnectIfValid((int)compiledNode.GetIntegerProperty(inputKeys[i], -1), node, i, graphBuilder);
         }
     }
 
@@ -1080,16 +1073,14 @@ public sealed partial class NmGraphExtract : IDisposable
             ?? throw new InvalidDataException($"Missing parameter node {nodeIndex}.");
         var compiledClass = GetCompiledClass(compiledNode);
 
-        if (compiledClass.TryGetTypedSuffix("ControlParameter", out var valueType))
+        if (!compiledClass.TryGetTypedSuffix("ControlParameter", out var valueType))
         {
-        }
-        else if (IsVirtualParameterNode(nodeIndex))
-        {
+            if (!IsVirtualParameterNode(nodeIndex))
+            {
+                throw new InvalidDataException($"Unsupported parameter reference node: {compiledClass.Name}");
+            }
+
             valueType = GetVirtualParameterValueType(nodeIndex);
-        }
-        else
-        {
-            throw new InvalidDataException($"Unsupported parameter reference node: {compiledClass.Name}");
         }
 
         var parameterNodeId = GetOrCreateRootParameterNodeId(nodeIndex);
@@ -1104,16 +1095,16 @@ public sealed partial class NmGraphExtract : IDisposable
         return node;
     }
 
-    private KVObject CreateReferencedGraphNode(int nodeIndex, ReferencedGraphNode definition)
+    private KVObject CreateReferencedGraphNode(int nodeIndex)
     {
-        var variationData = CreateReferencedGraphVariationData(definition, GetReferencedGraphPath);
+        var variationData = CreateReferencedGraphVariationData(nodeIndex, GetReferencedGraphPath);
 
         var node = CreateBaseNode("CNmGraphDocReferencedGraphNode", MakeGuid(), GetNodeName(nodeIndex));
         node.Add("m_inputPins", MakePins([new PinDef("Fallback", "Pose")]));
         node.Add("m_outputPins", MakePins([new PinDef("Pose", "Pose")]));
         node.Add("m_pDefaultVariationData", variationData);
-        node.Add("m_overrides", CreateVariationOverrides(nodeIndex, variationData, variationGraph
-            => variationGraph.GetDefinition(nodeIndex) is ReferencedGraphNode variationNode ? CreateReferencedGraphVariationData(variationNode, variationGraph.GetReferencedGraphPath) : null));
+        node.Add("m_overrides", CreateVariationOverrides(variationData, variationGraph
+            => variationGraph.GetDefinition(nodeIndex) is ReferencedGraphNode ? CreateReferencedGraphVariationData(nodeIndex, variationGraph.GetReferencedGraphPath) : null));
         node.Add("m_defaultResourceName", string.Empty);
         return node;
     }
@@ -1162,7 +1153,7 @@ public sealed partial class NmGraphExtract : IDisposable
         node.Add("m_inputPins", MakePins(inputPins));
         node.Add("m_outputPins", MakePins([new PinDef("Pose", "Pose")]));
         node.Add("m_pDefaultVariationData", variationData);
-        node.Add("m_overrides", CreateVariationOverrides(nodeIndex, variationData, variationGraph => variationGraph.GetDefinition(nodeIndex) switch
+        node.Add("m_overrides", CreateVariationOverrides(variationData, variationGraph => variationGraph.GetDefinition(nodeIndex) switch
         {
             ParameterizedSelectorNode variationNode when className == "CNmGraphDocParameterizedSelectorNode" => CreateSelectorVariationData(dataClassName, variationNode.OptionWeights),
             ParameterizedClipSelectorNode variationNode when className == "CNmGraphDocParameterizedClipSelectorNode" => CreateSelectorVariationData(dataClassName, variationNode.OptionWeights),
@@ -1182,7 +1173,7 @@ public sealed partial class NmGraphExtract : IDisposable
         node.Add("m_inputPins", MakePins([new PinDef("Play In Reverse", "Bool"), new PinDef("Reset Time", "Bool")]));
         node.Add("m_outputPins", MakePins([new PinDef("Pose", "Pose")]));
         node.Add("m_pDefaultVariationData", variationData);
-        node.Add("m_overrides", CreateVariationOverrides(nodeIndex, variationData, variationGraph
+        node.Add("m_overrides", CreateVariationOverrides(variationData, variationGraph
             => variationGraph.GetDefinition(nodeIndex) is ClipNode variationNode ? CreateClipVariationData(variationNode, variationGraph.GetResourcePath) : null));
         node.Add("m_defaultResourceName", string.Empty);
         node.Add("m_bSampleRootMotion", definition.SampleRootMotion);
@@ -1199,7 +1190,7 @@ public sealed partial class NmGraphExtract : IDisposable
         node.Add("m_inputPins", MakePins([new PinDef("Time", "Float"), new PinDef("Play In Reverse", "Bool")]));
         node.Add("m_outputPins", MakePins([new PinDef("Pose", "Pose")]));
         node.Add("m_pDefaultVariationData", variationData);
-        node.Add("m_overrides", CreateVariationOverrides(nodeIndex, variationData, variationGraph
+        node.Add("m_overrides", CreateVariationOverrides(variationData, variationGraph
             => variationGraph.GetDefinition(nodeIndex) is TimeControlledClipNode variationNode ? CreateTimeControlledClipVariationData(variationNode, variationGraph.GetResourcePath) : null));
         node.Add("m_defaultResourceName", string.Empty);
         node.Add("m_bSampleRootMotion", definition.SampleRootMotion);
@@ -1215,7 +1206,7 @@ public sealed partial class NmGraphExtract : IDisposable
         node.Add("m_inputPins", MakePins([new PinDef("Time", "Float")]));
         node.Add("m_outputPins", MakePins([new PinDef("Pose", "Pose")]));
         node.Add("m_pDefaultVariationData", variationData);
-        node.Add("m_overrides", CreateVariationOverrides(nodeIndex, variationData, variationGraph
+        node.Add("m_overrides", CreateVariationOverrides(variationData, variationGraph
             => variationGraph.GetDefinition(nodeIndex) is AnimationPoseNode variationNode ? CreateAnimationPoseVariationData(variationNode, variationGraph.GetResourcePath) : null));
         node.Add("m_defaultResourceName", string.Empty);
         node.Add("m_inputTimeRemapRange", CloneRange(definition.InputTimeRemapRange));
@@ -1227,7 +1218,7 @@ public sealed partial class NmGraphExtract : IDisposable
     private KVObject CreateIDComparisonNode(int nodeIndex, IDComparisonNode definition)
     {
         var variationData = CreateIDComparisonVariationData(definition);
-        var overrides = CreateVariationOverrides(nodeIndex, variationData, variationGraph
+        var overrides = CreateVariationOverrides(variationData, variationGraph
             => variationGraph.GetDefinition(nodeIndex) is IDComparisonNode variationNode ? CreateIDComparisonVariationData(variationNode) : null);
 
         var hasOverrides = overrides.Count > 0;
@@ -1594,7 +1585,7 @@ public sealed partial class NmGraphExtract : IDisposable
         node.Add("m_inputPins", MakePins(inputPins));
         node.Add("m_outputPins", MakePins([new PinDef("Pose", "Pose")]));
         node.Add("m_pDefaultVariationData", variationData);
-        node.Add("m_overrides", CreateVariationOverrides(nodeIndex, variationData, variationGraph
+        node.Add("m_overrides", CreateVariationOverrides(variationData, variationGraph
             => variationGraph.GetDefinition(nodeIndex) is TargetSelectorNode variationNode ? CreateTargetSelectorVariationData(variationNode) : null));
         node.Add("m_defaultResourceName", string.Empty);
         node.Add("m_optionLabels", CloneStringArray(optionLabels));
@@ -1614,7 +1605,7 @@ public sealed partial class NmGraphExtract : IDisposable
         node.Add("m_inputPins", KVObject.Array());
         node.Add("m_outputPins", MakePins([new PinDef("Bone Mask", "BoneMask", AllowMultipleOutConnections: true)]));
         node.Add("m_pDefaultVariationData", variationData);
-        node.Add("m_overrides", CreateVariationOverrides(nodeIndex, variationData, variationGraph =>
+        node.Add("m_overrides", CreateVariationOverrides(variationData, variationGraph =>
         {
             if (variationGraph.GetDefinition(nodeIndex) is not BoneMaskNode variationNode)
             {
@@ -1807,7 +1798,7 @@ public sealed partial class NmGraphExtract : IDisposable
         return node;
     }
 
-    private static KVObject CreateLayerBlendInputNode(int parentNodeIndex, int layerIndex, LayerBlendNode.LayerDefinitionType layerDefinition)
+    private static KVObject CreateLayerBlendInputNode(int layerIndex, LayerBlendNode.LayerDefinitionType layerDefinition)
     {
         var isStateMachineLayer = layerDefinition.IsStateMachineLayer;
         var node = CreateBaseNode(
@@ -1862,10 +1853,11 @@ public sealed partial class NmGraphExtract : IDisposable
         ]));
         node.Add("m_outputPins", MakePins([new PinDef("Result", "Pose", AllowMultipleOutConnections: true)]));
         node.Add("m_pDefaultVariationData", variationData);
-        node.Add("m_overrides", CreateVariationOverrides(nodeIndex, variationData, variationGraph
+        node.Add("m_overrides", CreateVariationOverrides(variationData, variationGraph
             => variationGraph.GetDefinition(nodeIndex) is FollowBoneNode variationNode ? CreateFollowBoneVariationData(variationNode) : null));
         node.Add("m_defaultResourceName", string.Empty);
         node.Add("m_mode", definition.Mode.ToString());
+        node.Add("m_flBlendTimeSeconds", definition.BlendTimeSeconds);
         return node;
     }
 
@@ -1880,7 +1872,7 @@ public sealed partial class NmGraphExtract : IDisposable
         ]));
         node.Add("m_outputPins", MakePins([new PinDef("Result", "Pose", AllowMultipleOutConnections: true)]));
         node.Add("m_pDefaultVariationData", variationData);
-        node.Add("m_overrides", CreateVariationOverrides(nodeIndex, variationData, variationGraph
+        node.Add("m_overrides", CreateVariationOverrides(variationData, variationGraph
             => variationGraph.GetDefinition(nodeIndex) is BodyGroupNode variationNode ? CreateBodyGroupVariationData(variationNode) : null));
         node.Add("m_defaultResourceName", string.Empty);
         return node;
@@ -1899,7 +1891,7 @@ public sealed partial class NmGraphExtract : IDisposable
         ]));
         node.Add("m_outputPins", MakePins([new PinDef("Result", "Pose", AllowMultipleOutConnections: true)]));
         node.Add("m_pDefaultVariationData", variationData);
-        node.Add("m_overrides", CreateVariationOverrides(nodeIndex, variationData, variationGraph
+        node.Add("m_overrides", CreateVariationOverrides(variationData, variationGraph
             => variationGraph.GetDefinition(nodeIndex) is FootIKNode variationNode ? CreateFootIkVariationData(variationNode) : null));
         node.Add("m_defaultResourceName", string.Empty);
         node.Add("m_bIsTargetInWorldSpace", definition.IsTargetInWorldSpace);
@@ -1919,7 +1911,7 @@ public sealed partial class NmGraphExtract : IDisposable
         ]));
         node.Add("m_outputPins", MakePins([new PinDef("Result", "Pose", AllowMultipleOutConnections: true)]));
         node.Add("m_pDefaultVariationData", variationData);
-        node.Add("m_overrides", CreateVariationOverrides(nodeIndex, variationData, variationGraph
+        node.Add("m_overrides", CreateVariationOverrides(variationData, variationGraph
             => variationGraph.GetDefinition(nodeIndex) is TwoBoneIKNode variationNode ? CreateTwoBoneIkVariationData(variationNode) : null));
         node.Add("m_defaultResourceName", string.Empty);
         node.Add("m_bIsTargetInWorldSpace", definition.IsTargetInWorldSpace);
@@ -1940,7 +1932,7 @@ public sealed partial class NmGraphExtract : IDisposable
         ]));
         node.Add("m_outputPins", MakePins([new PinDef("Result", "Pose", AllowMultipleOutConnections: true)]));
         node.Add("m_pDefaultVariationData", variationData);
-        node.Add("m_overrides", CreateVariationOverrides(nodeIndex, variationData, variationGraph
+        node.Add("m_overrides", CreateVariationOverrides(variationData, variationGraph
             => variationGraph.GetDefinition(nodeIndex) is ChainLookatNode variationNode ? CreateChainLookatVariationData(variationNode) : null));
         node.Add("m_defaultResourceName", string.Empty);
         node.Add("m_bIsTargetInWorldSpace", definition.IsTargetInWorldSpace);
@@ -1959,7 +1951,6 @@ public sealed partial class NmGraphExtract : IDisposable
         node.Add("m_offsetType", definition.IsOffsetNode
             ? (definition.IsOffsetRelativeToCharacter ? "RelativeToCharacter" : "RelativeToOriginalRootMotion")
             : "RelativeToCharacter");
-        node.Add("m_samplingMode", definition.SamplingMode.ToString());
         node.Add("m_alignmentMode", definition.AlignmentMode.ToString());
         node.Add("m_bWarpTranslation", definition.WarpTranslation);
         return node;
@@ -1976,7 +1967,7 @@ public sealed partial class NmGraphExtract : IDisposable
         ]));
         node.Add("m_outputPins", MakePins([new PinDef("Result", "Pose")]));
         node.Add("m_pDefaultVariationData", variationData);
-        node.Add("m_overrides", CreateVariationOverrides(nodeIndex, variationData, variationGraph
+        node.Add("m_overrides", CreateVariationOverrides(variationData, variationGraph
             => variationGraph.GetDefinition(nodeIndex) is TargetWarpNode variationNode ? CreateTargetWarpVariationData(variationNode) : null));
         node.Add("m_defaultResourceName", string.Empty);
 
@@ -2106,7 +2097,6 @@ public sealed partial class NmGraphExtract : IDisposable
     private KVObject CreateTransitionResultNode(string className, int transitionNodeIndex, bool canBeForced, string? stateId)
     {
         var transition = GetDefinition<TransitionNode>(transitionNodeIndex);
-        var transitionFlags = transition.TransitionOptions.Flags;
 
         var node = CreateBaseNode(className, MakeGuid(), GetNodeName(transitionNodeIndex));
         node.Add("m_inputPins", MakePins([
@@ -2119,11 +2109,12 @@ public sealed partial class NmGraphExtract : IDisposable
         node.Add("m_outputPins", KVObject.Array());
         node.Add("m_resultType", "Special");
         node.Add("m_flDurationSeconds", transition.DurationSeconds);
-        node.Add("m_bClampDurationToSource", IsTransitionFlagSet(transitionFlags, 1));
+        node.Add("m_bClampDurationToSource", transition.GetOption(TransitionNode.TransitionOptionsType.ClampDuration));
         node.Add("m_rootMotionBlend", transition.RootMotionBlend.ToString());
         node.Add("m_blendWeightEasing", transition.BlendWeightEasing.ToString());
-        node.Add("m_flBoneMaskBlendInTimePercentage", transition.BoneMaskBlendInTimePercentage.Value);
-        node.Add("m_timeMatchMode", GetTimeMatchMode(transitionFlags));
+        node.Add("m_maskMode", GetMaskMode(transition));
+        node.Add("m_flMaskHoldTimePercentage", GetMaskHoldTimePercentage(transition));
+        node.Add("m_timeMatchMode", GetTimeMatchMode(transition));
         node.Add("m_flTimeOffset", transition.TimeOffset);
         node.Add("m_bCanBeForced", canBeForced);
 
@@ -2135,19 +2126,41 @@ public sealed partial class NmGraphExtract : IDisposable
         return node;
     }
 
-    private static bool IsTransitionFlagSet(uint flags, int flagBit)
-        => (flags & (1u << flagBit)) != 0;
-
-    private static string GetTimeMatchMode(uint flags)
+    private static string GetMaskMode(TransitionNode transition)
     {
-        var isSynchronized = IsTransitionFlagSet(flags, 2);
-        var matchSourceTime = IsTransitionFlagSet(flags, 3);
-        var matchSyncEventIndex = IsTransitionFlagSet(flags, 4);
-        var matchSyncEventId = IsTransitionFlagSet(flags, 5);
-        var matchSyncEventPercentage = IsTransitionFlagSet(flags, 6);
-        var preferClosestSyncEventId = IsTransitionFlagSet(flags, 7);
-        var matchTimeInSeconds = IsTransitionFlagSet(flags, 8);
-        var offsetTimeInSeconds = IsTransitionFlagSet(flags, 9);
+        if (transition.StartBoneMaskNodeIdx < 0)
+        {
+            return "None";
+        }
+
+        if (transition.GetOption(TransitionNode.TransitionOptionsType.MaskModeIsSnapToTargetPose))
+        {
+            return "SnapToTargetPose";
+        }
+
+        return "HoldSourcePose";
+    }
+
+    private static float GetMaskHoldTimePercentage(TransitionNode transition)
+    {
+        if (transition.HasMaskHoldTime)
+        {
+            return transition.MaskHoldTimePercentage.Value;
+        }
+
+        return transition.BoneMaskBlendInTimePercentage.Value;
+    }
+
+    private static string GetTimeMatchMode(TransitionNode transition)
+    {
+        var isSynchronized = transition.GetOption(TransitionNode.TransitionOptionsType.Synchronized);
+        var matchSourceTime = transition.GetOption(TransitionNode.TransitionOptionsType.MatchSourceTime);
+        var matchSyncEventIndex = transition.GetOption(TransitionNode.TransitionOptionsType.MatchSyncEventIndex);
+        var matchSyncEventId = transition.GetOption(TransitionNode.TransitionOptionsType.MatchSyncEventID);
+        var matchSyncEventPercentage = transition.GetOption(TransitionNode.TransitionOptionsType.MatchSyncEventPercentage);
+        var preferClosestSyncEventId = transition.GetOption(TransitionNode.TransitionOptionsType.PreferClosestSyncEventID);
+        var matchTimeInSeconds = transition.GetOption(TransitionNode.TransitionOptionsType.MatchTimeInSeconds);
+        var offsetTimeInSeconds = transition.GetOption(TransitionNode.TransitionOptionsType.OffsetTimeInSeconds);
 
         if (matchTimeInSeconds)
         {
@@ -2203,7 +2216,8 @@ public sealed partial class NmGraphExtract : IDisposable
         node.Add("m_bClampDurationToSource", false);
         node.Add("m_rootMotionBlend", "Blend");
         node.Add("m_blendWeightEasing", "Linear");
-        node.Add("m_flBoneMaskBlendInTimePercentage", 0.33f);
+        node.Add("m_maskMode", "None");
+        node.Add("m_flMaskHoldTimePercentage", 0.33f);
         node.Add("m_timeMatchMode", "None");
         node.Add("m_flTimeOffset", 0.0f);
         node.Add("m_bCanBeForced", false);
@@ -2223,7 +2237,7 @@ public sealed partial class NmGraphExtract : IDisposable
     private KVObject CreateConstFloatNode(int nodeIndex, ConstFloatNode definition)
     {
         var variationData = CreateConstFloatVariationData(definition);
-        var overrides = CreateVariationOverrides(nodeIndex, variationData, variationGraph
+        var overrides = CreateVariationOverrides(variationData, variationGraph
             => variationGraph.GetDefinition(nodeIndex) is ConstFloatNode variationNode ? CreateConstFloatVariationData(variationNode) : null);
 
         if (overrides.Count == 0)
@@ -2240,10 +2254,10 @@ public sealed partial class NmGraphExtract : IDisposable
         return node;
     }
 
-    private static KVObject CreatePoseResultNode(string key)
-        => CreateResultNode("CNmGraphDocPoseResultNode", key, "Out", "Pose");
+    private static KVObject CreatePoseResultNode()
+        => CreateResultNode("CNmGraphDocPoseResultNode", "Out", "Pose");
 
-    private static KVObject CreateStateLayerResultNode(string key)
+    private static KVObject CreateStateLayerResultNode()
     {
         var node = CreateBaseNode("CNmGraphDocStateLayerDataNode", MakeGuid(), string.Empty);
         node.Add("m_inputPins", MakePins([
@@ -2256,7 +2270,7 @@ public sealed partial class NmGraphExtract : IDisposable
         return node;
     }
 
-    private static KVObject CreateEntryOverrideConditionsNode(int stateMachineNodeIndex)
+    private static KVObject CreateEntryOverrideConditionsNode()
     {
         var node = CreateBaseNode("CNmGraphDocEntryStateOverrideConditionsNode", MakeGuid(), string.Empty);
         node.Add("m_inputPins", KVObject.Array());
@@ -2266,7 +2280,7 @@ public sealed partial class NmGraphExtract : IDisposable
         return node;
     }
 
-    private static KVObject CreateResultNode(string className, string key, string inputName, string inputType)
+    private static KVObject CreateResultNode(string className, string inputName, string inputType)
     {
         var node = CreateBaseNode(className, MakeGuid(), string.Empty);
         node.Add("m_inputPins", MakePins([new PinDef(inputName, inputType)]));
@@ -2278,7 +2292,7 @@ public sealed partial class NmGraphExtract : IDisposable
     private KVObject BuildSelectorConditionGraph(int nodeIndex, short[] conditionNodeIndices, string[] optionLabels)
     {
         var graphBuilder = new FlowGraphBuilder($"selector:{nodeIndex}:conditions", "ValueTree");
-        var conditionNode = CreateSelectorConditionNode(nodeIndex, optionLabels);
+        var conditionNode = CreateSelectorConditionNode(optionLabels);
         graphBuilder.Nodes.Add(conditionNode);
 
         for (var i = 0; i < Math.Min(conditionNodeIndices.Length, optionLabels.Length); i++)
@@ -2295,7 +2309,7 @@ public sealed partial class NmGraphExtract : IDisposable
         return graphBuilder.ToGraph();
     }
 
-    private static KVObject CreateSelectorConditionNode(int nodeIndex, string[] optionLabels)
+    private static KVObject CreateSelectorConditionNode(string[] optionLabels)
     {
         var node = CreateBaseNode("CNmGraphDocSelectorConditionNode", MakeGuid(), string.Empty);
         node.Add("m_inputPins", MakePins(optionLabels.Select(label => new PinDef(label, "Bool", IsDynamicPin: true))));
@@ -2391,7 +2405,7 @@ public sealed partial class NmGraphExtract : IDisposable
     }
 
     private static PinDef[] CreateRepeatedPins(string name, string type, int count)
-        => Enumerable.Range(0, count).Select(_ => new PinDef(name, type)).ToArray();
+        => [.. Enumerable.Range(0, count).Select(_ => new PinDef(name, type))];
 
     private static bool IsControlParameterNode(KVObject compiledNode)
         => GetCompiledClass(compiledNode).TryGetTypedSuffix("ControlParameter", out _);
@@ -2412,9 +2426,6 @@ public sealed partial class NmGraphExtract : IDisposable
 
     private static KVObject? GetOptionalObject(KVObject node, string key)
         => node.TryGetValue(key, out var value) && !value.IsNull ? value : null;
-
-    private static string GetOptionalString(KVObject node, string key, string fallback = "")
-        => GetOptionalObject(node, key) is { } value ? (string)value : fallback;
 
     private static string GetCompiledClassName(KVObject node)
         => node.GetStringProperty("_class");
@@ -2529,13 +2540,13 @@ public sealed partial class NmGraphExtract : IDisposable
 
     private static string GetPathParent(string path)
     {
-        var separatorIndex = path.LastIndexOf('/');
+        var separatorIndex = path.LastIndexOf('/', StringComparison.Ordinal);
         return separatorIndex < 0 ? string.Empty : path[..separatorIndex];
     }
 
     private static string GetPathLeaf(string path)
     {
-        var separatorIndex = path.LastIndexOf('/');
+        var separatorIndex = path.LastIndexOf('/', StringComparison.Ordinal);
         return separatorIndex < 0 ? path : path[(separatorIndex + 1)..];
     }
 
@@ -2607,18 +2618,11 @@ public sealed partial class NmGraphExtract : IDisposable
     private static string GetResourcePath(GraphDefinition definition, int dataSlotIndex)
         => dataSlotIndex >= 0 && dataSlotIndex < definition.Resources.Length ? definition.Resources[dataSlotIndex] : string.Empty;
 
-    private string GetReferencedGraphPath(int referencedGraphIndex)
-        => GetReferencedGraphPath(_definition, referencedGraphIndex);
+    private string GetReferencedGraphPath(int nodeIndex)
+        => GetReferencedGraphPath(_definition, nodeIndex);
 
-    private static string GetReferencedGraphPath(GraphDefinition definition, int referencedGraphIndex)
-    {
-        if (referencedGraphIndex < 0 || referencedGraphIndex >= definition.ReferencedGraphSlots.Length)
-        {
-            return string.Empty;
-        }
-
-        return GetResourcePath(definition, definition.ReferencedGraphSlots[referencedGraphIndex].DataSlotIdx);
-    }
+    private static string GetReferencedGraphPath(GraphDefinition definition, int nodeIndex)
+        => GetResourcePath(definition, definition.GetInternalGraphDataSlotIdx(nodeIndex));
 
     private string GetExternalGraphSlotId(int nodeIndex)
         => Array.Find(_definition.ExternalGraphSlots, slot => slot.NodeIdx == nodeIndex)?.SlotID.Name ?? string.Empty;
@@ -2690,7 +2694,7 @@ public sealed partial class NmGraphExtract : IDisposable
         {
             if (pin.IsDynamicPin && pin.Type == "Pose" && overrideIndex < overridePoints.Count)
             {
-                var point = overridePoints[overrideIndex++]!;
+                var point = overridePoints[overrideIndex++];
                 array.Add(CreatePinWithId(pin.Name, pin.Type, point.GetStringProperty("m_pinID"), pin.IsDynamicPin, pin.AllowMultipleOutConnections));
                 continue;
             }
@@ -2716,10 +2720,10 @@ public sealed partial class NmGraphExtract : IDisposable
     }
 
     private static string GetInputPinId(KVObject node, int inputIndex)
-        => node.GetArray("m_inputPins")![inputIndex]!.GetStringProperty("m_ID");
+        => node.GetArray("m_inputPins")[inputIndex].GetStringProperty("m_ID");
 
     private static string GetOutputPinId(KVObject node, int outputIndex)
-        => node.GetArray("m_outputPins")![outputIndex]!.GetStringProperty("m_ID");
+        => node.GetArray("m_outputPins")[outputIndex].GetStringProperty("m_ID");
 
     private static KVObject MakeVector2(float x, float y)
     {

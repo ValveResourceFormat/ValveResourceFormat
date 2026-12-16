@@ -1,5 +1,4 @@
 using System.Linq;
-using ValveResourceFormat.ResourceTypes.RubikonPhysics.Softbody;
 
 namespace ValveResourceFormat.IO
 {
@@ -10,18 +9,7 @@ namespace ValveResourceFormat.IO
         // Rods whose inverse-mass sum is at or below this are dropped by the rod importer.
         private const float RodMassFloor = 1e-6f;
 
-        internal static readonly Comparer<int[]> ShippedNodeComparer = Comparer<int[]>.Create(static (x, y) =>
-        {
-            for (var i = 0; i < x.Length && i < y.Length; i++)
-            {
-                if (x[i] != y[i])
-                {
-                    return x[i].CompareTo(y[i]);
-                }
-            }
-
-            return x.Length.CompareTo(y.Length);
-        });
+        internal static readonly Comparer<int[]> ShippedNodeComparer = Comparer<int[]>.Create(static (x, y) => x.AsSpan().SequenceCompareTo(y));
 
         private float? quadBendTolerance;
         private int[]? surfaceNodeRanks;
@@ -418,8 +406,8 @@ namespace ValveResourceFormat.IO
         }
 
         /// <summary>
-        /// Gets the corner orders a quad with one or two adjacent static corners can be declared in: its own, then the
-        /// ones with its static corners in the middle.
+        /// Gets the corner orders a quad with one or two adjacent static corners can be declared in: the given order, then
+        /// the orders that put the static corners in the middle.
         /// </summary>
         private static int[][] StaticQuadCornerOrders(int[] face, Func<int, bool> isStatic)
         {
@@ -456,7 +444,7 @@ namespace ValveResourceFormat.IO
 
         /// <summary>
         /// Chooses the order the surface faces are declared in so the importer creates the sheet's nodes in the order the
-        /// shipped node array numbers them, and returns that order with its corners rotated.
+        /// shipped node array numbers them, and returns the faces in that order with rotated corners.
         /// </summary>
         internal List<int[]> ChooseFaceDeclarationOrder(List<int[]> faces, int surfaceFaceCount, IReadOnlyList<int> nodeIndices)
         {
@@ -1002,7 +990,7 @@ namespace ValveResourceFormat.IO
 
             faces.Reverse();
             MergeFacesInNodeCreationOrder(faces, triangles);
-            return [.. faces.Select(face => face.Select(corner => localOf[corner]).ToArray())];
+            return faces.ConvertAll(face => Array.ConvertAll(face, corner => localOf[corner]));
         }
 
         /// <summary>Gets each face's consecutive corner pairs, so never a quad's diagonals.</summary>
@@ -1116,7 +1104,7 @@ namespace ValveResourceFormat.IO
                     cursor[rank[node]] = from + 1;
                 }
 
-                var freshPinned = PinnedRunCorners(face).Where(corner => seenPinned.Add(corner)).ToList();
+                var freshPinned = PinnedRunCorners(face).Where(seenPinned.Add).ToList();
                 if (!LeadsPinnedRun(pinned, freshPinned))
                 {
                     return false;

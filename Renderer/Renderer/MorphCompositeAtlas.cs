@@ -231,7 +231,7 @@ namespace ValveResourceFormat.Renderer
                 blend: true, srcBlend: RsBlendMode.One, dstBlend: RsBlendMode.One);
 
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, frameBuffer);
-            GL.Viewport(0, 0, texture.Width, texture.Height);
+            GraphicsContext.RenderState.SetViewport(0, 0, texture.Width, texture.Height);
 
             if (clearAll)
             {
@@ -240,7 +240,7 @@ namespace ValveResourceFormat.Renderer
             }
 
             shader.Use();
-            shader.SetUniform2("vAtlasFieldSize", new Vector2(fieldWidth, fieldHeight));
+            shader.SetUniform("g_vAtlasFieldSize", new Vector2(fieldWidth, fieldHeight));
 
             foreach (var composite in queued)
             {

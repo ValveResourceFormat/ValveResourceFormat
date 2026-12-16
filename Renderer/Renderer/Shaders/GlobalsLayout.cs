@@ -49,16 +49,17 @@ public enum GlobalsType
 /// <param name="Name">The uniform name as declared in the shader source.</param>
 /// <param name="Type">The declared GLSL type.</param>
 /// <param name="Offset">The byte offset of this member within the constant buffer.</param>
-public readonly record struct GlobalsMember(string Name, GlobalsType Type, int Offset)
+/// <param name="ArrayLength">The number of array elements, or 0 when the member is not an array.</param>
+public readonly record struct GlobalsMember(string Name, GlobalsType Type, int Offset, int ArrayLength = 0)
 {
-    /// <summary>Gets the number of scalar components, 16 for <see cref="GlobalsType.Mat4"/>.</summary>
+    /// <summary>Gets the number of scalar components of one element, 16 for <see cref="GlobalsType.Mat4"/>.</summary>
     public int ComponentCount => GlobalsLayout.GetComponentCount(Type);
 
     /// <summary>Gets a value indicating whether the components are floats rather than integers.</summary>
     public bool IsFloat => GlobalsLayout.IsFloatType(Type);
 
-    /// <summary>Gets the size of this member in bytes.</summary>
-    public int Size => ComponentCount * sizeof(float);
+    /// <summary>Gets the size of this member in bytes, covering every array element.</summary>
+    public int Size => ComponentCount * sizeof(float) * Math.Max(ArrayLength, 1);
 }
 
 /// <summary>A packable uniform declaration extracted from shader source.</summary>
@@ -66,7 +67,8 @@ public readonly record struct GlobalsMember(string Name, GlobalsType Type, int O
 /// <param name="Type">The declared GLSL type.</param>
 /// <param name="Initializer">The default value expression, or <see langword="null"/> when the declaration has none.</param>
 /// <param name="SrgbRead">Whether the declaration is annotated with <c>// SrgbRead(true)</c>.</param>
-public readonly record struct GlobalsDeclaration(string Name, GlobalsType Type, string? Initializer, bool SrgbRead);
+/// <param name="ArrayLength">The number of array elements, or 0 when the declaration is not an array.</param>
+public readonly record struct GlobalsDeclaration(string Name, GlobalsType Type, string? Initializer, bool SrgbRead, int ArrayLength = 0);
 
 /// <summary>
 /// The std140 layout of a shader's loose global uniforms after they have been packed into a single
@@ -136,6 +138,12 @@ public sealed class GlobalsLayout
             {
                 throw new ShaderLoader.ShaderCompilerException(
                     $"Uniform '{declaration.Name}' is declared as both '{GetGlslName(existing.Type)}' and '{GetGlslName(declaration.Type)}'");
+            }
+
+            if (existing.ArrayLength != declaration.ArrayLength)
+            {
+                throw new ShaderLoader.ShaderCompilerException(
+                    $"Uniform '{declaration.Name}' is declared with array lengths {existing.ArrayLength} and {declaration.ArrayLength}");
             }
 
             var srgbRead = existing.SrgbRead || declaration.SrgbRead;
@@ -220,14 +228,21 @@ public sealed class GlobalsLayout
         {
             offset = MathUtils.AlignUp(offset, GetBaseAlignment(declaration.Type));
 
-            members.Add(declaration.Name, new GlobalsMember(declaration.Name, declaration.Type, offset));
+            var member = new GlobalsMember(declaration.Name, declaration.Type, offset, declaration.ArrayLength);
+            members.Add(declaration.Name, member);
 
-            offset += GetComponentCount(declaration.Type) * sizeof(float);
+            offset += member.Size;
 
             builder.Append("    ");
             builder.Append(GetGlslName(declaration.Type));
             builder.Append(' ');
             builder.Append(declaration.Name);
+
+            if (declaration.ArrayLength > 0)
+            {
+                builder.Append(CultureInfo.InvariantCulture, $"[{declaration.ArrayLength}]");
+            }
+
             builder.Append(";\n");
         }
 
@@ -284,6 +299,12 @@ public sealed class GlobalsLayout
     private void WriteDefault(GlobalsDeclaration declaration)
     {
         var constant = members[declaration.Name];
+
+        // Array elements start as zero bytes
+        if (constant.ArrayLength > 0)
+        {
+            return;
+        }
 
         Span<double> values = stackalloc double[16];
         ParseInitializer(declaration, constant, values);
@@ -361,7 +382,7 @@ public sealed class GlobalsLayout
             return;
         }
 
-        if (!text.EndsWith(")", StringComparison.Ordinal))
+        if (!text.EndsWith(')'))
         {
             throw new ShaderLoader.ShaderCompilerException($"Could not parse the default value '{declaration.Initializer}' of uniform '{declaration.Name}'");
         }
@@ -400,6 +421,7 @@ public sealed class GlobalsLayout
         values[1..constant.ComponentCount].Fill(values[0]);
     }
 
+    // Reads a shader source literal: true and false, hex, and f and u suffixes, which the keyvalue number parsers reject
     private static double ParseScalar(GlobalsDeclaration declaration, ReadOnlySpan<char> text)
     {
         text = text.Trim();
@@ -414,11 +436,16 @@ public sealed class GlobalsLayout
             return 0d;
         }
 
-        var negative = text.StartsWith("-", StringComparison.Ordinal);
+        var negative = text.StartsWith('-');
 
         if (negative)
         {
             text = text[1..].TrimStart();
+        }
+
+        if (text.EndsWith("u", StringComparison.OrdinalIgnoreCase))
+        {
+            text = text[..^1];
         }
 
         if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
@@ -436,7 +463,7 @@ public sealed class GlobalsLayout
             text = text[..^1];
         }
 
-        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+        if (!ValueParsing.TryParseDouble(text, out var value))
         {
             throw new ShaderLoader.ShaderCompilerException($"Could not parse the default value '{declaration.Initializer}' of uniform '{declaration.Name}'");
         }

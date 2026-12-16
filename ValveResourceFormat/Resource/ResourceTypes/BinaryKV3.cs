@@ -1,7 +1,9 @@
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
+using System.IO.Compression;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -10,13 +12,13 @@ using K4os.Compression.LZ4.Encoders;
 using ValveKeyValue;
 using ValveKeyValue.KeyValues3;
 using ValveResourceFormat.Serialization.KeyValues;
-using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.ResourceTypes
 {
     /// <summary>
     /// Compression methods supported for binary KV3 serialization.
     /// </summary>
+#pragma warning disable CA1027
     public enum KV3BinaryCompressionMethod
     {
         /// <summary>Do not compress the serialized data.</summary>
@@ -27,7 +29,11 @@ namespace ValveResourceFormat.ResourceTypes
 
         /// <summary>Compress the serialized data with Zstandard.</summary>
         Zstd = 2,
+
+        /// <summary>Compressed with z3. Neither reading nor writing is supported.</summary>
+        Z3 = 4,
     }
+#pragma warning restore CA1027
 
     /// <summary>
     /// Represents a binary KeyValues3 data block.
@@ -218,14 +224,20 @@ namespace ValveResourceFormat.ResourceTypes
             }
 
             var version = magic & 0xFF;
-            magic &= 0xFFFFFF00;
+            var signature = magic & 0xFFFFFF00;
 
-            if (magic != 0x4B563300)
+            if (signature != 0x4B563300)
             {
-                throw new UnexpectedMagicException("Unsupported KV3 signature", magic, nameof(magic));
+                if (magic == 0x2D2D213C) // "<!--"
+                {
+                    ReadText(reader, magic);
+                    return;
+                }
+
+                throw new UnexpectedMagicException("Unsupported KV3 signature", signature, nameof(signature));
             }
 
-            if (version < 1 || version > 5)
+            if (version is < 1 or > 5)
             {
                 throw new UnexpectedMagicException("Unsupported KV3 version", version, nameof(version));
             }
@@ -233,51 +245,62 @@ namespace ValveResourceFormat.ResourceTypes
             ReadBuffer((int)version, reader);
         }
 
+        private void ReadText(BinaryReader reader, uint magic)
+        {
+            using var text = new RentedBuffer<byte>((int)Size);
+            BinaryPrimitives.WriteUInt32LittleEndian(text.Span, magic);
+            reader.BaseStream.ReadExactly(text.Span[sizeof(uint)..]);
+
+            var length = text.Span.IndexOf((byte)0);
+
+            if (length < 0)
+            {
+                length = text.Span.Length;
+            }
+
+            using var stream = new ReadOnlyMemoryStream(text.ByteArray.AsMemory(0, length));
+            Data = KVDocumentExtensions.ParseKV3(stream);
+        }
+
         internal static void DecompressLZ4(BinaryReader reader, Span<byte> output, int compressedSize)
         {
-            var inputBuf = ArrayPool<byte>.Shared.Rent(compressedSize);
+            using var inputBuf = new RentedBuffer<byte>(compressedSize);
+            var input = inputBuf.Span;
+            reader.BaseStream.ReadExactly(input);
 
-            try
+            var written = LZ4Codec.Decode(input, output);
+
+            if (written != output.Length)
             {
-                var input = inputBuf.AsSpan(0, compressedSize);
-                reader.BaseStream.ReadExactly(input);
-
-                var written = LZ4Codec.Decode(input, output);
-
-                if (written != output.Length)
-                {
-                    throw new InvalidDataException($"Failed to decompress LZ4 (expected {output.Length} bytes, got {written})");
-                }
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(inputBuf);
+                throw new InvalidDataException($"Failed to decompress LZ4 (expected {output.Length} bytes, got {written})");
             }
         }
 
-        internal static void DecompressZSTD(ZstdSharp.Decompressor zstdDecompressor, BinaryReader reader, Span<byte> output, int compressedSize)
+        internal static void DecompressZSTD(BinaryReader reader, Span<byte> output, int compressedSize, ZstandardDictionary? dictionary = null)
         {
-            var inputBuf = ArrayPool<byte>.Shared.Rent(compressedSize);
+            using var inputBuf = new RentedBuffer<byte>(compressedSize);
+            var input = inputBuf.Span;
+            reader.BaseStream.ReadExactly(input);
 
-            try
+            if (input.IsEmpty && output.IsEmpty)
             {
-                var input = inputBuf.AsSpan(0, compressedSize);
-                reader.BaseStream.ReadExactly(input);
-
-                if (!zstdDecompressor.TryUnwrap(input, output, out var written) || output.Length != written)
-                {
-                    throw new InvalidDataException($"Failed to decompress ZSTD (expected {output.Length} bytes, got {written})");
-                }
+                return;
             }
-            finally
+
+            var success = dictionary == null
+                ? ZstandardDecoder.TryDecompress(input, output, out var written)
+                : ZstandardDecoder.TryDecompress(input, output, out written, dictionary);
+
+            if (!success || output.Length != written)
             {
-                ArrayPool<byte>.Shared.Return(inputBuf);
+                throw new InvalidDataException($"Failed to decompress ZSTD (expected {output.Length} bytes, got {written})");
             }
         }
 
         // Streams the compressed blobs in chunks straight into each blob, so neither side needs one large buffer
-        private static void DecompressZSTDBinaryBlobs(ZstdSharp.Decompressor zstdDecompressor, BinaryReader reader, byte[][] blobs, int compressedSize)
+        private static void DecompressZSTDBinaryBlobs(BinaryReader reader, byte[][] blobs, int compressedSize)
         {
+            using var zstdDecoder = new ZstandardDecoder();
             var inputBuf = ArrayPool<byte>.Shared.Rent(Math.Min(compressedSize, ZstdStreamInputSize));
             var input = new ArraySegment<byte>(inputBuf, 0, 0);
             var remainingInput = compressedSize;
@@ -285,6 +308,11 @@ namespace ValveResourceFormat.ResourceTypes
 
             int Unwrap(Span<byte> output)
             {
+                if (status == OperationStatus.Done)
+                {
+                    zstdDecoder.Reset();
+                }
+
                 if (input.Count == 0)
                 {
                     var length = Math.Min(remainingInput, inputBuf.Length);
@@ -293,7 +321,7 @@ namespace ValveResourceFormat.ResourceTypes
                     input = new ArraySegment<byte>(inputBuf, 0, length);
                 }
 
-                status = zstdDecompressor.UnwrapStream(input, output, out var consumed, out var written);
+                status = zstdDecoder.Decompress(input, output, out var consumed, out var written);
 
                 if (status == OperationStatus.InvalidData || (consumed == 0 && written == 0))
                 {
@@ -345,7 +373,7 @@ namespace ValveResourceFormat.ResourceTypes
                 return predicate(block);
             }
 
-            using var reader = new BinaryReader(new MemoryStream(block.Array!, block.Offset, block.Count, writable: false));
+            using var reader = new BinaryReader(new ReadOnlyMemoryStream(block.AsMemory()));
 
             var magic = reader.ReadUInt32();
 
@@ -375,20 +403,11 @@ namespace ValveResourceFormat.ResourceTypes
                 return predicate(block);
             }
 
-            ZstdSharp.Decompressor? zstdDecompressor = null;
-
-            try
-            {
-                return AnyDecompressed(reader, header.CompressionMethod, ref zstdDecompressor, header.SizeDecompressedBuffer1, header.SizeCompressedBuffer1, predicate)
-                    || (header.Version >= 5 && AnyDecompressed(reader, header.CompressionMethod, ref zstdDecompressor, header.SizeUncompressedBuffer2, header.SizeCompressedBuffer2, predicate));
-            }
-            finally
-            {
-                zstdDecompressor?.Dispose();
-            }
+            return AnyDecompressed(reader, header.CompressionMethod, header.SizeDecompressedBuffer1, header.SizeCompressedBuffer1, predicate)
+                || (header.Version >= 5 && AnyDecompressed(reader, header.CompressionMethod, header.SizeUncompressedBuffer2, header.SizeCompressedBuffer2, predicate));
         }
 
-        private static bool AnyDecompressed(BinaryReader reader, KV3BinaryCompressionMethod compressionMethod, ref ZstdSharp.Decompressor? zstdDecompressor,
+        private static bool AnyDecompressed(BinaryReader reader, KV3BinaryCompressionMethod compressionMethod,
             int size, int compressedSize, Func<ReadOnlySpan<byte>, bool> predicate)
         {
             if (size < 0 || compressedSize < 0 || compressedSize > reader.BaseStream.Length - reader.BaseStream.Position)
@@ -396,17 +415,10 @@ namespace ValveResourceFormat.ResourceTypes
                 throw new InvalidDataException("A compressed KV3 buffer is outside of the block.");
             }
 
-            var output = ArrayPool<byte>.Shared.Rent(size);
+            using var output = new RentedBuffer<byte>(size);
 
-            try
-            {
-                ReadBufferData(reader, compressionMethod, ref zstdDecompressor, output.AsSpan(0, size), compressedSize);
-                return predicate(output.AsSpan(0, size));
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(output);
-            }
+            ReadBufferData(reader, compressionMethod, output.Span, compressedSize);
+            return predicate(output.Span);
         }
 
         private static Header ReadHeader(int version, BinaryReader reader, long blockEnd)
@@ -421,6 +433,16 @@ namespace ValveResourceFormat.ResourceTypes
             if (!Enum.IsDefined(header.CompressionMethod))
             {
                 throw new UnexpectedMagicException("Unknown compression method", (uint)header.CompressionMethod, nameof(header.CompressionMethod));
+            }
+
+            if (header.CompressionMethod == KV3BinaryCompressionMethod.Z3 && version < 5)
+            {
+                throw new UnexpectedMagicException("Z3 compression requires version 5 or newer", (uint)version, nameof(version));
+            }
+
+            if (header.CompressionMethod == KV3BinaryCompressionMethod.Z3)
+            {
+                throw new NotSupportedException("Binary KV3 compressed with z3 is not supported yet.");
             }
 
             if (version == 1)
@@ -495,7 +517,7 @@ namespace ValveResourceFormat.ResourceTypes
             return header;
         }
 
-        private static void ReadBufferData(BinaryReader reader, KV3BinaryCompressionMethod compressionMethod, ref ZstdSharp.Decompressor? zstdDecompressor, Span<byte> output, int compressedSize)
+        private static void ReadBufferData(BinaryReader reader, KV3BinaryCompressionMethod compressionMethod, Span<byte> output, int compressedSize)
         {
             switch (compressionMethod)
             {
@@ -506,8 +528,7 @@ namespace ValveResourceFormat.ResourceTypes
                     DecompressLZ4(reader, output, compressedSize);
                     break;
                 case KV3BinaryCompressionMethod.Zstd:
-                    zstdDecompressor ??= new ZstdSharp.Decompressor();
-                    DecompressZSTD(zstdDecompressor, reader, output, compressedSize);
+                    DecompressZSTD(reader, output, compressedSize);
                     break;
             }
         }
@@ -527,7 +548,6 @@ namespace ValveResourceFormat.ResourceTypes
 
             var buffer1Raw = ArrayPool<byte>.Shared.Rent(header.SizeDecompressedBuffer1);
             byte[]? buffer2Raw = null;
-            ZstdSharp.Decompressor? zstdDecompressor = null;
 
             try
             {
@@ -537,7 +557,7 @@ namespace ValveResourceFormat.ResourceTypes
                 {
                     var buffer1Span = new ArraySegment<byte>(buffer1Raw, 0, header.SizeUncompressedBuffer1);
 
-                    ReadBufferData(reader, header.CompressionMethod, ref zstdDecompressor, buffer1Raw.AsSpan(0, header.SizeDecompressedBuffer1), header.SizeCompressedBuffer1);
+                    ReadBufferData(reader, header.CompressionMethod, buffer1Raw.AsSpan(0, header.SizeDecompressedBuffer1), header.SizeCompressedBuffer1);
 
                     var buffer1 = new Buffers();
 
@@ -642,7 +662,7 @@ namespace ValveResourceFormat.ResourceTypes
                     buffer2Raw = ArrayPool<byte>.Shared.Rent(header.SizeUncompressedBuffer2);
                     var buffer2Span = new ArraySegment<byte>(buffer2Raw, 0, header.SizeUncompressedBuffer2);
 
-                    ReadBufferData(reader, header.CompressionMethod, ref zstdDecompressor, buffer2Span, header.SizeCompressedBuffer2);
+                    ReadBufferData(reader, header.CompressionMethod, buffer2Span, header.SizeCompressedBuffer2);
 
                     var buffer2 = new Buffers();
                     context.Buffer = buffer2;
@@ -692,7 +712,7 @@ namespace ValveResourceFormat.ResourceTypes
 
                     if (header.CountBlocks == 0)
                     {
-                        var trailer = MemoryMarshal.Read<uint>(buffer2Span[offset..]);
+                        var trailer = BinaryPrimitives.ReadUInt32LittleEndian(buffer2Span[offset..]);
                         offset += 4;
                         UnexpectedMagicException.Assert(trailer == 0xFFEEDD00, trailer);
 
@@ -714,7 +734,7 @@ namespace ValveResourceFormat.ResourceTypes
                         var blobLengths = MemoryMarshal.Cast<byte, int>(bufferWithBinaryBlobSizes[..end]);
                         bufferWithBinaryBlobSizes = bufferWithBinaryBlobSizes[end..];
 
-                        var trailer = MemoryMarshal.Read<uint>(bufferWithBinaryBlobSizes);
+                        var trailer = BinaryPrimitives.ReadUInt32LittleEndian(bufferWithBinaryBlobSizes);
                         bufferWithBinaryBlobSizes = bufferWithBinaryBlobSizes[sizeof(int)..];
                         UnexpectedMagicException.Assert(trailer == 0xFFEEDD00, trailer);
 
@@ -752,34 +772,27 @@ namespace ValveResourceFormat.ResourceTypes
                         // Each blob is split into frames of up to the compression frame size, a frame never spans two blobs,
                         // and the frames are chained so that later frames can reference earlier blobs
                         using var lz4decoder = new LZ4ChainDecoder(header.CompressionFrameSize, 0);
-                        var inputBuf = ArrayPool<byte>.Shared.Rent(ushort.MaxValue);
+                        using var inputBuf = new RentedBuffer<byte>(ushort.MaxValue);
 
-                        try
+                        foreach (var blob in context.BinaryBlobs)
                         {
-                            foreach (var blob in context.BinaryBlobs)
+                            var blobOffset = 0;
+
+                            while (blobOffset < blob.Length)
                             {
-                                var blobOffset = 0;
+                                var compressedBlockLength = BinaryPrimitives.ReadUInt16LittleEndian(bufferWithBinaryBlobSizes);
+                                bufferWithBinaryBlobSizes = bufferWithBinaryBlobSizes[sizeof(ushort)..];
 
-                                while (blobOffset < blob.Length)
+                                var input = inputBuf.Span[..compressedBlockLength];
+                                reader.ReadExactly(input);
+
+                                if (!lz4decoder.DecodeAndDrain(input, blob.AsSpan(blobOffset), out var decoded) || decoded < 1)
                                 {
-                                    var compressedBlockLength = MemoryMarshal.Read<ushort>(bufferWithBinaryBlobSizes);
-                                    bufferWithBinaryBlobSizes = bufferWithBinaryBlobSizes[sizeof(ushort)..];
-
-                                    var input = inputBuf.AsSpan(0, compressedBlockLength);
-                                    reader.ReadExactly(input);
-
-                                    if (!lz4decoder.DecodeAndDrain(input, blob.AsSpan(blobOffset), out var decoded) || decoded < 1)
-                                    {
-                                        throw new InvalidDataException("Failed to decompress LZ4 binary blob frame");
-                                    }
-
-                                    blobOffset += decoded;
+                                    throw new InvalidDataException("Failed to decompress LZ4 binary blob frame");
                                 }
+
+                                blobOffset += decoded;
                             }
-                        }
-                        finally
-                        {
-                            ArrayPool<byte>.Shared.Return(inputBuf);
                         }
 
                         Debug.Assert(bufferWithBinaryBlobSizes.Count == 0);
@@ -792,9 +805,7 @@ namespace ValveResourceFormat.ResourceTypes
 
                             var sizeCompressedBinaryBlobs = header.SizeCompressedTotal - header.SizeCompressedBuffer1 - header.SizeCompressedBuffer2;
 
-                            zstdDecompressor ??= new ZstdSharp.Decompressor();
-
-                            DecompressZSTDBinaryBlobs(zstdDecompressor, reader, context.BinaryBlobs, sizeCompressedBinaryBlobs);
+                            DecompressZSTDBinaryBlobs(reader, context.BinaryBlobs, sizeCompressedBinaryBlobs);
                         }
                         else
                         {
@@ -842,8 +853,6 @@ namespace ValveResourceFormat.ResourceTypes
                 {
                     ArrayPool<byte>.Shared.Return(buffer2Raw);
                 }
-
-                zstdDecompressor?.Dispose();
             }
         }
 
@@ -1154,6 +1163,8 @@ namespace ValveResourceFormat.ResourceTypes
             Data.WriteKV3Text(writer);
         }
 
+        internal override byte[] ToUtf8Text() => Data.ToKV3Bytes();
+
         private static int ReadStrings(ref ArraySegment<byte> buffer, string[] strings)
         {
             if (strings.Length == 0)
@@ -1227,7 +1238,9 @@ namespace ValveResourceFormat.ResourceTypes
             }
             catch (Exception ex)
             {
+#pragma warning disable RS0030 // Native callers have no logger, stderr is the only channel
                 Console.Error.WriteLine(ex.Message);
+#pragma warning restore RS0030
                 return Marshal.StringToHGlobalAnsi(string.Empty);
             }
         }

@@ -68,8 +68,8 @@ namespace GUI
         }
 
         /// <summary>
-        /// Creates the context of a package editor, with the game search paths from settings loaded off the UI thread,
-        /// and the package file read there into it when <paramref name="readPackage"/> is set.
+        /// Creates the context of a package editor. The game search paths from settings are loaded off the UI thread,
+        /// and when <paramref name="readPackage"/> is set the package file is read into the context on that thread.
         /// </summary>
         private static async Task<VrfGuiContext> CreatePackageEditorContextAsync(string fileName, bool readPackage = false)
         {
@@ -227,11 +227,11 @@ namespace GUI
         {
             var folderName = inputFolder != null ? Path.GetFileName(Path.TrimEndingDirectorySeparator(inputFolder)) : string.Empty;
             var fileName = folderName.Length > 0 ? $"{folderName}.vpk" : "new.vpk";
+#pragma warning disable CA2000 // The editor tab owns the viewer and its tree view disposes the context
             var context = await CreatePackageEditorContextAsync(fileName).ConfigureAwait(true);
 
             try
             {
-#pragma warning disable CA2000 // The editor tab owns the viewer and its tree view disposes the context
                 var viewer = new PackageViewer(context);
 #pragma warning restore CA2000
                 var contents = viewer.CreateEmpty();
@@ -354,8 +354,16 @@ namespace GUI
             Log.Info(nameof(MainForm), $"Packing to \"{target}\"...");
 
             IsSavingPackage = true;
-            var writeError = WritePackageInProgressForm(package, target, released, repack: requiresRepack || (splitIntoChunks && !package.HasChunkFiles));
-            IsSavingPackage = false;
+            Exception? writeError;
+
+            try
+            {
+                writeError = WritePackageInProgressForm(package, target, released, repack: requiresRepack || (splitIntoChunks && !package.HasChunkFiles));
+            }
+            finally
+            {
+                IsSavingPackage = false;
+            }
 
             if (writeError != null)
             {

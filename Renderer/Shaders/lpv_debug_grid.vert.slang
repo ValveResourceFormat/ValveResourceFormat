@@ -18,13 +18,13 @@ flat out uint g_nObjectIndex;
     out vec3 vPerVertexLightingOut;
 #endif
 
-// The instance index is taken by the samples, so the node is named by a uniform
-uniform uint uObjectIndex = 0u;
+// Each instance is one sample, so the object's index into the instance buffer comes from a uniform
+uniform uint g_nSceneObjectIndex = 0u;
 uniform float g_flSampleSize = 10.0;
 
 void main()
 {
-    InstanceDataStandard instanceData = g_instanceBuffer[uObjectIndex];
+    InstanceDataStandard instanceData = g_instanceBuffer[g_nSceneObjectIndex];
 
     vec3 center = vec4(vPOSITION, 1.0) * g_transformBuffer[instanceData.TransformIndex];
 

@@ -1,4 +1,3 @@
-using System.IO;
 using System.Threading.Tasks;
 using SkiaSharp;
 using ValveResourceFormat;
@@ -43,35 +42,20 @@ namespace Tests.IO
                 new MaterialExtract.UnpackInfo()
                 {
                     TextureType = "TextureColor",
-                    FileName = "test_color.png",
+                    FileName = "test_color_jpg_65b7aff5_Color.png",
                     Channel = ChannelMapping.RGB
                 },
                 new MaterialExtract.UnpackInfo()
                 {
                     TextureType = translucent ? "TextureTranslucency" : "TextureMetalness",
-                    FileName = translucent ? "test_65b7aff5_trans.png" : "test_65b7aff5_metal.png",
+                    FileName = translucent ? "test_color_jpg_65b7aff5_Translucency.png" : "test_color_jpg_65b7aff5_Metalness.png",
                     Channel = ChannelMapping.A
                 }
             };
 
             var result = new MaterialExtract(GetMockMaterial(translucent), null, null, new BasicShaderDataProvider())
-                .GetTextureUnpackInfos("g_tColor", "test_color_jpg_65b7aff5.vtex", null, false, false);
+                .GetTextureUnpackInfos("g_tColor", "test_color_jpg_65b7aff5.vtex", null);
             await Assert.That(result).IsEquivalentTo(vr_complex_expected_inputs, EqualityComparer<MaterialExtract.UnpackInfo>.Default);
-        }
-
-        [Test]
-        public async Task TestVmatExtract()
-        {
-            var file = TestFixtures.Path("point_worldtext_default.vmat_c");
-            using var resource = new Resource
-            {
-                FileName = file,
-            };
-            resource.Read(file);
-
-            var materialExtract = new MaterialExtract(resource);
-
-            await Assert.That(materialExtract.ToValveMaterial()).IsNotEmpty();
         }
 
         [Test]

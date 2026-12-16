@@ -1,6 +1,5 @@
 using ValveResourceFormat.IO.Fgd;
 using ValveResourceFormat.Renderer.Editor.ToolRender;
-using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.Renderer.Editor.Helpers;
 
@@ -56,21 +55,21 @@ internal sealed class SphereHelper : EntityHelper
 
         if (declaration.Metadata != null)
         {
-            RadiusKey = (GetMetadata("radius") ?? DefaultRadiusKey).ToLowerInvariant();
-            EdgeFadeKey = GetMetadata("edge_fade")?.ToLowerInvariant() ?? string.Empty;
+            RadiusKey = GetMetadata("radius") ?? DefaultRadiusKey;
+            EdgeFadeKey = GetMetadata("edge_fade") ?? string.Empty;
             Color = GetMetadataColor("color") ?? Color32.White;
             UnselectedColor = GetMetadataColor("unselectedColor") ?? DefaultUnselectedColor;
-            SingleSelect = GetMetadataFlag("singleSelect", false);
-            AlwaysRender = GetMetadataFlag("alwaysRender", false);
+            SingleSelect = GetMetadataFlag("singleSelect");
+            AlwaysRender = GetMetadataFlag("alwaysRender");
             return;
         }
 
-        RadiusKey = (GetArgument(0) ?? DefaultRadiusKey).ToLowerInvariant();
+        RadiusKey = GetArgument(0) ?? DefaultRadiusKey;
         EdgeFadeKey = string.Empty;
         Color = GetColorArguments(1);
         UnselectedColor = DefaultUnselectedColor;
 
-        // Flags follow the color, and the key of the center comes two after its flag
+        // Flags follow the color, and the key of the center comes two arguments after originKey
         for (var i = 4; i < declaration.Arguments.Count; i++)
         {
             var argument = declaration.Arguments[i];
@@ -85,7 +84,7 @@ internal sealed class SphereHelper : EntityHelper
             }
             else if (argument.Equals("originKey", StringComparison.OrdinalIgnoreCase))
             {
-                OriginKey = GetArgument(i + 2)?.ToLowerInvariant();
+                OriginKey = GetArgument(i + 2);
                 i += 2;
             }
         }
@@ -96,7 +95,8 @@ internal sealed class SphereHelper : EntityHelper
     {
         if (AlwaysRender)
         {
-            AddShapes();
+            // A center the key names is a point in the world, which stays where it is
+            AddShapes(OriginKey == null ? ShapePlacement.Origin : ShapePlacement.World);
         }
     }
 
@@ -136,9 +136,12 @@ internal sealed class SphereHelper : EntityHelper
         }
 
         // The key names a point in the world once it holds one
-        var center = OriginKey != null && KeyValueScanner.TryReadVector(GetStringKey(OriginKey), out var originKeyValue)
-            ? originKeyValue
-            : Owner.RigidTransform.Translation;
+        var center = Owner.RigidTransform.Translation;
+
+        if (OriginKey != null && ValueParsing.TryParseVector3(GetStringKey(OriginKey), out var keyOrigin))
+        {
+            center = keyOrigin;
+        }
 
         context.DrawWireSphere(center, radius, 12, 12);
 

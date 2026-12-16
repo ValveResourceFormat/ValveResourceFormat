@@ -17,42 +17,28 @@ internal sealed class SkyboxHelper(IHelperOwner owner, HelperDeclaration declara
     private string? MaterialName => GetStringKey("skyname") is { Length: > 0 } name
         && Path.GetExtension(name).Equals(".vmat", StringComparison.OrdinalIgnoreCase) ? name : null;
 
-    /// <summary>Gets what the brightness of the sky is scaled by, as the entity gives it.</summary>
+    /// <summary>Gets the brightness scale of the sky from the entity.</summary>
     private float BrightnessScale => GetFloatKey("brightnessscale", 1f);
 
     /// <inheritdoc/>
     public override void AddToScene()
     {
-        if (MaterialName is not { } materialName || EnvironmentKeys.ParseInteger(GetStringKey("startdisabled"), 0) != 0)
+        if (MaterialName is not { } materialName || GetBooleanKey("startdisabled"))
         {
             return;
         }
 
-        var scene = Owner.Scene;
-        var rendererContext = scene.RendererContext;
+        var tint = ValueParsing.TryParseColor(GetStringKey("tint_color"), out var tintColor) ? tintColor.ToLinearColor().AsVector3() : Vector3.One;
 
-        using var skyMaterial = rendererContext.FileLoader.LoadFileCompiled(materialName);
+        // The sky is infinitely far away, so only the rotation of the entity applies
+        var transform = Owner.RigidTransform with { Translation = Vector3.Zero };
+        var fogType = (SkyFogType)GetIntegerKey("fog_type", (int)SkyFogType.Distance);
+        var angularFog = new Vector4(
+            GetFloatKey("angular_fog_min_start", DefaultAngularFog.X),
+            GetFloatKey("angular_fog_min_end", DefaultAngularFog.Y),
+            GetFloatKey("angular_fog_max_start", DefaultAngularFog.Z),
+            GetFloatKey("angular_fog_max_end", DefaultAngularFog.W));
 
-        if (skyMaterial == null)
-        {
-            return;
-        }
-
-        var tintKey = GetStringKey("tint_color");
-        var tint = tintKey.Length > 0 ? EnvironmentKeys.ParseColor(tintKey).ToLinearColor().AsVector3() : Vector3.One;
-
-        // The sky is infinitely far away, so only the way the entity is turned moves it
-        scene.Skybox2D?.Delete();
-        scene.Skybox2D = new SceneSkybox2D(rendererContext.MaterialLoader.LoadMaterial(skyMaterial))
-        {
-            Tint = tint * BrightnessScale,
-            Transform = Owner.RigidTransform with { Translation = Vector3.Zero },
-            FogType = (SkyFogType)EnvironmentKeys.ParseInteger(GetStringKey("fog_type"), (int)SkyFogType.Distance),
-            AngularFog = new Vector4(
-                GetFloatKey("angular_fog_min_start", DefaultAngularFog.X),
-                GetFloatKey("angular_fog_min_end", DefaultAngularFog.Y),
-                GetFloatKey("angular_fog_max_start", DefaultAngularFog.Z),
-                GetFloatKey("angular_fog_max_end", DefaultAngularFog.W)),
-        };
+        SceneSkybox2D.Replace(Owner.Scene, materialName, tint * BrightnessScale, transform, fogType, angularFog);
     }
 }

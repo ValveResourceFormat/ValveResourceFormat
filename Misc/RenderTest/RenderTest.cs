@@ -15,10 +15,12 @@ using ValveResourceFormat.Utils;
 using Vector2 = System.Numerics.Vector2;
 using Vector3 = System.Numerics.Vector3;
 
-internal class RenderTestWindow : GameWindow
+internal sealed class RenderTestWindow : GameWindow
 {
     private Renderer? SceneRenderer;
     private Framebuffer? framebuffer;
+    private Framebuffer? backbuffer;
+    private FlippedPresenter? flippedPresenter;
     private TextRenderer? textRenderer;
     private UserInput? Input;
     private readonly RendererContext rendererContext;
@@ -113,7 +115,6 @@ internal class RenderTestWindow : GameWindow
     {
         if (fullscreen)
         {
-            // Save current window state
             windowedSize = ClientSize;
             windowedPosition = Location;
 
@@ -126,7 +127,6 @@ internal class RenderTestWindow : GameWindow
         }
         else
         {
-            // Restore windowed mode
             WindowBorder = WindowBorder.Resizable;
             WindowState = WindowState.Normal;
             ClientSize = windowedSize;
@@ -163,13 +163,11 @@ internal class RenderTestWindow : GameWindow
             return;
         }
 
-        // F11 to toggle fullscreen
         if (input.IsKeyPressed(Keys.F11))
         {
             SetFullscreen(!isFullscreen);
         }
 
-        // Map OpenTK keys to TrackedKeys
         var trackedKeys = TrackedKeys.None;
         if (input.IsKeyDown(Keys.W)) trackedKeys |= TrackedKeys.W;
         if (input.IsKeyDown(Keys.S)) trackedKeys |= TrackedKeys.S;
@@ -183,12 +181,11 @@ internal class RenderTestWindow : GameWindow
         if (input.IsKeyDown(Keys.LeftAlt) || input.IsKeyDown(Keys.RightAlt)) trackedKeys |= TrackedKeys.Alt;
         if (input.IsKeyDown(Keys.LeftControl) || input.IsKeyDown(Keys.RightControl)) trackedKeys |= TrackedKeys.Control;
 
-        if (Loaded == false)
+        if (!Loaded)
         {
             return;
         }
 
-        // Get mouse delta
         var mousePos = new Vector2(MouseState.Position.X, MouseState.Position.Y);
         var mouseDelta = Vector2.Zero;
 
@@ -202,7 +199,6 @@ internal class RenderTestWindow : GameWindow
 
         Input!.Tick(deltaTime, trackedKeys, mouseDelta, SceneRenderer!.Camera);
 
-        // Update scene
         var updateContext = new Scene.UpdateContext
         {
             Camera = SceneRenderer.Camera,
@@ -237,16 +233,16 @@ internal class RenderTestWindow : GameWindow
     {
         base.OnResize(e);
 
-        GL.Viewport(0, 0, e.Width, e.Height);
+        GraphicsContext.RenderState.SetViewport(0, 0, e.Width, e.Height);
         SceneRenderer?.Camera.SetViewportSize(e.Width, e.Height);
         framebuffer?.Resize(e.Width, e.Height);
+        backbuffer?.Resize(e.Width, e.Height);
     }
 
     protected override void OnRenderFrame(FrameEventArgs args)
     {
         base.OnRenderFrame(args);
 
-        // Update FPS calculation
         frameCount++;
         fpsUpdateTimer += args.Time;
 
@@ -257,7 +253,6 @@ internal class RenderTestWindow : GameWindow
             fpsUpdateTimer = 0;
         }
 
-        // Clear the screen
         GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
 
         RenderScene();
@@ -276,11 +271,15 @@ internal class RenderTestWindow : GameWindow
         textRenderer = new TextRenderer(rendererContext, SceneRenderer.Camera);
         textRenderer.Load();
 
-        // Create framebuffer for rendering
         framebuffer = Framebuffer.Prepare("MainFramebuffer", 4, 4, 4,
             ImageFormat.RGBA16161616F,
             ImageFormat.D32);
         framebuffer.Initialize();
+
+        backbuffer = Framebuffer.Prepare("Backbuffer", 4, 4, 0, ImageFormat.RGBA8888, null);
+        backbuffer.Initialize();
+
+        flippedPresenter = new FlippedPresenter(rendererContext);
 
         SceneRenderer.Initialize();
         SceneRenderer.MainFramebuffer = framebuffer;
@@ -296,13 +295,12 @@ internal class RenderTestWindow : GameWindow
         var mapPath = vmaps[0].GetFullPath();
         WorldLoader.LoadMap(mapPath, scene, SceneRenderer.EntitySystem);
 
-        // Initialize scene (creates lighting buffers, octrees, etc.)
+        // Initialize scene (creates lighting buffers, spatial sets, etc.)
         foreach (var initializing in SceneRenderer.Scenes)
         {
             initializing.Initialize();
         }
 
-        // Set initial camera position
         if (scene.AllNodes.Any())
         {
             var bbox = scene.AllNodes.First().BoundingBox;
@@ -312,7 +310,7 @@ internal class RenderTestWindow : GameWindow
             }
             var center = bbox.Center;
             var size = bbox.Size;
-            var offset = Math.Max(size.X, Math.Max(size.Y, size.Z)) * 0.5f;
+            var offset = size.MaxComponent() * 0.5f;
 
             Input!.SaveCameraForTransition(3f);
             Input.Camera.SetLocation(new Vector3(center.X + offset, center.Y + offset * 0.5f, center.Z + offset));
@@ -324,10 +322,11 @@ internal class RenderTestWindow : GameWindow
     {
         Debug.Assert(SceneRenderer != null, "SceneRenderer is not loaded.");
         Debug.Assert(framebuffer is not null, "Framebuffer is not created.");
+        Debug.Assert(backbuffer is not null, "Backbuffer is not created.");
         Debug.Assert(textRenderer != null, "TextRenderer is not created.");
 
         SceneRenderer.Render(framebuffer);
-        SceneRenderer.PostprocessRender(framebuffer, Framebuffer.GLDefaultFramebuffer, flipY: false);
+        SceneRenderer.PostprocessRender(framebuffer, backbuffer);
 
         textRenderer.AddText(new TextRenderer.TextRenderRequest
         {
@@ -339,6 +338,9 @@ internal class RenderTestWindow : GameWindow
         });
 
         textRenderer.Render(SceneRenderer.Camera);
+
+        Debug.Assert(flippedPresenter is not null, "Presenter is not created.");
+        flippedPresenter.Present(backbuffer);
     }
 
     protected override void Dispose(bool disposing)
@@ -353,7 +355,7 @@ internal class RenderTestWindow : GameWindow
     }
 }
 
-internal class Program
+internal sealed class Program
 {
     private static void Main()
     {

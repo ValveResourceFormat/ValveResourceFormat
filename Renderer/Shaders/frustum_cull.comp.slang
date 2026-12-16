@@ -1,5 +1,6 @@
 #version 460
 
+#include "common/utils.slang"
 #include "common/view_constants.slang"
 #include "common/instancing_base.slang"
 #include "common/structs.slang"
@@ -60,7 +61,7 @@ layout(binding = 7, std430) buffer OccludedBoundsDebugBuffer
 
 uniform bool g_bOcclusionDebugEnabled;
 uniform bool g_bCpuVisibleEnabled;
-uniform bool g_bBackfaceCulling;
+uniform bool g_bBackfaceCulling; // off for the orthographic sun cascades, which the cone test from g_vCameraPositionWs does not fit
 
 // Depth pyramid (hierarchical depth buffer)
 uniform sampler2D g_tDepthPyramid; // bound above the reserved slots by SceneViewState.SetOcclusionUniforms
@@ -74,21 +75,14 @@ uniform float g_flDepthRangeMin;
 uniform float g_flDepthRangeMax;
 uniform bool g_bOcclusionCullEnabled;
 
-// Project AABB to screen space and test occlusion
-bool testAABBOcclusion(vec3 bmin, vec3 bmax)
+// Corners indexed by x, y, z bits; projection is linear before the divide, so derive them by adds
+void projectAABBCorners(mat4 worldToProjection, vec3 bmin, vec3 ext, out vec4 corners[8])
 {
-    // Offset camera forward to reduce false occlusions
-    //vec3 cameraOffset = g_vCameraDirWs * g_flDepthPyramidCameraOffset;
+    vec4 dx = worldToProjection[0] * ext.x;
+    vec4 dy = worldToProjection[1] * ext.y;
+    vec4 dz = worldToProjection[2] * ext.z;
 
-    // Projection is linear before the divide, so project the min corner and the three
-    // axis extents once, then derive the other corners by adds
-    vec3 ext = bmax - bmin;
-    vec4 dx = g_matPrevWorldToProjection[0] * ext.x;
-    vec4 dy = g_matPrevWorldToProjection[1] * ext.y;
-    vec4 dz = g_matPrevWorldToProjection[2] * ext.z;
-
-    vec4 corners[8];
-    corners[0] = g_matPrevWorldToProjection * vec4(bmin, 1.0);
+    corners[0] = worldToProjection * vec4(bmin, 1.0);
     corners[1] = corners[0] + dx;
     corners[2] = corners[0] + dy;
     corners[3] = corners[1] + dy;
@@ -96,6 +90,87 @@ bool testAABBOcclusion(vec3 bmin, vec3 bmax)
     corners[5] = corners[1] + dz;
     corners[6] = corners[2] + dz;
     corners[7] = corners[3] + dz;
+}
+
+// Clip-space distances to the left, right, bottom and top planes, negative outside
+vec4 clipSideDistances(vec4 clipPos)
+{
+    return clipPos.wwww + vec4(clipPos.x, -clipPos.x, clipPos.y, -clipPos.y);
+}
+
+// Side distances less one pixel, so a part touching a plane counts as outside
+vec4 clipSideMargins(vec4 clipPos)
+{
+    vec2 pixelNdc = 2.0 / g_vViewportSize;
+    return clipSideDistances(clipPos) - pixelNdc.xxyy * abs(clipPos.w);
+}
+
+// The pyramid holds no depth past last frame's screen edges, so a box part there that is in view now cannot be occluded
+bool isPartPastScreenEdgeInView(vec4 prevCorners[8], bvec4 crossedSides, vec3 bmin, vec3 ext)
+{
+    // Corners are rebuilt per use rather than stored, to keep register pressure off the common path
+    vec4 dx = g_matWorldToProjection[0] * ext.x;
+    vec4 dy = g_matWorldToProjection[1] * ext.y;
+    vec4 dz = g_matWorldToProjection[2] * ext.z;
+    vec4 corner0 = g_matWorldToProjection * vec4(bmin, 1.0);
+
+    for (int side = 0; side < 4; side++)
+    {
+        if (!crossedSides[side])
+        {
+            continue;
+        }
+
+        // Largest current margins over the vertices of the box part outside this previous side plane
+        vec4 maxMargin = vec4(-1e30);
+
+        for (int i = 0; i < 8; i++)
+        {
+            float a = clipSideDistances(prevCorners[i])[side];
+            vec4 cornerI = corner0 + float(i & 1) * dx + float((i >> 1) & 1) * dy + float(i >> 2) * dz;
+
+            if (a < 0.0)
+            {
+                maxMargin = max(maxMargin, clipSideMargins(cornerI));
+            }
+
+            for (int axisBit = 1; axisBit < 8; axisBit <<= 1)
+            {
+                if ((i & axisBit) != 0)
+                {
+                    continue;
+                }
+
+                float b = clipSideDistances(prevCorners[i | axisBit])[side];
+
+                if ((a < 0.0) != (b < 0.0))
+                {
+                    vec4 axis = axisBit == 1 ? dx : axisBit == 2 ? dy : dz;
+                    vec4 crossing = cornerI + axis * (a / (a - b));
+                    maxMargin = max(maxMargin, clipSideMargins(crossing));
+                }
+            }
+        }
+
+        // In view unless all vertices are outside one current side plane
+        if (all(greaterThan(maxMargin, vec4(0.0))))
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// Project AABB to screen space and test occlusion
+bool testAABBOcclusion(vec3 bmin, vec3 bmax)
+{
+    // Offset camera forward to reduce false occlusions
+    //vec3 cameraOffset = g_vCameraDirWs * g_flDepthPyramidCameraOffset;
+
+    vec3 ext = bmax - bmin;
+    vec4 corners[8];
+    projectAABBCorners(g_matPrevWorldToProjection, bmin, ext, corners);
 
     float minW = min(min(min(corners[0].w, corners[1].w), min(corners[2].w, corners[3].w)),
                      min(min(corners[4].w, corners[5].w), min(corners[6].w, corners[7].w)));
@@ -114,21 +189,28 @@ bool testAABBOcclusion(vec3 bmin, vec3 bmax)
         ndc[i] = corners[i].xyz / corners[i].w;
     }
 
-    // Find min/max bounds in NDC space, clamp to [-1, 1]
-    vec3 ndcMin = max(
-        min(min(min(ndc[0], ndc[1]), min(ndc[2], ndc[3])),
-            min(min(ndc[4], ndc[5]), min(ndc[6], ndc[7]))),
-        vec3(-1.0)
-    );
-    vec3 ndcMax = min(
-        max(max(max(ndc[0], ndc[1]), max(ndc[2], ndc[3])),
-            max(max(ndc[4], ndc[5]), max(ndc[6], ndc[7]))),
-        vec3(1.0)
-    );
+    vec3 ndcMin = min(min(min(ndc[0], ndc[1]), min(ndc[2], ndc[3])),
+                      min(min(ndc[4], ndc[5]), min(ndc[6], ndc[7])));
+    vec3 ndcMax = max(max(max(ndc[0], ndc[1]), max(ndc[2], ndc[3])),
+                      max(max(ndc[4], ndc[5]), max(ndc[6], ndc[7])));
+
+    // Left, right, bottom and top edges of last frame's screen
+    bvec4 crossedSides = bvec4(ndcMin.x < -1.0, ndcMax.x > 1.0, ndcMin.y < -1.0, ndcMax.y > 1.0);
+
+    bool viewChanged = g_matWorldToProjection != g_matPrevWorldToProjection;
+
+    if (viewChanged && any(crossedSides) && isPartPastScreenEdgeInView(corners, crossedSides, bmin, ext))
+    {
+        return false;
+    }
+
+    // Any part past the screen edge is out of view now, so test the part on screen
+    ndcMin = max(ndcMin, vec3(-1.0));
+    ndcMax = min(ndcMax, vec3(1.0));
 
     // Convert to UV space [0, 1]
-    vec2 uvMin = ndcMin.xy * 0.5 + 0.5;
-    vec2 uvMax = ndcMax.xy * 0.5 + 0.5;
+    vec2 uvMin = NdcToScreenUv(vec2(ndcMin.x, ndcMax.y));
+    vec2 uvMax = NdcToScreenUv(vec2(ndcMax.x, ndcMin.y));
     vec2 uvSize = uvMax - uvMin;
 
     // Early out: degenerate rect, or beyond far plane
@@ -149,7 +231,6 @@ bool testAABBOcclusion(vec3 bmin, vec3 bmax)
         return atScreenEdge == false;
     }
 
-    // Convert to pixel coordinates
     vec2 pixelMin = uvMin * vec2(g_nDepthPyramidWidth, g_nDepthPyramidHeight);
     vec2 pixelMax = uvMax * vec2(g_nDepthPyramidWidth, g_nDepthPyramidHeight);
     vec2 pixelSize = ceil(pixelMax) - floor(pixelMin);
@@ -157,7 +238,6 @@ bool testAABBOcclusion(vec3 bmin, vec3 bmax)
     // Calculate mip level based on coverage
     int mipLevel = min(g_nDepthPyramidMaxMip, int(ceil(log2(max(max(pixelSize.x, pixelSize.y), 1.0)))));
 
-    // Convert pixel coords to texel coords at chosen mip level
     ivec2 texelMin = ivec2(pixelMin) >> mipLevel;
     ivec2 texelMax = ivec2(pixelMax) >> mipLevel;
 
@@ -169,16 +249,13 @@ bool testAABBOcclusion(vec3 bmin, vec3 bmax)
         texelMax = ivec2(pixelMax) >> mipLevel;
     }
 
-    // Clamp to valid texel range at this mip level
     ivec2 mipSize = ivec2(max(1, g_nDepthPyramidWidth >> mipLevel), max(1, g_nDepthPyramidHeight >> mipLevel));
     ivec2 maxTexel = mipSize - ivec2(1);
 
-    // Clamp texel coords so that AABBs straddling the screen edge still get tested
-    // against the nearest valid depth samples
+    // A box ending exactly on the right or top edge maps one texel past the mip
     texelMin = clamp(texelMin, ivec2(0), maxTexel);
     texelMax = clamp(texelMax, ivec2(0), maxTexel);
 
-    // Sample 4 corners using texelFetch
     float depth0 = texelFetch(g_tDepthPyramid, texelMin, mipLevel).r;
     float depth1 = texelFetch(g_tDepthPyramid, ivec2(texelMax.x, texelMin.y), mipLevel).r;
     float depth2 = texelFetch(g_tDepthPyramid, ivec2(texelMin.x, texelMax.y), mipLevel).r;
@@ -244,7 +321,6 @@ vec3 unpackAABB(vec3 min, vec3 max, uint packedVec)
 
 vec4 unpackSByteVector(uint packedData)
 {
-    // Extract each byte
     uint b0 = (packedData >> 0u) & 0xFFu;
     uint b1 = (packedData >> 8u) & 0xFFu;
     uint b2 = (packedData >> 16u) & 0xFFu;

@@ -60,6 +60,36 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
         }
 
         /// <summary>
+        /// Replaces the 2D skybox of a scene with one drawn with a material, or keeps the current one when the
+        /// material does not load.
+        /// </summary>
+        /// <param name="scene">The scene whose <see cref="Scene.Skybox2D"/> is replaced.</param>
+        /// <param name="materialName">The compiled material of the sky.</param>
+        /// <param name="tint">The color multiplied with the sky.</param>
+        /// <param name="transform">The rotation of the sky.</param>
+        /// <param name="fogType">How the sky is fogged.</param>
+        /// <param name="angularFog">The angles an angular fog fades over.</param>
+        internal static void Replace(Scene scene, string materialName, Vector3 tint, Matrix4x4 transform, SkyFogType fogType, Vector4 angularFog)
+        {
+            var rendererContext = scene.RendererContext;
+
+            using var skyMaterial = rendererContext.FileLoader.LoadFileCompiled(materialName);
+            if (skyMaterial == null)
+            {
+                return;
+            }
+
+            scene.Skybox2D?.Delete();
+            scene.Skybox2D = new SceneSkybox2D(rendererContext.MaterialLoader.LoadMaterial(skyMaterial))
+            {
+                Tint = tint,
+                Transform = transform,
+                FogType = fogType,
+                AngularFog = angularFog,
+            };
+        }
+
+        /// <summary>
         /// Releases owned GPU resources.
         /// </summary>
         public virtual void Delete()
@@ -103,11 +133,11 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
 
             Material.SetUniform("g_vSkyFogMinMaxDots", AngularFogMinMaxDots);
 
-            // The fog below the horizon is only there while both of its angles are above minus one degree
-            Material.SetUniform("g_bSkyMinAngularFog", AngularFog.X > -1f && AngularFog.Y > -1f);
+            // The fog below the horizon is only there while both of its angles are above minus ninety degrees
+            Material.SetUniform("g_bSkyMinAngularFog", AngularFog.X > -90f && AngularFog.Y > -90f);
         }
 
-        // Each angle is halved before it is turned into the height of a direction at that angle
-        private static float ToHeight(float degrees) => MathF.Sin(degrees * MathF.PI / 360f);
+        // The height of a direction at an angle above the horizon
+        private static float ToHeight(float degrees) => MathF.Sin(float.DegreesToRadians(degrees));
     }
 }

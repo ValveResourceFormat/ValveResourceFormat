@@ -433,10 +433,11 @@ partial class RendererControl : UserControl
         return selectionControl.ComboBox;
     }
 
-    public CheckedListBox AddMultiSelection(string name, Action<CheckedListBox>? initializeCallback, Action<IEnumerable<string>> changeCallback, int? height = null)
+    public CheckedListBox AddMultiSelection<T>(string name, Action<CheckedListBox>? initializeCallback, Action<IEnumerable<T>> changeCallback, int? height = null)
         => AddMultiSelectionControl(name, initializeCallback, changeCallback, height).CheckedListBox;
 
-    public GLViewerMultiSelectionControl AddMultiSelectionControl(string name, Action<CheckedListBox>? initializeCallback, Action<IEnumerable<string>> changeCallback, int? height = null)
+    // The list items are of type T, and the callback receives the checked ones as T
+    public GLViewerMultiSelectionControl AddMultiSelectionControl<T>(string name, Action<CheckedListBox>? initializeCallback, Action<IEnumerable<T>> changeCallback, int? height = null)
     {
         var selectionControl = new GLViewerMultiSelectionControl(name);
 
@@ -454,9 +455,9 @@ partial class RendererControl : UserControl
         selectionControl.CheckedListBox.ItemCheck += (_, e) =>
         {
             // Manually calculate the new checked items since ItemCheck is called before CheckedItems is updated
-            if (selectionControl.CheckedListBox.Items[e.Index] is string changedItem)
+            if (selectionControl.CheckedListBox.Items[e.Index] is T changedItem)
             {
-                var checkedItems = selectionControl.CheckedListBox.CheckedItems.OfType<string>().ToHashSet();
+                var checkedItems = selectionControl.CheckedListBox.CheckedItems.OfType<T>().ToHashSet();
 
                 if (e.NewValue == CheckState.Checked)
                 {
@@ -481,10 +482,19 @@ partial class RendererControl : UserControl
     /// <param name="paths">The paths of the items. Each group a path passes through gets an item too.</param>
     /// <param name="changeCallback">Called with the paths of the checked items whenever one changes.</param>
     /// <param name="initiallyChecked">Whether the items start checked.</param>
-    /// <param name="foldGroups">Whether the groups start folded away, but for a lone item at the top, which lists them.</param>
+    /// <param name="foldGroups">Whether the groups start folded away. A lone item at the top stays expanded so it lists the groups.</param>
     public GLViewerTreeSelectionControl AddTreeSelection(string name, IEnumerable<string> paths, Action<IEnumerable<string>> changeCallback, bool initiallyChecked = true, bool foldGroups = false)
+        => AddTreeSelection(name, paths, changeCallback, _ => initiallyChecked, foldGroups);
+
+    /// <summary>
+    /// Adds checkable items nested by their paths, each checked as <paramref name="isChecked"/> says. A group that is
+    /// not one of the paths is checked while every item below it is.
+    /// </summary>
+    /// <param name="isChecked">Whether the item of a path starts checked.</param>
+    /// <inheritdoc cref="AddTreeSelection(string, IEnumerable{string}, Action{IEnumerable{string}}, bool, bool)"/>
+    public GLViewerTreeSelectionControl AddTreeSelection(string name, IEnumerable<string> paths, Action<IEnumerable<string>> changeCallback, Func<string, bool> isChecked, bool foldGroups = false)
     {
-        var selectionControl = new GLViewerTreeSelectionControl(name, paths, initiallyChecked, foldGroups);
+        var selectionControl = new GLViewerTreeSelectionControl(name, paths, isChecked, foldGroups);
         selectionControl.CheckedPathsChanged += changeCallback;
 
         ControlsPanel.Controls.Add(selectionControl);
@@ -614,24 +624,38 @@ partial class RendererControl : UserControl
     public ThemedButton AddToolbarButton(Image icon, string accessibleName, Action onClick, bool centered = false)
     {
         var button = AddToolbarButton(string.Empty, onClick, centered);
+        SetToolbarIcon(button, icon, accessibleName);
+
+        return button;
+    }
+
+    /// <summary>Adds a button that stays pressed while on to the toolbar above the viewport.</summary>
+    public ThemedToggleButton AddToolbarToggle(string text, bool initialChecked, Action<bool> onToggled, bool centered = false)
+    {
+        var button = new ThemedToggleButton { Checked = initialChecked };
+        AddToolbarItem(button, text, centered);
+        button.Toggled += onToggled;
+
+        return button;
+    }
+
+    /// <summary>Adds a toggle button showing an icon instead of a label to the toolbar above the viewport.</summary>
+    public ThemedToggleButton AddToolbarToggle(Image icon, string accessibleName, bool initialChecked, Action<bool> onToggled, bool centered = false)
+    {
+        var button = AddToolbarToggle(string.Empty, initialChecked, onToggled, centered);
+        SetToolbarIcon(button, icon, accessibleName);
+
+        return button;
+    }
+
+    private void SetToolbarIcon(ThemedButton button, Image icon, string accessibleName)
+    {
         button.Image = icon;
         button.AccessibleName = accessibleName;
 
         // The icon is drawn to fit the height, so the button only has to be a little wider than tall
         button.AutoSize = false;
         button.Size = new Size(this.AdjustForDPI(ToolbarItemHeight * 3 / 2), this.AdjustForDPI(ToolbarItemHeight));
-
-        return button;
-    }
-
-    /// <summary>Adds a button that stays pressed while on to the toolbar above the viewport.</summary>
-    public ThemedToggleButton AddToolbarToggle(string text, bool initialChecked, Action<bool> onToggled)
-    {
-        var button = new ThemedToggleButton { Checked = initialChecked };
-        AddToolbarItem(button, text);
-        button.Toggled += onToggled;
-
-        return button;
     }
 
     /// <summary>Adds a dropdown on the right of the toolbar above the viewport.</summary>
@@ -732,7 +756,7 @@ partial class RendererControl : UserControl
 
         void CenterItems(object? sender, EventArgs e)
         {
-            // In the middle of the toolbar, unless the items on either side reach that far, the left ones winning
+            // Centered in the toolbar, unless the left or right items reach that far. The left items win.
             var middle = (toolbar.ClientSize.Width - centeredItems.Width) / 2;
             var left = Math.Max(items.Right, Math.Min(middle, rightItems.Left - centeredItems.Width));
             centeredItems.Location = new Point(left, padding);
@@ -747,7 +771,7 @@ partial class RendererControl : UserControl
         toolbarCenteredItems = centeredItems;
         toolbarRightItems = rightItems;
 
-        // In whichever side of the splitter the viewport is, which preview mode swaps
+        // Added to the splitter panel that holds the viewport. Preview mode swaps the panels.
         var host = glControlContainer.Parent ?? splitContainer.Panel2;
         host.Controls.Add(toolbar);
 

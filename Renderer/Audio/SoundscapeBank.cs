@@ -1,4 +1,3 @@
-using ValveKeyValue;
 using ValveResourceFormat.Serialization.KeyValues;
 
 namespace ValveResourceFormat.Renderer.Audio;
@@ -36,8 +35,8 @@ public sealed class SoundscapeBank
     private readonly Dictionary<string, SoundscapeEvent[]> resolved = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// One sound event a scripted soundscape starts, with the volume it plays at relative to its own
-    /// authored volume - the product of the "volume" on every "playsoundscape" that pulled it in.
+    /// One sound event a scripted soundscape starts. The volume is the product of the "volume" on every
+    /// "playsoundscape" that pulled it in.
     /// </summary>
     /// <param name="Name">Name of the sound event, as it is known to the <see cref="SoundEventBank"/>.</param>
     /// <param name="Volume">Multiplier applied on top of the event's own volume.</param>
@@ -110,10 +109,10 @@ public sealed class SoundscapeBank
                 {
                     // A soundscape pulled in by another one is mixed under it at its own master volume,
                     // e.g. the same street ambience layered in quieter from inside a building. Authored as
-                    // a range like everything else in these scripts; the engine draws from it per
-                    // activation, this resolution happens once so it takes the middle of the range.
-                    var (min, max) = SoundscapeOperatorParsing.ParseRange(operation.Value, "volume", 1f);
-                    var nestedVolume = volume * MathUtils.Saturate((min + max) * 0.5f);
+                    // a range like everything else in these scripts. The engine draws from the range per
+                    // activation. This resolution happens once, so the volume is rolled once and kept.
+                    var (min, max) = SoundscapeOperatorParsing.ReadRange(operation.Value.GetStringProperty("volume"), 1f);
+                    var nestedVolume = volume * MathUtils.Saturate(MathUtils.Lerp(min, max, Random.Shared.NextSingle()));
 
                     Flatten(nestedName, nested, events, visited, nestedVolume, depth + 1, ref syntheticIndex);
                 }

@@ -1,3 +1,5 @@
+using System.Linq;
+
 namespace ValveResourceFormat.Renderer;
 
 /// <summary>
@@ -28,6 +30,9 @@ public sealed class PhysicsWorld
     }
 
     private readonly List<Body> bodies = [];
+
+    /// <summary>Gets the shapes, in their own local spaces.</summary>
+    public IEnumerable<Rubikon> Shapes => bodies.Select(static body => body.Shape);
 
     /// <summary>Gets whether there is nothing to collide with.</summary>
     public bool IsEmpty => bodies.Count == 0 && GroundPlane is null;
@@ -89,13 +94,13 @@ public sealed class PhysicsWorld
         return closest;
     }
 
-    /// <summary>Traces a ray, giving the result as where along it the hit is.</summary>
+    /// <summary>Traces a ray, returning the hit as a fraction along the ray.</summary>
     /// <param name="from">Start of the ray.</param>
     /// <param name="to">End of the ray.</param>
     /// <param name="collisionName">Collision interaction name used to filter shapes.</param>
     /// <param name="position">The nearest hit point, or <paramref name="to"/> on a miss.</param>
     /// <param name="normal">The surface normal at the hit point, or zero on a miss.</param>
-    /// <param name="fraction">How far along the ray the hit is, from 0 at its start to 1 at its end, which it is on a miss.</param>
+    /// <param name="fraction">Fraction along the ray of the hit, from 0 at the start to 1 at the end. 1 on a miss.</param>
     /// <returns>Whether the ray hit anything.</returns>
     public bool TraceRay(Vector3 from, Vector3 to, string collisionName, out Vector3 position, out Vector3 normal, out float fraction)
     {
@@ -173,6 +178,7 @@ public sealed class PhysicsWorld
     internal static Rubikon.TraceResult TracePlane(Vector3 from, Vector3 to, Vector3 halfExtents, Vector3 normal, float planeOffset, bool detectStartSolid = false)
     {
         // Extent of the box toward the plane along the normal (support half-width)
+        // Faster than Vector3.Dot(Vector3.Abs(normal), halfExtents)
         var extent = MathF.Abs(normal.X) * halfExtents.X + MathF.Abs(normal.Y) * halfExtents.Y + MathF.Abs(normal.Z) * halfExtents.Z;
 
         // Signed gap of the box's nearest face to the plane at each end (>0 outside the solid)

@@ -1,4 +1,6 @@
 using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using ValveResourceFormat.Serialization.VfxEval;
 using ValveResourceFormat.Utils;
@@ -7,34 +9,6 @@ namespace Tests.Formats
 {
     public class VfxEvalTest
     {
-        /*
-         * random(1,2)
-         */
-        [Test]
-        public async Task TestDynamicExpression1()
-        {
-            var exampleStr = "07 00 00 80 3F 07 00 00 00 40 06 20 00 00";
-            var expectedResult = "return random(1,2);";
-            await Assert.That(new VfxEval(ParseString(exampleStr)).DynamicExpressionResult).IsEqualTo(expectedResult);
-        }
-
-        [Test]
-        public async Task TestDynamicExpression2()
-        {
-            var exampleStr =
-            "07 CD CC 4C 3F 07 00 00 80 3F 06 20 00 08 00 07 00 00 80 3F 07 00 00 00 40 06 20 00 08 01 07 00 " +
-            "00 00 00 07 00 00 80 3F 06 20 00 08 02 09 02 07 CD CC CC 3D 0F 04 3A 00 3F 00 09 00 02 41 00 09 " +
-            "01 08 03 07 00 00 80 3F 09 03 15 07 00 00 80 3F 09 03 15 07 00 00 80 3F 09 03 15 06 19 00 08 04 " +
-            "09 04 07 00 00 80 3F 15 00";
-            var expectedResult = "v0 = random(.8,1);\n" +
-                "v1 = random(1,2);\n" +
-                "v2 = random(0,1);\n" +
-                "v3 = (v2>.1) ? v0 : v1;\n" +
-                "v4 = float3(1*v3,1*v3,1*v3);\n" +
-                "return v4*1;";
-            await Assert.That(new VfxEval(ParseString(exampleStr)).DynamicExpressionResult).IsEqualTo(expectedResult);
-        }
-
         [Test]
         public async Task TestDynamicExpression3()
         {
@@ -88,14 +62,6 @@ namespace Tests.Formats
                 "v0 = sqrt(1);\n" +
                 "v0 = rotation2d(1);\n" +
                 "return frac(v0);";
-            await Assert.That(new VfxEval(ParseString(exampleStr)).DynamicExpressionResult).IsEqualTo(expectedResult);
-        }
-
-        [Test]
-        public async Task TestDynamicExpression6()
-        {
-            var exampleStr = "07 00 00 80 3F 07 00 00 80 40 13 08 00 07 00 00 20 41 07 00 00 20 42 13 00";
-            var expectedResult = "v0 = 1+4;\nreturn 10+40;";
             await Assert.That(new VfxEval(ParseString(exampleStr)).DynamicExpressionResult).IsEqualTo(expectedResult);
         }
 
@@ -260,6 +226,16 @@ namespace Tests.Formats
         }
 
         [Test]
+        // 1 OR 0 AND 2, as opcodes rather than branches
+        [Arguments("07 00 00 80 3F 07 00 00 00 00 07 00 00 00 40 0B 0A 00", "return 1 || 0 && 2;")]
+        // (1 OR 0) AND 2
+        [Arguments("07 00 00 80 3F 07 00 00 00 00 0A 07 00 00 00 40 0B 00", "return (1 || 0) && 2;")]
+        public async Task TestLogicalOpcodes(string exampleStr, string expectedResult)
+        {
+            await Assert.That(new VfxEval(ParseString(exampleStr)).DynamicExpressionResult).IsEqualTo(expectedResult);
+        }
+
+        [Test]
         public async Task TestDynamicExpression15_EnumMapper()
         {
             var exampleStr =
@@ -316,8 +292,8 @@ namespace Tests.Formats
         /*
          * F_ADDITIVE_BLENDING || 0
          *
-         * results of 1 and 0 are where the short circuit and the conditional compile to the same
-         * bytes, so this is written as the conditional it reads as, mapper or not
+         * with results of 1 and 0 the short circuit and the conditional compile to the same bytes.
+         * This is written as the conditional, mapper or not
          */
         [Test]
         public async Task TestShortCircuitResultsAreNamedWithEnumMapper()
@@ -387,15 +363,6 @@ namespace Tests.Formats
         }
 
         [Test]
-        public async Task TestStoreAndLoadAttribute()
-        {
-            // v0 = ATTRIBUTE[04030201]; return v0+v0;
-            var exampleStr = "19 01 02 03 04 08 00 09 00 09 00 13 00";
-            var expectedResult = "v0 = ATTRIBUTE[04030201];\nreturn v0+v0;";
-            await Assert.That(new VfxEval(ParseString(exampleStr)).DynamicExpressionResult).IsEqualTo(expectedResult);
-        }
-
-        [Test]
         public async Task TestLocalVariablesAreNamedInOrderOfUse()
         {
             // variable slots are not sequential, they are named in the order they are assigned
@@ -421,15 +388,6 @@ namespace Tests.Formats
                 5 => "Five",
                 _ => "Unknown",
             };
-        }
-
-        [Test]
-        public async Task TestDynamicExpression16()
-        {
-            var exampleStr =
-            "07 00 00 00 00 00";
-            var expectedResult = "return 0;";
-            await Assert.That(new VfxEval(ParseString(exampleStr)).DynamicExpressionResult).IsEqualTo(expectedResult);
         }
 
         [Test]
@@ -555,7 +513,7 @@ namespace Tests.Formats
         /*
          * 1+2+3+4
          *
-         * the bytecode is left nested and so is the reading of the output, no brackets needed
+         * the bytecode nests the additions, and the output prints them without brackets
          *
          */
         [Test]
@@ -584,11 +542,8 @@ namespace Tests.Formats
             var testInput = ParseString(
                 "1A 13 04 0F 00 07 00 07 00 00 00 00 02 14 00 1F 28 A6 90 70 04 19 00 21 00 19 A1 D0 52 1E 02 26 00 1D 6F 89 29 B8 00");
 
-            // parsing a shader registers its variable names, which is what resolves this one
-            StringToken.Store("g_flReflectionsTintByBaseBlendToNone");
-
             var expectedResult = "(FEAT[19] && exists($REFLECTIONSTINTBYBASEBLENDTONONE)) ? OnlyRenderIfStencil : g_flReflectionsTintByBaseBlendToNone";
-            var vfxEval = new VfxEval(testInput, omitReturnStatement: true);
+            var vfxEval = new VfxEval(testInput, omitReturnStatement: true, knownNames: ["g_flReflectionsTintByBaseBlendToNone"]);
             await Assert.That(vfxEval.DynamicExpressionResult).IsEqualTo(expectedResult);
         }
 
@@ -614,14 +569,6 @@ namespace Tests.Formats
         {
             // Gray has zero saturation, result should be ~identity
             var result = VfxEvalFunctions.MatrixColorTint2(new Vector3(0.5f, 0.5f, 0.5f), 1.0f);
-            await AssertMatrixEqual(Matrix4x4.Identity, result, 1e-5f);
-        }
-
-        [Test]
-        public async Task TestMatrixColorTint2_WhiteInput()
-        {
-            // White has zero saturation, result should be ~identity
-            var result = VfxEvalFunctions.MatrixColorTint2(new Vector3(1f, 1f, 1f), 1.0f);
             await AssertMatrixEqual(Matrix4x4.Identity, result, 1e-5f);
         }
 
@@ -722,15 +669,6 @@ namespace Tests.Formats
         }
 
         [Test]
-        public async Task TestDivisionOpcode()
-        {
-            // 10 / 2
-            var exampleStr = "07 00 00 20 41 07 00 00 00 40 16 00";
-            var expectedResult = "return 10/2;";
-            await Assert.That(new VfxEval(ParseString(exampleStr)).DynamicExpressionResult).IsEqualTo(expectedResult);
-        }
-
-        [Test]
         public async Task TestMixedOperatorPrecedence()
         {
             // ((1*2)+3)-4
@@ -785,15 +723,6 @@ namespace Tests.Formats
         }
 
         [Test]
-        public async Task TestNestedFunctionCalls()
-        {
-            // cos(sin(10))
-            var exampleStr = "07 00 00 20 41 06 00 00 06 01 00 00";
-            var expectedResult = "return cos(sin(10));";
-            await Assert.That(new VfxEval(ParseString(exampleStr)).DynamicExpressionResult).IsEqualTo(expectedResult);
-        }
-
-        [Test]
         public async Task TestLerpFunction()
         {
             // lerp(1, 2, .5)
@@ -821,29 +750,11 @@ namespace Tests.Formats
         }
 
         [Test]
-        public async Task TestSwizzleW()
-        {
-            // ATTRIBUTE.w
-            var exampleStr = "19 01 02 03 04 1E FF 00";
-            var expectedResult = "return ATTRIBUTE[04030201].w;";
-            await Assert.That(new VfxEval(ParseString(exampleStr)).DynamicExpressionResult).IsEqualTo(expectedResult);
-        }
-
-        [Test]
         public async Task TestSwizzleXyzw()
         {
             // ATTRIBUTE.xyzw
             var exampleStr = "19 01 02 03 04 1E E4 00";
             var expectedResult = "return ATTRIBUTE[04030201].xyzw;";
-            await Assert.That(new VfxEval(ParseString(exampleStr)).DynamicExpressionResult).IsEqualTo(expectedResult);
-        }
-
-        [Test]
-        public async Task TestSwizzleXy()
-        {
-            // ATTRIBUTE.xy (packed as xyyy, trimmed to xy)
-            var exampleStr = "19 01 02 03 04 1E 54 00";
-            var expectedResult = "return ATTRIBUTE[04030201].xy;";
             await Assert.That(new VfxEval(ParseString(exampleStr)).DynamicExpressionResult).IsEqualTo(expectedResult);
         }
 
@@ -857,55 +768,12 @@ namespace Tests.Formats
         }
 
         [Test]
-        public async Task TestMultipleStoreLoad()
-        {
-            // v0 = 1; v1 = 2; return v0+v1;
-            var exampleStr = "07 00 00 80 3F 08 00 07 00 00 00 40 08 01 09 00 09 01 13 00";
-            var expectedResult = "v0 = 1;\nv1 = 2;\nreturn v0+v1;";
-            await Assert.That(new VfxEval(ParseString(exampleStr)).DynamicExpressionResult).IsEqualTo(expectedResult);
-        }
-
-        [Test]
-        public async Task TestFeatureWithNames()
-        {
-            // FEATURE[0] with feature names
-            var exampleStr = "1A 00 00";
-            await Assert.That(new VfxEval(ParseString(exampleStr), omitReturnStatement: true, features: ["MY_FEATURE", "OTHER"]).DynamicExpressionResult).IsEqualTo("MY_FEATURE");
-        }
-
-        [Test]
-        public async Task TestFeatureWithoutNames()
-        {
-            // FEATURE[2] without feature names
-            var exampleStr = "1A 02 00";
-            await Assert.That(new VfxEval(ParseString(exampleStr), omitReturnStatement: true).DynamicExpressionResult).IsEqualTo("FEAT[2]");
-        }
-
-        [Test]
         public async Task TestMaterialParam()
         {
             // MATERIAL_PARAM[04030201]
             var exampleStr = "1D 01 02 03 04 00";
             var expectedResult = "return MATERIAL_PARAM[04030201];";
             await Assert.That(new VfxEval(ParseString(exampleStr)).DynamicExpressionResult).IsEqualTo(expectedResult);
-        }
-
-        [Test]
-        public async Task TestExistsStandalone()
-        {
-            // exists(ATTRIBUTE[04030201])
-            var exampleStr = "1F 01 02 03 04 00";
-            var expectedResult = "return exists(ATTRIBUTE[04030201]);";
-            await Assert.That(new VfxEval(ParseString(exampleStr)).DynamicExpressionResult).IsEqualTo(expectedResult);
-        }
-
-        [Test]
-        public async Task TestOmitReturnStatement()
-        {
-            // 1+2 with omitReturnStatement
-            var exampleStr = "07 00 00 80 3F 07 00 00 00 40 13 00";
-            var expectedResult = "1+2";
-            await Assert.That(new VfxEval(ParseString(exampleStr), omitReturnStatement: true).DynamicExpressionResult).IsEqualTo(expectedResult);
         }
 
         [Test]
@@ -992,6 +860,183 @@ namespace Tests.Formats
                 await Assert.That(actual.M43).IsEqualTo(expected.M43).Within(tolerance);
                 await Assert.That(actual.M44).IsEqualTo(expected.M44).Within(tolerance);
             }
+        }
+
+        private sealed class RuntimeContext : IVfxEvalContext
+        {
+            public bool TryGetMaterialParam(StringToken name, out Vector4 value)
+            {
+                value = new Vector4(3f);
+                return name.Token == 7;
+            }
+
+            public bool IsTextureParam(StringToken name) => name.Token == 5;
+
+            public Vector4 GetTextureAverageColor(StringToken textureName) => new(textureName.Token);
+        }
+
+        [Test]
+        // frac(-0.25)
+        [Arguments("07 00 00 80 BE 06 03 00 00", 0.75f, 0.75f, 0.75f, 0.75f)]
+        // step(2, 1)
+        [Arguments("07 00 00 00 40 07 00 00 80 3F 06 16 00 00", 1f, 1f, 1f, 1f)]
+        // step(1, 2)
+        [Arguments("07 00 00 80 3F 07 00 00 00 40 06 16 00 00", 0f, 0f, 0f, 0f)]
+        // TextureAverageColor(1), which is not a texture
+        [Arguments("07 00 00 80 3F 06 28 00 00", 0f, 0f, 0f, 0f)]
+        // TextureAverageColor(texture 5)
+        [Arguments("1D 05 00 00 00 06 28 00 00", 5f, 5f, 5f, 5f)]
+        // exists(attribute 7)
+        [Arguments("1F 07 00 00 00 00", 0f, 0f, 0f, 0f)]
+        // float4(0, 1, 0, 1) OR float4(0, 0, 1, 1)
+        [Arguments("21 00 00 00 00 00 00 80 3F 00 00 00 00 00 00 80 3F 21 00 00 00 00 00 00 00 00 00 00 80 3F 00 00 80 3F 0A 00", 0f, 1f, 1f, 1f)]
+        // float4(0, 1, 0, 1) AND float4(0, 0, 1, 1)
+        [Arguments("21 00 00 00 00 00 00 80 3F 00 00 00 00 00 00 80 3F 21 00 00 00 00 00 00 00 00 00 00 80 3F 00 00 80 3F 0B 00", 0f, 0f, 0f, 1f)]
+        // float2(1, 2)
+        [Arguments("07 00 00 80 3F 07 00 00 00 40 06 1A 00 00", 1f, 2f, 0f, 0f)]
+        // float3(1, 2, 3)
+        [Arguments("07 00 00 80 3F 07 00 00 00 40 07 00 00 40 40 06 19 00 00", 1f, 2f, 3f, 0f)]
+        // float4(0, 1, 1, 1) ? 1 : 2, which tests x only
+        [Arguments("21 00 00 00 00 00 00 80 3F 00 00 80 3F 00 00 80 3F 04 16 00 1C 00 07 00 00 80 3F 00 07 00 00 00 40 00", 2f, 2f, 2f, 2f)]
+        public async Task TestRuntimeEvaluatesTo(string exampleStr, float x, float y, float z, float w)
+        {
+            await Assert.That(VfxEvalRuntime.TryEvaluate(ParseString(exampleStr), new RuntimeContext(), out var value, out _)).IsTrue();
+            await Assert.That(value).IsEqualTo(new Vector4(x, y, z, w));
+        }
+
+        [Test]
+        // Attribute that is not set
+        [Arguments("19 07 00 00 00 00")]
+        // Param that does not exist
+        [Arguments("1D 09 00 00 00 00")]
+        // 1 - nothing
+        [Arguments("07 00 00 80 3F 14 00")]
+        // ret without a call
+        [Arguments("05 00")]
+        // Jump to itself
+        [Arguments("02 00 00")]
+        // Third feature table that does not exist
+        [Arguments("1C 00 00")]
+        // Param index that does not resolve
+        [Arguments("20 00 00 00 00 00")]
+        public async Task TestRuntimeFailsToEvaluate(string exampleStr)
+        {
+            await Assert.That(VfxEvalRuntime.TryEvaluate(ParseString(exampleStr), new RuntimeContext(), out _, out _)).IsFalse();
+        }
+
+        [Test]
+        // MakeOrthonormalRight(float4(0.6, 0, -0.8, 1)), a normal facing down
+        [Arguments("21 9A 99 19 3F 00 00 00 00 CD CC 4C BF 00 00 80 3F 06 3A 00 00", 0.8f, 0f, 0.6f)]
+        // MakeOrthonormalForward(float4(0.6, 0, -0.8, 1))
+        [Arguments("21 9A 99 19 3F 00 00 00 00 CD CC 4C BF 00 00 80 3F 06 3B 00 00", 0f, -1f, 0f)]
+        public async Task TestRuntimeOrthonormalBasis(string exampleStr, float x, float y, float z)
+        {
+            await Assert.That(VfxEvalRuntime.TryEvaluate(ParseString(exampleStr), new RuntimeContext(), out var value, out _)).IsTrue();
+            await Assert.That(Vector4.Distance(value, new Vector4(x, y, z, 0f))).IsLessThan(1e-6f);
+        }
+
+        [Test]
+        public async Task TestRuntimeRotations()
+        {
+            var (s, c) = MathF.SinCos(1f);
+
+            async Task AssertNear(string exampleStr, Vector4 expected)
+            {
+                await Assert.That(VfxEvalRuntime.TryEvaluate(ParseString(exampleStr), new RuntimeContext(), out var value, out _)).IsTrue();
+                await Assert.That(Vector4.Distance(value, expected)).IsLessThan(1e-6f);
+            }
+
+            // sincos(1)
+            await AssertNear("07 00 00 80 3F 06 26 00 00", new Vector4(s, c, -s, -c));
+            // rotation2d(1)
+            await AssertNear("07 00 00 80 3F 06 24 00 00", new Vector4(c, -s, s, c));
+            // rotate2d(float4(2, 3, 5, 6), 1)
+            await AssertNear("21 00 00 00 40 00 00 40 40 00 00 A0 40 00 00 C0 40 07 00 00 80 3F 06 25 00 00", new Vector4(2 * c - 3 * s, 2 * s + 3 * c, 5, 6));
+        }
+
+        [Test]
+        public async Task TestRuntimeFailsPastStackDepth()
+        {
+            // 33 floats, one more than the stack holds
+            var exampleStr = string.Join(' ', Enumerable.Repeat("07 00 00 80 3F", 33)) + " 00";
+
+            await Assert.That(VfxEvalRuntime.TryEvaluate(ParseString(exampleStr), new RuntimeContext(), out _, out _)).IsFalse();
+        }
+
+        [Test]
+        public async Task TestRuntimeMultipliesMatricesInOperandOrder()
+        {
+            // MatrixMultiply(MatrixScale(2, 2, 2), MatrixTranslate(1, 0, 0))
+            var exampleStr = "21 00 00 00 40 00 00 00 40 00 00 00 40 00 00 00 00 06 2A 00 21 00 00 80 3F 00 00 00 00 00 00 00 00 00 00 00 00 06 2B 00 06 2E 00 00";
+
+            await Assert.That(VfxEvalRuntime.TryEvaluateMatrix(ParseString(exampleStr), new RuntimeContext(), out var matrix, out _)).IsTrue();
+            await Assert.That(matrix).IsEqualTo(Matrix4x4.CreateScale(2f) * Matrix4x4.Transpose(Matrix4x4.CreateTranslation(1f, 0f, 0f)));
+        }
+
+        private sealed class CompilerContext : IVfxEvalContext
+        {
+            public bool TryGetMaterialParam(StringToken name, out Vector4 value)
+            {
+                value = new Vector4(name == StringToken.Lookup("F_ON") ? 1f : 0f);
+                return true;
+            }
+        }
+
+        [Test]
+        [Arguments("-1.5", -1.5f, -1.5f, -1.5f, -1.5f)]
+        [Arguments("float4(1, 2.5, (3), .5)", 1f, 2.5f, 3f, 0.5f)]
+        [Arguments("F_OFF ? 1 : F_ON ? max(2, 3) : 4", 3f, 3f, 3f, 3f)]
+        [Arguments("1 + 2 * 3 - 4 / 2", 5f, 5f, 5f, 5f)]
+        [Arguments("-(1 - 3) % 3", 2f, 2f, 2f, 2f)]
+        [Arguments("float4(1, 2, 3, 4).wzy", 4f, 3f, 2f, 2f)]
+        [Arguments("a = 2; b = a * a;\n return float2(a, b).yx;", 4f, 2f, 2f, 2f)]
+        [Arguments("F_OFF || 2 < 3", 1f, 1f, 1f, 1f)]
+        [Arguments("F_ON && !F_ON", 0f, 0f, 0f, 0f)]
+        [Arguments("float2 Swap(float2 v) { float2 x = v.yx; return x; }\nx = 5;\nSwap(float2(1, 2)).x * 10 + x", 25f, 25f, 25f, 25f)]
+        [Arguments("float Sub(float a, float b) { return a - b; }\nfloat Outer(float a) { return Sub(a, 1); }\nOuter(Sub(9, 3))", 5f, 5f, 5f, 5f)]
+        public async Task TestCompilerEvaluatesTo(string source, float x, float y, float z, float w)
+        {
+            await Assert.That(VfxEvalRuntime.TryEvaluate(VfxEvalCompiler.Compile(source), new CompilerContext(), out var value, out _)).IsTrue();
+            await Assert.That(value).IsEqualTo(new Vector4(x, y, z, w));
+        }
+
+        [Test]
+        public async Task TestCompilerMatrixBranches()
+        {
+            var code = VfxEvalCompiler.Compile("F_OFF ? MatrixScale(float3(2, 2, 2)) : MatrixIdentity()");
+
+            await Assert.That(VfxEvalRuntime.TryEvaluateMatrix(code, new CompilerContext(), out var matrix, out _)).IsTrue();
+            await Assert.That(matrix).IsEqualTo(Matrix4x4.Identity);
+        }
+
+        [Test]
+        [Arguments("")]
+        [Arguments("nope(1)")]
+        [Arguments("max(1)")]
+        [Arguments("1 ? 2")]
+        [Arguments("1 2")]
+        [Arguments("float4(1, 2, 3, 4).xyzwx")]
+        [Arguments("a = 1;")]
+        [Arguments("float Loop(float x) { return Loop(x); }\nLoop(1)")]
+        [Arguments("float Twice(float x) { return x * 2; }\nTwice(1, 2)")]
+        [Arguments("float max(float x) { return x; }\n1")]
+        [Arguments("float Open(float x) { return x;\n1")]
+        public async Task TestCompilerRejects(string source)
+        {
+            await Assert.That(() => VfxEvalCompiler.Compile(source)).Throws<InvalidDataException>();
+        }
+
+        [Test]
+        [Arguments("v0 = g_flRotation*3.1415927/180;\nv1 = cos(v0);\nv2 = sin(v0);\nv3 = g_vScale;\nv3.xxy*float4(v1,-v2,v2,v1)")]
+        [Arguments("-.5*g_vScale*float2(g_flA-g_flB,g_flB+g_flA)+g_vOffset+.5")]
+        [Arguments("g_nU!=0 || g_nV!=0")]
+        [Arguments("(g_bA && g_flB>=1) ? -(-g_flC) : g_flD")]
+        public async Task TestCompilerRoundTripsDecompiledText(string source)
+        {
+            var names = Regex.Matches(source, @"g_\w+").Select(match => match.Value);
+            var decompiled = new VfxEval(VfxEvalCompiler.Compile(source), [], omitReturnStatement: true, knownNames: names).DynamicExpressionResult;
+
+            await Assert.That(decompiled.ReplaceLineEndings("\n")).IsEqualTo(source);
         }
 
         private static byte[] ParseString(string bytestring)

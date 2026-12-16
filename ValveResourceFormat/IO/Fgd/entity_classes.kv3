@@ -32,6 +32,7 @@
 				"snd_opvar_set_aabb",
 				"snd_opvar_set_obb:570",
 				"snd_opvar_set_path_corner",
+				"snd_opvar_set_mesh",
 				"snd_opvar_set_auto_room",
 				"snd_opvar_set_dome",
 				"snd_opvar_set_wind_obb",
@@ -267,6 +268,7 @@
 				"visibility_hint:570",
 				"info_visibility_box:570",
 				"info_cull_triangles",
+				"func_lightmesh",
 				"path_node_generic",
 				"path_generic",
 				"path_simple",
@@ -280,6 +282,12 @@
 				"commentary_auto",
 				"point_commentary_node",
 				"point_nav_walkable",
+				"path_node_mover",
+				"path_mover",
+				"path_mover_entity_spawner",
+				"func_mover_router",
+				"point_mover_path_transition_helper",
+				"func_mover",
 				"worldspawn",
 				"ent_dota_game_events",
 				"dota_displacement_visibility",
@@ -333,7 +341,7 @@
 				"npc_dota_unit_templar_gate",
 				"npc_dota_base_blocker",
 				"npc_dota_lantern",
-				"npc_dota_unit_item_stone_of_recall",
+				"npc_dota_stone_of_recall",
 				"npc_dota_xp_fountain",
 				"npc_dota_launchpad",
 				"ent_dota_shop",
@@ -349,6 +357,7 @@
 				"trigger_shop",
 				"trigger_no_wards",
 				"trigger_boss_attackable",
+				"trigger_roshan_obstruction",
 				"npc_dota_scripted_spawner",
 				"dota_item_spawner",
 				"trigger_hero",
@@ -376,6 +385,7 @@
 				"dota_whack_a_mole_effects",
 				"dota_crate_drop_effects",
 				"dota_dc_murder_of_crows",
+				"func_dota_nav_blocker",
 			]
 		},
 		{
@@ -532,7 +542,7 @@
 				"phys_torque",
 				"phys_motor",
 				"phys_magnet",
-				"prop_static:570",
+				"prop_static:730",
 				"prop_dynamic:570",
 				"prop_dynamic_override:570",
 				"prop_physics_override",
@@ -3835,9 +3845,6 @@
 			helpers = 
 			[
 				{
-					name = "sphere"
-				},
-				{
 					name = "box_oriented"
 					metadata = 
 					{
@@ -4290,6 +4297,11 @@
 			kind = "solid"
 		},
 		{
+			name = "func_dota_nav_blocker"
+			kind = "solid"
+			auto_apply_material = "materials/tools/toolsclip.vmat"
+		},
+		{
 			name = "func_dry_erase_board"
 			kind = "solid"
 		},
@@ -4339,6 +4351,11 @@
 			name = "func_ladderendpoint"
 			mins = [ -16.0, -16.0, 0.0 ]
 			maxs = [ 16.0, 16.0, 72.0 ]
+		},
+		{
+			name = "func_lightmesh"
+			kind = "solid"
+			auto_apply_material = "materials/tools/toolslightmesh.vmat"
 		},
 		{
 			name = "func_lod"
@@ -4395,6 +4412,37 @@
 				},
 			]
 			id = "func_movelinear:570"
+		},
+		{
+			name = "func_mover"
+			kind = "solid"
+			helpers = 
+			[
+				{
+					name = "drawangles_local"
+					metadata = 
+					{
+						angles_key = "movedir"
+					}
+				},
+				{
+					name = "mover_helper"
+				},
+				{
+					name = "vecline_local"
+					arguments = 
+					[
+						"offset_from_path",
+						"255",
+						"255",
+						"128",
+						"hideifzero",
+					]
+				},
+			]
+		},
+		{
+			name = "func_mover_router"
 		},
 		{
 			name = "func_nav_blocker"
@@ -9609,6 +9657,20 @@
 			name = "npc_dota_spawner_good_top"
 		},
 		{
+			name = "npc_dota_stone_of_recall"
+			helpers = 
+			[
+				{
+					name = "studioprop"
+				},
+			]
+			preview_animation_keys = 
+			[
+				"StartingAnim",
+				"IdleAnim",
+			]
+		},
+		{
 			name = "npc_dota_tower"
 			helpers = 
 			[
@@ -9638,20 +9700,6 @@
 						"200",
 					]
 				},
-			]
-		},
-		{
-			name = "npc_dota_unit_item_stone_of_recall"
-			helpers = 
-			[
-				{
-					name = "studioprop"
-				},
-			]
-			preview_animation_keys = 
-			[
-				"StartingAnim",
-				"IdleAnim",
 			]
 		},
 		{
@@ -10276,12 +10324,92 @@
 			kind = "path"
 		},
 		{
+			name = "path_mover"
+			kind = "path"
+		},
+		{
+			name = "path_mover_entity_spawner"
+			helpers = 
+			[
+				{
+					name = "selected_line"
+					arguments = 
+					[
+						"255",
+						"255",
+						"255",
+						"targetname",
+						"entity_template01",
+					]
+				},
+				{
+					name = "selected_line"
+					arguments = 
+					[
+						"255",
+						"255",
+						"255",
+						"targetname",
+						"entity_template02",
+					]
+				},
+				{
+					name = "selected_line"
+					arguments = 
+					[
+						"255",
+						"255",
+						"255",
+						"targetname",
+						"entity_template03",
+					]
+				},
+				{
+					name = "selected_line"
+					arguments = 
+					[
+						"255",
+						"255",
+						"255",
+						"targetname",
+						"entity_template04",
+					]
+				},
+				{
+					name = "selected_line"
+					arguments = 
+					[
+						"255",
+						"255",
+						"255",
+						"targetname",
+						"path_mover_name",
+					]
+				},
+			]
+		},
+		{
 			name = "path_node_cable"
 			kind = "path_node"
 		},
 		{
 			name = "path_node_generic"
 			kind = "path_node"
+		},
+		{
+			name = "path_node_mover"
+			kind = "path_node"
+			helpers = 
+			[
+				{
+					name = "editormodel"
+					arguments = 
+					[
+						"models/editor/axis_helper_thick",
+						"hideininactiveinstance",
+					]
+				},
+			]
 		},
 		{
 			name = "path_node_particle_rope"
@@ -11156,6 +11284,9 @@
 			name = "point_message"
 			mins = [ -8.0, -8.0, -8.0 ]
 			maxs = [ 8.0, 8.0, 8.0 ]
+		},
+		{
+			name = "point_mover_path_transition_helper"
 		},
 		{
 			name = "point_nav_walkable"
@@ -12795,6 +12926,56 @@
 					name = "sphere"
 					arguments = 
 					[
+						"grass_exclusion_radius",
+						"100",
+						"200",
+						"100",
+						"singleSelect",
+					]
+					metadata = 
+					{
+					}
+				},
+				{
+					name = "sphere"
+					arguments = 
+					[
+						"fademaxdist",
+						"200",
+						"200",
+						"200",
+					]
+				},
+				{
+					name = "model"
+					metadata = 
+					{
+						static = true
+						extra_vertex_data = true
+					}
+				},
+			]
+			id = "prop_static:570"
+		},
+		{
+			name = "prop_static"
+			helpers = 
+			[
+				{
+					name = "line"
+					arguments = 
+					[
+						"255",
+						"0",
+						"255",
+						"targetname",
+						"cubemap",
+					]
+				},
+				{
+					name = "sphere"
+					arguments = 
+					[
 						"fademindist",
 						"200",
 						"200",
@@ -12831,7 +13012,7 @@
 					}
 				},
 			]
-			id = "prop_static:570"
+			id = "prop_static:730"
 		},
 		{
 			name = "prop_vehicle_apc"
@@ -13507,6 +13688,30 @@
 						"250",
 						"101",
 						"252",
+					]
+				},
+			]
+		},
+		{
+			name = "snd_opvar_set_mesh"
+			helpers = 
+			[
+				{
+					name = "iconsprite"
+					arguments = 
+					[
+						"editor/snd_opvar_set.vmat",
+					]
+				},
+				{
+					name = "line"
+					arguments = 
+					[
+						"255",
+						"255",
+						"255",
+						"targetname",
+						"meshEntityName",
 					]
 				},
 			]
@@ -14214,6 +14419,11 @@
 		},
 		{
 			name = "trigger_resource_analyzer"
+			kind = "solid"
+			auto_apply_material = "materials/tools/toolstrigger.vmat"
+		},
+		{
+			name = "trigger_roshan_obstruction"
 			kind = "solid"
 			auto_apply_material = "materials/tools/toolstrigger.vmat"
 		},

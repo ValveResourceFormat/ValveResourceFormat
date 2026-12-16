@@ -65,6 +65,12 @@ namespace ValveResourceFormat.Renderer.Shaders
 
         private readonly RendererContext RendererContext;
 
+        /// <summary>A <c>/* Expressions</c> block of uniform assignments in a shader file.</summary>
+        /// <param name="Source">The statements between the comment markers.</param>
+        /// <param name="File">The shader file the block is in.</param>
+        /// <param name="Line">The line of the first statement.</param>
+        public readonly record struct ExpressionBlock(string Source, string File, int Line);
+
         /// <summary>
         /// Preprocessed shader source with defines, uniforms, and compiled stage code.
         /// </summary>
@@ -103,6 +109,15 @@ namespace ValveResourceFormat.Renderer.Shaders
             /// <summary>Gets the set of uniform names annotated with <c>// SrgbRead(true)</c>.</summary>
             public HashSet<string> SrgbUniforms { get; } = [];
 
+            /// <summary>Gets the <c>/* Expressions</c> blocks of the shader files.</summary>
+            public List<ExpressionBlock> ExpressionBlocks { get; } = [];
+
+            /// <summary>Gets the compiled expressions of the uniforms the expressions blocks assign.</summary>
+            public Dictionary<string, byte[]> Expressions { get; } = [];
+
+            /// <summary>Gets or sets the inputs the expressions blocks declare, never bound.</summary>
+            public GlobalsLayout ExpressionInputs { get; set; } = GlobalsLayout.Empty;
+
             /// <summary>Gets the set of sampler uniform names annotated with <c>// Sampler(UserConfig)</c>.</summary>
             public HashSet<string> SamplerUserConfigUniforms { get; } = [];
 
@@ -136,9 +151,8 @@ namespace ValveResourceFormat.Renderer.Shaders
                     {
                         GetOrParseShader(shader);
                     }
-                    catch (Exception e)
+                    catch (Exception)
                     {
-                        Console.Error.WriteLine(e.ToString());
                         Parser.ClearBuilder();
 
 #if DEBUG
@@ -197,14 +211,17 @@ namespace ValveResourceFormat.Renderer.Shaders
 
         /// <summary>
         /// Collects the link status of every shader loaded so far, which loading does not wait for.
-        /// Until this runs a shader is linked by the first draw that uses it, and a draw call is queued before that
-        /// happens: run it before rendering a frame that has to see each shader's final state, such as a pre-warm
+        /// Until this runs, a shader is linked by the first draw that uses it, and the draw call is already queued
+        /// by then. Run it before rendering a frame that has to see each shader's final state, such as a pre-warm
         /// pass. Must be called on the thread holding the GL context.
         /// </summary>
+        /// <exception cref="OperationCanceledException">Loading was cancelled.</exception>
         public void LinkLoadedShaders()
         {
             foreach (var shader in CachedShaders.Values)
             {
+                RendererContext.CancellationToken.ThrowIfCancellationRequested();
+
                 shader.EnsureLoaded();
             }
         }
@@ -262,12 +279,19 @@ namespace ValveResourceFormat.Renderer.Shaders
 
                 var nameWithExtension = $"{shaderFileName}.{extension}.slang";
 
-                var shaderSource = parser.PreprocessShader(nameWithExtension, parsedData);
-                parsedData.Sources[@type] = shaderSource;
-                parser.ClearBuilder();
+                // Cleared even when a stage fails, as the parser is reused for every shader of this thread
+                try
+                {
+                    parsedData.Sources[@type] = parser.PreprocessShader(nameWithExtension, parsedData);
+                }
+                finally
+                {
+                    parser.ClearBuilder();
+                }
             }
 
             parsedData.GlobalsLayout = GlobalsLayout.Build(parsedData.GlobalsDeclarations);
+            ShaderParser.CompileExpressions(parsedData);
 
             return parsedData;
         }
@@ -289,7 +313,7 @@ namespace ValveResourceFormat.Renderer.Shaders
                 foreach (var (stage, source) in sources)
                 {
                     shaderObjects[s] = GraphicsDevice.CreateShader(stage, shaderFileName);
-                    shaderSources[s] = source!;
+                    shaderSources[s] = source;
                     s++;
                 }
 
@@ -318,10 +342,12 @@ namespace ValveResourceFormat.Renderer.Shaders
                     UniformNames = parsedData.Uniforms,
                     SrgbUniforms = parsedData.SrgbUniforms,
                     SamplerUserConfigUniforms = parsedData.SamplerUserConfigUniforms,
+                    Expressions = parsedData.Expressions,
+                    ExpressionInputs = parsedData.ExpressionInputs,
                     RepresentativeTexture = parsedData.RepresentativeTexture,
 
-                    // Copied, because the parsed data is shared by every variant of this shader while the
-                    // linker trims each variant's own set down to what its combos kept.
+                    // Copied, because the parsed data is shared by every variant of this shader, and the
+                    // linker trims the set of each variant to the samplers its combos keep.
                     ReservedTexturesUsed = [.. parsedData.ReservedTextures],
                 };
 
@@ -474,7 +500,9 @@ namespace ValveResourceFormat.Renderer.Shaders
                 var errorMessage = $"{info}\n({shaderFile}, original={originalShaderName})";
                 annotation += $"title={nameof(ShaderCompilerException)}::{errorMessage.Replace("\n", "%0A", StringComparison.Ordinal).Replace("\r", "%0D", StringComparison.Ordinal)}";
 
+#pragma warning disable RS0030 // GitHub Actions reads the annotation from stdout
                 Console.WriteLine(annotation);
+#pragma warning restore RS0030
             }
 #endif
 
@@ -506,7 +534,7 @@ namespace ValveResourceFormat.Renderer.Shaders
 
         /// <summary>The file extension used to identify vertex shader entry points (<c>.vert.slang</c>).</summary>
         public const string ShaderFileExtension = ".vert.slang";
-        // No longer used by the renderer itself, kept so that names that were required before still resolve
+        // Legacy prefix of renderer shader names, stripped so that those names still resolve
         const string VrfInternalShaderPrefix = "vrf.";
         private const string CoreShaderFolder = "core";
         private const string FallbackShaderFile = "fallback";
@@ -551,12 +579,12 @@ namespace ValveResourceFormat.Renderer.Shaders
         }
 
         /// <summary>
-        /// The game folders searched, in this order, for a shader the folder of the current game does not have. The
-        /// games first are the ones whose files draw an unknown game and a game without a file best.
+        /// The game folders searched, in this order, for a shader the folder of the current game does not have.
+        /// Earlier games are the best match for an unknown game and for a game without a file of its own.
         /// </summary>
         public static readonly IReadOnlyList<Game> GameFallbackOrder =
         [
-            Game.Dota, Game.Csgo, Game.Citadel, Game.Hlx, Game.Steampal, Game.Steamtours, Game.Hlvr,
+            Game.Dota, Game.Csgo, Game.Citadel, Game.Hlx, Game.Steampal, Game.Vr, Game.Steamtours, Game.Hlvr,
         ];
 
         // The shaders of a game are in the folder named after its Game member in lowercase, which is its mod folder
@@ -692,8 +720,7 @@ namespace ValveResourceFormat.Renderer.Shaders
             hash.Append(MemoryMarshal.AsBytes(shaderName.AsSpan()));
             hash.Append(MemoryMarshal.AsBytes(shaderFileName.AsSpan()));
 
-            Span<byte> valueSpan = stackalloc byte[1];
-            valueSpan[0] = (byte)game;
+            Span<byte> valueSpan = [(byte)game];
             hash.Append(valueSpan);
 
             var argsOrdered = SortAndFilterArguments(defines, arguments);

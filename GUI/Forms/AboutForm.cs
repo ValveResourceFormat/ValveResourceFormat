@@ -18,6 +18,7 @@ namespace GUI.Forms
     partial class AboutForm : ThemedForm
     {
         public const string DiscordUrl = "https://discord.gg/s9QQ7Wg7r4";
+        public const string IssuesUrl = "https://github.com/ValveResourceFormat/ValveResourceFormat/issues";
 
         public AboutForm()
         {
@@ -46,17 +47,34 @@ namespace GUI.Forms
             updateChannelComboBox.Items.AddRange(Enum.GetNames<Settings.UpdateChannel>());
             updateChannelComboBox.SelectedIndex = (int)Settings.Config.Update.Channel;
 
-            CheckForUpdates();
+            if (UpdateInstaller.InstalledVersionText != null)
+            {
+                OnUpdateChecked();
+                return;
+            }
+
+            CheckForUpdates(fetchAgain: true);
         }
 
-        private async void CheckForUpdates()
+        private async void CheckForUpdates(bool fetchAgain)
         {
-            newVersionLabel.Text = "Checking for updates…";
+            // The previous result stays visible until the check completes
+            if (UpdateChecker.Offer != null)
+            {
+                OnUpdateChecked();
+            }
+            else
+            {
+                newVersionLabel.Text = "Checking for updates…";
+            }
+
+            downloadButton.Text = "Checking for updates…";
             downloadButton.Enabled = false;
 
             try
             {
-                await UpdateChecker.CheckForUpdates().ConfigureAwait(true);
+                var check = fetchAgain ? UpdateChecker.RecheckForUpdates() : UpdateChecker.CheckForUpdates();
+                await check.ConfigureAwait(true);
             }
             catch (Exception ex)
             {
@@ -66,6 +84,7 @@ namespace GUI.Forms
                 if (!IsDisposed)
                 {
                     newVersionLabel.Text = message;
+                    downloadButton.Text = "Not available";
                 }
 
                 return;
@@ -80,35 +99,56 @@ namespace GUI.Forms
         private void OnUpdateChecked()
         {
             var installed = UpdateInstaller.InstalledVersionText;
-            var newVersion = UpdateChecker.NewVersionText;
+            var offer = UpdateChecker.Offer;
+            var build = offer?.Build;
+            var newVersion = build?.Text ?? "Not available";
 
-            if (installed != null)
+            if (UpdateChecker.GetUpdateStatus() == UpdateChecker.UpdateStatus.LocalBuild)
+            {
+                newVersionLabel.Text = ":)";
+                downloadButton.Text = "Up to date";
+                downloadButton.Enabled = false;
+            }
+            else if (installed != null)
             {
                 newVersionLabel.Text = $"{installed} (installed)";
                 downloadButton.Text = "Restart to update";
                 downloadButton.Enabled = true;
             }
-            else if (UpdateChecker.IsNewVersionAvailable)
+            else if (offer != null && offer.IsNewVersionAvailable)
             {
                 newVersionLabel.Text = newVersion;
-                downloadButton.Text = UpdateChecker.IsNewer
-                    ? $"Download {newVersion}"
-                    : $"Switch to {(UpdateChecker.IsNewVersionStableBuild ? "stable " : "")}{newVersion}";
+
+                if (offer.IsNewer)
+                {
+                    downloadButton.Text = $"Download {newVersion}";
+                }
+                else
+                {
+                    var switchTarget = build?.Channel == Settings.UpdateChannel.Stable ? $"stable {newVersion}" : newVersion;
+                    downloadButton.Text = $"Switch to {switchTarget}";
+                }
+
                 downloadButton.Enabled = true;
             }
             else
             {
                 newVersionLabel.Text = newVersion;
-                downloadButton.Text = UpdateChecker.NewVersion == null ? "Not available" : "Up to date";
+                downloadButton.Text = build == null ? "Not available" : "Up to date";
                 downloadButton.Enabled = false;
             }
 
-            // Switching channels would not change what the pending restart installs
-            updateChannelComboBox.Enabled = installed == null;
-
-            if (!string.IsNullOrEmpty(UpdateChecker.ReleaseNotesUrl))
+            if (UpdateInstaller.IsInstalling)
             {
-                viewReleaseNotesButton.Text = $"View release notes for {UpdateChecker.ReleaseNotesVersion}";
+                downloadButton.Enabled = false;
+            }
+
+            // Switching channels would not affect an installed update awaiting restart or an install in progress
+            updateChannelComboBox.Enabled = installed == null && !UpdateInstaller.IsInstalling;
+
+            if (offer != null && !string.IsNullOrEmpty(offer.ReleaseNotesUrl))
+            {
+                viewReleaseNotesButton.Text = $"View release notes for {offer.ReleaseNotesVersion}";
             }
         }
 
@@ -135,7 +175,7 @@ namespace GUI.Forms
 
             using var form = new ThemedForm
             {
-                Text = "Third party licenses",
+                Text = "Third-party licenses",
                 Icon = Icon,
                 StartPosition = FormStartPosition.CenterParent,
                 ShowInTaskbar = false,
@@ -149,22 +189,24 @@ namespace GUI.Forms
 
         private void OnViewReleaseNotesButtonClick(object sender, EventArgs e)
         {
-            OpenUrl(UpdateChecker.ReleaseNotesUrl ?? "https://github.com/ValveResourceFormat/ValveResourceFormat/releases");
+            OpenUrl(UpdateChecker.Offer?.ReleaseNotesUrl ?? "https://s2v.app/release/");
         }
 
         private async void OnDownloadButtonClick(object sender, EventArgs e)
         {
             if (UpdateInstaller.InstalledVersionText != null)
             {
-                UpdateInstaller.Restart();
+                Program.Restart(Environment.ProcessPath!);
                 return;
             }
 
-            downloadButton.Enabled = false;
-
             try
             {
-                await UpdateInstaller.InstallAsync(this).ConfigureAwait(true);
+                // Returns at its first await, by which time the install is marked as running
+                var install = UpdateInstaller.InstallAsync(this);
+                OnUpdateChecked();
+
+                await install.ConfigureAwait(true);
             }
             catch (Exception ex)
             {
@@ -199,7 +241,7 @@ namespace GUI.Forms
 
             Settings.Config.Update.Channel = (Settings.UpdateChannel)updateChannelComboBox.SelectedIndex;
 
-            CheckForUpdates();
+            CheckForUpdates(fetchAgain: false);
         }
 
         /// <summary>

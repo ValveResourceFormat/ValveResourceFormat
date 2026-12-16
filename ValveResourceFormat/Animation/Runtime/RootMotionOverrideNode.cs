@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using ValveResourceFormat.Serialization.KeyValues;
 
 namespace ValveResourceFormat.Animation
 {
@@ -210,10 +209,7 @@ namespace ValveResourceFormat.Animation
                 if (maxLinearVelocity >= 0f)
                 {
                     var maxLinearValue = ctx.DeltaTime * maxLinearVelocity;
-                    if (translation.LengthSquared() > maxLinearValue * maxLinearValue)
-                    {
-                        translation = Vector3.Normalize(translation) * maxLinearValue;
-                    }
+                    translation = MathUtils.ClampLength(translation, maxLinearValue);
                 }
 
                 adjustedDisplacementDelta.Position = translation;
@@ -276,7 +272,7 @@ namespace ValveResourceFormat.Animation
         {
             var result = base.Update(ctx, updateRange);
 
-            // Valve addition: an optional enable input bypasses the override
+            // An optional enable input bypasses the override
             if (EnabledNode == null || EnabledNode.GetValue(ctx))
             {
                 // Always modify root motion even if the child is invalid

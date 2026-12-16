@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using OpenTK.Graphics.OpenGL;
 using ValveResourceFormat.Renderer.SceneEnvironment;
-using ValveResourceFormat.Renderer.World;
 
 namespace ValveResourceFormat.Renderer.SceneNodes
 {
@@ -49,14 +48,13 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         public LightProbeSampleGridSceneNode(Scene scene, SceneLightProbe probe, ReadOnlySpan<Vector3> localSamples)
             : base(scene)
         {
-            LightProbeBinding = probe;
-            LightProbeVolumePrecomputedHandshake = probe.LightProbeVolumePrecomputedHandshake;
+            LightingCache = new SceneNodeLightingCache { LightProbe = probe };
 
             sampleBounds = probe.LocalBoundingBox;
             Transform = probe.Transform;
             SampleSize = 4f;
 
-            // Added after the scene assigned environment maps to its nodes, so the grid picks its own
+            // The scene already assigned environment maps to its nodes, so pick the grid's environment maps here
             Scene.UpdateNodeEnvironmentMaps(this);
 
             sampleCount = localSamples.Length;
@@ -79,7 +77,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             }
 
             shader.Use();
-            shader.SetUniform1("uObjectIndex", Id);
+            shader.SetUniform("g_nSceneObjectIndex", Id);
             shader.SetUniform("g_flSampleSize", SampleSize);
             shader.SetUniform("g_flNearPlane", context.Camera.NearPlane);
             shader.SetUniform("g_vAlbedo", Albedo.ToLinearColor().AsVector3());

@@ -1,7 +1,7 @@
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
-using ValveKeyValue;
 using ValveResourceFormat.Blocks;
 using ValveResourceFormat.Renderer.Decals;
 using ValveResourceFormat.Renderer.SceneNodes;
@@ -18,8 +18,15 @@ namespace ValveResourceFormat.Renderer.World
         private readonly WorldNode node;
         private readonly ResourceExtRefList? externalReferences;
         private readonly RendererContext RendererContext;
-        /// <summary>Gets the layer names defined in this world node.</summary>
-        public IReadOnlyList<string> LayerNames { get; }
+        private static readonly ImmutableArray<WorldLayer> NoLayerList = [WorldLayer.NoLayer];
+        private readonly ImmutableArray<WorldLayer>[] SingleLayerLists;
+        /// <summary>Gets the layers defined in this world node, in the order its objects index them.</summary>
+        public ImmutableArray<WorldLayer> Layers { get; }
+
+        private AABB? bounds;
+
+        /// <summary>Gets the bounds of the objects loaded from the world node, or an empty box before any are loaded.</summary>
+        public AABB Bounds => bounds ?? default;
 
         /// <summary>
         /// Initializes a new <see cref="WorldNodeLoader"/> for the given world node.
@@ -32,20 +39,8 @@ namespace ValveResourceFormat.Renderer.World
             this.node = node;
             this.externalReferences = externalReferences;
             RendererContext = rendererContext;
-            LayerNames = node.LayerNames;
-        }
-
-        // World NoShadows means a baked shadow, dynamic lights still need these casters
-        internal static ObjectTypeFlags ReadObjectFlags(KVObject data, string key)
-        {
-            var flags = data.GetEnumValue<ObjectTypeFlags>(key, normalize: true);
-
-            if ((flags & ObjectTypeFlags.NoShadows) != 0)
-            {
-                flags = (flags & ~ObjectTypeFlags.NoShadows) | ObjectTypeFlags.NoSunShadows;
-            }
-
-            return flags;
+            Layers = [.. node.LayerNames.Select(WorldLayer.Get)];
+            SingleLayerLists = [.. Layers.Select(static ImmutableArray<WorldLayer> (layer) => [layer])];
         }
 
         /// <summary>
@@ -59,7 +54,7 @@ namespace ValveResourceFormat.Renderer.World
 
             if (externalReferences is not null)
             {
-                Parallel.ForEach(externalReferences.ResourceRefInfoList, resourceReference =>
+                Parallel.ForEach(externalReferences.ResourceRefInfoList, new ParallelOptions { CancellationToken = RendererContext.CancellationToken }, resourceReference =>
                 {
                     var resource = RendererContext.FileLoader.LoadFileCompiled(resourceReference.Name);
                     if (resource is { DataBlock: Model model })
@@ -87,17 +82,25 @@ namespace ValveResourceFormat.Renderer.World
                 // m_vCubeMapOrigin in older files
                 var lightingOrigin = sceneObject.ContainsKey("m_vLightingOrigin") ? sceneObject.GetSubCollection("m_vLightingOrigin").ToVector3() : defaultLightingOrigin;
                 var overlayRenderOrder = sceneObject.GetInt32Property("m_nOverlayRenderOrder");
-                var cubeMapPrecomputedHandshake = sceneObject.GetInt32Property("m_nCubeMapPrecomputedHandshake");
-                var lightProbeVolumePrecomputedHandshake = sceneObject.GetInt32Property("m_nLightProbeVolumePrecomputedHandshake");
+                var handshakes = new PrecomputedLightingHandshakes(
+                    sceneObject.GetInt32Property("m_nCubeMapPrecomputedHandshake"),
+                    sceneObject.GetInt32Property("m_nLightProbeVolumePrecomputedHandshake"));
+                var lightGroup = sceneObject.GetUInt32Property("m_nLightGroup");
 
                 // sceneObject is SceneObject_t
                 var renderableModel = sceneObject.GetStringProperty("m_renderableModel");
                 var matrix = sceneObject.GetArray("m_vTransform").ToMatrix4x4() * root;
-                var flags = ReadObjectFlags(sceneObject, "m_nObjectTypeFlags");
+                var flags = sceneObject.GetEnumValue<ObjectTypeFlags>("m_nObjectTypeFlags", normalize: true);
                 var visClusters = node.GetSceneObjectVisClusters(sceneObject);
+                var isStatic = flags.HasFlag(ObjectTypeFlags.BlockLight)
+                    || (flags & (ObjectTypeFlags.RenderWithDynamic | ObjectTypeFlags.NeedsDynamicShadows)) == 0;
 
                 // Per-placement forced LoD baked by the compiler (-1 = automatic).
                 var lodOverride = sceneObject.GetInt32Property("m_nLODOverride", -1);
+
+                // An end distance of 0 or less never culls
+                var fadeEndDistance = sceneObject.GetFloatProperty("m_flFadeEndDistance");
+                var fadeEndDistanceSquared = fadeEndDistance > 0f ? fadeEndDistance * fadeEndDistance : float.MaxValue;
 
                 var tintColor = sceneObject.GetSubCollection("m_vTintColor").ToVector4();
                 if (tintColor.W == 0)
@@ -123,14 +126,15 @@ namespace ValveResourceFormat.Renderer.World
                     {
                         Transform = matrix,
                         TintAlpha = tintColor,
-                        LayerName = layerIndex > -1 ? LayerNames[layerIndex] : "No layer",
+                        Layers = layerIndex > -1 ? SingleLayerLists[layerIndex] : NoLayerList,
                         Name = renderableModel,
                         LightingOrigin = lightingOrigin == defaultLightingOrigin ? null : Vector3.Transform(lightingOrigin, root),
                         OverlayRenderOrder = overlayRenderOrder,
-                        CubeMapPrecomputedHandshake = cubeMapPrecomputedHandshake,
-                        LightProbeVolumePrecomputedHandshake = lightProbeVolumePrecomputedHandshake,
+                        LightingCache = SceneNodeLightingCache.FromHandshakes(handshakes),
+                        LightGroup = lightGroup,
                         Flags = flags,
                         PrecomputedVisClusters = visClusters,
+                        FadeEndDistanceSquared = fadeEndDistanceSquared,
                     };
 
                     if (lodOverride >= 0)
@@ -140,7 +144,8 @@ namespace ValveResourceFormat.Renderer.World
 
                     ApplyMaterialOverrides(modelNode, [.. materialOverrides[(uint)sceneObjectIndex]]);
                     extraVertexStreams.Apply(modelNode, (uint)sceneObjectIndex);
-                    scene.Add(modelNode, false);
+                    scene.Add(modelNode, !isStatic);
+                    IncludeBounds(modelNode);
                 }
 
                 var renderable = sceneObject.GetStringProperty("m_renderable");
@@ -160,15 +165,17 @@ namespace ValveResourceFormat.Renderer.World
                     {
                         Transform = matrix,
                         TintAlpha = tintColor,
-                        LayerName = layerIndex > -1 ? LayerNames[layerIndex] : "No layer",
+                        Layers = layerIndex > -1 ? SingleLayerLists[layerIndex] : NoLayerList,
                         Name = renderable,
-                        CubeMapPrecomputedHandshake = cubeMapPrecomputedHandshake,
-                        LightProbeVolumePrecomputedHandshake = lightProbeVolumePrecomputedHandshake,
+                        LightingCache = SceneNodeLightingCache.FromHandshakes(handshakes),
+                        LightGroup = lightGroup,
                         Flags = flags,
                         PrecomputedVisClusters = visClusters,
+                        FadeEndDistanceSquared = fadeEndDistanceSquared,
                     };
 
-                    scene.Add(meshNode, false);
+                    scene.Add(meshNode, !isStatic);
+                    IncludeBounds(meshNode);
                 }
             }
 
@@ -190,14 +197,15 @@ namespace ValveResourceFormat.Renderer.World
                     var layerIndex = sceneObject.GetIntegerProperty("m_nLayer");
                     var aggregate = new SceneAggregate(scene, model)
                     {
-                        LayerName = LayerNames[(int)layerIndex],
+                        Layers = SingleLayerLists[(int)layerIndex],
                         Name = renderableModel,
-                        AllFlags = ReadObjectFlags(sceneObject, "m_allFlags"),
-                        AnyFlags = ReadObjectFlags(sceneObject, "m_anyFlags"),
+                        AllFlags = sceneObject.GetEnumValue<ObjectTypeFlags>("m_allFlags", normalize: true),
+                        AnyFlags = sceneObject.GetEnumValue<ObjectTypeFlags>("m_anyFlags", normalize: true),
                     };
 
                     scene.Add(aggregate, false);
                     aggregate.LoadFragments(sceneObject, root, node);
+                    IncludeBounds(aggregate);
                 }
             }
 
@@ -249,7 +257,7 @@ namespace ValveResourceFormat.Renderer.World
                 var tint = overlay.GetSubCollection("m_vTintColor").ToVector4();
                 tint = new Vector4(ColorSpace.SrgbGammaToLinear(tint.AsVector3()), tint.W);
 
-                // The transform places a box a unit on each side, which its width, height and depth stretch
+                // A unit cube scaled by the width, height and depth, then placed by the transform
                 var box = Matrix4x4.CreateScale(size) * overlay.GetSubCollection("m_transform").ToMatrix4x4() * root;
 
                 decals.Add(decal, box, tint, permanent: true);
@@ -263,30 +271,51 @@ namespace ValveResourceFormat.Renderer.World
                 return;
             }
 
-            var instancesByTint = clutter.Tiles
-                .SelectMany(tile => Enumerable.Range(tile.FirstInstance, tile.EndInstance - tile.FirstInstance).Select(instance => (Index: instance, Tile: tile)))
-                .GroupBy(instance => clutter.InstanceTints[instance.Index]);
+            // One node per tint, in the order the tints first appear
+            var instancesByTint = new Dictionary<Vector3, List<SceneClutter.Instance>>();
 
-            foreach (var instances in instancesByTint)
+            foreach (var tile in clutter.Tiles)
             {
-                var sceneInstances = instances
-                    .Select(instance => new SceneClutter.Instance(
-                        clutter.GetInstanceTransform(instance.Index) * root,
-                        clutter.InstanceScales[instance.Index],
-                        instance.Index - instance.Tile.FirstInstance,
-                        instance.Tile.EndInstance - instance.Tile.FirstInstance))
-                    .ToArray();
+                var tileInstanceCount = tile.EndInstance - tile.FirstInstance;
 
-                scene.Add(new SceneClutter(scene, model, clutter.MaterialGroup, clutter.BeginCullSize, clutter.EndCullSize, sceneInstances)
+                for (var i = tile.FirstInstance; i < tile.EndInstance; i++)
                 {
-                    LayerName = LayerNames[clutter.Layer],
+                    var tint = clutter.InstanceTints[i];
+
+                    if (!instancesByTint.TryGetValue(tint, out var instances))
+                    {
+                        instances = [];
+                        instancesByTint.Add(tint, instances);
+                    }
+
+                    instances.Add(new SceneClutter.Instance(
+                        clutter.GetInstanceTransform(i) * root,
+                        clutter.InstanceScales[i],
+                        i - tile.FirstInstance,
+                        tileInstanceCount));
+                }
+            }
+
+            foreach (var (tint, instances) in instancesByTint)
+            {
+                var clutterNode = new SceneClutter(scene, model, clutter.MaterialGroup, clutter.BeginCullSize, clutter.EndCullSize, [.. instances])
+                {
+                    Layers = SingleLayerLists[clutter.Layer],
                     Name = clutter.RenderableModel,
                     Flags = clutter.Flags,
                     AllFlags = clutter.Flags,
                     AnyFlags = clutter.Flags,
-                    Tint = instances.Key / 255f,
-                }, false);
+                    Tint = tint / 255f,
+                };
+
+                scene.Add(clutterNode, false);
+                IncludeBounds(clutterNode);
             }
+        }
+
+        private void IncludeBounds(SceneNode sceneNode)
+        {
+            bounds = bounds?.Union(sceneNode.BoundingBox) ?? sceneNode.BoundingBox;
         }
 
         private static void ApplyMaterialOverrides(ModelSceneNode modelNode, WorldNode.MaterialOverride[] materialOverrides)
@@ -346,10 +375,10 @@ namespace ValveResourceFormat.Renderer.World
                 foreach (var streamOverride in OverridesBySceneObject[sceneObjectIndex])
                 {
                     var stream = Streams.VertexBuffers[streamOverride.BufferIndex];
-                    var (_, drawCall) = FindDrawCall(modelNode, streamOverride.SubSceneObject, streamOverride.DrawCallIndex);
+                    var (mesh, drawCall) = FindDrawCall(modelNode, streamOverride.SubSceneObject, streamOverride.DrawCallIndex);
 
                     // Streams painted on an older version of the model no longer match its vertex count
-                    if (drawCall?.VertexCount != stream.ElementCount)
+                    if (mesh is null || drawCall?.VertexCount != stream.ElementCount)
                     {
                         continue;
                     }
@@ -361,6 +390,11 @@ namespace ValveResourceFormat.Renderer.World
                         ElementSizeInBytes = stream.ElementSizeInBytes,
                         InputLayoutFields = stream.InputLayoutFields,
                     });
+
+                    if (streamOverride.IsVertexLighting)
+                    {
+                        mesh.UseBakedLightingFromVertexStream(drawCall);
+                    }
                 }
             }
         }

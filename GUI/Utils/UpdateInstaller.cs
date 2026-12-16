@@ -1,8 +1,11 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -11,9 +14,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using GUI.Forms;
 using Sigstore;
-using Windows.Win32;
 using Windows.Win32.Foundation;
-using Windows.Win32.Storage.FileSystem;
 
 namespace GUI.Utils;
 
@@ -23,8 +24,6 @@ namespace GUI.Utils;
 /// </summary>
 static class UpdateInstaller
 {
-    private const string ReplacedSuffix = ".old";
-    private const string PendingSuffix = ".new";
     private const string Repository = "ValveResourceFormat/ValveResourceFormat";
     private const string RepositoryId = "42366054";
     private const string Workflow = ".github/workflows/build.yml";
@@ -39,67 +38,43 @@ static class UpdateInstaller
     /// <summary>The version that has been installed and takes effect on the next start, or null.</summary>
     public static string? InstalledVersionText { get; private set; }
 
-    // A single file publish has nothing but the bundle on disk. A debug build has the managed
-    // assembly next to its apphost, and cannot be replaced by a single downloaded file.
-    private static bool IsSingleFileBundle(string exePath) => !File.Exists(Path.ChangeExtension(exePath, ".dll"));
-
-    /// <summary>
-    /// Removes the executable that a previous update replaced, and any download that never got swapped in.
-    /// </summary>
-    public static void CleanupPreviousInstall()
-    {
-        var exePath = Environment.ProcessPath;
-
-        if (exePath == null)
-        {
-            return;
-        }
-
-        TryDelete(exePath + PendingSuffix);
-
-        // An elevated install schedules its replaced executable for deletion on reboot instead
-        var replacedPath = exePath + ReplacedSuffix;
-
-        if (File.Exists(replacedPath) && IsDirectoryWritable(Path.GetDirectoryName(exePath)!))
-        {
-            _ = DeleteReplacedAsync(replacedPath);
-        }
-    }
-
-    // The previous instance is usually still exiting when this one starts, so keep trying for a while.
-    // Whatever is still in use after that is removed by a later launch.
-    private static async Task DeleteReplacedAsync(string path)
-    {
-        for (var attempt = 0; attempt < 30 && !TryDelete(path); attempt++)
-        {
-            await Task.Delay(1000).ConfigureAwait(false);
-        }
-    }
-
-    private static bool TryDelete(string path)
-    {
-        try
-        {
-            File.Delete(path);
-            return true;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
-    }
+    /// <summary>Whether an update is being downloaded or installed.</summary>
+    public static bool IsInstalling { get; private set; }
 
     /// <summary>
     /// Downloads and installs the offered build behind a progress dialog.
     /// </summary>
     public static async Task InstallAsync(IWin32Window owner)
     {
-        var url = UpdateChecker.DownloadUrl;
-        var expectedHash = UpdateChecker.DownloadSha256;
+        // Called from the UI thread only
+        if (IsInstalling)
+        {
+            throw new InvalidOperationException("An update is already being installed.");
+        }
+
+        IsInstalling = true;
+
+        try
+        {
+            await InstallCoreAsync(owner).ConfigureAwait(true);
+        }
+        finally
+        {
+            IsInstalling = false;
+        }
+    }
+
+    private static async Task InstallCoreAsync(IWin32Window owner)
+    {
+        // Another check can change the offered update while this one installs, so everything below uses this snapshot
+        var offer = UpdateChecker.Offer;
         var exePath = Environment.ProcessPath ?? throw new InvalidOperationException("Could not determine the path of the running executable.");
 
         // Only a download that can be verified is ever offered, there is no unverified fallback
-        if (url == null || expectedHash == null)
+        var build = offer?.Build;
+        var download = offer?.Download;
+
+        if (build == null || download == null)
         {
             throw new InvalidOperationException("The update does not provide a verifiable download.");
         }
@@ -108,7 +83,7 @@ static class UpdateInstaller
         var downloadPath = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
         var downloaded = false;
 
-        using (var dialog = new GenericProgressForm { Text = $"Downloading {UpdateChecker.NewVersionText}" })
+        using (var dialog = new GenericProgressForm { Text = $"Downloading {build.Text}" })
         {
             dialog.OnProcess = async cancellationToken =>
             {
@@ -121,13 +96,31 @@ static class UpdateInstaller
 
                 try
                 {
-                    var (size, hash) = await DownloadAsync(httpClient, url, downloadPath, dialog, cancellationToken).ConfigureAwait(false);
+                    try
+                    {
+                        await DownloadVerifiedAsync(httpClient, build, download, downloadPath, dialog, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.NotFound)
+                    {
+                        // Older dev builds are removed once newer ones are published, the manifest names the one to get instead
+                        dialog.SetProgress("Checking for a newer build…");
+                        // The manifest request is shared with other checks, so cancelling only stops waiting for it
+                        await UpdateChecker.RecheckForUpdates().WaitAsync(cancellationToken).ConfigureAwait(false);
 
-                    dialog.SetProgress("Verifying…");
-                    Verify(downloadPath, size, hash, expectedHash);
+                        var newerOffer = UpdateChecker.Offer;
+                        var newerBuild = newerOffer?.Build;
+                        var newerDownload = newerOffer?.Download;
 
-                    dialog.SetProgress("Verifying build provenance…");
-                    await VerifyProvenanceAsync(httpClient, hash, cancellationToken).ConfigureAwait(false);
+                        if (newerBuild == null || newerDownload == null || newerDownload.Url == download.Url)
+                        {
+                            throw;
+                        }
+
+                        build = newerBuild;
+                        download = newerDownload;
+
+                        await DownloadVerifiedAsync(httpClient, build, download, downloadPath, dialog, cancellationToken).ConfigureAwait(false);
+                    }
 
                     downloaded = true;
                 }
@@ -147,7 +140,7 @@ static class UpdateInstaller
             return;
         }
 
-        if (!IsSingleFileBundle(exePath))
+        if (!ExecutableSwap.IsSingleFileBundle(exePath))
         {
             // Nothing to swap for a non bundled build, leave the verified file for inspection
             await AppMessageDialogs.ShowMessageAsync(
@@ -161,13 +154,17 @@ static class UpdateInstaller
 
         try
         {
-            if (IsDirectoryWritable(Path.GetDirectoryName(exePath)!))
+            if (ExecutableSwap.IsDirectoryWritable(Path.GetDirectoryName(exePath)!))
             {
-                Swap(exePath, downloadPath, expectedHash);
+                // A single file bundle loads assemblies from the executable path on first use.
+                // After the swap that path is the new build, so load System.Diagnostics.Process now, before Program.Restart needs it
+                RuntimeHelpers.RunClassConstructor(typeof(Process).TypeHandle);
+
+                ExecutableSwap.Swap(exePath, downloadPath, download.Sha256);
             }
             else
             {
-                installed = await InstallElevatedAsync(exePath, downloadPath, expectedHash).ConfigureAwait(true);
+                installed = await InstallElevatedAsync(exePath, downloadPath, download.Sha256).ConfigureAwait(true);
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -176,7 +173,7 @@ static class UpdateInstaller
         }
         finally
         {
-            TryDelete(downloadPath);
+            ExecutableSwap.TryDelete(downloadPath);
         }
 
         if (!installed)
@@ -184,7 +181,7 @@ static class UpdateInstaller
             return;
         }
 
-        InstalledVersionText = UpdateChecker.NewVersionText;
+        InstalledVersionText = build.Text;
 
         var restartButton = new TaskDialogButton("Restart now");
         var page = new TaskDialogPage
@@ -199,92 +196,42 @@ static class UpdateInstaller
 
         if (await TaskDialog.ShowDialogAsync(owner, page).ConfigureAwait(true) == restartButton)
         {
-            Restart();
+            Program.Restart(exePath);
         }
     }
 
-    /// <summary>
-    /// Closes this instance and starts the installed executable.
-    /// </summary>
-    public static void Restart()
+    // The provenance is looked up by the hash the manifest promises while the file downloads,
+    // and covers the file once it is verified to have that hash
+    private static async Task DownloadVerifiedAsync(HttpClient httpClient, UpdateChecker.UpdateBuild build, UpdateChecker.UpdateDownload download, string downloadPath, GenericProgressForm dialog, CancellationToken cancellationToken)
     {
-        var exePath = Environment.ProcessPath!;
+        using var provenanceCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var provenance = VerifyProvenanceAsync(httpClient, build, download, provenanceCancellation.Token);
 
-        // Closing the main window saves the settings, so the new instance starts from the final state
-        Program.MainForm.Close();
-
-        if (!Program.MainForm.IsDisposed)
+        try
         {
-            return; // Closing was cancelled
+            var (size, hash) = await DownloadAsync(httpClient, download, downloadPath, dialog, cancellationToken).ConfigureAwait(false);
+
+            dialog.SetProgress("Verifying…");
+            Verify(build, download, downloadPath, size, hash);
+        }
+        catch
+        {
+            // The download failure is the one to report, the provenance check only has to stop
+            await provenanceCancellation.CancelAsync().ConfigureAwait(false);
+            await provenance.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            throw;
         }
 
-        Process.Start(new ProcessStartInfo(exePath) { UseShellExecute = true });
+        dialog.SetProgress("Verifying build provenance…");
+        await provenance.ConfigureAwait(false);
     }
 
-    // Hashes and counts bytes as they are written, so the file is verified and progress reported
-    // without reading it back.
-    private sealed class HashingProgressStream(Stream inner, Action<long> onProgress) : Stream
+    private static async Task<(long Size, string Hash)> DownloadAsync(HttpClient httpClient, UpdateChecker.UpdateDownload download, string downloadPath, GenericProgressForm dialog, CancellationToken cancellationToken)
     {
-        private readonly IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-
-        public long BytesWritten { get; private set; }
-
-        public string GetHash() => Convert.ToHexStringLower(hash.GetHashAndReset());
-
-        public override bool CanRead => false;
-        public override bool CanSeek => false;
-        public override bool CanWrite => true;
-        public override long Length => inner.Length;
-        public override long Position { get => BytesWritten; set => throw new NotSupportedException(); }
-
-        public override void Flush() => inner.Flush();
-        public override Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
-        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-
-        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
-
-        public override void Write(ReadOnlySpan<byte> buffer)
-        {
-            inner.Write(buffer);
-            Advance(buffer);
-        }
-
-        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
-            => WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
-
-        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
-        {
-            await inner.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
-            Advance(buffer.Span);
-        }
-
-        private void Advance(ReadOnlySpan<byte> buffer)
-        {
-            hash.AppendData(buffer);
-            BytesWritten += buffer.Length;
-            onProgress(BytesWritten);
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                hash.Dispose();
-                inner.Dispose();
-            }
-
-            base.Dispose(disposing);
-        }
-    }
-
-    private static async Task<(long Size, string Hash)> DownloadAsync(HttpClient httpClient, string url, string downloadPath, GenericProgressForm dialog, CancellationToken cancellationToken)
-    {
-        using var response = await httpClient.GetAsync(new Uri(url), HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+        using var response = await httpClient.GetAsync(new Uri(download.Url), HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 
-        var totalBytes = response.Content.Headers.ContentLength ?? UpdateChecker.DownloadSize ?? 0;
+        var totalBytes = response.Content.Headers.ContentLength ?? download.Size ?? 0;
         var totalMegabytes = totalBytes / 1024f / 1024f;
 
         if (totalBytes > 0)
@@ -297,11 +244,11 @@ static class UpdateInstaller
             if (totalBytes > 0)
             {
                 dialog.SetBarValue((int)(written * 1000 / totalBytes));
-                dialog.SetProgress($"{written / 1024f / 1024f:F1} MB of {totalMegabytes:F1} MB");
+                dialog.SetProgress(string.Create(CultureInfo.InvariantCulture, $"{written / 1024f / 1024f:F1} MB of {totalMegabytes:F1} MB"));
             }
             else
             {
-                dialog.SetProgress($"{written / 1024f / 1024f:F1} MB");
+                dialog.SetProgress(string.Create(CultureInfo.InvariantCulture, $"{written / 1024f / 1024f:F1} MB"));
             }
         }
 
@@ -314,16 +261,22 @@ static class UpdateInstaller
         return (destination.BytesWritten, destination.GetHash());
     }
 
-    // The manifest only names the file. Its CI origin is proven by the provenance attestation GitHub stores for
-    // its hash, signed through Sigstore with the identity of the workflow run that produced it.
-    private static async Task VerifyProvenanceAsync(HttpClient httpClient, string hash, CancellationToken cancellationToken)
+    // The manifest only names the file. The CI origin of the file is proven by the provenance attestation GitHub stores for
+    // the file hash, signed through Sigstore with the identity of the workflow run that produced it.
+    private static async Task VerifyProvenanceAsync(HttpClient httpClient, UpdateChecker.UpdateBuild build, UpdateChecker.UpdateDownload download, CancellationToken cancellationToken)
     {
+        var hash = download.Sha256;
         var url = $"https://api.github.com/repositories/{RepositoryId}/attestations/sha256:{hash}?per_page=100&predicate_type={Uri.EscapeDataString(ProvenancePredicateType)}";
         using var response = await httpClient.GetAsync(new Uri(url), cancellationToken).ConfigureAwait(false);
 
-        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+        if (response.StatusCode == HttpStatusCode.NotFound)
         {
             throw new InvalidDataException("No build provenance was found for the downloaded file.");
+        }
+
+        if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+        {
+            throw new HttpRequestException("GitHub is limiting requests from this network, try the update again later.", null, response.StatusCode);
         }
 
         response.EnsureSuccessStatusCode();
@@ -331,7 +284,7 @@ static class UpdateInstaller
         using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false), cancellationToken: cancellationToken).ConfigureAwait(false);
 
         // Dev builds are attested on the branch, releases on their tag
-        var expectedRef = UpdateChecker.IsNewVersionStableBuild ? $"refs/tags/{UpdateChecker.NewVersion}" : "refs/heads/master";
+        var expectedRef = build.GitRef;
         var policy = new VerificationPolicy
         {
             CertificateIdentity = new CertificateIdentity
@@ -407,49 +360,23 @@ static class UpdateInstaller
         return SigstoreBundle.Deserialize(json);
     }
 
-    private static void Verify(string downloadPath, long actualSize, string actualHash, string expectedHash)
+    private static void Verify(UpdateChecker.UpdateBuild build, UpdateChecker.UpdateDownload download, string downloadPath, long actualSize, string actualHash)
     {
-        var expectedSize = UpdateChecker.DownloadSize;
+        var expectedSize = download.Size;
 
         if (expectedSize != null && actualSize != expectedSize)
         {
             throw new InvalidDataException($"Downloaded {actualSize} bytes but expected {expectedSize} bytes.");
         }
 
-        VerifyHash(actualHash, expectedHash);
+        ExecutableSwap.VerifyHash(actualHash, download.Sha256);
 
         // The file is what the manifest promised, now make sure the manifest promised the right build
         var fileVersion = FileVersionInfo.GetVersionInfo(downloadPath).FileVersion;
 
-        if (!Version.TryParse(fileVersion, out var version) || !Version.TryParse(UpdateChecker.NewVersion, out var expectedVersion))
+        if (!Version.TryParse(fileVersion, out var version) || !build.Matches(version))
         {
-            // Dev builds are identified by build number alone
-            if (!int.TryParse(UpdateChecker.NewVersion, out var expectedBuild) || version?.Build != expectedBuild)
-            {
-                throw new InvalidDataException($"The downloaded file reports version {fileVersion} instead of {UpdateChecker.NewVersion}.");
-            }
-
-            return;
-        }
-
-        if (version.Major != expectedVersion.Major || version.Minor != expectedVersion.Minor)
-        {
-            throw new InvalidDataException($"The downloaded file reports version {fileVersion} instead of {UpdateChecker.NewVersion}.");
-        }
-    }
-
-    // Probing is the only reliable check, a running executable that cannot be deleted
-    // and a folder without write access both fail with access denied
-    private static bool IsDirectoryWritable(string directory)
-    {
-        try
-        {
-            using var probe = new FileStream(Path.Combine(directory, Path.GetRandomFileName()), FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
-            return true;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return false;
+            throw new InvalidDataException($"The downloaded file reports version {fileVersion} instead of {build.Text}.");
         }
     }
 
@@ -490,73 +417,15 @@ static class UpdateInstaller
 
         try
         {
-            Swap(exePath, downloadPath, expectedHash);
+            ExecutableSwap.Swap(exePath, downloadPath, expectedHash);
         }
         catch (Exception e)
         {
             return e.HResult;
         }
 
-        // The viewer cannot delete it on the next launch without elevation
-        _ = PInvoke.MoveFileEx(exePath + ReplacedSuffix, null, MOVE_FILE_FLAGS.MOVEFILE_DELAY_UNTIL_REBOOT);
+        ExecutableSwap.DeleteReplacedOnReboot(exePath);
 
         return 0;
-    }
-
-    private static void VerifyHash(string actualHash, string expectedHash)
-    {
-        if (!actualHash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidDataException("The downloaded file does not match the expected hash.");
-        }
-    }
-
-    // Windows allows renaming a running executable, only deleting or overwriting it is refused.
-    // The old file is removed on the next launch, once nothing is running from it anymore.
-    private static void Swap(string exePath, string downloadPath, string expectedHash)
-    {
-        var replacedPath = exePath + ReplacedSuffix;
-        var pendingPath = exePath + PendingSuffix;
-
-        try
-        {
-            File.Delete(replacedPath);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            throw new IOException("A previous update is still in use, restart the viewer and try again.", e);
-        }
-
-        try
-        {
-            // Copy the download next to the executable first, so that any permission problem in the install folder
-            // surfaces before the running executable is touched, and what remains are two renames on the same volume.
-            // Unlike a move, a copy takes the permissions of the install folder. It is hashed again as it is written
-            // because the temp folder is writable by anything the user runs.
-            using (var source = File.OpenRead(downloadPath))
-            using (var file = new FileStream(pendingPath, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16))
-            using (var destination = new HashingProgressStream(file, static _ => { }))
-            {
-                source.CopyTo(destination);
-                VerifyHash(destination.GetHash(), expectedHash);
-            }
-
-            File.Move(exePath, replacedPath);
-
-            try
-            {
-                File.Move(pendingPath, exePath);
-            }
-            catch
-            {
-                File.Move(replacedPath, exePath);
-                throw;
-            }
-        }
-        catch
-        {
-            TryDelete(pendingPath);
-            throw;
-        }
     }
 }

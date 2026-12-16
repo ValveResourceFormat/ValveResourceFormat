@@ -13,11 +13,11 @@ namespace ValveResourceFormat.Renderer.Entities;
 /// <remarks>
 /// Every tick it moves, it looks 0.1 seconds of travel ahead along the path, passes the nodes in between,
 /// and aims its velocity at that point and its angular velocity at the orientation it should have. Not
-/// simulated: driving it with the use key or train controls, the damage and shove it gives what blocks it
-/// (the player never blocks a train), and the pitch and volume its move sound takes from its speed.
+/// simulated: driving with the use key or train controls, the damage and shove applied to what blocks the
+/// train (the player never blocks a train), and the pitch and volume of the move sound from the speed.
 /// </remarks>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CFuncTrackTrain">CFuncTrackTrain</seealso>
-public class FuncTrackTrain : BaseModelEntity
+public partial class FuncTrackTrain : BaseModelEntity
 {
     /// <summary>What a <c>func_tracktrain</c>'s <c>spawnflags</c> mean.</summary>
     [Flags]
@@ -166,10 +166,10 @@ public class FuncTrackTrain : BaseModelEntity
         MaxSpeed = KeyValues.GetFloatProperty("startspeed");
         bank = KeyValues.GetFloatProperty("bank");
         Speed = KeyValues.GetFloatProperty("speed");
-        soundMove = NonEmpty(KeyValues.GetStringProperty("movesound"));
-        soundMovePing = NonEmpty(KeyValues.GetStringProperty("movepingsound"));
-        soundStart = NonEmpty(KeyValues.GetStringProperty("startsound"));
-        soundStop = NonEmpty(KeyValues.GetStringProperty("stopsound"));
+        soundMove = KeyValues.GetNonEmptyStringProperty("movesound");
+        soundMovePing = KeyValues.GetNonEmptyStringProperty("movepingsound");
+        soundStart = KeyValues.GetNonEmptyStringProperty("startsound");
+        soundStop = KeyValues.GetNonEmptyStringProperty("stopsound");
         moveSoundMinDuration = KeyValues.GetFloatProperty("movesoundmintime");
         moveSoundMaxDuration = KeyValues.GetFloatProperty("movesoundmaxtime");
         velocityType = (VelocityType)KeyValues.GetInt32Property("velocitytype");
@@ -200,8 +200,6 @@ public class FuncTrackTrain : BaseModelEntity
             }
         }
     }
-
-    private static string? NonEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 
     /// <inheritdoc/>
     public override void Activate() => SetContextThink(ref findThinkTime, EntitySystem.CurrentTime);
@@ -883,9 +881,9 @@ public class FuncTrackTrain : BaseModelEntity
 
     private static float AnglePositive(float angle)
     {
-        if (angle < -180f || angle > 180f)
+        if (angle is < -180f or > 180f)
         {
-            angle = MathF.Min(MathF.Max(angle - MathF.Floor(angle * (1f / 360f) + 0.5f) * 360f, -180f), 180f);
+            angle = Math.Clamp(angle - MathF.Floor(angle * (1f / 360f) + 0.5f) * 360f, -180f, 180f);
         }
 
         return angle < 0f ? angle + 360f : angle;
@@ -949,7 +947,7 @@ public class FuncTrackTrain : BaseModelEntity
         Next();
     }
 
-    /// <summary>Turns the way it goes along the track around, keeping its speed.</summary>
+    /// <summary>Reverses the direction along the track, keeping the speed.</summary>
     [EntityInput("Reverse")]
     protected void InputReverse(EntityInputData data)
     {

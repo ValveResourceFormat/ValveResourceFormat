@@ -1,5 +1,4 @@
 using System.IO;
-using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.CompiledShader;
 
@@ -20,20 +19,26 @@ public class VfxShaderFileDXIL : VfxShaderFile
     /// <summary>
     /// Initializes a new instance from a binary reader.
     /// </summary>
-    public VfxShaderFileDXIL(BinaryReader datareader, int shaderFileId, VfxStaticComboData parent) : base(datareader, shaderFileId, parent)
+    public VfxShaderFileDXIL(BinaryReader datareader, int shaderFileId, VfxStaticComboData parent)
+        : this(datareader, shaderFileId, parent, readBytecode: true)
+    {
+    }
+
+    internal VfxShaderFileDXIL(BinaryReader datareader, int shaderFileId, VfxStaticComboData parent, bool readBytecode)
+        : base(datareader, shaderFileId, parent)
     {
         if (Size > 0)
         {
             Version = datareader.ReadInt16();
-            ShaderTypeToken = (int)datareader.ReadUInt16();
+            ShaderTypeToken = datareader.ReadUInt16();
             uint delimiter = datareader.ReadUInt16();
             if (delimiter != 0xFFFE)
             {
                 throw new ShaderParserException($"Unexpected DXIL delimiter {delimiter:x8}");
             }
 
-            HeaderBytes = (int)datareader.ReadUInt16() * 4; // size is given as a 4-byte count
-            Bytecode = datareader.ReadBytes(Size - 8);
+            HeaderBytes = datareader.ReadUInt16() * 4; // size is given as a 4-byte count
+            Bytecode = ReadBytecode(datareader, Size - 8, readBytecode);
         }
 
         HashMD5 = datareader.ReadGuid();

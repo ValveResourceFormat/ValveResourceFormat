@@ -27,7 +27,7 @@ namespace Tests.Utils
 
             for (var i = 0; i < source.Length; i++)
             {
-                await Assert.That(destination[i]).IsEqualTo((float)source[i]);
+                await Assert.That(destination[i]).IsEqualTo(source[i]);
             }
         }
 
@@ -40,7 +40,7 @@ namespace Tests.Utils
 
             for (var i = 1; i < source.Length; i++)
             {
-                source[i] = (ushort)random.Next(ushort.MaxValue + 1);
+                source[i] = random.NextInteger<ushort>();
             }
 
             var destination = new float[Length];
@@ -48,7 +48,7 @@ namespace Tests.Utils
 
             for (var i = 0; i < source.Length; i++)
             {
-                await Assert.That(destination[i]).IsEqualTo((float)source[i]);
+                await Assert.That(destination[i]).IsEqualTo(source[i]);
             }
         }
 

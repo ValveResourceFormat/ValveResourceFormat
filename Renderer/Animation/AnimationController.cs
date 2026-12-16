@@ -38,6 +38,8 @@ namespace ValveResourceFormat.Renderer
         private readonly FlexController[] flexControllers;
         private readonly Dictionary<string, ExternalSkeleton> externalSkeletons = [];
 
+        private readonly ClothRootPin[] clothRootPins;
+
         // The player producing the current pose; playback members forward to it.
         private AnimationPlayer player;
 
@@ -53,6 +55,23 @@ namespace ValveResourceFormat.Renderer
         /// </summary>
         public Matrix4x4 Transform { get; set; } = Matrix4x4.Identity;
 
+        /// <summary>Gets or sets the jiggle bones simulated on the pose on every update that advances time.</summary>
+        public JiggleBoneSolver? JiggleBones
+        {
+            get;
+            set
+            {
+                field = value;
+                animatedPose = value == null ? [] : [.. Pose];
+            }
+        }
+
+        // The pose before the jiggle bones moved it, which they start from again while the animation holds still
+        private Matrix4x4[] animatedPose = [];
+
+        /// <summary>Gets or sets the transform from model space to world space that the jiggle bones are simulated in.</summary>
+        public Matrix4x4 ModelToWorld { get; set; } = Matrix4x4.Identity;
+
         /// <summary>
         /// Optional resolver from an attachment/bone name to a world position, used to place the sounds of
         /// animation events. TODO: rework this.
@@ -67,6 +86,21 @@ namespace ValveResourceFormat.Renderer
                 foreach (var external in externalSkeletons.Values)
                 {
                     external.Player.ResolvePosition = value;
+                }
+            }
+        }
+
+        /// <summary>Gets or sets the sound event name of each tag that tagged sound events of the animations refer to.</summary>
+        public IReadOnlyDictionary<string, string>? TaggedSounds
+        {
+            get => modelPlayer.TaggedSounds;
+            set
+            {
+                modelPlayer.TaggedSounds = value;
+
+                foreach (var external in externalSkeletons.Values)
+                {
+                    external.Player.TaggedSounds = value;
                 }
             }
         }
@@ -154,13 +188,15 @@ namespace ValveResourceFormat.Renderer
         /// </summary>
         /// <param name="skeleton">The skeleton whose bones define the rig.</param>
         /// <param name="flexControllers">The flex controllers used for facial/morph animation.</param>
-        public AnimationController(Skeleton skeleton, FlexController[] flexControllers)
+        /// <param name="clothRootPins">The pins that hold procedural cloth roots to their animated anchor bones.</param>
+        public AnimationController(Skeleton skeleton, FlexController[] flexControllers, ClothRootPin[] clothRootPins)
         {
             Skeleton = skeleton;
             this.flexControllers = flexControllers;
+            this.clothRootPins = clothRootPins;
             BindPose = ComputeBindPose(skeleton);
             InverseBindPose = new Matrix4x4[skeleton.Bones.Length];
-            Pose = BindPose.AsSpan().ToArray();
+            Pose = [.. BindPose];
 
             foreach (var root in skeleton.Roots)
             {
@@ -193,7 +229,7 @@ namespace ValveResourceFormat.Renderer
         {
             if (BoneMergeParent is { } parent)
             {
-                parent.FullPose.CopyTo(Pose, 0);
+                UpdateBoneMerge(parent);
                 return true;
             }
 
@@ -202,7 +238,7 @@ namespace ValveResourceFormat.Renderer
             // External skeletons are posed in their own space; Transform is applied during remapping below.
             if (!player.Update(timeStep, externalRetargeter == null ? Transform : Matrix4x4.Identity))
             {
-                return false;
+                return StepJiggleBones(timeStep);
             }
 
             AnimationFrame = player.AnimationFrame;
@@ -225,34 +261,58 @@ namespace ValveResourceFormat.Renderer
             else if (AnimationFrame == null)
             {
                 // The model player already wrote the bind pose into our buffer.
-                return true;
+                return FinishPose(timeStep);
             }
 
             ApplyClothRootPose();
+            return FinishPose(timeStep);
+        }
+
+        private bool FinishPose(float timeStep)
+        {
+            if (JiggleBones != null)
+            {
+                Pose.CopyTo(animatedPose, 0);
+            }
+
+            return EvaluateJiggleBones(timeStep);
+        }
+
+        /// <summary>
+        /// Moves the jiggle bones from the stored animated pose, as the simulation steps them while the animation holds still.
+        /// </summary>
+        /// <returns><see langword="true"/> if the pose was updated.</returns>
+        private bool StepJiggleBones(float timeStep)
+        {
+            if (JiggleBones == null || timeStep <= 0f)
+            {
+                return false;
+            }
+
+            animatedPose.CopyTo(Pose, 0);
+            return EvaluateJiggleBones(timeStep);
+        }
+
+        private bool EvaluateJiggleBones(float timeStep)
+        {
+            if (JiggleBones != null && timeStep > 0f)
+            {
+                JiggleBones.Evaluate(Pose, ModelToWorld, timeStep);
+            }
+
             ApplyInverseKinematics();
             return true;
         }
 
         /// <summary>
-        /// Poses procedural cloth roots rigidly from the cloth simulation root, matching the pin
-        /// <see cref="GetSkinningMatrices"/> applies to their skinning matrices.
+        /// Poses procedural cloth roots rigidly from the animated bone each one hangs from, so their
+        /// skinning matrices equal that bone's.
         /// </summary>
         private void ApplyClothRootPose()
         {
-            var clothSimRoot = Skeleton.ClothSimulationRoot;
-            if (clothSimRoot == null)
+            foreach (var pin in clothRootPins)
             {
-                return;
-            }
-
-            var delta = InverseBindPose[clothSimRoot.Index] * Pose[clothSimRoot.Index];
-
-            foreach (var root in Skeleton.Roots)
-            {
-                if (root.IsProceduralCloth)
-                {
-                    Pose[root.Index] = root.BindPose * delta;
-                }
+                Pose[pin.Bone] = pin.Offset * Pose[pin.Anchor];
             }
         }
 
@@ -408,9 +468,10 @@ namespace ValveResourceFormat.Renderer
             var retargeter = new SkeletonRetargeter(Skeleton, skeleton);
 
             var bindPose = ComputeBindPose(skeleton);
-            var externalPlayer = new AnimationPlayer(skeleton, [], bindPose, bindPose.AsSpan().ToArray())
+            var externalPlayer = new AnimationPlayer(skeleton, [], bindPose, [.. bindPose])
             {
                 ResolvePosition = ResolvePosition,
+                TaggedSounds = TaggedSounds,
                 AnimationLookup = AnimationLookup,
             };
 
@@ -443,6 +504,9 @@ namespace ValveResourceFormat.Renderer
         /// Registers a pose parameter a blend sequence positions its animations along, on the model player.
         /// </summary>
         public void RegisterPoseParameter(PoseParameter parameter) => modelPlayer.RegisterPoseParameter(parameter);
+
+        /// <summary>Gets the pose parameters registered on the model player.</summary>
+        public IReadOnlyCollection<PoseParameter> PoseParameters => modelPlayer.PoseParameters;
 
         /// <summary>Sets the live value of a registered pose parameter, clamped to its range.</summary>
         public void SetPoseParameter(string name, float value) => modelPlayer.SetPoseParameter(name, value);
@@ -482,32 +546,6 @@ namespace ValveResourceFormat.Renderer
             foreach (var child in bone.Children)
             {
                 GetInverseBindPoseRecursive(child, boneMatrices[bone.Index], boneMatrices);
-            }
-        }
-
-        /// <summary>
-        /// Get bone matrices in bindpose space.
-        /// Bones that do not move from the original location will have an identity matrix.
-        /// Thus there will be no transformation in the vertex shader.
-        /// </summary>
-        public void GetSkinningMatrices(Span<Matrix4x4> modelBones)
-        {
-            for (var i = 0; i < Pose.Length; i++)
-            {
-                modelBones[i] = InverseBindPose[i] * Pose[i];
-            }
-
-            // Copy procedural cloth node transforms from an animated root bone
-            var clothSimRoot = Skeleton.ClothSimulationRoot;
-            if (clothSimRoot is not null)
-            {
-                foreach (var clothNode in Skeleton.Roots)
-                {
-                    if (clothNode.IsProceduralCloth)
-                    {
-                        modelBones[clothNode.Index] = modelBones[clothSimRoot.Index];
-                    }
-                }
             }
         }
     }

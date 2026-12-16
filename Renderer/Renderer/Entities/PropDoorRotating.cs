@@ -1,5 +1,5 @@
 using System.Linq;
-using ValveKeyValue;
+using ValveResourceFormat.IO;
 using ValveResourceFormat.Renderer.Audio;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
@@ -13,7 +13,7 @@ namespace ValveResourceFormat.Renderer.Entities;
 /// swing acting as a use press.
 /// </summary>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CPropDoorRotating">CPropDoorRotating</seealso>
-public class PropDoorRotating : BaseToggle
+public partial class PropDoorRotating : BaseToggle
 {
     /// <summary>What a <c>prop_door_rotating</c>'s <c>spawnflags</c> mean.</summary>
     [Flags]
@@ -173,11 +173,16 @@ public class PropDoorRotating : BaseToggle
         TeleportToSpawnPosition();
         CalculateDoorVolumes(angleClosed);
         CalcDoorSounds();
+
+        if (ModelNode != null && EntitySystem.FileLoader.GameInfo.Game == Game.Hlvr && KeyValues.GetBooleanProperty("door_fixup_lighting_origin", true))
+        {
+            ModelNode.DoorLightingPose = (WorldOrigin, EntityTransformHelper.EulerAnglesToForwardDirection(angleClosed));
+        }
     }
 
     /// <summary>
-    /// Links a double door: a named door takes the other doors called its <c>slavename</c> (or its own name
-    /// when unset) as slaves, which open and close with it.
+    /// Links a double door: a named door takes the other doors named by <c>slavename</c> (the name of this door
+    /// when unset) as slaves. The slaves open and close with it.
     /// </summary>
     public override void Activate()
     {
@@ -265,8 +270,8 @@ public class PropDoorRotating : BaseToggle
     [EntityInput("OpenAwayFromActivator")]
     protected void InputOpenAwayFromActivator(EntityInputData data)
     {
-        // The parameter overrides the speed for this swing only. A missing one would never arrive, so the
-        // door's own is kept
+        // The parameter overrides the speed for this swing only. A zero or negative speed would never arrive,
+        // so the door's own speed is kept
         var speed = Speed;
         var overrideSpeed = data.Float();
 
@@ -289,7 +294,7 @@ public class PropDoorRotating : BaseToggle
             return;
         }
 
-        // DoorClose fires it too, so a door not already closing reports it twice
+        // DoorClose fires OnClose too, so a door not already closing reports it twice
         EntitySystem.TriggerOutput(this, "OnClose", data.Activator);
         DoorClose();
     }
@@ -474,7 +479,7 @@ public class PropDoorRotating : BaseToggle
 
         RotateTo(ChooseSwingSide(awayFrom) == SwingSide.Forward ? angleOpenForward : angleOpenBack);
 
-        // Only setting off from shut announces itself and takes the rest of a double door along
+        // Only an opening from closed plays the move sound, fires OnOpen and opens the slaves
         if (previous != DoorState.Closed)
         {
             return;
@@ -562,7 +567,7 @@ public class PropDoorRotating : BaseToggle
         }
     }
 
-    // A delay below the 0.1 it is padded by never comes due
+    // Pads ReturnDelay by 0.1 seconds; a negative sum never comes due
     private void ScheduleAutoClose()
     {
         moveDoneFunction = MoveDoneFunction.AutoClose;
@@ -767,21 +772,21 @@ public class PropDoorRotating : BaseToggle
 
     private void CalcDoorSounds()
     {
-        soundOpen = NonEmpty(KeyValues.GetStringProperty("soundopenoverride"));
-        soundClose = NonEmpty(KeyValues.GetStringProperty("soundcloseoverride"));
-        soundMove = NonEmpty(KeyValues.GetStringProperty("soundmoveoverride"));
-        soundLocked = NonEmpty(KeyValues.GetStringProperty("soundlockedoverride"));
-        soundUnlocked = NonEmpty(KeyValues.GetStringProperty("soundunlockedoverride"));
+        soundOpen = KeyValues.GetNonEmptyStringProperty("soundopenoverride");
+        soundClose = KeyValues.GetNonEmptyStringProperty("soundcloseoverride");
+        soundMove = KeyValues.GetNonEmptyStringProperty("soundmoveoverride");
+        soundLocked = KeyValues.GetNonEmptyStringProperty("soundlockedoverride");
+        soundUnlocked = KeyValues.GetNonEmptyStringProperty("soundunlockedoverride");
 
         // Unset sounds come from the model's door_sounds, else the metal door defaults. The door_options skin
         // and hardware blocks are consulted after the defaults, so they never supply any.
         if (LoadedModel?.KeyValues.GetSubCollection("door_sounds") is { ValueType: KVValueType.Collection } doorSounds)
         {
-            soundOpen ??= NonEmpty(doorSounds.GetStringProperty("opened"));
-            soundClose ??= NonEmpty(doorSounds.GetStringProperty("closed"));
-            soundMove ??= NonEmpty(doorSounds.GetStringProperty("move"));
-            soundLocked ??= NonEmpty(doorSounds.GetStringProperty("locked"));
-            soundUnlocked ??= NonEmpty(doorSounds.GetStringProperty("unlatch"));
+            soundOpen ??= doorSounds.GetNonEmptyStringProperty("opened");
+            soundClose ??= doorSounds.GetNonEmptyStringProperty("closed");
+            soundMove ??= doorSounds.GetNonEmptyStringProperty("move");
+            soundLocked ??= doorSounds.GetNonEmptyStringProperty("locked");
+            soundUnlocked ??= doorSounds.GetNonEmptyStringProperty("unlatch");
         }
         else
         {
@@ -816,8 +821,6 @@ public class PropDoorRotating : BaseToggle
         StartMoveSound();
         EntitySystem.TriggerOutput(this, State == DoorState.Closing ? "OnUnblockedClosing" : "OnUnblockedOpening", this);
     }
-
-    private static string? NonEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 
     private bool IsSilent => HasSpawnFlags(SpawnFlag.Silent);
 

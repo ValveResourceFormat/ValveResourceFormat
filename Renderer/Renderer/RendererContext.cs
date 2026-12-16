@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using Microsoft.Extensions.Logging;
 using ValveResourceFormat.IO;
+using ValveResourceFormat.Renderer.Materials;
 using ValveResourceFormat.ResourceTypes.ModelAnimation;
 
 namespace ValveResourceFormat.Renderer;
@@ -88,6 +89,12 @@ public class RendererContext : IDisposable
     /// </summary>
     public bool ParallelSimulation { get; set; } = true;
 
+    /// <summary>Gets or sets the seconds the renderer has been running.</summary>
+    public float Uptime { get; set; }
+
+    /// <summary>Gets the global render attributes.</summary>
+    public RenderAttributes GlobalRenderAttributes { get; } = new();
+
     /// <summary>
     /// Initializes a new renderer context.
     /// </summary>
@@ -96,7 +103,7 @@ public class RendererContext : IDisposable
     public RendererContext(GameFileLoader fileLoader, ILogger logger)
     {
         FileLoader = fileLoader;
-        ShaderDataProvider = new ShaderDataProvider(fileLoader);
+        ShaderDataProvider = new ShaderDataProvider(fileLoader, logger: logger);
         Logger = logger;
         Device = GraphicsDevice.Create();
 
@@ -107,7 +114,7 @@ public class RendererContext : IDisposable
         MorphAtlas = new MorphCompositeAtlas(this);
     }
 
-    /// <inheritdoc/>
+    /// <summary>Releases the context. Call it, or <see cref="CancelLoading"/>, before the GL context goes away.</summary>
     public void Dispose()
     {
         Dispose(disposing: true);
@@ -133,6 +140,7 @@ public class RendererContext : IDisposable
 
         ShaderLoader?.Dispose();
         MorphAtlas.Dispose();
+        Device.DeleteSamplers();
     }
 
     // Outlive Dispose: the loader wait runs off the UI thread after teardown and reads these fields.
@@ -141,6 +149,7 @@ public class RendererContext : IDisposable
 
     [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "Outlives Dispose so WaitForLoadingToStop still works after it")]
     private readonly ManualResetEventSlim loadIdle = new(true);
+    private readonly Lock loadLock = new();
     private int loadsInFlight;
 
     private static readonly TimeSpan LoadStopTimeout = TimeSpan.FromSeconds(1);
@@ -151,20 +160,26 @@ public class RendererContext : IDisposable
     /// <summary>Marks loading in progress until the returned scope is disposed.</summary>
     public IDisposable BeginLoading()
     {
-        if (Interlocked.Increment(ref loadsInFlight) == 1)
+        lock (loadLock)
         {
-            loadIdle.Reset();
+            loadsInFlight++;
+
+            if (loadsInFlight == 1)
+            {
+                loadIdle.Reset();
+            }
         }
 
         return new LoadScope(this);
     }
 
-    /// <summary>Asks loading to stop. Returns straight away without waiting for it.</summary>
+    /// <summary>Stops loading for good, waiting only for texture streaming reads already writing to GPU mapped memory.</summary>
     public void CancelLoading()
     {
         if (!disposed)
         {
             loadCancellation.Cancel();
+            TextureStreaming.CancelReads();
         }
     }
 
@@ -187,9 +202,14 @@ public class RendererContext : IDisposable
     {
         public void Dispose()
         {
-            if (Interlocked.Decrement(ref context.loadsInFlight) == 0)
+            lock (context.loadLock)
             {
-                context.loadIdle.Set();
+                context.loadsInFlight--;
+
+                if (context.loadsInFlight == 0)
+                {
+                    context.loadIdle.Set();
+                }
             }
         }
     }

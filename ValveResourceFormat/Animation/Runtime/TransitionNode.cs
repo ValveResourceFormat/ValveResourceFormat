@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using ValveKeyValue;
 using Transform = ValveResourceFormat.ResourceTypes.ModelAnimation.FrameBone;
 
 namespace ValveResourceFormat.Animation
@@ -12,26 +13,6 @@ namespace ValveResourceFormat.Animation
             CachedPose,
             OffState,
         }
-
-        // Set of options for this transition, they are stored as flag since we want to save space
-        // Note: not all options can be used together, the tools node will provide validation of the options
-        [Flags]
-        public enum TransitionOptions_t : byte
-        {
-            ClampDuration,
-
-            Synchronized, // The time control mode: either sync, match or none
-            MatchSourceTime, // The time control mode: either sync, match or none
-
-            MatchSyncEventIndex, // Only checked if MatchSourceTime is set
-            MatchSyncEventID, // Only checked if MatchSourceTime is set
-            MatchSyncEventPercentage, // Only checked if MatchSourceTime is set
-
-            PreferClosestSyncEventID, // Only checked if MatchSyncEventID is set, will prefer the closest matching sync event rather than the first found
-
-            MatchTimeInSeconds, // Only checked if MatchSourceTime is set
-            OffsetTimeInSeconds, // Only checked if MatchSourceTime is not set
-        };
 
         public struct StartOptions(GraphPoseNodeResult sourceNodeResult)
         {
@@ -60,7 +41,15 @@ namespace ValveResourceFormat.Animation
         float[] startBoneMaskWeights = [];
         int cachedPoseBufferID = -1;
 
-        // Scratch layer context for the target state (Esoterica swaps context.m_pLayerContext)
+        // Whether the file stores the mask hold time rather than the bone mask blend in time
+        internal bool HasMaskHoldTime { get; private set; }
+
+        partial void OnLoaded(KVObject data)
+        {
+            HasMaskHoldTime = data.ContainsKey("m_maskHoldTimePercentage");
+        }
+
+        // Scratch layer context for the target state
         readonly LayerContext targetLayerContext = new();
 
         public override SyncTrack SyncTrack => blendedSyncTrack ?? TargetStateNode?.SyncTrack ?? SyncTrack.Default;
@@ -91,8 +80,8 @@ namespace ValveResourceFormat.Animation
             }
         }
 
-        // With a start bone mask the masked bones blend in first, over the first part of the transition,
-        // and the mask then blends out to a full weight
+        // With m_maskHoldTimePercentage the mask holds the source pose, then blends out.
+        // Without it the masked bones blend in first, then the mask blends out.
         void BlendPoses(GraphContext ctx, ReadOnlySpan<Transform> sourcePose, ReadOnlySpan<Transform> targetPose, Span<Transform> resultPose)
         {
             if (StartBoneMaskNode == null)
@@ -101,26 +90,52 @@ namespace ValveResourceFormat.Animation
                 return;
             }
 
-            var blendInPercentage = BoneMaskBlendInTimePercentage.Value;
-
             float poseBlendWeight;
             float boneMaskBlendWeight;
-            if (TransitionProgress >= blendInPercentage)
+            if (!HasMaskHoldTime)
+            {
+                var blendInPercentage = BoneMaskBlendInTimePercentage.Value;
+
+                if (TransitionProgress >= blendInPercentage)
+                {
+                    poseBlendWeight = 1f;
+                    boneMaskBlendWeight = (TransitionProgress - blendInPercentage) / (1f - blendInPercentage);
+                }
+                else
+                {
+                    poseBlendWeight = TransitionProgress / blendInPercentage;
+                    boneMaskBlendWeight = 0f;
+                }
+
+                // A full pose weight takes the target regardless of the mask
+                if (poseBlendWeight >= 1f)
+                {
+                    Blender.Blend(sourcePose, targetPose, 1f, resultPose);
+                    return;
+                }
+            }
+            else if (GetOption(TransitionOptionsType.MaskModeIsSnapToTargetPose))
             {
                 poseBlendWeight = 1f;
-                boneMaskBlendWeight = (TransitionProgress - blendInPercentage) / (1f - blendInPercentage);
+                boneMaskBlendWeight = BlendWeight;
             }
             else
             {
-                poseBlendWeight = TransitionProgress / blendInPercentage;
-                boneMaskBlendWeight = 0f;
-            }
+                var holdTime = MaskHoldTimePercentage.Value;
+                poseBlendWeight = BlendWeight;
 
-            // A full pose weight takes the target regardless of the mask
-            if (poseBlendWeight >= 1f)
-            {
-                Blender.Blend(sourcePose, targetPose, 1f, resultPose);
-                return;
+                if (TransitionProgress < holdTime)
+                {
+                    boneMaskBlendWeight = 0f;
+                }
+                else if (holdTime >= 1f)
+                {
+                    boneMaskBlendWeight = 1f;
+                }
+                else
+                {
+                    boneMaskBlendWeight = (TransitionProgress - holdTime) / (1f - holdTime);
+                }
             }
 
             BoneMaskTaskList.CopyFrom(StartBoneMaskNode.GetValue(ctx));
@@ -130,24 +145,24 @@ namespace ValveResourceFormat.Animation
             Blender.BlendMasked(sourcePose, targetPose, poseBlendWeight, startBoneMaskWeights, resultPose);
         }
 
-        public bool GetOption(TransitionOptions_t option)
+        public bool GetOption(TransitionOptionsType option)
         {
             // The options enum stores bit indices, not masks
             return TransitionOptions.IsFlagSet(1u << (int)option);
         }
 
-        public bool IsSynchronized => GetOption(TransitionOptions_t.Synchronized);
+        public bool IsSynchronized => GetOption(TransitionOptionsType.Synchronized);
 
         public StateNode GetSourceStateNode()
         {
             Debug.Assert(IsSourceAState && SourceNode is StateNode);
-            return (StateNode)SourceNode!;
+            return (StateNode)SourceNode;
         }
 
         public TransitionNode GetSourceTransitionNode()
         {
             Debug.Assert(IsSourceTransition && SourceNode is TransitionNode);
-            return (TransitionNode)SourceNode!;
+            return (TransitionNode)SourceNode;
         }
 
         public override void Instantiate(GraphContext ctx)
@@ -188,18 +203,15 @@ namespace ValveResourceFormat.Animation
 
         protected override void ShutdownInternal(GraphContext ctx)
         {
-            // Release cached pose buffers
             if (cachedPoseBufferID != -1)
             {
                 ctx.DestroyCachedPose(cachedPoseBufferID);
                 cachedPoseBufferID = -1;
             }
 
-            // Clear transition flags from target
             TargetStateNode.SetTransitioningState(StateNode.TransitionState.None);
             CurrentTime = 1f;
 
-            // Shutdown source node
             if (SourceNode != null)
             {
                 if (IsSourceTransition)
@@ -212,13 +224,65 @@ namespace ValveResourceFormat.Animation
             }
             else
             {
-                if (TransitionDuration != 0.0f)
-                {
-                    Debug.Assert(IsSourceACachedPoseOrOffState);
-                }
+                Debug.Assert(TransitionDuration == 0.0f || IsSourceACachedPoseOrOffState);
             }
 
             base.ShutdownInternal(ctx);
+        }
+
+        // Everything the target state contributes to the layer goes into a scratch context, which
+        // EndTargetLayerContext blends with the source context it returns
+        LayerContext? BeginTargetLayerContext(GraphContext ctx)
+        {
+            if (!ctx.IsInLayer)
+            {
+                return null;
+            }
+
+            var sourceLayerContext = ctx.LayerContext;
+            targetLayerContext.Reset();
+            ctx.LayerContext = targetLayerContext;
+
+            return sourceLayerContext;
+        }
+
+        void EndTargetLayerContext(GraphContext ctx, LayerContext? sourceLayerContext)
+        {
+            if (!ctx.IsInLayer || sourceLayerContext == null)
+            {
+                return;
+            }
+
+            // Calculate the new layer weights based on the transition progress
+            UpdateLayerContext(sourceLayerContext, targetLayerContext);
+
+            ctx.LayerContext = sourceLayerContext;
+        }
+
+        // The override value node is only alive for the read
+        float ReadSyncEventOffset(GraphContext ctx)
+        {
+            if (EventOffsetOverrideNode == null)
+            {
+                return TimeOffset;
+            }
+
+            EventOffsetOverrideNode.Initialize(ctx);
+            var offset = EventOffsetOverrideNode.GetValue(ctx);
+            EventOffsetOverrideNode.Shutdown(ctx);
+
+            return offset;
+        }
+
+        void UpdateBlendedSyncTrack(SyncTrack sourceSyncTrack, SyncTrackTimeRange range)
+        {
+            var targetSyncTrack = TargetStateNode.SyncTrack;
+            ownedSyncTrack.SetToBlendOf(sourceSyncTrack, targetSyncTrack, BlendWeight);
+            blendedSyncTrack = ownedSyncTrack;
+
+            BlendedDuration = SyncTrack.CalculateDurationSynchronized(SourceNode!.Duration, TargetStateNode.Duration, sourceSyncTrack.NumEvents, targetSyncTrack.NumEvents, blendedSyncTrack.NumEvents, BlendWeight);
+            PreviousTime = blendedSyncTrack.GetPercentageThrough(range.StartTime);
+            CurrentTime = blendedSyncTrack.GetPercentageThrough(range.EndTime);
         }
 
         void StartCachingSourcePose(GraphContext ctx)
@@ -228,9 +292,9 @@ namespace ValveResourceFormat.Animation
         }
 
         /// <summary>
-        /// Called before a new (forced) transition starts so this in-flight transition can switch to a
-        /// cached-pose source if its source is about to become the new target state, or start caching
-        /// its pose if a forceable transition back to its source may follow.
+        /// Called before a new (forced) transition starts. This in-flight transition switches to a
+        /// cached-pose source if the source state is about to become the new target state, or starts caching
+        /// the source pose if a forceable transition back to the source state may follow.
         /// </summary>
         public void NotifyNewTransitionStarting(GraphContext ctx, StateNode targetStateNode, List<StateNode> forceableFutureTargetStatesUsingCachedPoses)
         {
@@ -247,7 +311,6 @@ namespace ValveResourceFormat.Animation
                     // We also need to explicitly shutdown the source transition target state as by default we dont shutdown target states when shutting down a transition
                     sourceTransitionTargetState.Shutdown(ctx);
 
-                    // Shutdown the source transition
                     sourceTransitionNode.Shutdown(ctx);
                     SourceNode = null;
                 }
@@ -347,17 +410,8 @@ namespace ValveResourceFormat.Animation
 
             var sourceNodeResult = options.SourceNodeResult;
 
-            // Layer context update: everything the target state contributes goes into a scratch
-            // context which is lerped with the source context at the end.
-            LayerContext? sourceLayerContext = null;
-            if (ctx.IsInLayer)
-            {
-                sourceLayerContext = ctx.LayerContext;
-                targetLayerContext.Reset();
-                ctx.LayerContext = targetLayerContext;
-            }
+            var sourceLayerContext = BeginTargetLayerContext(ctx);
 
-            // Cache source node pose
             if (cachedPoseBufferID != -1 && sourceNodeResult.Pose != null)
             {
                 sourceNodeResult.Pose.CopyTo(ctx.GetCachedPoseBuffer(cachedPoseBufferID), 0);
@@ -383,8 +437,7 @@ namespace ValveResourceFormat.Animation
                         EndSourceTransition(ctx);
                     }
 
-                    // Shutdown the source node
-                    SourceNode!.Shutdown(ctx);
+                    SourceNode.Shutdown(ctx);
                     SourceNode = null;
                 }
             }
@@ -398,16 +451,14 @@ namespace ValveResourceFormat.Animation
 
             if (IsSynchronized || options.UpdateRange != null)
             {
-                var sourceSyncTrack = SourceNode!.SyncTrack;
+                var sourceSyncTrack = SourceNode.SyncTrack;
                 sourceSyncTrackForBlend = sourceSyncTrack;
 
-                // Calculate the source update sync range
                 var sourceUpdateRange = new SyncTrackTimeRange(
                     sourceSyncTrack.GetTime(SourceNode.PreviousTime),
                     sourceSyncTrack.GetTime(SourceNode.CurrentTime));
 
-                // Calculate transition duration
-                if (GetOption(TransitionOptions_t.ClampDuration))
+                if (GetOption(TransitionOptionsType.ClampDuration))
                 {
                     // Calculate the delta between the current position and the real end of the source
                     var sourceRealEndTime = sourceSyncTrack.GetPercentageThrough(sourceSyncTrack.EndTime);
@@ -428,16 +479,7 @@ namespace ValveResourceFormat.Animation
                 // Only apply the transition's sync offset when we are not part of a synced update
                 if (options.UpdateRange == null)
                 {
-                    if (EventOffsetOverrideNode != null)
-                    {
-                        EventOffsetOverrideNode.Initialize(ctx);
-                        SyncEventOffset = MathF.Floor(EventOffsetOverrideNode.GetValue(ctx));
-                        EventOffsetOverrideNode.Shutdown(ctx);
-                    }
-                    else
-                    {
-                        SyncEventOffset = MathF.Floor(TimeOffset);
-                    }
+                    SyncEventOffset = MathF.Floor(ReadSyncEventOffset(ctx));
                 }
                 else
                 {
@@ -462,27 +504,18 @@ namespace ValveResourceFormat.Animation
             else
             {
                 // Try get the sync event offset (note this may be in seconds based on the flags)
-                if (EventOffsetOverrideNode != null)
-                {
-                    EventOffsetOverrideNode.Initialize(ctx);
-                    SyncEventOffset = EventOffsetOverrideNode.GetValue(ctx);
-                    EventOffsetOverrideNode.Shutdown(ctx);
-                }
-                else
-                {
-                    SyncEventOffset = TimeOffset;
-                }
+                SyncEventOffset = ReadSyncEventOffset(ctx);
 
                 // Should we clamp how long the transition is active for?
-                var sourceDuration = SourceNode!.Duration;
-                if (GetOption(TransitionOptions_t.ClampDuration) && sourceDuration > 0f)
+                var sourceDuration = SourceNode.Duration;
+                if (GetOption(TransitionOptionsType.ClampDuration) && sourceDuration > 0f)
                 {
                     var remainingNodeTime = (1f - SourceNode.CurrentTime) * sourceDuration;
                     TransitionDuration = Math.Min(TransitionDuration, remainingNodeTime);
                 }
 
                 // If we have a sync offset or need to match the source state time, seed the target time
-                var shouldMatchSourceTime = GetOption(TransitionOptions_t.MatchSourceTime);
+                var shouldMatchSourceTime = GetOption(TransitionOptionsType.MatchSourceTime);
                 if (shouldMatchSourceTime || Math.Abs(SyncEventOffset) > 1e-5f)
                 {
                     var sourceCurrentTimeForMatch = SourceNode.CurrentTime;
@@ -491,8 +524,8 @@ namespace ValveResourceFormat.Animation
 
                     var targetStartEventSyncTime = new SyncTrackTime(0, 0f);
 
-                    var shouldMatchInSeconds = GetOption(TransitionOptions_t.MatchTimeInSeconds);
-                    if (shouldMatchInSeconds || GetOption(TransitionOptions_t.OffsetTimeInSeconds))
+                    var shouldMatchInSeconds = GetOption(TransitionOptionsType.MatchTimeInSeconds);
+                    if (shouldMatchInSeconds || GetOption(TransitionOptionsType.OffsetTimeInSeconds))
                     {
                         var sourceCurrentTimeSeconds = shouldMatchInSeconds ? sourceDuration * sourceCurrentTimeForMatch : 0f;
                         var targetDesiredTimeSeconds = sourceCurrentTimeSeconds + SyncEventOffset;
@@ -512,11 +545,11 @@ namespace ValveResourceFormat.Animation
 
                         if (shouldMatchSourceTime)
                         {
-                            if (GetOption(TransitionOptions_t.MatchSyncEventIndex))
+                            if (GetOption(TransitionOptionsType.MatchSyncEventIndex))
                             {
                                 eventIdx = sourceFromSyncTime.EventIdx;
                             }
-                            else if (GetOption(TransitionOptions_t.MatchSyncEventID))
+                            else if (GetOption(TransitionOptionsType.MatchSyncEventID))
                             {
                                 // Get the sync event ID to match; the value node is only alive for the read
                                 StringToken eventIDToMatch;
@@ -536,14 +569,14 @@ namespace ValveResourceFormat.Animation
                                     // Transiently initialize the target to read its sync track
                                     TargetStateNode.Initialize(ctx, targetStartEventSyncTime);
                                     var targetSyncTrack = TargetStateNode.SyncTrack;
-                                    eventIdx = GetOption(TransitionOptions_t.PreferClosestSyncEventID)
+                                    eventIdx = GetOption(TransitionOptionsType.PreferClosestSyncEventID)
                                         ? targetSyncTrack.GetClosestEventIndexForID(sourceFromSyncTime, eventIDToMatch)
                                         : targetSyncTrack.GetEventIndexForID(eventIDToMatch);
                                     TargetStateNode.Shutdown(ctx);
                                 }
                             }
 
-                            if (GetOption(TransitionOptions_t.MatchSyncEventPercentage))
+                            if (GetOption(TransitionOptionsType.MatchSyncEventPercentage))
                             {
                                 percentageThrough = sourceFromSyncTime.PercentageThrough.Value;
                             }
@@ -582,14 +615,7 @@ namespace ValveResourceFormat.Animation
 
             CalculateBlendWeight();
 
-            if (ctx.IsInLayer && sourceLayerContext != null)
-            {
-                // Calculate the new layer weights based on the transition progress
-                UpdateLayerContext(sourceLayerContext, targetLayerContext);
-
-                // Restore original context
-                ctx.LayerContext = sourceLayerContext;
-            }
+            EndTargetLayerContext(ctx, sourceLayerContext);
 
             GraphPoseNodeResult result;
 
@@ -612,13 +638,7 @@ namespace ValveResourceFormat.Animation
 
                 if (targetUpdateRange != null && sourceSyncTrackForBlend != null)
                 {
-                    // Create the blended sync track
-                    var targetSyncTrack = TargetStateNode.SyncTrack;
-                    ownedSyncTrack.SetToBlendOf(sourceSyncTrackForBlend, targetSyncTrack, BlendWeight);
-                    blendedSyncTrack = ownedSyncTrack;
-                    BlendedDuration = SyncTrack.CalculateDurationSynchronized(SourceNode.Duration, TargetStateNode.Duration, sourceSyncTrackForBlend.NumEvents, targetSyncTrack.NumEvents, blendedSyncTrack.NumEvents, BlendWeight);
-                    PreviousTime = blendedSyncTrack.GetPercentageThrough(targetUpdateRange.Value.StartTime);
-                    CurrentTime = blendedSyncTrack.GetPercentageThrough(targetUpdateRange.Value.EndTime);
+                    UpdateBlendedSyncTrack(sourceSyncTrackForBlend, targetUpdateRange.Value);
                 }
                 else
                 {
@@ -671,7 +691,6 @@ namespace ValveResourceFormat.Animation
             }
             else if (!IsSourceACachedPoseOrOffState && IsSynchronized && blendedSyncTrack != null)
             {
-                // Calculate the update range for this frame on the blended sync track
                 var percentageTimeDelta = BlendedDuration > 0f ? ctx.DeltaTime / BlendedDuration : 0f;
                 var toTime = CurrentTime + percentageTimeDelta;
                 syncedRange = new SyncTrackTimeRange(blendedSyncTrack.GetTime(CurrentTime), blendedSyncTrack.GetTime(toTime));
@@ -687,7 +706,7 @@ namespace ValveResourceFormat.Animation
             }
 
             // With clamping in a synced update the progress advances by the covered sync distance
-            if (syncedRange != null && GetOption(TransitionOptions_t.ClampDuration) && blendedSyncTrack != null)
+            if (syncedRange != null && GetOption(TransitionOptionsType.ClampDuration) && blendedSyncTrack != null)
             {
                 var eventDistance = blendedSyncTrack.CalculatePercentageCovered(syncedRange.Value);
                 TransitionProgress += eventDistance / TransitionDuration;
@@ -699,7 +718,6 @@ namespace ValveResourceFormat.Animation
 
             TransitionProgress = MathUtils.Saturate(TransitionProgress);
 
-            // Calculate blend weight with easing
             CalculateBlendWeight();
 
             // Update the source state
@@ -729,7 +747,6 @@ namespace ValveResourceFormat.Animation
             {
                 Debug.Assert(SourceNode != null);
 
-                // Set branch state to inactive for source
                 var previousBranchState = ctx.BranchState;
                 ctx.BranchState = BranchState.Inactive;
 
@@ -742,7 +759,7 @@ namespace ValveResourceFormat.Animation
                     var sourceEnd = new SyncTrackTime(syncedRangeValue.EndTime.EventIdx - offset, syncedRangeValue.EndTime.PercentageThrough.Value);
 
                     // Ensure the end time is clamped to the end of the source node
-                    if (GetOption(TransitionOptions_t.ClampDuration) && TransitionProgress >= 1f)
+                    if (GetOption(TransitionOptionsType.ClampDuration) && TransitionProgress >= 1f)
                     {
                         sourceEnd = new SyncTrackTime(sourceStart.EventIdx, 1f);
                     }
@@ -756,7 +773,6 @@ namespace ValveResourceFormat.Animation
 
                 ctx.BranchState = previousBranchState;
 
-                // Cache source node pose
                 if (cachedPoseBufferID != -1 && sourceNodeResult.Pose != null)
                 {
                     sourceNodeResult.Pose.CopyTo(ctx.GetCachedPoseBuffer(cachedPoseBufferID), 0);
@@ -766,32 +782,18 @@ namespace ValveResourceFormat.Animation
             // Update the target state
             //-------------------------------------------------------------------------
 
-            // Record source layer ctx and reset the layer ctx for the target state
-            LayerContext? sourceLayerContext = null;
-            if (ctx.IsInLayer)
-            {
-                sourceLayerContext = ctx.LayerContext;
-                targetLayerContext.Reset();
-                ctx.LayerContext = targetLayerContext;
-            }
+            var sourceLayerContext = BeginTargetLayerContext(ctx);
 
             var targetNodeResult = TargetStateNode.Update(ctx, syncedRange);
 
-            if (ctx.IsInLayer && sourceLayerContext != null)
-            {
-                // Calculate the new layer weights based on the transition progress
-                UpdateLayerContext(sourceLayerContext, targetLayerContext);
-
-                // Restore original context
-                ctx.LayerContext = sourceLayerContext;
-            }
+            EndTargetLayerContext(ctx, sourceLayerContext);
 
             // Blend poses and root motion
             //-------------------------------------------------------------------------
 
             if (IsSourceAnOffState)
             {
-                // No source pose to blend: the result is the target's (C++ keeps the target task only)
+                // No source pose to blend: the result is the target's
                 result.Pose = targetNodeResult.Pose;
                 result.RootMotionDelta = targetNodeResult.RootMotionDelta;
                 result.NoPose = targetNodeResult.NoPose;
@@ -816,14 +818,7 @@ namespace ValveResourceFormat.Animation
             if (syncedRange != null && !IsSourceACachedPoseOrOffState && SourceNode != null)
             {
                 // Recreate the blended sync track with the new weight
-                var sourceSyncTrack = SourceNode.SyncTrack;
-                var targetSyncTrack = TargetStateNode.SyncTrack;
-                ownedSyncTrack.SetToBlendOf(sourceSyncTrack, targetSyncTrack, BlendWeight);
-                blendedSyncTrack = ownedSyncTrack;
-
-                BlendedDuration = SyncTrack.CalculateDurationSynchronized(SourceNode.Duration, TargetStateNode.Duration, sourceSyncTrack.NumEvents, targetSyncTrack.NumEvents, blendedSyncTrack.NumEvents, BlendWeight);
-                PreviousTime = blendedSyncTrack.GetPercentageThrough(syncedRange.Value.StartTime);
-                CurrentTime = blendedSyncTrack.GetPercentageThrough(syncedRange.Value.EndTime);
+                UpdateBlendedSyncTrack(SourceNode.SyncTrack, syncedRange.Value);
             }
             else
             {
@@ -866,8 +861,8 @@ namespace ValveResourceFormat.Animation
             var sourceTransition = GetSourceTransitionNode();
             var sourceTransitionTargetState = sourceTransition.TargetStateNode;
 
-            // Shut down the completed source transition (this also releases its cached pose buffer
-            // and clears its own source chain), then take over its target state as our source.
+            // Shut down the completed source transition. That releases its cached pose buffer and
+            // clears its source chain. The target state of that transition then becomes the source.
             sourceTransition.Shutdown(ctx);
             SourceNode = sourceTransitionTargetState;
             Type = SourceType.State;

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json.Nodes;
 using SharpGLTF.Schema2;
 using ValveResourceFormat.ResourceTypes.ModelAnimation;
+using ValveResourceFormat.ResourceTypes.ModelData.Attachments;
 using ValveResourceFormat.ResourceTypes.ModelFlex;
 using VAnim = ValveResourceFormat.ResourceTypes.ModelAnimation.AnimationBase;
 using VMesh = ValveResourceFormat.ResourceTypes.Mesh;
@@ -42,14 +43,49 @@ public partial class GltfModelExporter
         /// </summary>
         public bool ReduceKeyframes { get; init; } = true;
 
+        readonly ClothRootPin[] clothRootPins;
+        // Per bone, the index into clothRootPins of its pin, or -1
+        readonly int[] clothPinByBone;
+        // Per pin, the index into clothAnchorBones of its anchor
+        readonly int[] clothPinAnchorSlots;
+        readonly int[] clothAnchorBones;
+        readonly Matrix4x4[] clothAnchorPoses;
+
         /// <summary>
         /// Initializes a new instance of the <see cref="AnimationWriter"/> class.
         /// </summary>
-        public AnimationWriter(Skeleton skeleton, FlexController[] flexControllers)
+        /// <param name="skeleton">The skeleton the animations are written for.</param>
+        /// <param name="flexControllers">The flex controllers of the model.</param>
+        /// <param name="clothRootPins">The pins that hold procedural cloth roots to their animated anchor bones.</param>
+        public AnimationWriter(Skeleton skeleton, FlexController[] flexControllers, ClothRootPin[] clothRootPins)
         {
             Skeleton = skeleton;
             Frame = new(skeleton, flexControllers);
             FlexControllers = flexControllers;
+            this.clothRootPins = clothRootPins;
+
+            clothPinByBone = new int[BoneCount];
+            Array.Fill(clothPinByBone, -1);
+            clothPinAnchorSlots = new int[clothRootPins.Length];
+
+            var anchorBones = new List<int>();
+            for (var pinIndex = 0; pinIndex < clothRootPins.Length; pinIndex++)
+            {
+                var pin = clothRootPins[pinIndex];
+                clothPinByBone[pin.Bone] = pinIndex;
+
+                var slot = anchorBones.IndexOf(pin.Anchor);
+                if (slot < 0)
+                {
+                    slot = anchorBones.Count;
+                    anchorBones.Add(pin.Anchor);
+                }
+
+                clothPinAnchorSlots[pinIndex] = slot;
+            }
+
+            clothAnchorBones = [.. anchorBones];
+            clothAnchorPoses = new Matrix4x4[clothAnchorBones.Length];
 
             RotationWriter = AnimationChannelWriter<Quaternion>.Create(BoneCount, RotationTolerance, RotationError);
             PositionWriter = AnimationChannelWriter<Vector3>.Create(BoneCount, TranslationTolerance, VectorError);
@@ -58,6 +94,19 @@ public partial class GltfModelExporter
             localPositions = new Vector3[BoneCount];
             localRotations = new Quaternion[BoneCount];
             localScales = new Vector3[BoneCount];
+        }
+
+        private Matrix4x4 AccumulateLocalPose(int boneIndex)
+        {
+            var pose = Matrix4x4.Identity;
+            for (var bone = Skeleton.Bones[boneIndex]; bone != null; bone = bone.Parent)
+            {
+                pose *= Matrix4x4.CreateScale(localScales[bone.Index])
+                    * Matrix4x4.CreateFromQuaternion(localRotations[bone.Index])
+                    * Matrix4x4.CreateTranslation(localPositions[bone.Index]);
+            }
+
+            return pose;
         }
 
         /// <summary>
@@ -136,23 +185,9 @@ public partial class GltfModelExporter
             // apply a vertical movement track to the body.
             var applyRootMotion = animation.HasMovementData() && !writeDeltas;
 
-            // No cloth solver here, so mirror the renderer (AnimationController.GetSkinningMatrices):
-            // pin each cloth root to the cloth anchor bone instead of writing its raw, solver-less clip data.
-            var clothAnchor = writeDeltas ? null : Skeleton.ClothSimulationRoot;
-            var anchorInverseBindPose = Matrix4x4.Identity;
-            if (clothAnchor != null)
-            {
-                var anchorBindPose = Matrix4x4.Identity;
-                for (var b = clothAnchor; b != null; b = b.Parent)
-                {
-                    anchorBindPose *= b.BindPose;
-                }
-
-                if (!Matrix4x4.Invert(anchorBindPose, out anchorInverseBindPose))
-                {
-                    anchorInverseBindPose = Matrix4x4.Identity;
-                }
-            }
+            // No cloth solver here, so mirror the renderer (AnimationController.ApplyClothRootPose):
+            // pin each cloth root to its anchor bone instead of writing its raw, solver-less clip data.
+            var pinClothRoots = !writeDeltas;
 
             for (var f = 0; f < animation.FrameCount; f++)
             {
@@ -185,19 +220,12 @@ public partial class GltfModelExporter
                         * Matrix4x4.CreateTranslation(movementPosition);
                 }
 
-                // Anchor skinning matrix this frame (renderer's modelBones[clothSimRoot]).
-                var clothSkinning = Matrix4x4.Identity;
-                if (clothAnchor != null)
+                if (pinClothRoots)
                 {
-                    var anchorPose = Matrix4x4.Identity;
-                    for (var b = clothAnchor; b != null; b = b.Parent)
+                    for (var slot = 0; slot < clothAnchorBones.Length; slot++)
                     {
-                        anchorPose *= Matrix4x4.CreateScale(localScales[b.Index])
-                            * Matrix4x4.CreateFromQuaternion(localRotations[b.Index])
-                            * Matrix4x4.CreateTranslation(localPositions[b.Index]);
+                        clothAnchorPoses[slot] = AccumulateLocalPose(clothAnchorBones[slot]);
                     }
-
-                    clothSkinning = anchorInverseBindPose * anchorPose;
                 }
 
                 for (var boneID = 0; boneID < BoneCount; boneID++)
@@ -207,11 +235,13 @@ public partial class GltfModelExporter
                     var scale = localScales[boneID];
 
                     var bone = Skeleton.Bones[boneID];
+                    var clothPinIndex = clothPinByBone[boneID];
 
-                    if (clothAnchor != null && bone.Parent == null && bone.IsProceduralCloth)
+                    if (pinClothRoots && clothPinIndex >= 0)
                     {
                         // Pin to the anchor; cloth bones are roots, so apply root motion too.
-                        var local = bone.BindPose * clothSkinning;
+                        var anchorPose = clothAnchorPoses[clothPinAnchorSlots[clothPinIndex]];
+                        var local = clothRootPins[clothPinIndex].Offset * anchorPose;
                         if (applyRootMotion)
                         {
                             local *= rootMotion;
@@ -400,7 +430,7 @@ public partial class GltfModelExporter
     /// Writes animations authored on another skeleton, retargeted onto the model by world pose.
     /// One retargeter serves every clip targeting the same skeleton.
     /// </summary>
-    private void WriteAnimationGraphClips(ModelRoot exportedModel, Scene scene, VModel model, Node?[] joints, HashSet<string> animationFilter)
+    private void WriteAnimationGraphClips(ModelRoot exportedModel, Scene scene, VModel model, Node?[] joints, HashSet<string> animationFilter, HashSet<string> writtenNames)
     {
         var clipRetargeters = new Dictionary<string, SkeletonRetargeter?>();
 
@@ -418,12 +448,32 @@ public partial class GltfModelExporter
             (AnimationWriter Writer, Node[] Joints)? created = null;
             if (Skeleton.FromSkeletonResource(FileLoader, skeletonName) is { } skeleton)
             {
+                // A secondary skeleton is posed in the space of the model attachment named after its root bone
+                IVisualNodeContainer parent = scene;
+                Attachment.Influence? influence = null;
+
+                if (model.Attachments.TryGetValue(skeleton.Bones[0].Name, out var attachment)
+                    && model.Skeleton.GetBoneIndex(attachment[0].Name) is >= 0 and var boneIndex
+                    && joints[boneIndex] is { } attachmentJoint)
+                {
+                    parent = attachmentJoint;
+                    influence = attachment[0];
+                }
+
                 var skeletonNodeName = Path.GetFileNameWithoutExtension(skeletonName);
-                var (skeletonNode, secondaryJoints) = CreateGltfSkeleton(scene, skeleton, skeletonNodeName);
+                var (skeletonNode, secondaryJoints) = CreateGltfSkeleton(parent, skeleton, skeletonNodeName);
                 if (skeletonNode != null && secondaryJoints != null)
                 {
+                    if (influence is { } offset)
+                    {
+                        // The skeleton roots carry the axis conversion, which the attachment joint already has.
+                        skeletonNode.LocalTransform = skeletonNode.LocalTransform
+                            .WithTranslation(offset.Offset * SourceToGltfScale)
+                            .WithRotation(offset.Rotation * Quaternion.Conjugate(SourceToGltfRotation));
+                    }
+
                     CreateSkeletonVisualizationMesh(exportedModel, scene, skeleton, secondaryJoints, skeletonNodeName);
-                    var writer = new AnimationWriter(skeleton, []) { ComposeAdditive = ComposeAdditiveAnimations, ReduceKeyframes = ReduceAnimationKeyframes };
+                    var writer = new AnimationWriter(skeleton, [], []) { ComposeAdditive = ComposeAdditiveAnimations, ReduceKeyframes = ReduceAnimationKeyframes };
                     created = (writer, secondaryJoints);
                 }
             }
@@ -432,11 +482,7 @@ public partial class GltfModelExporter
             return created;
         }
 
-        // UseAnimation is find-or-create by name, so a clip sharing a name with an already-written
-        // animation (embedded, or an earlier clip) would merge its channels onto it. Keep the first, skip the rest.
-        var writtenNames = exportedModel.LogicalAnimations.Select(a => a.Name).ToHashSet();
-
-        var retargetWriter = new AnimationWriter(model.Skeleton, model.FlexControllers) { ComposeAdditive = ComposeAdditiveAnimations, ReduceKeyframes = ReduceAnimationKeyframes };
+        var retargetWriter = new AnimationWriter(model.Skeleton, model.FlexControllers, model.ClothRootPins) { ComposeAdditive = ComposeAdditiveAnimations, ReduceKeyframes = ReduceAnimationKeyframes };
 
         foreach (var animation in model.GetAllAnimations(FileLoader))
         {
@@ -455,6 +501,7 @@ public partial class GltfModelExporter
                 continue;
             }
 
+            // UseAnimation merges by name, so skip names this model already wrote onto its joints
             if (writtenNames.Contains(animationName))
             {
                 ProgressReporter?.Report($"Skipping animation graph clip '{animationName}': an animation with that name was already exported.");
@@ -542,7 +589,7 @@ public partial class GltfModelExporter
 
     // glTF holds all animations in one flat named list, so AG2 clips are labelled by their resource
     // path with the .vnmclip extension stripped (the path keeps them unique across clip folders).
-    private static string ClipAnimationName(string clipName) => Path.ChangeExtension(clipName, null)!;
+    private static string ClipAnimationName(string clipName) => Path.ChangeExtension(clipName, null);
 
     private static SharpGLTF.Schema2.Animation UseAnimation(ModelRoot root, string name)
     {

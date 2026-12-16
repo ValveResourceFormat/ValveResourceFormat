@@ -52,23 +52,12 @@ namespace GUI.Utils
 
         public void Dispose()
         {
-            if (control != null)
-            {
-                control.Dispose();
-                control = null;
-            }
-
-            if (loggerOut != null)
-            {
-                loggerOut.Dispose();
-                loggerOut = null;
-            }
-
-            if (loggerError != null)
-            {
-                loggerError.Dispose();
-                loggerError = null;
-            }
+            control?.Dispose();
+            control = null;
+            loggerOut?.Dispose();
+            loggerOut = null;
+            loggerError?.Dispose();
+            loggerError = null;
         }
 
         public void WriteLine(Log.Category category, string component, string message)
@@ -121,7 +110,7 @@ namespace GUI.Utils
                 while (LogQueue.TryDequeue(out var line))
                 {
                     sb.Append(CultureInfo.InvariantCulture, $"[{line.Time:HH:mm:ss.fff}] [{line.Component}] ");
-                    sb.Append(string.Concat(line.Message, Environment.NewLine));
+                    sb.AppendLine(line.Message);
                 }
 
                 control.AppendText(sb.ToString());
@@ -188,15 +177,18 @@ namespace GUI.Utils
 
             var tab = new ThemedTabPage(CONSOLE)
             {
+                Name = CONSOLE,
                 BackColor = bgColor,
             };
             tab.Controls.Add(control);
 
+#pragma warning disable RS0030 // Captures console writes of third-party code into the tab
             loggerOut = new MyLogger((message) => WriteLine(Log.Category.INFO, CONSOLE, message));
             Console.SetOut(loggerOut);
 
             loggerError = new MyLogger((message) => WriteLine(Log.Category.ERROR, CONSOLE, message));
             Console.SetError(loggerError);
+#pragma warning restore RS0030
 
             return tab;
         }

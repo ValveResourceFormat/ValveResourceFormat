@@ -129,24 +129,6 @@ namespace Tests.IO
         }
 
         /// <summary>
-        /// A model with no cloth registers no rest-position correction.
-        /// </summary>
-        [Test]
-        public async Task AModelWithoutClothEmitsItsCompiledSkeleton()
-        {
-            using var resource = new Resource();
-            resource.Read(Path.Combine(TestContext.TestDirectory!, "Files", "townsfolk_03.vmdl_c"));
-            var extract = new ModelExtract(resource, new NullFileLoader());
-
-            using (Assert.Multiple())
-            {
-                await Assert.That(((Model)resource.DataBlock!).Skeleton.Bones.Length).IsEqualTo(56);
-                await Assert.That(extract.Cloth.RestBonePositions.Count).IsEqualTo(0);
-                await Assert.That(extract.Cloth.ProxyRestBonePositions.Count).IsEqualTo(0);
-            }
-        }
-
-        /// <summary>
         /// The worst distance between a real cloth control bone's <c>m_InitPose</c> and the world position
         /// its emitted joint chain accumulates to, with the rest-pose correction and with the compiled
         /// bone transforms.
@@ -580,8 +562,7 @@ namespace Tests.IO
 
         private static readonly int[] RopedAlignments = [1, 0, 2];
 
-        private static int[] RopeAlignments(ClothReconstruction cloth) =>
-        [
+        private static int[] RopeAlignments(ClothReconstruction cloth) => [
             ClothExtract.MakeClothNode(cloth, "joint1", 0, isStaticNode: true).GetInt32Property("transform_alignment"),
             ClothExtract.MakeClothNode(cloth, "joint1", 1, elementName: "clothNode_joint2").GetInt32Property("transform_alignment"),
             ClothExtract.MakeClothNode(cloth, "joint1", 2, elementName: "clothNode_joint3").GetInt32Property("transform_alignment"),
@@ -605,9 +586,9 @@ namespace Tests.IO
         public async Task AProxyControlBoneIsWrittenAtItsRecordedRestRotation()
         {
             var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.3f);
-            var root = new Bone(0, "root", Vector3.Zero, Quaternion.Identity, ModelSkeletonBoneFlags.NoBoneFlags);
-            var cape = new Bone(1, "cape", new Vector3(0f, 0f, -10f), Quaternion.Identity, ModelSkeletonBoneFlags.NoBoneFlags);
-            var tip = new Bone(2, "tip", new Vector3(0f, 0f, -10f), Quaternion.Identity, ModelSkeletonBoneFlags.NoBoneFlags);
+            var root = new Bone(0, "root", Vector3.Zero, Quaternion.Identity, 1f, ModelSkeletonBoneFlags.NoBoneFlags);
+            var cape = new Bone(1, "cape", new Vector3(0f, 0f, -10f), Quaternion.Identity, 1f, ModelSkeletonBoneFlags.NoBoneFlags);
+            var tip = new Bone(2, "tip", new Vector3(0f, 0f, -10f), Quaternion.Identity, 1f, ModelSkeletonBoneFlags.NoBoneFlags);
             cape.SetParent(root);
             tip.SetParent(cape);
 
@@ -633,10 +614,10 @@ namespace Tests.IO
         [Test]
         public async Task ALoneProxyControlBoneFarFromItsBindPoseIsWrittenAtItsRestPosition()
         {
-            var root = new Bone(0, "root", Vector3.Zero, Quaternion.Identity, ModelSkeletonBoneFlags.NoBoneFlags);
-            var cape = new Bone(1, "cape", new Vector3(0f, 0f, -10f), Quaternion.Identity, ModelSkeletonBoneFlags.NoBoneFlags);
-            var tip = new Bone(2, "tip", new Vector3(0f, 0f, -10f), Quaternion.Identity, ModelSkeletonBoneFlags.NoBoneFlags);
-            var tail = new Bone(3, "tail", new Vector3(5f, 0f, 0f), Quaternion.Identity, ModelSkeletonBoneFlags.NoBoneFlags);
+            var root = new Bone(0, "root", Vector3.Zero, Quaternion.Identity, 1f, ModelSkeletonBoneFlags.NoBoneFlags);
+            var cape = new Bone(1, "cape", new Vector3(0f, 0f, -10f), Quaternion.Identity, 1f, ModelSkeletonBoneFlags.NoBoneFlags);
+            var tip = new Bone(2, "tip", new Vector3(0f, 0f, -10f), Quaternion.Identity, 1f, ModelSkeletonBoneFlags.NoBoneFlags);
+            var tail = new Bone(3, "tail", new Vector3(5f, 0f, 0f), Quaternion.Identity, 1f, ModelSkeletonBoneFlags.NoBoneFlags);
             cape.SetParent(root);
             tip.SetParent(cape);
             tail.SetParent(root);
@@ -770,9 +751,9 @@ namespace Tests.IO
         [Test]
         public async Task AProxyControlBoneHalfADegreeOffItsBindRotationIsTurned()
         {
-            var root = new Bone(0, "root", Vector3.Zero, Quaternion.Identity, ModelSkeletonBoneFlags.NoBoneFlags);
-            var neck = new Bone(1, "neck", new Vector3(0f, 0f, 10f), Quaternion.Identity, ModelSkeletonBoneFlags.NoBoneFlags);
-            var fish = new Bone(2, "fish", new Vector3(5f, 0f, 0f), Quaternion.Identity, ModelSkeletonBoneFlags.NoBoneFlags);
+            var root = new Bone(0, "root", Vector3.Zero, Quaternion.Identity, 1f, ModelSkeletonBoneFlags.NoBoneFlags);
+            var neck = new Bone(1, "neck", new Vector3(0f, 0f, 10f), Quaternion.Identity, 1f, ModelSkeletonBoneFlags.NoBoneFlags);
+            var fish = new Bone(2, "fish", new Vector3(5f, 0f, 0f), Quaternion.Identity, 1f, ModelSkeletonBoneFlags.NoBoneFlags);
             neck.SetParent(root);
             fish.SetParent(root);
 

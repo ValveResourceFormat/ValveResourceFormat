@@ -20,7 +20,7 @@ namespace ValveResourceFormat.IO
     public class PhysicsTriangleMatcher
     {
         /// <summary>
-        /// A physics mesh and what triangles from it are covered
+        /// A physics mesh and its covered triangles
         /// </summary>
         public class PhysMeshData
         {
@@ -56,7 +56,7 @@ namespace ValveResourceFormat.IO
 
         private readonly Dictionary<MeshDescriptor, PhysMeshData> PhysicsMeshByDescriptor = new(ReferenceEqualityComparer.Instance);
 
-        // a physics triangle is covered when it lies in the plane of a render triangle, within this distance and its centre falls inside that triangle
+        // a physics triangle is covered when it lies within this distance of the plane of a render triangle and the centre of the physics triangle is inside the render triangle
         private const float PlaneDistance = 0.125f;
 
         // leeway past the edges so a centre on the diagonal of a differently triangulated quad still counts
@@ -88,7 +88,7 @@ namespace ValveResourceFormat.IO
         /// </summary>
         /// <param name="positions">Render mesh positions, in world space.</param>
         /// <param name="indices">Three position indices per render triangle.</param>
-        /// <param name="progressReporter">Receives what was covered.</param>
+        /// <param name="progressReporter">Receives a message with the number of covered triangles, in debug builds.</param>
         public void MarkTrianglesCoveredBy(ReadOnlySpan<Vector3> positions, ReadOnlySpan<int> indices, IProgress<string>? progressReporter)
         {
             var stack = new Stack<RnMeshNodeWithIndex>(64);
@@ -129,10 +129,7 @@ namespace ValveResourceFormat.IO
                     while (stack.TryPop(out var nodeWithIndex))
                     {
                         var node = nodeWithIndex.Node;
-                        var nodeOverlaps =
-                            max.X >= node.Min.X && min.X <= node.Max.X &&
-                            max.Y >= node.Min.Y && min.Y <= node.Max.Y &&
-                            max.Z >= node.Min.Z && min.Z <= node.Max.Z;
+                        var nodeOverlaps = Vector3.GreaterThanOrEqualAll(max, node.Min) && Vector3.LessThanOrEqualAll(min, node.Max);
 
                         if (!nodeOverlaps)
                         {
@@ -151,7 +148,7 @@ namespace ValveResourceFormat.IO
                         }
 
                         var triangleOffset = (int)node.TriangleOffset;
-                        var triangleCount = (int)node.ChildOffset; // Same packing
+                        var triangleCount = (int)node.ChildOffset; // a leaf stores the triangle count in ChildOffset
 
                         for (var k = 0; k < triangleCount; k++)
                         {
@@ -219,6 +216,9 @@ namespace ValveResourceFormat.IO
     /// </remarks>
     public class HammerMeshBuilder
     {
+        private const int PhysShapeSegments = 16;
+        private const int PhysShapeHemisphereRings = 4;
+
         /// <summary>
         /// How an edge shades across its two faces.
         /// </summary>
@@ -289,6 +289,11 @@ namespace ValveResourceFormat.IO
         public Func<string, Vector2?>? TextureSizeProvider { get; init; }
 
         /// <summary>
+        /// The game's surface property names by hash, which name the surface properties of the physics shapes added.
+        /// </summary>
+        public IReadOnlyDictionary<uint, string>? SurfacePropertyNames { get; init; }
+
+        /// <summary>
         /// Units one texel spans on a projected face, the game's <c>Hammer/DefaultTextureScale</c>.
         /// </summary>
         public float DefaultTextureScale { get; init; } = PolygonMesh.DefaultTextureScale;
@@ -336,8 +341,8 @@ namespace ValveResourceFormat.IO
             => WriteParts(Mesh.SplitConnectedParts());
 
         /// <summary>
-        /// Welds everything added so far together where it coincides within the distance, the draw calls of one object
-        /// becoming one mesh again, and writes it out as one Hammer mesh per connected part, see
+        /// Welds everything added so far where vertices coincide within the distance, so the draw calls of one object
+        /// become one mesh again, and writes one Hammer mesh per connected part, see
         /// <see cref="PolygonMesh.RemergeDrawCalls"/>. Each part is untriangulated when <see cref="Untriangulate"/> is set.
         /// </summary>
         /// <param name="weldDistance">How far apart coinciding vertices may be.</param>
@@ -738,15 +743,7 @@ namespace ValveResourceFormat.IO
         /// <param name="materialOverride">Material to use instead of the one the surface property picks.</param>
         public void AddPhysHull(HullDescriptor desc, PhysAggregateData phys, Func<string, string> materialNameProvider, Matrix4x4 transform, string? materialOverride = null)
         {
-            var attributes = phys.CollisionAttributes[desc.CollisionAttributeIndex];
-            var group = attributes.GetStringProperty("m_CollisionGroupString");
-            var surfaceProperty = StringToken.GetKnownString(phys.SurfacePropertyHashes[desc.SurfacePropertyIndex]);
-            var material = materialOverride ?? ToolsMaterials.GetForCollision(attributes, surfaceProperty) ?? ToolsMaterials.Nodraw;
-
-            if (group == "Default")
-            {
-                material = materialNameProvider.Invoke(surfaceProperty);
-            }
+            var material = GetPhysShapeMaterial(desc.CollisionAttributeIndex, desc.SurfacePropertyIndex, phys, materialNameProvider, materialOverride);
 
             var hull = desc.Shape;
             var baseVertex = AddVertices(hull.GetVertexPositions(), transform);
@@ -776,6 +773,67 @@ namespace ValveResourceFormat.IO
         }
 
         /// <summary>
+        /// Adds a physics sphere as the faces of a convex polyhedron inscribed in it.
+        /// </summary>
+        /// <param name="desc">Sphere to add.</param>
+        /// <param name="phys">Physics data the sphere belongs to, read for its collision attributes.</param>
+        /// <param name="materialNameProvider">Maps a surface property to the material to use.</param>
+        /// <param name="transform">Transform applied to every position.</param>
+        /// <param name="materialOverride">Material to use instead of the one the surface property picks.</param>
+        public void AddPhysSphere(SphereDescriptor desc, PhysAggregateData phys, Func<string, string> materialNameProvider, Matrix4x4 transform, string? materialOverride = null)
+            => AddPhysCapsule(desc.Shape.Center, desc.Shape.Center, desc.Shape.Radius, desc.CollisionAttributeIndex, desc.SurfacePropertyIndex, phys, materialNameProvider, transform, materialOverride);
+
+        /// <summary>
+        /// Adds a physics capsule as the faces of a convex polyhedron inscribed in it.
+        /// </summary>
+        /// <param name="desc">Capsule to add.</param>
+        /// <param name="phys">Physics data the capsule belongs to, read for its collision attributes.</param>
+        /// <param name="materialNameProvider">Maps a surface property to the material to use.</param>
+        /// <param name="transform">Transform applied to every position.</param>
+        /// <param name="materialOverride">Material to use instead of the one the surface property picks.</param>
+        public void AddPhysCapsule(CapsuleDescriptor desc, PhysAggregateData phys, Func<string, string> materialNameProvider, Matrix4x4 transform, string? materialOverride = null)
+            => AddPhysCapsule(desc.Shape.Center[0], desc.Shape.Center[1], desc.Shape.Radius, desc.CollisionAttributeIndex, desc.SurfacePropertyIndex, phys, materialNameProvider, transform, materialOverride);
+
+        private void AddPhysCapsule(Vector3 start, Vector3 end, float radius, int collisionAttributeIndex, int surfacePropertyIndex, PhysAggregateData phys,
+            Func<string, string> materialNameProvider, Matrix4x4 transform, string? materialOverride)
+        {
+            var (positions, faces) = PhysicsShapeTessellation.Capsule(start, end, radius, PhysShapeSegments, PhysShapeHemisphereRings);
+
+            AddPolyhedron(positions, faces, GetPhysShapeMaterial(collisionAttributeIndex, surfacePropertyIndex, phys, materialNameProvider, materialOverride), transform);
+        }
+
+        private void AddPolyhedron(Vector3[] positions, List<int[]> faces, string material, Matrix4x4 transform)
+        {
+            var baseVertex = AddVertices(positions, transform);
+
+            Span<int> inds = stackalloc int[4];
+
+            foreach (var face in faces)
+            {
+                for (var i = 0; i < face.Length; i++)
+                {
+                    inds[i] = baseVertex + face[i];
+                }
+
+                AddFace(inds[..face.Length], material);
+            }
+        }
+
+        private string GetPhysShapeMaterial(int collisionAttributeIndex, int surfacePropertyIndex, PhysAggregateData phys, Func<string, string> materialNameProvider,
+            string? materialOverride)
+        {
+            var attributes = phys.CollisionAttributes[collisionAttributeIndex];
+            var surfaceProperty = StringToken.GetBuiltInString(phys.SurfacePropertyHashes[surfacePropertyIndex], SurfacePropertyNames);
+
+            if (attributes.GetStringProperty("m_CollisionGroupString") == "Default")
+            {
+                return materialNameProvider.Invoke(surfaceProperty);
+            }
+
+            return materialOverride ?? ToolsMaterials.GetForCollision(attributes, surfaceProperty) ?? ToolsMaterials.Nodraw;
+        }
+
+        /// <summary>
         /// Adds a physics mesh as mesh faces.
         /// </summary>
         /// <param name="desc">Mesh to add.</param>
@@ -789,7 +847,7 @@ namespace ValveResourceFormat.IO
         {
             var attributes = phys.CollisionAttributes[desc.CollisionAttributeIndex];
             var group = attributes.GetStringProperty("m_CollisionGroupString");
-            var physicsSurfaceNames = phys.SurfacePropertyHashes.Select(StringToken.GetKnownString).ToArray();
+            var physicsSurfaceNames = phys.GetSurfacePropertyNames(SurfacePropertyNames);
             var material = materialOverride ?? ToolsMaterials.GetForCollision(attributes, physicsSurfaceNames[desc.SurfacePropertyIndex]) ?? ToolsMaterials.Nodraw;
 
             var mesh = desc.Shape;
@@ -927,7 +985,7 @@ namespace ValveResourceFormat.IO
                 }
             }
 
-            // positions and corner data per compacted vertex, in the mesh's transform
+            // positions and corner data per compacted vertex, with the transform applied
             var newPositions = new Vector3[sourceIndices.Count];
             var corners = new Corner[sourceIndices.Count];
 
@@ -1050,9 +1108,9 @@ namespace ValveResourceFormat.IO
             for (var i = trianglesRangeStart; i < trianglesRangeEnd; i++)
             {
                 var originalTriangle = triangles[i];
-                currentTriangleIndices[0] = (int)originalTriangle.X;
-                currentTriangleIndices[1] = (int)originalTriangle.Y;
-                currentTriangleIndices[2] = (int)originalTriangle.Z;
+                currentTriangleIndices[0] = originalTriangle.X;
+                currentTriangleIndices[1] = originalTriangle.Y;
+                currentTriangleIndices[2] = originalTriangle.Z;
 
                 for (var j = 0; j < currentTriangleIndices.Length; j++)
                 {
@@ -1102,7 +1160,7 @@ namespace ValveResourceFormat.IO
             return data;
         }
 
-        internal static IList<T>? GetElementArraySafe<T>(Element Element, string elementName)
+        static IList<T>? GetElementArraySafe<T>(Element Element, string elementName)
         {
             if (!Element.TryGetValue(elementName, out var arrayElement))
             {

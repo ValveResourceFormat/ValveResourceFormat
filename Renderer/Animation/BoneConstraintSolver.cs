@@ -1,12 +1,12 @@
 using System.Buffers.Binary;
 using System.Linq;
+using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using ValveResourceFormat.Renderer.SceneNodes;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.ResourceTypes.ModelAnimation;
 using ValveResourceFormat.ResourceTypes.ModelData.Attachments;
 using ValveResourceFormat.ResourceTypes.ModelFlex;
-using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.Renderer
 {
@@ -28,6 +28,12 @@ namespace ValveResourceFormat.Renderer
         private BoneConstraintSolver(BoneConstraintBase[] definitions, Skeleton skeleton, FlexController[] flexControllers,
             IReadOnlyDictionary<string, Attachment> attachments)
         {
+            if (definitions.Length == 0)
+            {
+                constraints = [];
+                return;
+            }
+
             var context = new BuildContext(skeleton, flexControllers, attachments);
             var built = new List<Constraint>();
 
@@ -76,6 +82,23 @@ namespace ValveResourceFormat.Renderer
             }
         }
 
+        /// <summary>Gets the indices of every bone below <paramref name="bone"/>, in ascending order.</summary>
+        internal static int[] GetDescendants(Bone bone)
+        {
+            var collected = new List<int>();
+            var stack = new Stack<Bone>(bone.Children);
+            while (stack.TryPop(out var child))
+            {
+                collected.Add(child.Index);
+                foreach (var grandchild in child.Children)
+                {
+                    stack.Push(grandchild);
+                }
+            }
+
+            return [.. collected.Order()];
+        }
+
         private sealed class BuildContext(Skeleton skeleton, FlexController[] flexControllers, IReadOnlyDictionary<string, Attachment> attachments)
         {
             public Skeleton Skeleton { get; } = skeleton;
@@ -101,18 +124,7 @@ namespace ValveResourceFormat.Renderer
                 var bone = Skeleton.Bones[boneIndex];
                 if (!descendants.TryGetValue(bone, out var list))
                 {
-                    var collected = new List<int>();
-                    var stack = new Stack<Bone>(bone.Children);
-                    while (stack.TryPop(out var child))
-                    {
-                        collected.Add(child.Index);
-                        foreach (var grandchild in child.Children)
-                        {
-                            stack.Push(grandchild);
-                        }
-                    }
-
-                    list = [.. collected.Order()];
+                    list = GetDescendants(bone);
                     descendants[bone] = list;
                 }
 
@@ -545,11 +557,7 @@ namespace ValveResourceFormat.Renderer
                 up = MathUtils.SafeNormalize(MathUtils.ProjectOntoPlane(up, forward));
                 var side = MathUtils.SafeNormalize(Vector3.Cross(forward, up));
 
-                var basis = new Matrix4x4(
-                    side.X, side.Y, side.Z, 0f,
-                    forward.X, forward.Y, forward.Z, 0f,
-                    up.X, up.Y, up.Z, 0f,
-                    0f, 0f, 0f, 1f);
+                var basis = MathUtils.CreateBasis(side, forward, up);
                 return Quaternion.CreateFromRotationMatrix(basis);
             }
         }
@@ -946,7 +954,7 @@ namespace ValveResourceFormat.Renderer
                 var outputs = BinaryPrimitives.ReadInt32LittleEndian(span[0x1C..]);
 
                 if (poses <= 0 || inputs <= 0 || outputs <= 0
-                    || 0x20L + 4L * ((long)inputs * (7L * poses + 3) + (long)outputs * (3 + 7L * poses)) > blob.Length)
+                    || 0x20L + 4L * (inputs * (7L * poses + 3) + outputs * (3 + 7L * poses)) > blob.Length)
                 {
                     return null;
                 }
@@ -965,15 +973,14 @@ namespace ValveResourceFormat.Renderer
                     rotationThreshold = BinaryPrimitives.ReadSingleLittleEndian(span[0x08..]),
                     PoseCount = poses,
                     inputCount = inputs,
+                    translations = [.. Enumerable.Range(0, inputs).Select(_ => ReadFloats(3 * poses))],
+                    rotations = [.. Enumerable.Range(0, inputs).Select(_ => ReadFloats(4 * poses))],
+                    translationScales = ReadFloats(inputs),
+                    rotationScales = ReadFloats(inputs),
+                    inputScales = ReadFloats(inputs),
+                    basePositions = [.. Enumerable.Range(0, outputs).Select(_ => ReadFloats(3)).Select(v => new Vector3(v))],
+                    outputWeights = [.. Enumerable.Range(0, outputs).Select(_ => ReadFloats(7 * poses))]
                 };
-
-                parameters.translations = [.. Enumerable.Range(0, inputs).Select(_ => ReadFloats(3 * poses))];
-                parameters.rotations = [.. Enumerable.Range(0, inputs).Select(_ => ReadFloats(4 * poses))];
-                parameters.translationScales = ReadFloats(inputs);
-                parameters.rotationScales = ReadFloats(inputs);
-                parameters.inputScales = ReadFloats(inputs);
-                parameters.basePositions = [.. Enumerable.Range(0, outputs).Select(_ => ReadFloats(3)).Select(v => new Vector3(v[0], v[1], v[2]))];
-                parameters.outputWeights = [.. Enumerable.Range(0, outputs).Select(_ => ReadFloats(7 * poses))];
                 return parameters;
             }
 
@@ -1002,7 +1009,7 @@ namespace ValveResourceFormat.Renderer
                         if (translationScales[i] > 0f)
                         {
                             var t = translations[i];
-                            var d = Vector3.Distance(inputPose[i].Position, new Vector3(t[k * 3], t[k * 3 + 1], t[k * 3 + 2]));
+                            var d = Vector3.Distance(inputPose[i].Position, new Vector3(t.AsSpan(k * 3)));
                             distance += (d <= translationThreshold ? 0f : d) / translationScales[i];
                         }
 
@@ -1027,14 +1034,11 @@ namespace ValveResourceFormat.Renderer
 
                 for (var c = 0; c < 7; c++)
                 {
-                    for (var k = 0; k < PoseCount; k++)
-                    {
-                        channels[c] += weights[c * PoseCount + k] * distances[k];
-                    }
+                    channels[c] = TensorPrimitives.Dot(weights.AsSpan(c * PoseCount, PoseCount), distances[..PoseCount]);
                 }
 
                 var rotation = new Quaternion(channels[3], channels[4], channels[5], channels[6]);
-                return new FrameBone(basePositions[output] + new Vector3(channels[0], channels[1], channels[2]), 1f, rotation == default ? rotation : Quaternion.Normalize(rotation));
+                return new FrameBone(basePositions[output] + new Vector3(channels), 1f, rotation == default ? rotation : Quaternion.Normalize(rotation));
             }
         }
 

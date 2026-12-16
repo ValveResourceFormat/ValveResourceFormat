@@ -288,7 +288,7 @@ partial class ModelExtract
             double radius = capsule.Shape.Radius;
             double height = Vector3.Distance(capsule.Shape.Center[0], capsule.Shape.Center[1]);
             mass += GetSurfaceMass(physics, surfaceProperties, capsule.SurfacePropertyIndex,
-                Math.PI * radius * radius * (height + 4d / 3d * radius), 2d * Math.PI * radius * (height + 2d * radius));
+                Math.PI * radius * radius * (height + 4d / 3d * radius), Math.Tau * radius * (height + 2d * radius));
         }
 
         foreach (var hull in shape.GetAllHulls())
@@ -323,7 +323,7 @@ partial class ModelExtract
         {
             foreach (var (a, b, c) in Hull.GetFaceTriangles(edges, face))
             {
-                area += MathUtils.TriangleCross(positions[a], positions[b], positions[c]).Length() * 0.5d;
+                area += MathUtils.TriangleArea(positions[a], positions[b], positions[c]);
             }
         }
 
@@ -399,8 +399,9 @@ partial class ModelExtract
     }
 
     /// <summary>
-    /// Gets the bodies that get a body markup: every named body that a <c>CPhysicsBodyGameMarkupData</c> entry targets
-    /// or whose part fields differ from what the compiler writes for a body without markup.
+    /// Gets the bodies that get a body markup: every body that a <c>CPhysicsBodyGameMarkupData</c> entry targets or whose
+    /// part fields differ from what the compiler writes for a body without markup. A body without a bone is named by the
+    /// empty string, which a markup targets the same way.
     /// </summary>
     private HashSet<string> GetMarkedUpPhysicsBodies()
     {
@@ -420,7 +421,7 @@ partial class ModelExtract
             {
                 var parentBone = physics.GetParentBoneName(i);
 
-                if (parentBone.Length > 0 && (gameMarkups.ContainsKey(parentBone) || IsPartAuthored(physics.Parts[i], partsData[i])))
+                if (gameMarkups.ContainsKey(parentBone) || IsPartAuthored(physics.Parts[i], partsData[i]))
                 {
                     bodies.Add(parentBone);
                 }
@@ -443,7 +444,7 @@ partial class ModelExtract
         {
             foreach (var (name, markup) in markups)
             {
-                var targetBody = markup.GetStringProperty("m_TargetBody", name!);
+                var targetBody = markup.GetStringProperty("m_TargetBody", name);
                 gameMarkups[targetBody] = (targetBody, markup);
             }
         }
@@ -468,7 +469,7 @@ partial class ModelExtract
         {
             if (key != "m_PhysicsBodyMarkupByBoneName")
             {
-                remaining.Add(key!, value);
+                remaining.Add(key, value);
                 continue;
             }
 
@@ -476,9 +477,9 @@ partial class ModelExtract
 
             foreach (var (name, markup) in value)
             {
-                if (!markedUpBodies.Contains(markup.GetStringProperty("m_TargetBody", name!)))
+                if (!markedUpBodies.Contains(markup.GetStringProperty("m_TargetBody", name)))
                 {
-                    unexported.Add(name!, markup);
+                    unexported.Add(name, markup);
                 }
             }
 

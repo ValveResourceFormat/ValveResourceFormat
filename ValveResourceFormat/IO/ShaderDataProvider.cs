@@ -1,6 +1,9 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using ValveResourceFormat.CompiledShader;
 using ValveResourceFormat.ResourceTypes;
 using Channel = ValveResourceFormat.CompiledShader.ChannelMapping;
@@ -8,7 +11,7 @@ using Channel = ValveResourceFormat.CompiledShader.ChannelMapping;
 namespace ValveResourceFormat.IO
 {
     /// <summary>
-    /// Provides shader data information for materials, including texture input mappings and suffixes.
+    /// Provides shader data information for materials, including texture input mappings.
     /// </summary>
     public interface IShaderDataProvider
     {
@@ -21,14 +24,6 @@ namespace ValveResourceFormat.IO
         public IEnumerable<(Channel Channel, string Name)> GetInputsForTexture(string textureType, Material material);
 
         /// <summary>
-        /// Gets the file suffix for a given input texture name.
-        /// </summary>
-        /// <param name="inputName">The name of the input texture.</param>
-        /// <param name="material">The material containing the texture.</param>
-        /// <returns>The suffix string for the input texture, or null if not found.</returns>
-        public string? GetSuffixForInputTexture(string inputName, Material material);
-
-        /// <summary>
         /// Gets the blend state of a material for the default dynamic combo.
         /// </summary>
         /// <param name="material">The material.</param>
@@ -36,12 +31,40 @@ namespace ValveResourceFormat.IO
         public RsBlendStateDesc GetBlendState(Material material, IReadOnlyDictionary<string, long>? combos = null);
 
         /// <summary>
+        /// Gets whether a blended material writes depth while it blends.
+        /// </summary>
+        /// <param name="material">The material.</param>
+        /// <param name="combos">Integer parameters overriding those of the material, as F_ features or S_ and D_ combos.</param>
+        /// <returns><see langword="false"/> for materials that do not blend, or when the provider cannot tell.</returns>
+        public bool GetTranslucentDepthWrite(Material material, IReadOnlyDictionary<string, long>? combos = null);
+
+        /// <summary>
+        /// Gets whether a material draws both faces of its geometry.
+        /// </summary>
+        /// <param name="material">The material.</param>
+        /// <param name="combos">Integer parameters overriding those of the material, as F_ features or S_ and D_ combos.</param>
+        public bool GetRenderBackfaces(Material material, IReadOnlyDictionary<string, long>? combos = null);
+
+        /// <summary>
+        /// Gets whether a material's vertex shader animates vertices, such as foliage swaying.
+        /// </summary>
+        /// <param name="material">The material.</param>
+        /// <param name="combos">Integer parameters overriding those of the material, as F_ features or S_ and D_ combos.</param>
+        public bool GetVertexAnimation(Material material, IReadOnlyDictionary<string, long>? combos = null);
+
+        /// <summary>
         /// Gets the integer attributes of a material combined with those of its shader, the material taking precedence.
         /// </summary>
         /// <param name="material">The material.</param>
         /// <param name="combos">Overrides for the integer parameters of the material.</param>
         public IReadOnlyDictionary<string, long> GetIntAttributes(Material material, IReadOnlyDictionary<string, long>? combos = null);
+
+        /// <summary>Gets the variables with compiled expressions in the shader variant of a material, or null without shader files.</summary>
+        public ShaderExpressions? GetExpressions(Material material, IReadOnlyDictionary<string, long>? combos = null) => null;
     }
+
+    /// <summary>The variables with compiled expressions in a shader variant.</summary>
+    public sealed record ShaderExpressions(Dictionary<string, VfxVariableDescription> Variables, ShaderCollection Shader);
 
     /// <summary>
     /// Provides shader data by querying compiled shader files, with optional fallback to basic hardcoded mappings.
@@ -52,15 +75,18 @@ namespace ValveResourceFormat.IO
         private readonly IFileLoader fileLoader;
         private readonly IShaderDataProvider? basicProvider;
 #pragma warning restore CA1859
+        private readonly ILogger logger;
 
         /// <summary>
         /// Initializes a new instance of the <see cref="ShaderDataProvider"/> class.
         /// </summary>
         /// <param name="fileLoader">The file loader used to load shader files.</param>
         /// <param name="useFallback">Whether to use the basic provider as a fallback when shader files are unavailable.</param>
-        public ShaderDataProvider(IFileLoader fileLoader, bool useFallback = true)
+        /// <param name="logger">Optional logger for shader data warnings.</param>
+        public ShaderDataProvider(IFileLoader fileLoader, bool useFallback = true, ILogger? logger = null)
         {
             this.fileLoader = fileLoader;
+            this.logger = logger ?? NullLogger.Instance;
             basicProvider = useFallback ? new BasicShaderDataProvider() : null;
         }
 
@@ -71,15 +97,6 @@ namespace ValveResourceFormat.IO
         public IEnumerable<(Channel Channel, string Name)> GetInputsForTexture(string textureType, Material material)
         {
             return GetInputsForTexture_Internal(textureType, material) ?? basicProvider?.GetInputsForTexture(textureType, material) ?? [];
-        }
-
-        /// <inheritdoc/>
-        /// <remarks>
-        /// Returns the filename suffix for the input texture, falling back to basic provider if available.
-        /// </remarks>
-        public string? GetSuffixForInputTexture(string inputName, Material material)
-        {
-            return GetSuffixForInputTexture_Internal(inputName, material) ?? basicProvider?.GetSuffixForInputTexture(inputName, material);
         }
 
         /// <inheritdoc/>
@@ -145,12 +162,14 @@ namespace ValveResourceFormat.IO
         /// <param name="program">Stage for which the configuration will be generated.</param>
         /// <param name="featureParams">Feature parameters have the 'F_' prefix.</param>
         /// <param name="staticParams">Statics (not tied to a feature) that you want to override. Static parameters have the 'S_' prefix.</param>
+        /// <param name="logger">Optional logger for out of range feature values.</param>
         /// <returns>A tuple containing the static configuration array and the corresponding static combo identifier.</returns>
         public static (int[] StaticConfig, long StaticComboId) GetStaticConfiguration_ForFeatureState(
             VfxProgramData features,
             VfxProgramData program,
             IDictionary<string, byte> featureParams,
-            IDictionary<string, byte>? staticParams = null)
+            IDictionary<string, byte>? staticParams = null,
+            ILogger? logger = null)
         {
             ArgumentNullException.ThrowIfNull(features, nameof(features));
             ArgumentNullException.ThrowIfNull(program, nameof(program));
@@ -192,12 +211,12 @@ namespace ValveResourceFormat.IO
                     // Check that data coming from the material is within the allowed range
                     if (featureValue > feature.RangeMax)
                     {
-                        Console.WriteLine($"Value for feature '{feature.Name}' is higher ({featureValue}) than the maximum ({feature.RangeMax})."); // TODO: logger
+                        logger?.LogWarning("Value for feature '{Feature}' is higher ({Value}) than the maximum ({Maximum})", feature.Name, featureValue, feature.RangeMax);
                         configValue = feature.RangeMax;
                     }
                     else if (featureValue < feature.RangeMin)
                     {
-                        Console.WriteLine($"Value for feature '{feature.Name}' is lower ({featureValue}) than the minimum ({feature.RangeMin})."); // TODO: logger
+                        logger?.LogWarning("Value for feature '{Feature}' is lower ({Value}) than the minimum ({Minimum})", feature.Name, featureValue, feature.RangeMin);
                         configValue = feature.RangeMin;
                     }
 
@@ -231,17 +250,19 @@ namespace ValveResourceFormat.IO
         /// <param name="program">Stage for which the configuration will be generated.</param>
         /// <param name="featureParams">Feature parameters have the 'F_' prefix.</param>
         /// <param name="staticParams">Statics (not tied to a feature) that you want to override. Static parameters have the 'S_' prefix.</param>
+        /// <param name="logger">Optional logger for shader data warnings.</param>
         /// <returns>The static configuration and its static combo identifier, which may still be missing from <paramref name="program"/> if reducing did not help.</returns>
         public static (int[] StaticConfig, long StaticComboId) ResolveStaticConfiguration(
             VfxProgramData features,
             VfxProgramData program,
             IDictionary<string, byte> featureParams,
-            IDictionary<string, byte>? staticParams = null)
+            IDictionary<string, byte>? staticParams = null,
+            ILogger? logger = null)
         {
-            var (staticConfig, staticComboId) = GetStaticConfiguration_ForFeatureState(features, program, featureParams, staticParams);
+            var (staticConfig, staticComboId) = GetStaticConfiguration_ForFeatureState(features, program, featureParams, staticParams, logger);
 
             // The shader feature rules may not match the static rules, producing a configuration that was never compiled
-            if (!program.StaticComboEntries.ContainsKey(staticComboId) && TryReduceStaticConfiguration(program, staticConfig, out var reducedConfig))
+            if (!program.StaticComboEntries.ContainsKey(staticComboId) && TryReduceStaticConfiguration(program, staticConfig, out var reducedConfig, logger))
             {
                 staticConfig = reducedConfig;
                 staticComboId = new ComboConfigMapping(program).CalcComboIdFromValues(reducedConfig);
@@ -256,8 +277,9 @@ namespace ValveResourceFormat.IO
         /// <param name="program">The file that contains the combos and combo rules.</param>
         /// <param name="staticConfiguration">The original static configuration.</param>
         /// <param name="reducedConfiguration">The reduced configuration with invalid switches removed.</param>
+        /// <param name="logger">Optional logger for malformed combo rules.</param>
         /// <returns>True if the configuration was modified, false otherwise.</returns>
-        public static bool TryReduceStaticConfiguration(VfxProgramData program, int[] staticConfiguration, out int[] reducedConfiguration)
+        public static bool TryReduceStaticConfiguration(VfxProgramData program, int[] staticConfiguration, out int[] reducedConfiguration, ILogger? logger = null)
         {
             reducedConfiguration = [.. staticConfiguration];
 
@@ -276,7 +298,7 @@ namespace ValveResourceFormat.IO
                         {
                             if (constraint.ArgTypes[i] is not VfxRuleType.Static)
                             {
-                                Console.WriteLine($"WARNING: Static combo rule {constraint.RuleMethod} has non-static arg type {constraint.ArgTypes[i]} at index {i}");
+                                logger?.LogWarning("Static combo rule {RuleMethod} has non-static arg type {ArgType} at index {Index}", constraint.RuleMethod, constraint.ArgTypes[i], i);
                                 break;
                             }
                         }
@@ -430,7 +452,7 @@ namespace ValveResourceFormat.IO
                         staticState.Add(forcedStatic.Key, forcedStatic.Value);
                     }
 
-                    var (staticConfig, staticComboId) = ResolveStaticConfiguration(shader.Features!, shaderFile, featureState, staticState);
+                    var (staticConfig, staticComboId) = ResolveStaticConfiguration(shader.Features!, shaderFile, featureState, staticState, logger);
 
                     // That or the material data is just bad/incompatible
                     if (!shaderFile.StaticComboEntries.ContainsKey(staticComboId))
@@ -464,9 +486,11 @@ namespace ValveResourceFormat.IO
                 // Parameter not found in write sequence for any shader file.
                 // Most likely the material was compiled against an older shader version, and the
                 // feature combination that references this parameter no longer exists.
-                Console.WriteLine($"WARNING: Varying parameter '{paramName}' in '{shader.Features!.ShaderName}' could not be resolved. "
-                    + $"Features ({string.Join(", ", featureState.Select(p => $"{p.Key}={p.Value}"))}). "
-                    + "The material may reference a texture that no longer exists in the shader.");
+                logger.LogWarning(
+                    "Varying parameter '{Param}' in '{Shader}' could not be resolved. Features ({Features}). The material may reference a texture that no longer exists in the shader",
+                    paramName,
+                    shader.Features!.ShaderName,
+                    string.Join(", ", featureState.Select(p => $"{p.Key}={p.Value}")));
                 return default;
             }
 
@@ -480,7 +504,7 @@ namespace ValveResourceFormat.IO
                     var cutoff = Array.IndexOf(channel.InputTextureIndices, -1);
                     var textureProcessorInputs = channel.InputTextureIndices[..cutoff].Select(idx => program.VariableDescriptions[idx].Name).ToArray();
 
-                    if (channel.MipProcessingCommand == "HemiOctIsoRoughness_RG_B" || channel.MipProcessingCommand == "AnisoNormal")
+                    if (channel.MipProcessingCommand is "HemiOctIsoRoughness_RG_B" or "AnisoNormal")
                     {
                         yield return (Channel.RGB, textureProcessorInputs[0]);
                         if (textureProcessorInputs.Length == 2)
@@ -512,26 +536,6 @@ namespace ValveResourceFormat.IO
         }
 
         /// <summary>
-        /// Gets the file suffix for an input texture by querying the shader file.
-        /// </summary>
-        private string? GetSuffixForInputTexture_Internal(string inputName, Material material)
-        {
-            var shader = fileLoader.LoadShader(material.ShaderName);
-            if (shader?.Features != null)
-            {
-                foreach (var param in shader.Features.VariableDescriptions)
-                {
-                    if (param.Name == inputName && !string.IsNullOrEmpty(param.TextureFileEnding))
-                    {
-                        return "_" + param.TextureFileEnding;
-                    }
-                }
-            }
-
-            return null;
-        }
-
-        /// <summary>
         /// Gets the blend state compiled into the pixel shader render state for the default dynamic combo.
         /// </summary>
         /// <remarks>
@@ -547,6 +551,7 @@ namespace ValveResourceFormat.IO
             ArgumentNullException.ThrowIfNull(material);
 
             combos ??= material.IntParams;
+
             var shader = fileLoader.LoadShader(material.ShaderName);
             var program = shader?.PixelShaderRenderState ?? shader?.Pixel;
 
@@ -564,6 +569,18 @@ namespace ValveResourceFormat.IO
             return renderState?.BlendStateDesc;
         }
 
+        /// <inheritdoc/>
+        public bool GetTranslucentDepthWrite(Material material, IReadOnlyDictionary<string, long>? combos = null)
+            => basicProvider?.GetTranslucentDepthWrite(material, combos) ?? false;
+
+        /// <inheritdoc/>
+        public bool GetRenderBackfaces(Material material, IReadOnlyDictionary<string, long>? combos = null)
+            => basicProvider?.GetRenderBackfaces(material, combos) ?? false;
+
+        /// <inheritdoc/>
+        public bool GetVertexAnimation(Material material, IReadOnlyDictionary<string, long>? combos = null)
+            => basicProvider?.GetVertexAnimation(material, combos) ?? false;
+
         /// <summary>
         /// Gets the integer and boolean attributes compiled as constants into the pixel shader static combo.
         /// Attributes compiled to an expression are left out.
@@ -572,14 +589,14 @@ namespace ValveResourceFormat.IO
         {
             var shader = fileLoader.LoadShader(material.ShaderName);
 
-            if (shader?.Pixel == null || GetStaticCombo(shader, shader.Pixel, combos) is not { } staticCombo)
+            if (shader?.Pixel == null || GetStaticComboEntry(shader, shader.Pixel, combos) is not { } staticComboEntry)
             {
                 return null;
             }
 
             var attributes = new Dictionary<string, long>();
 
-            foreach (var attribute in staticCombo.Attributes)
+            foreach (var attribute in staticComboEntry.UnserializeAttributes())
             {
                 long? value = attribute.ConstValue switch
                 {
@@ -597,18 +614,64 @@ namespace ValveResourceFormat.IO
             return attributes;
         }
 
-        private static VfxStaticComboData? GetStaticCombo(ShaderCollection shader, VfxProgramData program, IReadOnlyDictionary<string, long> combos)
+        /// <inheritdoc/>
+        public ShaderExpressions? GetExpressions(Material material, IReadOnlyDictionary<string, long>? combos = null)
+        {
+            ArgumentNullException.ThrowIfNull(material);
+
+            var shader = fileLoader.LoadShader(material.ShaderName);
+
+            if (shader?.Features == null)
+            {
+                return null;
+            }
+
+            combos ??= material.IntParams;
+            var variables = new Dictionary<string, VfxVariableDescription>();
+
+            foreach (var program in (ReadOnlySpan<VfxProgramData?>)[shader.Pixel, shader.Vertex])
+            {
+                if (program == null || GetStaticCombo(shader, program, combos) is not { } staticCombo)
+                {
+                    continue;
+                }
+
+                foreach (var field in staticCombo.AllVariables.Fields)
+                {
+                    var variable = program.VariableDescriptions[field.VariableIndex];
+
+                    if (variable.CompiledExpression.Length > 0)
+                    {
+                        variables.TryAdd(variable.Name, variable);
+                    }
+                }
+            }
+
+            return new ShaderExpressions(variables, shader);
+        }
+
+        private VfxStaticComboData? GetStaticCombo(ShaderCollection shader, VfxProgramData program, IReadOnlyDictionary<string, long> combos)
+        {
+            var entry = GetStaticComboEntry(shader, program, combos);
+
+            if (entry == null)
+            {
+                return null;
+            }
+
+            return program.StaticComboCache.Get(entry.StaticComboId);
+        }
+
+        private VfxStaticComboVcsEntry? GetStaticComboEntry(ShaderCollection shader, VfxProgramData program, IReadOnlyDictionary<string, long> combos)
         {
             if (shader.Features == null)
             {
                 return null;
             }
 
-            var (_, staticComboId) = ResolveStaticConfiguration(shader.Features, program, GetComboState(combos, "F_"), GetComboState(combos, "S_"));
+            var (_, staticComboId) = ResolveStaticConfiguration(shader.Features, program, GetComboState(combos, "F_"), GetComboState(combos, "S_"), logger);
 
-            return program.StaticComboEntries.ContainsKey(staticComboId)
-                ? program.StaticComboCache.Get(staticComboId)
-                : null;
+            return program.StaticComboEntries.GetValueOrDefault(staticComboId);
         }
     }
 
@@ -751,31 +814,6 @@ namespace ValveResourceFormat.IO
             }
         };
 
-        /// <summary>
-        /// Common texture input names and their corresponding file suffixes.
-        /// </summary>
-        public static readonly Dictionary<string, string> CommonTextureSuffixes = new()
-        {
-            { "TextureDetailMask", "_detailmask" },
-            { "TextureDiffuseWarpMask", "_diffusemask" },
-            { "TextureMetalnessMask", "_metalnessmask" },
-            { "TextureSelfIllumMask", "_selfillummask" },
-
-            { "TextureSpecularMask", "_specmask" },
-            { "TextureRimMask", "_rimmask" },
-            { "TextureTintByBaseMask", "_basetintmask" },
-            { "TextureSpecularExponent", "_specexp" },
-            { "TextureRevealMask", "_blend" },
-
-            { "TextureColor", "_color" },
-            { "TextureNormal", "_normal" },
-            { "TextureRoughness", "_rough" },
-            { "TextureMetalness", "_metal" },
-            { "TextureAmbientOcclusion", "_ao" },
-            { "TextureReflectance", "_refl"},
-            { "TextureTranslucency", "_trans"},
-        };
-
         private static readonly string[] TranslucentShaders =
         [
             "vr_glass",
@@ -811,7 +849,8 @@ namespace ValveResourceFormat.IO
                 2 => new RsBlendStateDesc { AlphaToCoverageEnable = true },
                 3 => CreateBlendState(RsBlendMode.DestColor, RsBlendMode.SrcColor),
                 5 => CreateBlendState(RsBlendMode.Zero, RsBlendMode.SrcColor),
-                6 => CreateBlendState(RsBlendMode.DestColor, RsBlendMode.InvSrcAlpha),
+                6 when shaderName == "csgo_static_overlay" => CreateBlendState(RsBlendMode.DestColor, RsBlendMode.InvSrcAlpha),
+                6 => CreateBlendState(RsBlendMode.DestColor, RsBlendMode.One),
                 > 0 => GetPassBlendState(combos),
                 _ when shaderName == "vr_energy_field" && combos.GetValueOrDefault("F_TRANSLUCENT") == 3
                     => CreateBlendState(RsBlendMode.SrcAlpha, RsBlendMode.One),
@@ -821,6 +860,69 @@ namespace ValveResourceFormat.IO
                     || material.IntAttributes.ContainsKey("mapbuilder.water") => GetPassBlendState(combos),
                 _ => new RsBlendStateDesc { AlphaToCoverageEnable = combos.GetValueOrDefault("F_ALPHA_TEST") > 0 },
             };
+        }
+
+        /// <inheritdoc/>
+        /// <remarks>
+        /// Guesses from a few known shaders. Translucent materials do not write depth unless their shader is known to.
+        /// </remarks>
+        public bool GetTranslucentDepthWrite(Material material, IReadOnlyDictionary<string, long>? combos = null)
+        {
+            ArgumentNullException.ThrowIfNull(material);
+
+            combos ??= material.IntParams;
+
+            if (!GetBlendState(material, combos).BlendEnable[0])
+            {
+                return false;
+            }
+
+            var shaderName = Path.GetFileNameWithoutExtension(material.ShaderName);
+
+            return shaderName switch
+            {
+                "pbr" => combos.GetValueOrDefault("F_DISABLE_DEPTH_WRITE") == 0,
+                "csgo_complex" => combos.GetValueOrDefault("F_DISABLE_Z_BUFFERING") == 0 && combos.GetValueOrDefault("F_DEPTH_BIAS") == 0,
+                "generic" or "zipline" or "black_unlit" or "environment_texture_set" or "water_dota" or "crystal" => true,
+                _ => false,
+            };
+        }
+
+        /// <inheritdoc/>
+        public bool GetRenderBackfaces(Material material, IReadOnlyDictionary<string, long>? combos = null)
+        {
+            ArgumentNullException.ThrowIfNull(material);
+
+            combos ??= material.IntParams;
+
+            if (combos.GetValueOrDefault("F_RENDER_BACKFACES") == 1)
+            {
+                return true;
+            }
+
+            var shaderName = Path.GetFileNameWithoutExtension(material.ShaderName);
+
+            return shaderName == "cosmic_veil" && combos.GetValueOrDefault("g_bDoubleSidedVeil") == 1;
+        }
+
+        /// <inheritdoc/>
+        public bool GetVertexAnimation(Material material, IReadOnlyDictionary<string, long>? combos = null)
+        {
+            ArgumentNullException.ThrowIfNull(material);
+
+            combos ??= material.IntParams;
+
+            var shaderName = Path.GetFileNameWithoutExtension(material.ShaderName);
+
+            if (shaderName is "csgo_foliage" or "vr_xen_foliage")
+            {
+                return true;
+            }
+
+            return combos.GetValueOrDefault("F_VERTEX_ANIMATION") > 0
+                || combos.GetValueOrDefault("F_FOLIAGE_ANIMATION") > 0
+                || combos.GetValueOrDefault("F_JITTER_VERTICES") > 0
+                || combos.GetValueOrDefault("F_PRE_BAKED_VERTEX_ANIMATION") > 0;
         }
 
         /// <inheritdoc/>
@@ -908,11 +1010,6 @@ namespace ValveResourceFormat.IO
                     continue;
                 }
 
-                if (newTextureType == null)
-                {
-                    continue;
-                }
-
                 yield return (channel, newTextureType);
             }
         }
@@ -927,24 +1024,6 @@ namespace ValveResourceFormat.IO
             return textureType.Replace("g_t", "Texture", StringComparison.Ordinal);
         }
 
-        /// <inheritdoc/>
-        /// <remarks>
-        /// Provides a filename suffix based on common texture type conventions.
-        /// </remarks>
-        public string? GetSuffixForInputTexture(string inputName, Material material)
-        {
-            foreach (var (commonType, commonSuffix) in CommonTextureSuffixes)
-            {
-                // Allow matching TextureColorB with TextureColor
-                if (inputName.StartsWith(commonType, StringComparison.OrdinalIgnoreCase))
-                {
-                    return commonSuffix;
-                }
-            }
-
-            return null;
-        }
-
         /// <summary>
         /// Attempts to determine the correct texture mapping for shaders with non-static channel assignments.
         /// </summary>
@@ -953,7 +1032,7 @@ namespace ValveResourceFormat.IO
         /// <param name="intParams">The material's integer parameters.</param>
         /// <param name="newTextureType">The resolved texture type name.</param>
         /// <returns>True if the texture type was resolved, false otherwise.</returns>
-        private static bool TryFigureOutNonStaticMap(string shader, string textureType, Dictionary<string, long> intParams, out string? newTextureType)
+        private static bool TryFigureOutNonStaticMap(string shader, string textureType, Dictionary<string, long> intParams, [NotNullWhen(true)] out string? newTextureType)
         {
             if (shader == "vr_simple" && textureType == "g_tColor")
             {

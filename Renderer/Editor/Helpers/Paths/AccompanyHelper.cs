@@ -2,15 +2,14 @@ using ValveResourceFormat.IO.Fgd;
 using ValveResourceFormat.Renderer.Editor.ToolRender;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
-using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.Renderer.Editor.Helpers;
 
 /// <summary>
-/// Straight lanes between the nodes of a path, reaching as far to each side of a node as its radius scale,
-/// with an arrow above each pointing from one node to the next. Each node faces along the path, halfway
-/// between the directions it is reached from and left in, upright to the path but rolled as far about that
-/// direction as the node itself is.
+/// Straight lanes between the nodes of a path. A lane reaches to each side of a node by the radius scale of
+/// the node, and has an arrow above it pointing from one node to the next. Each node faces along the path,
+/// halfway between the directions into and out of the node. The node is upright to the path, rolled about
+/// the forward direction by the roll of the node entity.
 /// </summary>
 internal sealed class AccompanyHelper(IHelperOwner owner, HelperDeclaration declaration) : EntityHelper(owner, declaration)
 {
@@ -53,9 +52,9 @@ internal sealed class AccompanyHelper(IHelperOwner owner, HelperDeclaration decl
         }
 
         var nodes = PathSpline.ReadNodes(Owner, includeClosingNode: false);
-        var radiusScales = PathParticleRope.ParseRadiusScales(Owner.KeyValues.GetStringProperty(RadiusScalesKey));
-        var pathUp = Vector3.TransformNormal(Vector3.UnitZ, Owner.RigidTransform);
         var count = nodes.Length;
+        var radiusScales = PathParticleRope.ParseRadiusScales(Owner.KeyValues.GetStringProperty(RadiusScalesKey), count);
+        var pathUp = Vector3.TransformNormal(Vector3.UnitZ, Owner.RigidTransform);
         var previousDirection = Vector3.Zero;
 
         var frames = new NodeFrame[count];
@@ -78,9 +77,7 @@ internal sealed class AccompanyHelper(IHelperOwner owner, HelperDeclaration decl
                 (left, up) = ApplyRoll(node.RigidTransform, forward, left, up);
             }
 
-            var radiusScale = i < radiusScales.Length ? radiusScales[i] : 1f;
-
-            frames[i] = new NodeFrame(origin, left * radiusScale, up);
+            frames[i] = new NodeFrame(origin, left * radiusScales[i], up);
         }
 
         return Frames = frames;
@@ -110,7 +107,7 @@ internal sealed class AccompanyHelper(IHelperOwner owner, HelperDeclaration decl
             var direction = MathUtils.SafeNormalize(end - start);
             var headLength = MathF.Min(length * 0.25f, MaxHeadLength);
 
-            // The lane is drawn on the nodes, and again at the height of the arrow facing the other way
+            // The lane is drawn at the nodes, and again at the arrow height with the opposite facing
             var laneA = fromOrigin - fromSide;
             var laneB = fromOrigin + fromSide;
             var laneC = toOrigin + toSide;
@@ -180,14 +177,10 @@ internal sealed class AccompanyHelper(IHelperOwner owner, HelperDeclaration decl
         }
     }
 
-    // The node keeps how far it is rolled about its forward axis from the frame upright to the path
+    // Applies the roll of the node about the forward axis, measured from the frame that is upright to the path
     private static (Vector3 Left, Vector3 Up) ApplyRoll(Matrix4x4 nodeTransform, Vector3 forward, Vector3 left, Vector3 up)
     {
-        var frame = new Matrix4x4(
-            forward.X, forward.Y, forward.Z, 0f,
-            left.X, left.Y, left.Z, 0f,
-            up.X, up.Y, up.Z, 0f,
-            0f, 0f, 0f, 1f);
+        var frame = MathUtils.CreateBasis(forward, left, up);
 
         nodeTransform.Translation = Vector3.Zero;
 

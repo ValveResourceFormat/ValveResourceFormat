@@ -12,6 +12,10 @@ public sealed class GraphicsDevice
 {
     internal static GraphicsDevice Current => GraphicsContext.Current.Device;
 
+    private readonly Dictionary<SamplerState, int> samplers = [];
+
+    internal VertexArray.DeviceState VertexArrays { get; } = new();
+
     /// <summary>
     /// Creates a device. Called once per set of GPU objects that can be used with each other.
     /// </summary>
@@ -60,8 +64,8 @@ public sealed class GraphicsDevice
     public static int CreateTextureView(int texture, TextureTarget target, ImageFormat format, int minLevel, int numLevels, int minLayer, int numLayers, string name)
         => Current.CreateTextureViewCore(texture, target, format, minLevel, numLevels, minLayer, numLayers, name);
 
-    /// <summary>Creates a sampler object with default state.</summary>
-    public static int CreateSampler(string name) => Current.CreateSamplerCore(name);
+    /// <summary>Gets the sampler object of a sampler state, created on first use and kept until <see cref="DeleteSamplers"/>.</summary>
+    public static int GetSampler(in SamplerState state) => Current.GetSamplerCore(state);
 
     /// <summary>Creates a framebuffer object without attachments.</summary>
     public static int CreateFramebuffer(string name) => Current.CreateFramebufferCore(name);
@@ -94,8 +98,8 @@ public sealed class GraphicsDevice
         var size = data.Length * Unsafe.SizeOf<T>();
         ref var bytes = ref Unsafe.As<T, byte>(ref MemoryMarshal.GetReference(data));
 
-        // Static contents are set here and never written again, which immutable storage lets the
-        // driver rely on. It has no zero sized form, so an empty buffer stays mutable.
+        // Static contents are never written again, so they use immutable storage.
+        // Immutable storage cannot be zero sized, so an empty buffer stays mutable.
         if (usage == BufferUsage.Static && size > 0)
         {
             GL.NamedBufferStorage(handle, size, ref bytes, BufferStorageFlags.None);
@@ -124,11 +128,30 @@ public sealed class GraphicsDevice
         return handle;
     }
 
-    private int CreateSamplerCore(string name)
+    private int GetSamplerCore(in SamplerState state)
     {
-        GL.CreateSamplers(1, out int handle);
-        Label(ObjectLabelIdentifier.Sampler, handle, name);
+        if (samplers.TryGetValue(state, out var handle))
+        {
+            return handle;
+        }
+
+        GL.CreateSamplers(1, out handle);
+        Label(ObjectLabelIdentifier.Sampler, handle, state.ToString());
+        state.ApplyTo(handle);
+
+        samplers.Add(state, handle);
         return handle;
+    }
+
+    /// <summary>Deletes the sampler objects <see cref="GetSampler"/> created.</summary>
+    internal void DeleteSamplers()
+    {
+        foreach (var handle in samplers.Values)
+        {
+            GL.DeleteSampler(handle);
+        }
+
+        samplers.Clear();
     }
 
     private int CreateFramebufferCore(string name)

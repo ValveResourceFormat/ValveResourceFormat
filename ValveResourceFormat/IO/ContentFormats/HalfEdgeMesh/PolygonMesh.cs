@@ -350,7 +350,7 @@ public sealed class PolygonMesh
     // Computes the Newell normal directly from face topology without allocating.
     // The positions are taken relative to the first vertex (deviation from S&box): Newell's sums of coordinate
     // products lose precision on map sized coordinates, enough for two coplanar triangles to get normals that
-    // differ in the fourth decimal, relative to the face they are exact.
+    // differ in the fourth decimal. Relative to the first vertex the sums are exact.
     private void PlaneEquation(FaceHandle hFace, out Vector3 pOutNormal, out float pOutPlaneDistance)
     {
         var vNormal = Vector3.Zero;
@@ -374,7 +374,7 @@ public sealed class PolygonMesh
 
             if (count == 0)
             {
-                first = prev = pos;
+                first = pos;
             }
             else
             {
@@ -397,7 +397,7 @@ public sealed class PolygonMesh
         FinaliseNewellNormal(vNormal, refpt, count, out pOutNormal, out pOutPlaneDistance);
     }
 
-    private static readonly float CollinearTolerance = MathF.Cos(1f * (MathF.PI / 180f));
+    private static readonly float CollinearTolerance = MathF.Cos(float.DegreesToRadians(1f));
 
     /// <summary>
     /// Computes the tangent of a face corner from the face's texture mapping around it, as a direction with the
@@ -899,7 +899,7 @@ public sealed class PolygonMesh
     /// </summary>
     public bool AreEdgesCoLinear(HalfEdgeHandle hEdgeA, HalfEdgeHandle hEdgeB, float flAngleToleranceInDegrees)
     {
-        var flTolerance = MathF.Cos(MathF.Min(flAngleToleranceInDegrees, 180.0f) * (MathF.PI / 180f));
+        var flTolerance = MathF.Cos(float.DegreesToRadians(MathF.Min(flAngleToleranceInDegrees, 180.0f)));
 
         if ((hEdgeA == HalfEdgeHandle.Invalid) || (hEdgeB == HalfEdgeHandle.Invalid))
         {
@@ -923,117 +923,9 @@ public sealed class PolygonMesh
     {
         FindEdgesConnectedToFaces(faces, out var connectedEdges, out var edgeFaceCounts);
 
-        connectedEdges = connectedEdges
-            .Where((edge, i) => edgeFaceCounts[i] >= 2)
-            .ToArray();
+        connectedEdges = [.. connectedEdges.Where((edge, i) => edgeFaceCounts[i] >= 2)];
 
         DissolveEdges(connectedEdges, true, DissolveRemoveVertexCondition.Colinear);
-    }
-
-    /// <summary>
-    /// Merges neighbouring coplanar faces of the same material into single polygons where their texture mapping
-    /// continues across the shared edge, removing the vertices left on straight edges, so a patch of triangles
-    /// that carries one projection becomes one polygon again.
-    /// </summary>
-    /// <param name="textureCoordinateTolerance">How far a corner's texture coordinates may be from what the neighbour's mapping predicts for its position.</param>
-    public void CombineFacesWithMatchingTextureCoordinates(float textureCoordinateTolerance = 1f / 128f)
-    {
-        // an edge between faces that share more than one edge only dissolves once their other shared edges have
-        // gone, so keep going while it still merges something
-        var faceCount = FaceHandles.Count();
-
-        for (var pass = 0; pass < 16; pass++)
-        {
-            CombineFacesWithMatchingTextureCoordinatesPass(textureCoordinateTolerance);
-
-            var remaining = FaceHandles.Count();
-            if (remaining >= faceCount)
-            {
-                break;
-            }
-
-            faceCount = remaining;
-        }
-    }
-
-    private void CombineFacesWithMatchingTextureCoordinatesPass(float textureCoordinateTolerance)
-    {
-        var edges = new List<HalfEdgeHandle>();
-
-        foreach (var hEdge in Topology.HalfEdgeHandles)
-        {
-            var hOpposite = hEdge.OppositeEdge;
-
-            // each full edge once
-            if (hEdge.Index > hOpposite.Index)
-            {
-                continue;
-            }
-
-            var hFaceA = hEdge.Face;
-            var hFaceB = hOpposite.Face;
-
-            if (!hFaceA.IsValid || !hFaceB.IsValid || hFaceA == hFaceB)
-            {
-                continue;
-            }
-
-            if (MaterialIndex[hFaceA] != MaterialIndex[hFaceB])
-            {
-                continue;
-            }
-
-            if (!TextureMappingContinues(hFaceA, hFaceB, textureCoordinateTolerance)
-             || !TextureMappingContinues(hFaceB, hFaceA, textureCoordinateTolerance))
-            {
-                continue;
-            }
-
-            edges.Add(hEdge);
-        }
-
-        DissolveEdges(edges, true, DissolveRemoveVertexCondition.Colinear);
-    }
-
-    // whether every corner of face B carries the texture coordinates face A's mapping gives its position
-    private bool TextureMappingContinues(FaceHandle hFaceA, FaceHandle hFaceB, float tolerance)
-    {
-        var positions = new List<Vector3>();
-        var texCoords = new List<Vector2>();
-
-        var hFaceVertex = hFaceA.Edge;
-        do
-        {
-            positions.Add(Positions[hFaceVertex.Vertex]);
-            texCoords.Add(TextureCoords[hFaceVertex]);
-
-            hFaceVertex = hFaceVertex.NextEdge;
-        }
-        while (hFaceVertex != hFaceA.Edge);
-
-        GetBestThreeTextureBasisVerticies(positions, texCoords, positions.Count, out var bestPositions, out var bestTexCoords);
-
-        if (!CalcTextureBasisFromUVs(bestPositions, bestTexCoords, out var worldU, out var worldV))
-        {
-            return false;
-        }
-
-        hFaceVertex = hFaceB.Edge;
-        do
-        {
-            var offset = Positions[hFaceVertex.Vertex] - bestPositions[0];
-            var predicted = bestTexCoords[0] + new Vector2(Vector3.Dot(worldU, offset), Vector3.Dot(worldV, offset));
-
-            if (Vector2.Distance(predicted, TextureCoords[hFaceVertex]) > tolerance)
-            {
-                return false;
-            }
-
-            hFaceVertex = hFaceVertex.NextEdge;
-        }
-        while (hFaceVertex != hFaceB.Edge);
-
-        return true;
     }
 
     /// <summary>
@@ -1225,7 +1117,7 @@ public sealed class PolygonMesh
         }
 
         edges = [.. order];
-        edgeFaceCounts = order.Select(e => counts[e]).ToArray();
+        edgeFaceCounts = [.. order.Select(e => counts[e])];
     }
 
     /// <summary>
@@ -1392,39 +1284,10 @@ public sealed class PolygonMesh
             return false;
         }
 
-        // a half edge carries the corner at its end vertex: at the shared edge's end the corners are hEdge on
-        // face A and the edge before the opposite on face B, at its start the edge before hEdge and the opposite
+        // A half edge carries the corner at its end vertex. At the end of the shared edge the corners are hEdge on
+        // face A and the edge before hOpposite on face B. At the start they are the edge before hEdge and hOpposite.
         return CornerDataMatches(hEdge, HalfEdgeMesh.FindPreviousEdgeInFaceLoop(hOpposite))
             && CornerDataMatches(HalfEdgeMesh.FindPreviousEdgeInFaceLoop(hEdge), hOpposite);
-    }
-
-    /// <summary>
-    /// Whether the texture coordinates continue across a seam of two coinciding open half edges, one running against
-    /// the other: the corners the two faces have at each end of the seam carry the same texture coordinates. That is
-    /// how the pieces of one mapping that was cut apart meet, while separate mappings that merely abut don't. For
-    /// <see cref="MergeCoincidentOpenEdges"/> and <see cref="RemergeDrawCalls"/>.
-    /// </summary>
-    /// <param name="hOpenEdge">An open half edge.</param>
-    /// <param name="hOpenPartner">The open half edge running against it on the other piece.</param>
-    /// <param name="tolerance">How far apart the texture coordinates may be.</param>
-    public bool TextureCoordinatesContinueAcross(HalfEdgeHandle hOpenEdge, HalfEdgeHandle hOpenPartner, float tolerance = 1f / 128f)
-    {
-        // the face sides of the seam, a half edge carries the corner at its end vertex, the edge before it in the
-        // face loop the corner at its start
-        var hFaceEdge = hOpenEdge.OppositeEdge;
-        var hPartnerFaceEdge = hOpenPartner.OppositeEdge;
-
-        if (!hFaceEdge.Face.IsValid || !hPartnerFaceEdge.Face.IsValid)
-        {
-            return false;
-        }
-
-        var hFaceEdgeStart = HalfEdgeMesh.FindPreviousEdgeInFaceLoop(hFaceEdge);
-        var hPartnerFaceEdgeStart = HalfEdgeMesh.FindPreviousEdgeInFaceLoop(hPartnerFaceEdge);
-
-        // the face edges run against each other, so the end of one meets the start of the other
-        return Vector2.Distance(TextureCoords[hFaceEdge], TextureCoords[hPartnerFaceEdgeStart]) <= tolerance
-            && Vector2.Distance(TextureCoords[hFaceEdgeStart], TextureCoords[hPartnerFaceEdge]) <= tolerance;
     }
 
     private bool CornerDataMatches(HalfEdgeHandle hCornerA, HalfEdgeHandle hCornerB)
@@ -1440,25 +1303,18 @@ public sealed class PolygonMesh
     }
 
     /// <summary>
-    /// Merges what the draw calls of one object were split into back together and separates what never belonged
-    /// together: welds the open edges, then the vertices, that coincide within the distance, and splits the mesh
-    /// into the parts that are connected. The render geometry, the physics geometry and the overlays of a map all go
-    /// through this.
+    /// Rejoins the meshes that draw calls split one object into, and separates parts that never belonged together.
+    /// Welds the open edges, then the vertices, that coincide within the distance, and splits the mesh
+    /// into its connected parts. The render geometry and the physics geometry of a map go through this.
     /// </summary>
     /// <param name="weldDistance">How far apart coinciding vertices may be.</param>
-    /// <param name="canMergeEdges">Decides for a pair of coinciding open half edges whether they merge, null to merge every pair; see <see cref="TextureCoordinatesContinueAcross"/>.</param>
-    /// <param name="mergeVertices">Whether coinciding vertices merge too after the edges, which also joins parts that only touch at a point.</param>
     /// <returns>The connected parts, each copied into a mesh of its own.</returns>
-    public List<PolygonMesh> RemergeDrawCalls(float weldDistance, Func<HalfEdgeHandle, HalfEdgeHandle, bool>? canMergeEdges = null, bool mergeVertices = true)
+    public List<PolygonMesh> RemergeDrawCalls(float weldDistance)
     {
-        // connect the faces across the seams the draw call split added, edge by edge, only after try to connect
-        // vertices, connecting vertices blindly can lead to bad topology
-        MergeCoincidentOpenEdges(weldDistance, canMergeEdges);
-
-        if (mergeVertices)
-        {
-            MergeVerticesWithinDistance(weldDistance);
-        }
+        // Connect the faces across the seams the draw call split added, edge by edge. Only then connect
+        // vertices, because connecting vertices blindly can lead to bad topology
+        MergeCoincidentOpenEdges(weldDistance);
+        MergeVerticesWithinDistance(weldDistance);
 
         return SplitConnectedParts();
     }
@@ -1597,15 +1453,14 @@ public sealed class PolygonMesh
     /// <see cref="MergeVerticesWithinDistance(float)"/>.
     /// </summary>
     /// <param name="maxDistance">Largest distance between the edge end points that still counts as coinciding.</param>
-    /// <param name="canMerge">Decides for a pair of coinciding open half edges whether they merge, null to merge every pair; see <see cref="TextureCoordinatesContinueAcross"/>.</param>
     /// <returns>Number of edges merged.</returns>
-    public int MergeCoincidentOpenEdges(float maxDistance, Func<HalfEdgeHandle, HalfEdgeHandle, bool>? canMerge = null)
+    public int MergeCoincidentOpenEdges(float maxDistance)
     {
         var maxDistanceSquared = maxDistance * maxDistance;
         var invCellSize = 1f / maxDistance;
 
-        // vertices by position cell, so the copies of a position can be looked up; handles go stale when
-        // vertices are merged, that is checked on lookup, new vertices are added as they appear
+        // Vertices by position cell, to look up the copies of a position. Handles go stale when
+        // vertices are merged, so they are checked on lookup. New vertices are added as they appear
         var cells = new Dictionary<(int X, int Y, int Z), List<VertexHandle>>();
 
         (int X, int Y, int Z) CellOf(Vector3 p) => ((int)MathF.Floor(p.X * invCellSize), (int)MathF.Floor(p.Y * invCellSize), (int)MathF.Floor(p.Z * invCellSize));
@@ -1708,15 +1563,15 @@ public sealed class PolygonMesh
                 }
             }
 
-            if (!hPartner.IsValid || (canMerge is not null && !canMerge(hEdge, hPartner)))
+            if (!hPartner.IsValid)
             {
                 continue;
             }
 
             // MergeEdges merges the two end point pairs one after the other. The first pair can be merged
-            // while the second is refused, in which case it reports failure but has already made the first
-            // merged vertex, so whatever vertices come back get their position, no matter the result.
-            // The topology doesn't know positions, the merged vertices sit where the edge was
+            // while the second is refused. It then reports failure but has already created the first merged
+            // vertex, so every returned vertex gets its position regardless of the result.
+            // The topology doesn't know positions, so the merged vertices are placed where the edge was
             var success = Topology.MergeEdges(hEdge, hPartner, out var hNewVertexA, out var hNewVertexB);
 
             foreach (var (hNewVertex, position) in new[] { (hNewVertexA, endPosition), (hNewVertexB, startPosition) })
@@ -1922,12 +1777,9 @@ public sealed class PolygonMesh
             {
                 // If not using the distance just add all the vertices to a single group for merging
                 numGroups = 1;
-                verticesSortedByGroup = new(verticesToMerge);
+                verticesSortedByGroup = [.. verticesToMerge];
 
-                for (var i = 0; i < numVerticesToMerge; i++)
-                {
-                    vertexGroupAssignments[i] = 0;
-                }
+                Array.Fill(vertexGroupAssignments, 0, 0, numVerticesToMerge);
 
                 groupVertexCounts[0] = numVerticesToMerge;
                 groupOffsets[0] = 0;

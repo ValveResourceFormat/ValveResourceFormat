@@ -49,8 +49,7 @@ namespace ValveResourceFormat.Animation
         private BoneMaskTask element0;
     }
 
-    // A command list of bone mask operations (Esoterica BoneMaskTaskList). Value type: assignment
-    // copies the whole list, matching the C++ inline-vector semantics.
+    // A command list of bone mask operations. Value type: assignment copies the whole list.
     public struct BoneMaskTaskList
     {
         public const int MaxTasks = 32;
@@ -137,7 +136,7 @@ namespace ValveResourceFormat.Animation
         /// <summary>Creates a blend from the current registered tasks to a generated mask.</summary>
         public sbyte BlendToGeneratedMask(float generatedMaskWeight, float blendWeight)
         {
-            Debug.Assert(blendWeight >= 0f && blendWeight <= 1f);
+            Debug.Assert(blendWeight is >= 0f and <= 1f);
 
             if (blendWeight == 0f)
             {
@@ -228,10 +227,7 @@ namespace ValveResourceFormat.Animation
                     {
                         var sourceBuffer = pool.GetBuffer(maskBufferIndices[task.SourceTaskIdx]);
                         maskBufferIndices[i] = maskBufferIndices[task.SourceTaskIdx];
-                        for (var b = 0; b < sourceBuffer.Length; b++)
-                        {
-                            sourceBuffer[b] *= task.Weight;
-                        }
+                        TensorPrimitives.Multiply(sourceBuffer, task.Weight, sourceBuffer);
 
                         break;
                     }
@@ -327,11 +323,11 @@ namespace ValveResourceFormat.Animation
         public override void Instantiate(GraphContext ctx)
         {
             // ctx.Skeleton (Animation.Skeleton, holding the mask definitions) is not wired up yet, so it can
-            // be null — fall back to a uniform-weight mask rather than crashing at graph load.
+            // be null. Fall back to a uniform-weight mask rather than crashing at graph load.
             var maskIndex = ctx.Skeleton?.GetBoneMaskIndex(BoneMaskID) ?? -1;
             if (maskIndex != -1)
             {
-                Debug.Assert(maskIndex >= 0 && maskIndex < 255);
+                Debug.Assert(maskIndex is >= 0 and < 255);
                 TaskList.EmplaceTask((byte)maskIndex);
             }
             else
@@ -453,7 +449,6 @@ namespace ValveResourceFormat.Animation
         protected override BoneMaskTaskList GetValueInternal(GraphContext ctx)
         {
             // Perform selection
-            //-------------------------------------------------------------------------
             if (SwitchDynamically)
             {
                 // Only try to select a new mask if we are not blending
@@ -480,7 +475,6 @@ namespace ValveResourceFormat.Animation
             }
 
             // Generate task list
-            //-------------------------------------------------------------------------
 
             if (Blending)
             {
@@ -568,7 +562,6 @@ namespace ValveResourceFormat.Animation
         protected override BoneMaskTaskList GetValueInternal(GraphContext ctx)
         {
             // Perform selection
-            //-------------------------------------------------------------------------
             if (SwitchDynamically)
             {
                 // Only try to select a new mask if we are not blending
@@ -591,7 +584,6 @@ namespace ValveResourceFormat.Animation
             }
 
             // Generate task list
-            //-------------------------------------------------------------------------
 
             if (Blending)
             {

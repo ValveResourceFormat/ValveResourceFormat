@@ -566,9 +566,9 @@ public partial class AnimationGraphExtract : IDisposable
     private const long InvalidEditorNodeId = 0xFFFFFFFF;
 
     /// <summary>
-    /// Fields naming a node's inputs. animgraph1 names the source node alone, animgraph19 wraps it
-    /// in a connection alongside the output it reads, so a node carries one vocabulary or the other
-    /// and both are tried against every node.
+    /// Fields naming a node's inputs. animgraph1 names the source node alone. animgraph19 wraps it
+    /// in a connection alongside the output it reads. A node uses one form or the other, so every
+    /// field is tried against every node.
     /// </summary>
     private static readonly string[] EditorChildFields =
     [
@@ -1105,7 +1105,7 @@ public partial class AnimationGraphExtract : IDisposable
 
     private KVObject ExtractParameterID(KVObject? paramHandle, bool requireFloat = false)
     {
-        // Older graphs omit the handle where the parameter is optional, same as one bound to nothing.
+        // Older graphs omit the handle where the parameter is optional. It is written as id -1.
         if (paramHandle == null)
         {
             return MakeNodeIdObjectValue(-1);
@@ -1421,8 +1421,6 @@ public partial class AnimationGraphExtract : IDisposable
 
     private List<KVObject>? ParseConditionScript(string scriptCode, int targetTransitionIndex)
     {
-        var conditions = new List<KVObject>();
-
         var trimmedScript = scriptCode.Trim();
         var conditionString = ExtractConditionFromTernary(trimmedScript, targetTransitionIndex);
 
@@ -1439,36 +1437,9 @@ public partial class AnimationGraphExtract : IDisposable
     {
         var result = condition.Trim();
 
-        while (result.StartsWith('(') && result.EndsWith(')'))
+        while (result.StartsWith('(', StringComparison.Ordinal) && FindMatchingParenthesis(result, 0) == result.Length - 1)
         {
-            var parenCount = 0;
-            var shouldRemove = true;
-
-            for (var i = 0; i < result.Length; i++)
-            {
-                if (result[i] == '(')
-                {
-                    parenCount++;
-                }
-                else if (result[i] == ')')
-                {
-                    parenCount--;
-                    if (parenCount == 0 && i < result.Length - 1)
-                    {
-                        shouldRemove = false;
-                        break;
-                    }
-                }
-            }
-
-            if (shouldRemove && parenCount == 0)
-            {
-                result = result[1..^1].Trim();
-            }
-            else
-            {
-                break;
-            }
+            result = result[1..^1].Trim();
         }
 
         return result;
@@ -1564,16 +1535,13 @@ public partial class AnimationGraphExtract : IDisposable
 
             foundComponents.Add(component);
             var cleanRightSide = rightSide.Trim('(', ')', ' ');
-            if (!float.TryParse(cleanRightSide, CultureInfo.InvariantCulture, out var floatValue))
+            if (!ValueParsing.TryParseFloat(cleanRightSide, out var floatValue))
             {
                 continue;
             }
 
             var componentIndex = Array.IndexOf(expectedComponents, component);
-            if (componentIndex >= 0 && componentIndex < componentValues.Length)
-            {
-                componentValues[componentIndex] = floatValue;
-            }
+            componentValues[componentIndex] = floatValue;
         }
 
         if (foundComponents.Count != expectedComponents.Length)
@@ -1594,7 +1562,7 @@ public partial class AnimationGraphExtract : IDisposable
         var componentArray = KVObject.Array();
         for (var i = 0; i < componentValues.Length; i++)
         {
-            componentArray.Add((float)componentValues[i]);
+            componentArray.Add(componentValues[i]);
         }
 
         comparisonValue.Add("m_data", componentArray);
@@ -1611,7 +1579,7 @@ public partial class AnimationGraphExtract : IDisposable
         if (multiComponentCondition != null)
         {
             conditions.Add(multiComponentCondition);
-            return conditions.Count > 0 ? conditions : null;
+            return conditions;
         }
 
         var andParts = SplitByOperator(conditionExpression, "&&");
@@ -1688,8 +1656,7 @@ public partial class AnimationGraphExtract : IDisposable
 
             if (parenCount == 0 && i + op.Length <= expression.Length)
             {
-                var potentialOp = expression.Substring(i, op.Length);
-                if (potentialOp == op)
+                if (expression.AsSpan(i).StartsWith(op, StringComparison.Ordinal))
                 {
                     var trimmedPart = currentPart.ToString().Trim();
                     if (!string.IsNullOrEmpty(trimmedPart))
@@ -1830,7 +1797,7 @@ public partial class AnimationGraphExtract : IDisposable
             {
                 return HandleParameterComparison(stateStatusCondition, rightSide, sourceValue);
             }
-            else if (float.TryParse(rightSide, CultureInfo.InvariantCulture, out var floatValue))
+            else if (ValueParsing.TryParseFloat(rightSide, out var floatValue))
             {
                 stateStatusCondition.Add("m_comparisonValueType", "StateComparisonValue_FixedValue");
                 stateStatusCondition.Add("m_comparisonFixedValue", floatValue);
@@ -1908,7 +1875,7 @@ public partial class AnimationGraphExtract : IDisposable
 
         var (op, _, rightSide) = ParseOperatorExpression(conditionString);
 
-        if (op != null && rightSide != null && float.TryParse(rightSide, CultureInfo.InvariantCulture, out var value))
+        if (op != null && rightSide != null && ValueParsing.TryParseFloat(rightSide, out var value))
         {
             timeCondition.Add("m_option",
                 op == "<=" && value != 0.0f || op == "==" && value != 0.0f
@@ -1948,7 +1915,7 @@ public partial class AnimationGraphExtract : IDisposable
             cycleCondition.Add("m_comparisonOp", OperatorToComparisonOp(foundOp));
             cycleCondition.Add("m_comparisonString", rightSide);
 
-            if (float.TryParse(rightSide, CultureInfo.InvariantCulture, out var floatValue))
+            if (ValueParsing.TryParseFloat(rightSide, out var floatValue))
             {
                 cycleCondition.Add("m_comparisonValue", floatValue);
             }
@@ -1998,7 +1965,7 @@ public partial class AnimationGraphExtract : IDisposable
         {
             comparisonValue.Add("m_nType", 2);
 
-            if (int.TryParse(rightSide, out var intValue))
+            if (ValueParsing.TryParseInt(rightSide, out var intValue))
             {
                 comparisonValue.Add("m_data", intValue);
 
@@ -2016,7 +1983,7 @@ public partial class AnimationGraphExtract : IDisposable
         {
             comparisonValue.Add("m_nType", 4);
 
-            if (float.TryParse(rightSide, CultureInfo.InvariantCulture, out var floatValue))
+            if (ValueParsing.TryParseFloat(rightSide, out var floatValue))
             {
                 comparisonValue.Add("m_data", floatValue);
             }
@@ -2025,7 +1992,7 @@ public partial class AnimationGraphExtract : IDisposable
         {
             comparisonValue.Add("m_nType", 3);
 
-            if (int.TryParse(rightSide, out var intValue))
+            if (ValueParsing.TryParseInt(rightSide, out var intValue))
             {
                 comparisonValue.Add("m_data", intValue);
             }
@@ -2042,7 +2009,7 @@ public partial class AnimationGraphExtract : IDisposable
         {
             comparisonValue.Add("m_nType", 4);
 
-            if (float.TryParse(rightSide, CultureInfo.InvariantCulture, out var floatValue))
+            if (ValueParsing.TryParseFloat(rightSide, out var floatValue))
             {
                 comparisonValue.Add("m_data", floatValue);
             }
@@ -2065,7 +2032,7 @@ public partial class AnimationGraphExtract : IDisposable
         }
         else
         {
-            if (float.TryParse(paramName, CultureInfo.InvariantCulture, out var floatValue))
+            if (ValueParsing.TryParseFloat(paramName, out var floatValue))
             {
                 stateStatusCondition.Add("m_comparisonValueType", "StateComparisonValue_FixedValue");
                 stateStatusCondition.Add("m_comparisonFixedValue", floatValue);
@@ -2079,19 +2046,11 @@ public partial class AnimationGraphExtract : IDisposable
 
     private (KVObject? param, long paramId, string? paramClass) FindParameterByName(string paramName)
     {
-        string[] namesToTry = [paramName, paramName.Replace('_', ' ')];
-
-        foreach (var comparison in new[] { StringComparison.Ordinal, StringComparison.OrdinalIgnoreCase })
+        foreach (var param in Parameters)
         {
-            foreach (var nameToTry in namesToTry)
+            if (ToScriptIdentifier(param.GetStringProperty("m_name")) == paramName)
             {
-                foreach (var param in Parameters)
-                {
-                    if (string.Equals(param.GetStringProperty("m_name"), nameToTry, comparison))
-                    {
-                        return (param, GetParameterId(param), param.GetStringProperty("_class"));
-                    }
-                }
+                return (param, GetParameterId(param), param.GetStringProperty("_class"));
             }
         }
 
@@ -2102,50 +2061,27 @@ public partial class AnimationGraphExtract : IDisposable
 
     private long FindTagIdByName(string tagName)
     {
-        static long TagIdOf(KVObject tag) => tag.GetSubCollection("m_tagID").GetIntegerProperty("m_id");
-
-        var strippedName = tagName.StartsWith("TAG_", StringComparison.Ordinal)
-            ? tagName["TAG_".Length..]
-            : tagName;
-
-        var namesToTry = new[]
-        {
-            tagName,
-            strippedName,
-            tagName.Replace('_', ' '),
-            strippedName.Replace('_', ' '),
-            tagName.Replace(' ', '_'),
-        }.Distinct().ToArray();
-
-        foreach (var comparison in new[] { StringComparison.Ordinal, StringComparison.OrdinalIgnoreCase })
-        {
-            foreach (var nameVariant in namesToTry)
-            {
-                foreach (var tag in Tags)
-                {
-                    if (string.Equals(tag.GetStringProperty("m_name"), nameVariant, comparison))
-                    {
-                        return TagIdOf(tag);
-                    }
-                }
-            }
-        }
-
-        // Fuzzy alphanumeric-only match as last resort
-        var cleanInput = new string([.. strippedName.Where(char.IsLetterOrDigit)]).ToLowerInvariant();
         foreach (var tag in Tags)
         {
-            var cleanCurrent = new string([.. tag.GetStringProperty("m_name").Where(char.IsLetterOrDigit)]).ToLowerInvariant();
-            if (cleanCurrent == cleanInput
-                || cleanCurrent.Contains(cleanInput, StringComparison.Ordinal)
-                || cleanInput.Contains(cleanCurrent, StringComparison.Ordinal))
+            var identifier = ("TAG_" + ToScriptIdentifier(tag.GetStringProperty("m_name"))).ToUpperInvariant();
+
+            if (identifier == tagName)
             {
-                return TagIdOf(tag);
+                return tag.GetSubCollection("m_tagID").GetIntegerProperty("m_id");
             }
         }
 
         return -1;
     }
+
+    /// <summary>
+    /// Gets the identifier the compiler gives a parameter or tag name in a script: whitespace becomes an underscore
+    /// and operator and punctuation characters are removed.
+    /// </summary>
+    private static string ToScriptIdentifier(string name)
+        => new([.. name
+            .Where(static c => !"!%&()*+,-/:;<=>?[]^{|}'\"".Contains(c, StringComparison.Ordinal))
+            .Select(static c => c is ' ' or '\b' or '\t' or '\n' or '\v' or '\f' or '\r' ? '_' : c)]);
 
     private static string ExtractConditionFromTernary(string script, int index)
     {
@@ -2180,7 +2116,7 @@ public partial class AnimationGraphExtract : IDisposable
 
             currentScript = afterColon;
 
-            if (currentScript.StartsWith('('))
+            if (currentScript.StartsWith('(', StringComparison.Ordinal))
             {
                 var matchingParen = FindMatchingParenthesis(currentScript, 0);
                 if (matchingParen == currentScript.Length - 1)
@@ -2692,9 +2628,6 @@ public partial class AnimationGraphExtract : IDisposable
     {
         var className = compiledMotionNode.GetStringProperty("_class");
 
-        var compiledNodeId = compiledMotionNode.GetSubCollection("m_id").GetIntegerProperty("m_id");
-        var newNodeId = idMap[compiledNodeId];
-
         if ((className == "CMotionNodeSequence") ||
             (className == "CMotionNode" && compiledMotionNode.ContainsKey("m_hSequence")))
         {
@@ -2707,7 +2640,6 @@ public partial class AnimationGraphExtract : IDisposable
             return CreateBlendMotionNode(compiledMotionNode, motionParamIds, idMap);
         }
 
-        // Default fallback
         var defaultNode = MakeNode("CSequenceAnimNode");
         defaultNode.Add("m_sName", compiledMotionNode.GetStringProperty("m_name") ?? "Unnamed");
         defaultNode.Add("m_sequenceName", "");
@@ -2724,7 +2656,7 @@ public partial class AnimationGraphExtract : IDisposable
     /// Writes an animation node's authored name, which the compiled graph carries under a different key.
     /// A node with no name keeps a placeholder.
     /// </summary>
-    /// <returns>The name written, which a caller that derives more from it can read back.</returns>
+    /// <returns>The name written, for callers that derive more from it.</returns>
     private static string AddNodeName(KVObject node, object value)
     {
         var name = value.ToString() ?? "Unnamed";
@@ -3101,7 +3033,7 @@ public partial class AnimationGraphExtract : IDisposable
                     var paramHandles = compiledNode.GetArray("m_params");
                     var existingItems = node.GetArray("m_items");
                     var itemsList = existingItems?.Count > 0
-                        ? existingItems.ToList()
+                        ? [.. existingItems]
                         : footPinningItems ?? [];
 
                     for (var i = 0; i < itemsList.Count && i < paramHandles.Count; i++)
@@ -3615,11 +3547,11 @@ public partial class AnimationGraphExtract : IDisposable
                 {
                     var nameValue = AddNodeName(node, value);
 
-                    var colonIndex = nameValue.LastIndexOf(':');
+                    var colonIndex = nameValue.LastIndexOf(':', StringComparison.Ordinal);
                     if (colonIndex != -1)
                     {
                         var frameIndexStr = nameValue[(colonIndex + 1)..].Trim();
-                        if (int.TryParse(frameIndexStr, out var frameIndex))
+                        if (ValueParsing.TryParseInt(frameIndexStr, out var frameIndex))
                         {
                             node.Add("m_nFrameIndex", frameIndex);
                         }
@@ -3784,7 +3716,7 @@ public partial class AnimationGraphExtract : IDisposable
 
                         metric.Add("m_flWeight", compiledMetric.GetFloatProperty("m_flWeight"));
 
-                        if (metricClassName == "CBonePositionMetricEvaluator" || metricClassName == "CBoneVelocityMetricEvaluator")
+                        if (metricClassName is "CBonePositionMetricEvaluator" or "CBoneVelocityMetricEvaluator")
                         {
                             var boneIndex = compiledMetric.GetIntegerProperty("m_nBoneIndex");
                             var boneName = GetBoneName((int)boneIndex);
@@ -3850,11 +3782,6 @@ public partial class AnimationGraphExtract : IDisposable
                         else if (metricClassName == "CFootCycleMetricEvaluator")
                         {
                             AddFeetProperty(metric, compiledMetric);
-                        }
-                        else if (metricClassName == "CCurrentRotationVelocityMetricEvaluator"
-                        || metricClassName == "CCurrentVelocityMetricEvaluator"
-                        || metricClassName == "CBlockSelectionMetricEvaluator")
-                        {
                         }
                         metrics.Add(metric);
                     }

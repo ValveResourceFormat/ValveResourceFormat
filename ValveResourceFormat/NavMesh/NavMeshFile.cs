@@ -124,7 +124,7 @@ namespace ValveResourceFormat.NavMesh
         /// </summary>
         public void Read(string filename)
         {
-            using var fs = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var fs = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             Read(fs);
         }
 
@@ -149,7 +149,7 @@ namespace ValveResourceFormat.NavMesh
             }
 
             var version = binaryReader.ReadUInt32();
-            if (version < 30 || version > 36)
+            if (version is < 30 or > 36)
             {
                 throw new UnexpectedMagicException("Unsupported nav version", version, nameof(version));
             }
@@ -267,7 +267,7 @@ namespace ValveResourceFormat.NavMesh
             {
                 var length = binaryReader.ReadUInt16();
                 var name = binaryReader.ReadBytes(length);
-                PlaceNames[i] = Encoding.UTF8.GetString(name).TrimEnd('\0');
+                PlaceNames[i] = Encoding.UTF8.GetString(name.AsSpan().TrimEnd((byte)0));
             }
 
             HasUnnamedAreas = binaryReader.ReadByte() != 0;

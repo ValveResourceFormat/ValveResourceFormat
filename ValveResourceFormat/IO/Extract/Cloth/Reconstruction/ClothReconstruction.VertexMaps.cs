@@ -8,8 +8,8 @@ namespace ValveResourceFormat.IO
     internal sealed partial class ClothReconstruction
     {
         /// <summary>
-        /// The weight a selection is painted at on a node <c>m_DynNodeVertexSet</c> puts in its set while its compiled
-        /// weight there is 0; it rounds back to 0.
+        /// Weight painted for a selection on a node that <c>m_DynNodeVertexSet</c> puts in the selection's vertex set
+        /// while the compiled weight of the node there is 0. It rounds back to 0.
         /// </summary>
         internal const float SubQuantumMembershipWeight = 0.001f;
 
@@ -328,7 +328,7 @@ namespace ValveResourceFormat.IO
         }
 
         /// <summary>Gets whether <paramref name="nameHash"/> is registered in <see cref="FeModel.VertexSetNames"/>.</summary>
-        internal bool RegistersVertexSet(uint nameHash) => Array.IndexOf(Fe.VertexSetNames, nameHash) >= 0;
+        internal bool RegistersVertexSet(uint nameHash) => Fe.VertexSetNames.Contains(nameHash);
 
         /// <summary>Gets the first selection named <paramref name="name"/>.</summary>
         internal bool TryGetVertexMap(string name, out VertexMap map)

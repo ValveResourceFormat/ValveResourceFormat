@@ -1,12 +1,12 @@
+using System.Collections.Immutable;
 using ValveResourceFormat.IO.Fgd;
-using ValveResourceFormat.Renderer.Editor.Entities;
 using ValveResourceFormat.ResourceTypes;
 
 namespace ValveResourceFormat.Renderer.Editor.Helpers;
 
 /// <summary>
-/// An entity as the editor holds it, for the helpers that draw it: where it was placed, what its keys say,
-/// and the other entities of its map.
+/// An entity as the editor holds it, for the helpers that draw it: the transform, the keyvalues,
+/// and the other entities of the map.
 /// </summary>
 public interface IHelperOwner
 {
@@ -28,8 +28,8 @@ public interface IHelperOwner
     /// <summary>Gets where the entity was placed, without its scale.</summary>
     Matrix4x4 RigidTransform { get; }
 
-    /// <summary>Gets the visibility layer of what the entity draws.</summary>
-    string LayerName { get; }
+    /// <summary>Gets the visibility layers of everything the entity draws.</summary>
+    ImmutableArray<WorldLayer> Layers { get; }
 
     /// <summary>
     /// Gets the bounds of what the entity is made of besides its helpers, such as the meshes of a solid entity
@@ -50,7 +50,8 @@ public interface IHelperOwner
     /// <param name="node">The node. A node without a layer is given the one of the entity.</param>
     /// <param name="followsEntity">
     /// Whether the node is placed at the entity itself, so that an entity that moves takes it along. A node
-    /// placed some other way, such as a box that does not turn with the entity, stays where it was put.
+    /// placed some other way, such as a shape at a point in the world, stays where it was put. A node with
+    /// <see cref="SceneNode.KeepsWorldAxes"/> follows the origin of the entity without turning with it.
     /// </param>
     void AddNode(SceneNode node, bool followsEntity = false);
 

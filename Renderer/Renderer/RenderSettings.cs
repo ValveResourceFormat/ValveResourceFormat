@@ -9,7 +9,7 @@ public record struct RenderSettings
     }
 
     /// <summary>
-    /// Gets or sets what decides which materials of the nodes are drawn, such as a tool hiding tools materials.
+    /// Gets or sets the <see cref="IDrawFilter"/> that decides which materials are drawn, such as a tool hiding tools materials.
     /// Without one, every material is drawn.
     /// </summary>
     public IDrawFilter? DrawFilter { get; set; }
@@ -20,8 +20,8 @@ public record struct RenderSettings
     /// <summary>Gets or sets whether fog is drawn.</summary>
     public bool FogEnabled { get; set; } = true;
 
-    /// <summary>Gets or sets whether volumetric fog is drawn. Off by default, as its strength and lighting are not yet matched to the games.</summary>
-    public bool VolumetricFogEnabled { get; set; }
+    /// <summary>Gets or sets whether volumetric fog is drawn.</summary>
+    public bool VolumetricFogEnabled { get; set; } = true;
 
     /// <summary>Gets or sets whether the 3D sky is drawn.</summary>
     public bool ShowSkybox { get; set; } = true;
@@ -34,6 +34,9 @@ public record struct RenderSettings
 
     /// <summary>Gets or sets whether a depth prepass is drawn before opaques.</summary>
     public bool EnableDepthPrepass { get; set; } = true;
+
+    /// <summary>Gets or sets whether the surfaces that accept screen space ambient occlusion are darkened by it. Needs the depth prepass.</summary>
+    public bool EnableScreenSpaceAo { get; set; } = true;
 
     /// <summary>Gets or sets whether aggregates are culled on the GPU and drawn indirectly.</summary>
     public bool EnableIndirectDraws { get; set; } = true;

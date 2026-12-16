@@ -1,6 +1,4 @@
 using System.Linq;
-using ValveResourceFormat.ResourceTypes.RubikonPhysics.Softbody;
-using ValveResourceFormat.Utils;
 using static ValveResourceFormat.IO.FeModelIndex;
 
 namespace ValveResourceFormat.IO
@@ -125,7 +123,6 @@ namespace ValveResourceFormat.IO
             return byPair;
         }
 
-        /// <summary>Gets the <see cref="AuthoredFaceRods"/> of the <see cref="SheetNodes"/>.</summary>
         private List<FaceRod> SheetFaceRods => sheetFaceRods ??= AuthoredFaceRods(SheetNodes);
 
         /// <summary>

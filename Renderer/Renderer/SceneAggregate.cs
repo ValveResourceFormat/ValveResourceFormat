@@ -1,7 +1,5 @@
 using System.IO;
 using System.Linq;
-using ValveKeyValue;
-using ValveResourceFormat.Renderer.World;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.ResourceTypes.ModelData;
 using ValveResourceFormat.Serialization.KeyValues;
@@ -54,7 +52,7 @@ namespace ValveResourceFormat.Renderer
 
         private int[] activeLodLevels = [];
 
-        /// <summary>Gets or sets where this aggregate's setups start in the scene's active LOD level bits.</summary>
+        /// <summary>Gets or sets the offset of this aggregate's first setup in the scene's active LOD level bits.</summary>
         public int LodSetupBase { get; set; }
 
         /// <summary>
@@ -87,7 +85,7 @@ namespace ValveResourceFormat.Renderer
                 Parent = parent;
                 LocalBoundingBox = bounds;
                 Name = parent.Name;
-                LayerName = parent.LayerName;
+                Layers = parent.Layers;
             }
         }
 
@@ -142,7 +140,7 @@ namespace ValveResourceFormat.Renderer
 
         /// <summary>Parses fragment data from the scene object and adds each fragment to the scene.</summary>
         /// <param name="aggregateSceneObject">KV3 object describing the aggregate's fragment list.</param>
-        /// <param name="rootTransform">Where the world node this aggregate belongs to is placed.</param>
+        /// <param name="rootTransform">Transform of the world node this aggregate belongs to.</param>
         /// <param name="worldNode">The world node this aggregate belongs to, which holds precomputed fragment visibility.</param>
         public void LoadFragments(KVObject aggregateSceneObject, Matrix4x4 rootTransform, WorldNode? worldNode = null)
         {
@@ -294,9 +292,9 @@ namespace ValveResourceFormat.Renderer
                 foreach (var drawCall in RenderMesh.DrawCallsOpaque)
                 {
                     var fragmentData = aggregateMeshes[drawCall.MeshId];
-                    var lightProbeVolumePrecomputedHandshake = fragmentData.GetInt32Property("m_nLightProbeVolumePrecomputedHandshake");
+                    var lightProbeVolumeHandshake = fragmentData.GetInt32Property("m_nLightProbeVolumePrecomputedHandshake");
                     var worldBounds = fragmentData.GetArray("m_vWorldBounds");
-                    var flags = WorldNodeLoader.ReadObjectFlags(fragmentData, "m_objectFlags");
+                    var flags = fragmentData.GetEnumValue<ObjectTypeFlags>("m_objectFlags", normalize: true);
 
                     drawCall.DrawBounds = new AABB(worldBounds[0].ToVector3(), worldBounds[1].ToVector3());
 
@@ -310,7 +308,7 @@ namespace ValveResourceFormat.Renderer
                         DrawCall = drawCall,
                         RenderMesh = RenderMesh,
                         Parent = this,
-                        LightProbeVolumePrecomputedHandshake = lightProbeVolumePrecomputedHandshake,
+                        LightingCache = SceneNodeLightingCache.FromHandshakes(new PrecomputedLightingHandshakes(0, lightProbeVolumeHandshake)),
                         Flags = flags,
                         Transform = rootTransform,
                         PrecomputedVisClusters = worldNode?.GetAggregateMeshVisClusters(fragmentData),
@@ -330,12 +328,12 @@ namespace ValveResourceFormat.Renderer
             // CS2 goes from aggregate mesh -> draw call (many meshes can share one draw call)
             foreach (var fragmentData in aggregateMeshes)
             {
-                var lightProbeVolumePrecomputedHandshake = fragmentData.GetInt32Property("m_nLightProbeVolumePrecomputedHandshake");
+                var lightProbeVolumeHandshake = fragmentData.GetInt32Property("m_nLightProbeVolumePrecomputedHandshake");
                 var drawCallIndex = fragmentData.GetInt32Property("m_nDrawCallIndex");
                 var drawCall = RenderMesh.DrawCallsOpaque[drawCallIndex];
                 var drawBounds = drawCall.DrawBounds ?? throw new InvalidDataException("Draw call bounds must exist for all new format fragments");
                 var tintColor = fragmentData.GetSubCollection("m_vTintColor").ToVector3();
-                var flags = WorldNodeLoader.ReadObjectFlags(fragmentData, "m_objectFlags");
+                var flags = fragmentData.GetEnumValue<ObjectTypeFlags>("m_objectFlags", normalize: true);
                 var lodGroupMask = fragmentData.GetUInt32Property("m_nLODGroupMask");
                 var fragmentTransform = fragmentData.GetBooleanProperty("m_bHasTransform") ? fragmentTransforms[transformIndex++]
                     : null;
@@ -348,7 +346,7 @@ namespace ValveResourceFormat.Renderer
                     RenderMesh = RenderMesh,
                     Tint = tintColor / 255f,
                     Parent = this,
-                    LightProbeVolumePrecomputedHandshake = lightProbeVolumePrecomputedHandshake,
+                    LightingCache = SceneNodeLightingCache.FromHandshakes(new PrecomputedLightingHandshakes(0, lightProbeVolumeHandshake)),
                     Flags = flags,
                     LodGroupMask = lodGroupMask,
                     LodSetupIndex = lodSetupIndex,

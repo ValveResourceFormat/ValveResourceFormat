@@ -22,16 +22,40 @@ internal sealed partial class McpTools
     /// <summary>One change of <see cref="SetControls"/>.</summary>
     private sealed record ControlChange(string Name, string? Group = null, string? Item = null, JsonNode? Value = null);
 
-    [Tool("List the controls in a tab's sidebar and toolbar, top to bottom, each with its kind, group and state. Kinds are checkbox, toggle, dropdown, list (a checked list such as world layers or mesh groups), slider (0 to 1), and number (with its range). The others are vector (such as a material or animation graph parameter), button and text. The render mode dropdown is in the Toolbar group.")]
-    private static List<object> ListControls(GLBaseControl viewer, [Description("Include the items of dropdowns and lists. An animation list can have hundreds.")] bool items = false)
-        => SidebarControls(viewer).Select(control => DescribeControl(control, items)).ToList();
+    [Tool("List the sidebar and toolbar controls of a tab, top to bottom, in runs that share a 'group'. Kinds: checkbox, toggle, dropdown, list (checked items), tree (checked items by path, where an item checks the items below it), slider (0 to 1), number (with its range), vector, button and text. The render mode dropdown is in the Toolbar group.")]
+    private static List<object> ListControls(GLBaseControl viewer, [Description("Include the items of dropdowns, lists and trees. An animation list can have hundreds.")] bool items = false)
+    {
+        var controls = SidebarControls(viewer);
+        var groups = new List<object>();
+        var start = 0;
 
-    [Tool("Change sidebar or toolbar controls in order, as a user would. Stops at the first change that fails and keeps the changes before it. A choice that moves the camera, such as a map camera, moves it at once. Returns each changed control once in 'controls'. "
-        + "On a map, the Exposure slider sets a manual exposure of 10 times its value, even when the value is the current one, until the tab is reloaded. "
-        + "After a change to it, 'exposure' gives the mode, auto or manual, and the exposure value.", Redraws = true)]
+        while (start < controls.Count)
+        {
+            var group = controls[start].Group;
+            var end = start + 1;
+
+            while (end < controls.Count && controls[end].Group == group)
+            {
+                end++;
+            }
+
+            groups.Add(new
+            {
+                Group = group,
+                Controls = controls.GetRange(start, end - start).Select(control => DescribeControl(control, items, withGroup: false)).ToList(),
+            });
+
+            start = end;
+        }
+
+        return groups;
+    }
+
+    [Tool("Change sidebar or toolbar controls in order, as a user would. Stops at the first change that fails and keeps the changes before it. Returns each changed control. "
+        + "On a map, the Exposure slider sets a manual exposure of 10 times its value, even when the value does not change, until the tab is reloaded. 'exposure' then gives the mode and value.", Redraws = true)]
     private static object SetControls(
         GLBaseControl viewer,
-        [Description("'name' is the label from list_controls. Give 'group' only when two controls have the same label. 'item' is the list item to check. 'value' is true or false for a checkbox, toggle or list item, and the item text or index for a dropdown. It is a number for a slider or number, and a number array for a vector. Omit 'value' to press a button.")] List<ControlChange> changes)
+        [Description("'name' is the name from list_controls. Give 'group' only when two controls share a name. 'item' is the list item or the tree path, such as 'Clip/Player Clip'. 'value' is true or false for a checkbox, toggle or item, the item text or index for a dropdown, a number for a slider or number, and a number array for a vector. Omit it to press a button.")] List<ControlChange> changes)
     {
         var changed = new List<SidebarControl>();
 
@@ -43,7 +67,7 @@ internal sealed partial class McpTools
             {
                 control = ApplyControl(viewer, changes[i]);
             }
-            catch (Exception e) when (e is ToolException or ArgumentException)
+            catch (Exception e) when (i > 0 && e is ToolException or ArgumentException)
             {
                 throw new ToolException($"Change {i + 1} of {changes.Count} failed. The changes before it stay applied. {e.Message}");
             }
@@ -63,8 +87,8 @@ internal sealed partial class McpTools
 
         return new
         {
-            // A checked list item is reported through the list, so the list comes back with its items
-            Controls = changed.Select(static control => DescribeControl(control, items: control.Control is CheckedListBox)).ToList(),
+            // A checked item is reported through its list or tree, so that comes back with its items
+            Controls = changed.Select(static control => DescribeControl(control, items: control.Control is CheckedListBox or GLViewerTreeSelectionControl)).ToList(),
             Exposure = exposure,
         };
     }
@@ -151,6 +175,20 @@ internal sealed partial class McpTools
                 list.SetItemChecked(index, Value<bool>("true or false"));
                 break;
 
+            case GLViewerTreeSelectionControl tree:
+                if (item == null)
+                {
+                    throw new ArgumentException($"Pass the path of the 'item' of '{name}' to change.");
+                }
+
+                if (!tree.SetChecked(item, Value<bool>("true or false")))
+                {
+                    var paths = string.Join(", ", tree.Items.Select(static treeItem => treeItem.Path));
+                    throw new ToolException($"'{name}' has no item '{item}'. Its items are: {paths}.");
+                }
+
+                break;
+
             case ComboBox comboBox when value?.GetValueKind() == JsonValueKind.Number:
                 var selected = Value<int>("an index");
 
@@ -228,15 +266,16 @@ internal sealed partial class McpTools
         return control;
     }
 
-    private static object DescribeControl(SidebarControl control, bool items)
+    /// <param name="withGroup">False when the caller gives the group of the control itself.</param>
+    private static object DescribeControl(SidebarControl control, bool items, bool withGroup = true)
     {
         var input = control.Control;
 
         return new
         {
             Kind = KindOf(input),
-            control.Label,
-            control.Group,
+            Name = control.Label,
+            Group = withGroup ? control.Group : null,
             Value = ValueOf(input),
             Items = items ? ListItems(input) : null,
             Disabled = Flag(!input.Enabled),
@@ -248,6 +287,7 @@ internal sealed partial class McpTools
     {
         CheckBox => "checkbox",
         CheckedListBox => "list",
+        GLViewerTreeSelectionControl => "tree",
         ComboBox => "dropdown",
         Slider => "slider",
         ThemedFloatNumeric or ThemedIntNumeric => "number",
@@ -269,10 +309,11 @@ internal sealed partial class McpTools
         _ => null,
     };
 
-    /// <summary>The items of a dropdown or checked list, or null for any other control.</summary>
+    /// <summary>The items of a dropdown, checked list or tree, or null for any other control.</summary>
     private static object? ListItems(Control input) => input switch
     {
         CheckedListBox list => ListItems(list),
+        GLViewerTreeSelectionControl tree => tree.Items.ToDictionary(static item => item.Path, static item => item.IsChecked),
         ComboBox comboBox => ListItems(comboBox),
         _ => null,
     };
@@ -311,7 +352,7 @@ internal sealed partial class McpTools
     }
 
     /// <summary>A bound of a number input, or null for the end of the float range, which bounds nothing.</summary>
-    private static float? Bound(float value) => value > float.MinValue && value < float.MaxValue ? value : null;
+    private static float? Bound(float value) => value is > float.MinValue and < float.MaxValue ? value : null;
 
     private static string ItemText(ListControl list, object? item) => list.GetItemText(item) ?? string.Empty;
 
@@ -348,7 +389,7 @@ internal sealed partial class McpTools
             // Every control is docked to the top and brought to the front as it is added, so each
             // collection holds them bottom to top
             var children = parent is TableLayoutPanel table
-                ? parent.Controls.Cast<Control>().OrderBy(child => table.GetRow(child)).ThenBy(child => table.GetColumn(child))
+                ? parent.Controls.Cast<Control>().OrderBy(table.GetRow).ThenBy(table.GetColumn)
                 : parent.Controls.Cast<Control>().Reverse();
 
             // A row without a name takes the name of the row above it, as the fields of a vector do
@@ -530,23 +571,16 @@ internal sealed partial class McpTools
             return input.AccessibleName;
         }
 
-        switch (input)
+        return input switch
         {
-            // It moves with the number beside it, which carries the value
-            case Slider:
-                return input.AccessibleName;
-
+            // A slider moves with the number input beside it, which carries the value
+            Slider => input.AccessibleName,
             // An icon or a color swatch, rather than an action of the row
-            case Button { Text.Length: 0 }:
-                return input.AccessibleName;
-
+            Button { Text.Length: 0 } => input.AccessibleName,
             // The caption tells it apart from the row's other inputs
-            case CheckBox or Button when input.Text.Length > 0 && input.Text != rowName:
-                return $"{rowName} {input.Text}";
-
-            default:
-                return rowName;
-        }
+            CheckBox or Button when input.Text.Length > 0 && input.Text != rowName => $"{rowName} {input.Text}",
+            _ => rowName,
+        };
     }
 }
 #endif

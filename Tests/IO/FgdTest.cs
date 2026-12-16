@@ -99,8 +99,8 @@ namespace Tests.IO
             await Assert.That(string.Join(' ', gameClass.Inputs.Select(static input => input.Name))).IsEqualTo("Kill Enable SetReach");
             await Assert.That(string.Join(' ', gameClass.Outputs.Select(static output => output.Name))).IsEqualTo("OnUsed OnScript");
 
-            // A class that declares no color takes the one of the first class it is based on, even where
-            // that one never declared any
+            // A class that declares no color takes the color of its first base class, even where
+            // that base class never declared one
             var brush = fgd.FindClass("sample_brush")!;
 
             await Assert.That(brush.HasColor).IsTrue();
@@ -117,7 +117,7 @@ namespace Tests.IO
             // The helper of the same name takes the arguments of the override, in its old place
             await Assert.That(string.Join('|', gameClass.Helpers[0].Arguments)).IsEqualTo("models/editor/other");
 
-            // Its color is lost again to the first class the class is based on, as the class itself declared none
+            // The color comes from the first base class again, as the override declares none
             await Assert.That(gameClass.Color).IsEqualTo(FgdClass.DefaultColor);
             await Assert.That(Parse("@PointClass = thing [] @OverrideClass color(10 20 30) = thing []").FindClass("thing")!.Color)
                 .IsEqualTo(new Color32(10, 20, 30));
@@ -185,7 +185,7 @@ namespace Tests.IO
                 .IsEqualTo("1:First:True 2:Second:False 4:Third:True");
             await Assert.That(flags.DefaultString).IsEqualTo("1|4");
 
-            // A default that names a value by what it is shown as becomes that value
+            // A default given as a choice caption becomes the choice value
             var kind = gameClass.FindVariable("kind")!;
 
             await Assert.That(kind.DefaultString).IsEqualTo("2");
@@ -289,7 +289,7 @@ namespace Tests.IO
             await Assert.That(fgd.Errors).IsEmpty();
             await Assert.That(thing.FindVariable("added")).IsNotNull();
 
-            // What the class took before stays as it was
+            // A variable the class already took from the base class keeps its type
             await Assert.That(thing.FindVariable("kept")!.Type).IsEqualTo(FgdVariableType.String);
         }
 
@@ -335,6 +335,84 @@ namespace Tests.IO
         }
 
         [Test]
+        public async Task TheSectionsAndTypesOfOlderGamesAndEditorsAreRead()
+        {
+            var fgd = Parse(""""
+                @version(9)
+                @helpinfo( "thing", "tools/help/thing.txt" )
+                @ExtendClass light(spot) light(sun) iconsprite("added.vmat") = thing : "Ignored"
+                [
+                    position(string) : "Replaced"
+                    extra(integer) : "Extra"
+                ]
+                @ExtendClass = missing []
+                @MaterialExclusion [ "debug" "DEBUG" "editor" ]
+                @AutoVisGroup = "Brushes"
+                [
+                    "Triggers" [ "trigger_once" "trigger_multiple" ]
+                    "Empty" [ ]
+                ]
+                /* A comment
+                   over two lines */
+                @PointClass light(spot) iconsprite("own.vmat") = thing : "Thing" : "https://example.com/thing"
+                [
+                    spawnflags(flags) = [ 1 : "First" : 1 : "Described" 2 : "No default" ]
+                    fraction(string) : "Fraction" : 0.5
+                    output OnCalled(cpp)
+                    angles(angle_negative_pitch) : "Pitch Yaw Roll"
+                    position(origin) : "Origin"
+                    tint(color1) : "Tint" : "1 1 1"
+                    scenefile(scene) : "Scene"
+                    model(resource_choices:model) : "Model" : "models/a.vmdl" = [ "models/a.vmdl" : "A" ]
+                    note(string) : "Note" : : "
+                    Over two lines"
+                    block(string) : "Block" : : """
+                Over
+                three lines
+                """
+                ]
+                stray
+                """");
+
+            await Assert.That(fgd.MaterialExclusions).IsEquivalentTo(["debug", "editor"], StringComparer.Ordinal);
+            await Assert.That(fgd.AutoVisGroups.Select(static group => $"{group.Parent}/{group.Name}:{string.Join(',', group.Classes)}"))
+                .IsEquivalentTo(["Brushes/Triggers:trigger_once,trigger_multiple", "Brushes/Empty:"], StringComparer.Ordinal);
+
+            var thing = fgd.FindClass("thing")!;
+
+            await Assert.That(fgd.Version).IsEqualTo(9);
+            await Assert.That(fgd.HelpFiles["THING"]).IsEqualTo("tools/help/thing.txt");
+            await Assert.That(fgd.FindClass("missing")).IsNull();
+            await Assert.That(thing.Description).IsEqualTo("Thing");
+            await Assert.That(thing.HelpLink).IsEqualTo("https://example.com/thing");
+            await Assert.That(string.Join(' ', thing.FindVariable("spawnflags")!.Choices.Select(static choice => $"{choice.Value}:{choice.Description}:{choice.IsDefault}")))
+                .IsEqualTo("1:Described:True 2::False");
+            await Assert.That(thing.FindVariable("fraction")!.DefaultString).IsEqualTo("0.5");
+            await Assert.That(thing.Outputs.Single().IsApi).IsTrue();
+
+            // An extension adds the helpers that differ in their arguments, after the ones of the class
+            await Assert.That(string.Join(' ', thing.Helpers.Select(static helper => $"{helper.Name}({string.Join(',', helper.Arguments)})")))
+                .IsEqualTo("light(spot) iconsprite(own.vmat) light(sun) iconsprite(added.vmat)");
+            await Assert.That(thing.FindVariable("position")!.Type).IsEqualTo(FgdVariableType.String);
+            await Assert.That(thing.FindVariable("extra")).IsNotNull();
+
+            await Assert.That(thing.FindVariable("angles")!.Type).IsEqualTo(FgdVariableType.AngleNegativePitch);
+            await Assert.That(thing.FindVariable("tint")!.Type).IsEqualTo(FgdVariableType.Color1);
+            await Assert.That(thing.FindVariable("scenefile")!.Type).IsEqualTo(FgdVariableType.Scene);
+            await Assert.That(thing.FindVariable("block")!.Description).IsEqualTo("Over\nthree lines");
+
+            var model = thing.FindVariable("model")!;
+
+            await Assert.That(model.Type).IsEqualTo(FgdVariableType.ResourceChoices);
+            await Assert.That(model.SubType).IsEqualTo("vmdl");
+            await Assert.That(model.Choices.Single().Caption).IsEqualTo("A");
+
+            // Lines are counted through comments and strings over several lines
+            await Assert.That(fgd.Errors.Single().Message).IsEqualTo("Expected '@'");
+            await Assert.That(fgd.Errors.Single().Line).IsEqualTo(34);
+        }
+
+        [Test]
         public async Task AGameNamesItsFilesInItsGameInfoAndFindsThemInWhatItMounts()
         {
             var root = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
@@ -344,7 +422,7 @@ namespace Tests.IO
                 Directory.CreateDirectory(Path.Combine(root, "game"));
                 Directory.CreateDirectory(Path.Combine(root, "core"));
 
-                // The file the game names is its own, the one that file includes is shared by every game
+                // The file the game names is in the game folder, the file it includes is in core and shared by every game
                 File.Copy(TestFixtures.Path("fgd", "sample.fgd"), Path.Combine(root, "game", "sample.fgd"));
                 File.Copy(TestFixtures.Path("fgd", "sample_base.fgd"), Path.Combine(root, "core", "sample_base.fgd"));
                 await File.WriteAllTextAsync(Path.Combine(root, "game", "gameinfo.gi"), """

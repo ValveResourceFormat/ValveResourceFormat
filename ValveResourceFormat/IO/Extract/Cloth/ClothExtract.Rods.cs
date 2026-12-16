@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
 using ValveKeyValue;
-using ValveResourceFormat.ResourceTypes.RubikonPhysics.Softbody;
 using static ValveResourceFormat.IO.KVHelpers;
 
 namespace ValveResourceFormat.IO;
@@ -378,7 +377,7 @@ internal sealed partial class ClothExtract
                 continue;
             }
 
-            var names = clique.Select(node => cloth.Fe.CtrlName[node]).ToList();
+            var names = clique.ConvertAll(node => cloth.Fe.CtrlName[node]);
             softbodyChildren.Add(MakeClothSelfCollisionCluster(NodeNameSafe($"cluster_{string.Join("_", names)}"), names,
                 radii[0], strayRadii[0], radii: radii, strayRadii: strayRadii));
             foreach (var a in clique)

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Hashing;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -58,10 +59,14 @@ namespace ValveResourceFormat.Renderer.Shaders
         /// <summary>Gets the set of sampler uniform names that use material address modes via <c>// Sampler(UserConfig)</c>.</summary>
         public required HashSet<string> SamplerUserConfigUniforms { get; init; }
 
+        /// <summary>Gets the compiled expressions of the uniforms the <c>/* Expressions</c> blocks assign, used where game shader files do not provide them.</summary>
+        public Dictionary<string, byte[]> Expressions { get; internal set; } = [];
+
         /// <summary>Gets the sampler uniform that holds the color of a material, annotated with <c>// RepresentativeTexture</c>, or <see langword="null"/> when the shader has none.</summary>
         public string? RepresentativeTexture { get; init; }
 
         private GlobalsLayout globalsLayout = GlobalsLayout.Empty;
+        private GlobalsLayout expressionInputs = GlobalsLayout.Empty;
 
         /// <summary>Gets the packed layout of this shader's loose global uniforms, derived from the source and shared by every variant.</summary>
         public GlobalsLayout GlobalsLayout
@@ -76,25 +81,42 @@ namespace ValveResourceFormat.Renderer.Shaders
                 Default.VectorParams.Clear();
                 Default.Matrices.Clear();
 
-                foreach (var (name, defaultValue) in value.FloatDefaults)
-                {
-                    Default.FloatParams[name] = defaultValue;
-                }
+                AddDefaults(value);
+                AddDefaults(expressionInputs);
+            }
+        }
 
-                foreach (var (name, defaultValue) in value.IntDefaults)
-                {
-                    Default.IntParams[name] = defaultValue;
-                }
+        /// <summary>Gets the inputs only expressions read, which hold defaults but are never bound.</summary>
+        public GlobalsLayout ExpressionInputs
+        {
+            get => expressionInputs;
+            internal set
+            {
+                expressionInputs = value;
+                AddDefaults(value);
+            }
+        }
 
-                foreach (var (name, defaultValue) in value.VectorDefaults)
-                {
-                    Default.VectorParams[name] = defaultValue;
-                }
+        private void AddDefaults(GlobalsLayout layout)
+        {
+            foreach (var (name, defaultValue) in layout.FloatDefaults)
+            {
+                Default.FloatParams[name] = defaultValue;
+            }
 
-                foreach (var (name, defaultValue) in value.MatrixDefaults)
-                {
-                    Default.Matrices[name] = defaultValue;
-                }
+            foreach (var (name, defaultValue) in layout.IntDefaults)
+            {
+                Default.IntParams[name] = defaultValue;
+            }
+
+            foreach (var (name, defaultValue) in layout.VectorDefaults)
+            {
+                Default.VectorParams[name] = defaultValue;
+            }
+
+            foreach (var (name, defaultValue) in layout.MatrixDefaults)
+            {
+                Default.Matrices[name] = defaultValue;
             }
         }
 
@@ -105,6 +127,16 @@ namespace ValveResourceFormat.Renderer.Shaders
         public bool ReadsSceneColor => ReservedTexturesUsed.Contains("g_tSceneColor");
 
         private readonly Dictionary<string, (ActiveUniformType Type, int Location, bool SrgbRead)> Uniforms = [];
+
+        // First texture unit after the reserved slots
+        private const int TextureUnitStart = (int)ReservedTextureSlots.Last + 1;
+
+        // Texture unit of each active sampler by name without the array suffix, fixed at link time
+        private readonly Dictionary<string, int> textureUnits = [];
+
+#if DEBUG
+        private static int maxCombinedTextureImageUnits;
+#endif
 
         /// <summary>Gets the default <see cref="RenderMaterial"/> whose values serve as fallbacks when a material omits a uniform.</summary>
         public RenderMaterial Default { get; init; }
@@ -133,25 +165,45 @@ namespace ValveResourceFormat.Renderer.Shaders
         /// <summary>Gets this shader's depth only mode, or <see langword="null"/> when it has none.</summary>
         public Shader? DepthMode => DeclaresCombo(DepthModeCombo) ? WithCombo(DepthModeCombo, 1) : null;
 
+        /// <summary>Gets whether this variant shades the back faces of a translucent surface, which are drawn opaque before it.</summary>
+        public bool IsInteriorVariant => Parameters.GetValueOrDefault(CullFrontCombo) == 1;
+
+        /// <summary>Gets this shader's variant that shades back faces only, or <see langword="null"/> when it has none.</summary>
+        public Shader? InteriorMode => DeclaresCombo(CullFrontCombo) ? WithCombo(CullFrontCombo, 1) : null;
+
         /// <summary>Gets this shader's alpha test variant when it has one and the material alpha tests, and this shader otherwise.</summary>
         public Shader WithAlphaTest(bool alphaTest)
             => alphaTest && DeclaresCombo(AlphaTestCombo) ? WithCombo(AlphaTestCombo, 1) : this;
 
-        /// <summary>Gets this shader's morphing variant when it has one and the material's shader morphs, and this shader otherwise.</summary>
-        public Shader WithMorph(Shader materialShader)
-            => materialShader.Parameters.GetValueOrDefault(MorphCombo) == 1 && DeclaresCombo(MorphCombo) ? WithCombo(MorphCombo, 1) : this;
+        /// <summary>Gets this shader's morphing variant when it has one and the mesh morphs, and this shader otherwise.</summary>
+        public Shader WithMorph(bool morphed)
+            => morphed && DeclaresCombo(MorphCombo) ? WithCombo(MorphCombo, 1) : this;
 
         /// <summary>Gets this shader's quad overdraw counting mode, a depth only mode that also counts the overdraw, or <see langword="null"/> when it has none.</summary>
         public Shader? OverdrawMode => DeclaresCombo(DepthModeCombo) ? WithCombo(DepthModeCombo, 2) : null;
 
-        /// <summary>The static combo that selects a material shader's depth only mode (1) or its quad overdraw counting mode (2).</summary>
+        /// <summary>Gets whether this variant is for a material that writes its own bloom amount, which the bloom threshold reads per pixel.</summary>
+        public bool OverridesBloomAmount => overridesBloomAmount ??= DeclaresCombo(OverrideBloomAmountCombo) && Parameters.GetValueOrDefault(OverrideBloomAmountCombo) == 1;
+
+        /// <summary>Gets this shader's mode that writes the bloom amount of a surface instead of shading it, or <see langword="null"/> when it has none.</summary>
+        public Shader? BloomAmountMode => OverridesBloomAmount && DeclaresCombo(DepthModeCombo) ? WithCombo(DepthModeCombo, 3) : null;
+
+        private bool? overridesBloomAmount;
+
+        /// <summary>The static combo that selects the depth only mode (1), quad overdraw counting mode (2) or bloom amount mode (3) of a material shader.</summary>
         public const string DepthModeCombo = "S_MODE_DEPTH";
+
+        /// <summary>The static combo of a material that sets the bloom amount of its pixels.</summary>
+        public const string OverrideBloomAmountCombo = "F_OVERRIDE_BLOOM_AMOUNT";
+
+        /// <summary>The dynamic combo that makes a translucent surface shade its back faces only.</summary>
+        public const string CullFrontCombo = "D_CULL_FRONT";
 
         /// <summary>The static combo that turns on alpha testing.</summary>
         public const string AlphaTestCombo = "F_ALPHA_TEST";
 
-        /// <summary>The static combo that reads the morph composite atlas.</summary>
-        public const string MorphCombo = "F_MORPH_SUPPORTED";
+        /// <summary>The dynamic combo that reads the morph composite atlas, set on meshes with morph data.</summary>
+        public const string MorphCombo = "D_MORPH";
 
         private readonly ShaderLoader shaderLoader;
         private Dictionary<(string Combo, byte Value), Shader>? variants;
@@ -178,23 +230,6 @@ namespace ValveResourceFormat.Renderer.Shaders
             }
 
             return variant;
-        }
-
-        /// <summary>Sets a uniform on this shader and on every variant taken from it, which are separate
-        /// programs and so hold their own copy. Variants can be taken of variants, so the walk recurses.</summary>
-        public void SetUniform1AllVariants(string name, uint value)
-        {
-            SetUniform1(name, value);
-
-            if (variants == null)
-            {
-                return;
-            }
-
-            foreach (var variant in variants.Values)
-            {
-                variant.SetUniform1AllVariants(name, value);
-            }
         }
 
         /// <summary>Gets the locations this program reads, as a mask. Checked in <see cref="VertexArray"/>.</summary>
@@ -242,7 +277,6 @@ namespace ValveResourceFormat.Renderer.Shaders
                 if (IsValid)
                 {
                     StoreUniformLocations();
-                    BindReservedTextureSlots();
                     StoreRequiredAttributes();
 
 #if DEBUG
@@ -395,20 +429,24 @@ namespace ValveResourceFormat.Renderer.Shaders
             or ActiveAttribType.FloatMat3x2 or ActiveAttribType.FloatMat3x4
             or ActiveAttribType.FloatMat4x2 or ActiveAttribType.FloatMat4x3;
 
-        private unsafe void StoreUniformLocations()
+        private void StoreUniformLocations()
         {
-            Span<float> floatVal = stackalloc float[16];
-
-            // Stores uniform types and locations
             var uniforms = GetAllUniformNames();
+            var samplers = new List<(string Name, string DriverName, int Size)>();
 
-            // Stores uniform values
             foreach (var uniform in uniforms)
             {
                 var name = uniform.Name;
                 var type = uniform.Type;
-                var index = uniform.Index;
                 var size = uniform.Size;
+
+                if (IsSampler(type))
+                {
+                    // Arrays are reported as the name of element 0
+                    var isArray = name.EndsWith("[0]", StringComparison.Ordinal);
+                    var samplerName = isArray ? name[..^3] : name;
+                    samplers.Add((samplerName, name, size));
+                }
 
                 if (!name.StartsWith("g_", StringComparison.Ordinal) && !name.StartsWith("F_", StringComparison.Ordinal))
                 {
@@ -422,82 +460,77 @@ namespace ValveResourceFormat.Renderer.Shaders
 
                 var isTexture = type is >= ActiveUniformType.Sampler2D and <= ActiveUniformType.SamplerCube
                     or ActiveUniformType.Sampler1DArray or ActiveUniformType.Sampler2DArray;
-                var isVector = type is >= ActiveUniformType.FloatVec2 and <= ActiveUniformType.IntVec4;
-                var isScalar = type == ActiveUniformType.Float;
-                var isBoolean = type == ActiveUniformType.Bool;
-                var isInteger = type is ActiveUniformType.Int or ActiveUniformType.UnsignedInt;
-                var isMatrix = type is ActiveUniformType.FloatMat4;
 
-                if (isTexture && !Default.Textures.ContainsKey(name))
+                if (!isTexture || Default.Textures.ContainsKey(name) || MaterialLoader.IsReservedTexture(name))
                 {
-                    if (MaterialLoader.IsReservedTexture(name))
-                    {
-                        continue;
-                    }
+                    continue;
+                }
 
-                    Default.Textures[name] = type switch
-                    {
-                        ActiveUniformType.Sampler1DArray or ActiveUniformType.Sampler2DArray => MaterialLoader.GetDefaultTextureArray(),
-                        ActiveUniformType.Sampler3D => MaterialLoader.GetDefaultVolume(),
-                        _ when name.Contains("color", StringComparison.OrdinalIgnoreCase) => MaterialLoader.GetErrorTexture(),
-                        _ when name.Contains("normal", StringComparison.OrdinalIgnoreCase) => MaterialLoader.GetDefaultNormal(),
-                        _ when name.Contains("mask", StringComparison.OrdinalIgnoreCase) => MaterialLoader.GetDefaultMask(),
-                        _ => MaterialLoader.GetErrorTexture(),
-                    };
-                }
-                else if (isVector && !Default.VectorParams.ContainsKey(name))
+                Default.Textures[name] = type switch
                 {
-                    floatVal.Clear();
-                    fixed (float* ptr = floatVal)
-                    {
-                        GL.GetUniform(Program, GetUniformLocation(name), ptr);
-                    }
-                    Default.VectorParams[name] = new Vector4(floatVal[0], floatVal[1], floatVal[2], floatVal[3]);
-                }
-                else if (isScalar && !Default.FloatParams.ContainsKey(name))
-                {
-                    GL.GetUniform(Program, GetUniformLocation(name), out float flVal);
-                    Default.FloatParams[name] = flVal;
-                }
-                else if ((isBoolean || isInteger) && !Default.IntParams.ContainsKey(name))
-                {
-                    GL.GetUniform(Program, GetUniformLocation(name), out int intVal);
-                    Default.IntParams[name] = intVal;
-                }
-                else if (isMatrix && !Default.Matrices.ContainsKey(name))
-                {
-                    floatVal.Clear();
-                    fixed (float* ptr = floatVal)
-                    {
-                        GL.GetUniform(Program, GetUniformLocation(name), ptr);
-                    }
-                    Default.Matrices[name] = new Matrix4x4(
-                        floatVal[0], floatVal[4], floatVal[8], floatVal[12],
-                        floatVal[1], floatVal[5], floatVal[9], floatVal[13],
-                        floatVal[2], floatVal[6], floatVal[10], floatVal[14],
-                        floatVal[3], floatVal[7], floatVal[11], floatVal[15]
-                    );
-                }
+                    ActiveUniformType.Sampler1DArray or ActiveUniformType.Sampler2DArray => MaterialLoader.GetDefaultTextureArray(),
+                    ActiveUniformType.Sampler3D => MaterialLoader.GetDefaultVolume(),
+                    _ when name.Contains("color", StringComparison.OrdinalIgnoreCase) => MaterialLoader.GetErrorTexture(),
+                    _ when name.Contains("normal", StringComparison.OrdinalIgnoreCase) => MaterialLoader.GetDefaultNormal(),
+                    _ when name.Contains("mask", StringComparison.OrdinalIgnoreCase) => MaterialLoader.GetDefaultMask(),
+                    _ => MaterialLoader.GetErrorTexture(),
+                };
             }
+
+            AssignTextureUnits(samplers);
 
             // Seeded from the source, where a sampler behind a combo the linker dropped still looks used.
             ReservedTexturesUsed.RemoveWhere(reserved => ActiveUniformLocation(reserved) == -1);
         }
 
-        /// <summary>Points every reserved texture sampler this program declares at its global texture unit.</summary>
-        private void BindReservedTextureSlots()
+        /// <summary>
+        /// Points every sampler of this program at a texture unit: reserved samplers at their global slot,
+        /// the rest after the reserved slots in name order.
+        /// </summary>
+        private void AssignTextureUnits(List<(string Name, string DriverName, int Size)> samplers)
         {
-            // Table driven: StoreUniformLocations does not classify array and shadow samplers.
-            foreach (var (name, slot) in MaterialLoader.ReservedTextureSlotByName)
-            {
-                var uniformLocation = ActiveUniformLocation(name);
+            samplers.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
 
-                if (uniformLocation > -1)
+            var nextUnit = TextureUnitStart;
+
+            foreach (var (name, driverName, size) in samplers)
+            {
+                var location = ActiveUniformLocation(driverName);
+
+                if (MaterialLoader.ReservedTextureSlotByName.TryGetValue(name, out var slot))
                 {
-                    GL.ProgramUniform1(Program, uniformLocation, (int)slot);
+                    GL.ProgramUniform1(Program, location, (int)slot);
+                    textureUnits[name] = (int)slot;
+                    continue;
                 }
+
+                var units = new int[size];
+
+                for (var i = 0; i < size; i++)
+                {
+                    units[i] = nextUnit + i;
+                }
+
+                GL.ProgramUniform1(Program, location, size, units);
+                textureUnits[name] = nextUnit;
+                nextUnit += size;
             }
+
+#if DEBUG
+            if (maxCombinedTextureImageUnits == 0)
+            {
+                GL.GetInteger(GetPName.MaxCombinedTextureImageUnits, out maxCombinedTextureImageUnits);
+            }
+
+            Debug.Assert(nextUnit <= maxCombinedTextureImageUnits,
+                $"'{Name}' needs {nextUnit} texture units ({nextUnit - TextureUnitStart} of its own on top of {TextureUnitStart} reserved) but the driver only has {maxCombinedTextureImageUnits}.");
+#endif
         }
+
+        private static bool IsSampler(ActiveUniformType type)
+            => type is ActiveUniformType.Sampler2D or ActiveUniformType.Sampler3D or ActiveUniformType.SamplerCube
+                or ActiveUniformType.Sampler2DShadow or ActiveUniformType.Sampler2DArray or ActiveUniformType.Sampler2DArrayShadow
+                or ActiveUniformType.Sampler2DMultisample or ActiveUniformType.SamplerCubeMapArray;
 
         private int ActiveUniformLocation(string name)
             => Uniforms.TryGetValue(name, out var uniform) ? uniform.Location : -1;
@@ -513,8 +546,8 @@ namespace ValveResourceFormat.Renderer.Shaders
 
         /// <summary>Sets a packed global uniform in this shader's own constant buffer.</summary>
         /// <remarks>
-        /// For shaders drawn without a material. When a material is bound its own constant buffer is what the
-        /// draw reads, so set the value through <see cref="RenderMaterial.SetUniform(string, float)"/> instead.
+        /// For shaders drawn without a material. When a material is bound, the draw reads the constant buffer
+        /// of the material, so set the value through <see cref="RenderMaterial.SetUniform(string, float)"/> instead.
         /// </remarks>
         public void SetUniform(string name, float value) => Default.SetUniform(name, value);
 
@@ -522,7 +555,7 @@ namespace ValveResourceFormat.Renderer.Shaders
         public void SetUniform(string name, int value) => Default.SetUniform(name, value);
 
         /// <inheritdoc cref="SetUniform(string, float)"/>
-        public void SetUniform(string name, uint value) => Default.SetUniform(name, (long)value);
+        public void SetUniform(string name, uint value) => Default.SetUniform(name, value);
 
         /// <inheritdoc cref="SetUniform(string, float)"/>
         public void SetUniform(string name, bool value) => Default.SetUniform(name, value ? 1L : 0L);
@@ -537,7 +570,17 @@ namespace ValveResourceFormat.Renderer.Shaders
         public void SetUniform(string name, Vector4 value) => Default.SetUniform(name, value);
 
         /// <inheritdoc cref="SetUniform(string, float)"/>
+        public void SetUniform(string name, ReadOnlySpan<Vector4> values) => Default.SetUniform(name, values);
+
+        /// <inheritdoc cref="SetUniform(string, float)"/>
         public void SetUniform(string name, Matrix4x4 value) => Default.SetUniform(name, value);
+
+        /// <summary>Holds back the uploads of <see cref="SetUniform(string, float)"/> writes until <see cref="EndUniformUpdate"/>.</summary>
+        /// <remarks>Call after <see cref="Use"/>, so the writes of one draw cost a single upload.</remarks>
+        public void BeginUniformUpdate() => Default.BeginUniformUpdate();
+
+        /// <summary>Uploads the writes held back since <see cref="BeginUniformUpdate"/> as one range.</summary>
+        public void EndUniformUpdate() => Default.EndUniformUpdate();
 
         /// <summary>Enumerates active uniforms outside uniform blocks, populating the uniform location cache.</summary>
         /// <returns>A sequence of tuples with each uniform's name, index, type, and array size.</returns>
@@ -601,7 +644,8 @@ namespace ValveResourceFormat.Renderer.Shaders
 
             foreach (var (name, constant) in GlobalsLayout.Members)
             {
-                names[i] = name;
+                // The driver names an array by its first element
+                names[i] = constant.ArrayLength > 0 ? $"{name}[0]" : name;
                 expected[i] = constant.Offset;
                 i++;
             }
@@ -686,29 +730,6 @@ namespace ValveResourceFormat.Renderer.Shaders
             return Uniforms.TryGetValue(paramName, out var uniform) && uniform.Type == ActiveUniformType.Bool;
         }
 
-        /// <summary>Sets a scalar float uniform on this program.</summary>
-        public void SetUniform1(string name, float value)
-        {
-            var uniformLocation = GetUniformLocation(name);
-            if (uniformLocation > -1)
-            {
-                GL.ProgramUniform1(Program, uniformLocation, value);
-            }
-        }
-
-        /// <summary>Sets a scalar integer uniform on this program.</summary>
-        public void SetUniform1(string name, int value)
-        {
-            var uniformLocation = GetUniformLocation(name);
-            if (uniformLocation > -1)
-            {
-                GL.ProgramUniform1(Program, uniformLocation, value);
-            }
-        }
-
-        /// <summary>Sets a scalar boolean uniform on this program, encoded as 1u or 0u.</summary>
-        public void SetUniform1(string name, bool value) => SetUniform1(name, value ? 1u : 0u);
-
         /// <summary>Sets a scalar unsigned integer uniform on this program.</summary>
         public void SetUniform1(string name, uint value)
         {
@@ -719,111 +740,38 @@ namespace ValveResourceFormat.Renderer.Shaders
             }
         }
 
-        /// <summary>Sets a two-component float vector uniform on this program.</summary>
-        public void SetUniform2(string name, Vector2 value)
-        {
-            var uniformLocation = GetUniformLocation(name);
-            if (uniformLocation > -1)
-            {
-                GL.ProgramUniform2(Program, uniformLocation, value.X, value.Y);
-            }
-        }
-
-        /// <summary>Sets a three-component float vector uniform on this program.</summary>
-        public void SetUniform3(string name, Vector3 value)
-        {
-            var uniformLocation = GetUniformLocation(name);
-            if (uniformLocation > -1)
-            {
-                GL.ProgramUniform3(Program, uniformLocation, value.X, value.Y, value.Z);
-            }
-        }
-
-        /// <summary>Sets a four-component float vector uniform on this program.</summary>
-        public void SetUniform4(string name, Vector4 value)
-        {
-            var uniformLocation = GetUniformLocation(name);
-            if (uniformLocation > -1)
-            {
-                GL.ProgramUniform4(Program, uniformLocation, value.X, value.Y, value.Z, value.W);
-            }
-        }
-
-        /// <summary>Gets this shader built for what a mesh supplies, for passes that replace material shaders.</summary>
+        /// <summary>Gets this shader built for the given <see cref="MeshSkinning"/>, for passes that replace material shaders.</summary>
         public Shader WithSkinning(MeshSkinning skinning) => WithCombo("D_SKINNING", (byte)skinning);
 
-        /// <summary>Sets an array of four-component float vector uniforms on this program.</summary>
-        /// <param name="name">The uniform array name.</param>
-        /// <param name="count">Number of vec4 elements to upload.</param>
-        /// <param name="value">Flat array of float values (count * 4 elements).</param>
-        public void SetUniform4Array(string name, int count, float[] value)
+        /// <summary>Gets the texture unit the named sampler uniform was given at link time.</summary>
+        /// <param name="name">The sampler uniform name.</param>
+        /// <returns>The texture unit, or -1 if the program has no such sampler.</returns>
+        public int GetTextureUnit(string name)
         {
-            var uniformLocation = GetUniformLocation(name);
-            if (uniformLocation > -1)
-            {
-                GL.ProgramUniform4(Program, uniformLocation, count, value);
-            }
+            EnsureLoaded();
+
+            return textureUnits.GetValueOrDefault(name, -1);
         }
 
-        /// <summary>Sets a 3x4 matrix uniform (converted from a <see cref="Matrix4x4"/> by transposing and dropping the last (M14/M24/M34/M44) column).</summary>
-        public void SetUniform3x4(string name, Matrix4x4 value)
-        {
-            var uniformLocation = GetUniformLocation(name);
-            if (uniformLocation > -1)
-            {
-                var matrix = value.To3x4();
-                GL.ProgramUniformMatrix3x4(Program, uniformLocation, false, ref matrix);
-            }
-        }
-
-        /// <summary>Sets a 4x4 matrix uniform on this program.</summary>
-        /// <param name="name">The uniform variable name.</param>
-        /// <param name="value">The matrix value.</param>
-        /// <param name="transpose">Whether to transpose the matrix before uploading.</param>
-        public void SetUniform4x4(string name, Matrix4x4 value, bool transpose = false)
-        {
-            var uniformLocation = GetUniformLocation(name);
-            if (uniformLocation > -1)
-            {
-                var matrix = value.ToOpenTK();
-                GL.ProgramUniformMatrix4(Program, uniformLocation, transpose, ref matrix);
-            }
-        }
-
-        /// <summary>Binds a texture to the given texture unit and sets the named sampler uniform, returning <see langword="false"/> if the texture or uniform is absent.</summary>
-        /// <param name="slot">The texture unit index.</param>
+        /// <summary>Binds a texture to the unit of the named sampler uniform, returning <see langword="false"/> if the texture or sampler is absent.</summary>
         /// <param name="name">The sampler uniform name.</param>
         /// <param name="texture">The texture to bind.</param>
-        /// <returns><see langword="true"/> if the texture was successfully bound; otherwise <see langword="false"/>.</returns>
-        public bool SetTexture(int slot, string name, RenderTexture? texture)
+        /// <returns><see langword="true"/> if the texture was bound; otherwise <see langword="false"/>.</returns>
+        public bool SetTexture(string name, RenderTexture? texture)
         {
             if (texture == null)
             {
                 return false;
             }
 
-            var uniformLocation = GetUniformLocation(name);
-            if (uniformLocation < 0)
+            var unit = GetTextureUnit(name);
+            if (unit < 0)
             {
                 return false;
             }
 
-            SetTexture(slot, uniformLocation, texture);
+            GL.BindTextureUnit(unit, texture.Handle);
             return true;
-        }
-
-        /// <summary>Binds a texture to the given texture unit and sets the sampler uniform by location.</summary>
-        /// <param name="slot">The texture unit index.</param>
-        /// <param name="uniformLocation">The pre-resolved sampler uniform location.</param>
-        /// <param name="texture">The texture to bind.</param>
-        public void SetTexture(int slot, int uniformLocation, RenderTexture? texture)
-        {
-            if (texture == null)
-            {
-                return;
-            }
-            GL.BindTextureUnit(slot, texture.Handle);
-            GL.ProgramUniform1(Program, uniformLocation, slot);
         }
 
 #if DEBUG
@@ -846,12 +794,16 @@ namespace ValveResourceFormat.Renderer.Shaders
             RenderModes.Clear();
             RenderModes.UnionWith(shader.RenderModes);
 
+            // The layout rebuilds the defaults, so the inputs go first
+            Expressions = shader.Expressions;
+            ExpressionInputs = shader.ExpressionInputs;
             GlobalsLayout = shader.GlobalsLayout;
 
             ReservedTexturesUsed.Clear();
             ReservedTexturesUsed.UnionWith(shader.ReservedTexturesUsed);
 
             Uniforms.Clear();
+            textureUnits.Clear();
         }
 #endif
     }

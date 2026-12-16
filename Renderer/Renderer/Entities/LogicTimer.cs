@@ -7,7 +7,7 @@ namespace ValveResourceFormat.Renderer.Entities;
 /// As an oscillator it alternates <c>OnTimerLow</c> and <c>OnTimerHigh</c> instead.
 /// </summary>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CTimerEntity">CTimerEntity</seealso>
-public sealed class LogicTimer : BaseEntity
+public sealed partial class LogicTimer : BaseEntity
 {
     /// <summary>What a <c>logic_timer</c>'s <c>spawnflags</c> mean.</summary>
     [Flags]
@@ -191,7 +191,7 @@ public sealed class LogicTimer : BaseEntity
     private void InputUpperRandomBound(EntityInputData data) => upperBound = data.Float();
 
     [EntityInput("UseRandomTime")]
-    private void InputUseRandomTime(EntityInputData data) => useRandomTime = data.Bool();
+    private void InputUseRandomTime(EntityInputData data) => useRandomTime = data.Int() != 0;
 
     [EntityInput("PauseAfterFiring")]
     private void InputPauseAfterFiring(EntityInputData data) => pauseAfterFiring = data.Bool();
@@ -251,7 +251,7 @@ public sealed class LogicTimer : BaseEntity
 
     private void ScheduleAt(float time)
     {
-        // A think due now runs on the next tick, which is also where one scheduled in the past belongs
+        // A think due now, or scheduled in the past, runs on the next tick
         time = MathF.Max(time, EntitySystem.CurrentTime + EntitySystem.TickInterval);
 
         SetNextThink(time);

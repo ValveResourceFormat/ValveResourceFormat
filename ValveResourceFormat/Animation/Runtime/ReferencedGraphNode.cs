@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using ValveResourceFormat.ResourceTypes.ModelAnimation2;
-using Transform = ValveResourceFormat.ResourceTypes.ModelAnimation.FrameBone;
 
 namespace ValveResourceFormat.Animation
 {
@@ -22,7 +21,10 @@ namespace ValveResourceFormat.Animation
             base.Instantiate(ctx);
             ctx.SetOptionalNodeFromIndex(FallbackNodeIdx, ref FallbackNode);
 
-            childGraph = ctx.GetReferencedGraph(ReferencedGraphIdx);
+            if (IsInternalGraphSlot)
+            {
+                childGraph = ctx.GetReferencedGraph(NodeIdx);
+            }
 
             if (childGraph == null)
             {
@@ -112,7 +114,6 @@ namespace ValveResourceFormat.Animation
             {
                 ReflectControlParametersFromParent(ctx);
 
-                // Reset the referenced instance at the initial time
                 childGraph.Context.ResetReferencedGraphState(ctx, initialTime);
 
                 var childRoot = childGraph.Context.RootNode;
@@ -126,7 +127,6 @@ namespace ValveResourceFormat.Animation
                 PreviousTime = CurrentTime = 0f;
                 Duration = 0f;
 
-                // Initialize the fallback node if set
                 if (FallbackNode != null)
                 {
                     FallbackNode.Initialize(ctx, initialTime);

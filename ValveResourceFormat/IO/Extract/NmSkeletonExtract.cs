@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO;
-using System.Text;
 using ValveKeyValue;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.ResourceTypes.ModelAnimation;
@@ -59,7 +58,7 @@ public class NmSkeletonExtract
         kv.Add("m_secondarySkeletons", kvSkeleton["m_secondarySkeletons"]);
 
         var numLowLODBones = kvSkeleton.GetInt32Property("m_numBonesToSampleAtLowLOD");
-        var boneIDs = kvSkeleton.GetArray<string>("m_boneIDs")![numLowLODBones..];
+        var boneIDs = kvSkeleton.GetArray<string>("m_boneIDs")[numLowLODBones..];
         var highLODBones = KVObject.Array();
         foreach (var boneID in boneIDs)
         {
@@ -71,7 +70,7 @@ public class NmSkeletonExtract
 
         var contentFile = new ContentFile
         {
-            Data = Encoding.UTF8.GetBytes(kv.ToKV3String())
+            Data = kv.ToKV3Bytes()
         };
         contentFile.AddSubFile(dmxSubFileName, () =>
         {

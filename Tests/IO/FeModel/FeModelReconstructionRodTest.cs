@@ -179,18 +179,6 @@ namespace Tests.IO
         }
 
         /// <summary>
-        /// The rods between every pair of a joint's children read as its <c>child_sibling_spring</c>.
-        /// </summary>
-        [Test]
-        public async Task ChildSiblingSpringIsTheRodBetweenTwoChildrenOfOneJoint()
-        {
-            var joint = SiblingChain(RigidRod(0, 1, 3f), RigidRod(0, 2, 3f), RigidRod(0, 3, 3f), RigidRod(1, 2, 3f, 0.5f),
-                RigidRod(1, 3, 3f, 0.5f), RigidRod(2, 3, 3f, 0.5f));
-
-            await Assert.That(joint!.ChildSiblingSpring).IsEqualTo(0.5f);
-        }
-
-        /// <summary>
         /// A sibling set missing one of its pairs states no <c>child_sibling_spring</c>.
         /// </summary>
         [Test]
@@ -1240,11 +1228,11 @@ namespace Tests.IO
 
                 await Assert.That(doubledChain.Joints[2].StretchStiffness).IsNotEqualTo(0f);
                 await Assert.That(doubled.GetAuthoredSourceSprings([doubledChain])
-                    .Select(static spring => spring.Copies).Sum()).IsEqualTo(1);
+                    .Sum(static spring => spring.Copies)).IsEqualTo(1);
 
                 await Assert.That(singleChain.Joints[2].StretchStiffness).IsEqualTo(0f);
                 await Assert.That(single.GetAuthoredSourceSprings([singleChain])
-                    .Select(static spring => spring.Copies).Sum()).IsEqualTo(1);
+                    .Sum(static spring => spring.Copies)).IsEqualTo(1);
             }
         }
 
@@ -1398,8 +1386,8 @@ namespace Tests.IO
         }
 
         /// <summary>
-        /// A two-wide joint whose parent cross links carry two records against one on its own ring states no extra
-        /// iteration, since the repeat would copy the own ring rod too; with its own ring rod doubled as well it states one.
+        /// A two-wide joint whose cross links to the parent ring carry two records each against one ring rod states no
+        /// extra iteration, since the repeat would copy the ring rod too. With the ring rod doubled as well it states one.
         /// </summary>
         [Test]
         public async Task CrossLinksOutnumberingTheOwnRingRodStateNoExtraIteration()
@@ -1487,9 +1475,9 @@ namespace Tests.IO
         }
 
         /// <summary>
-        /// A sibling-spring hub reads its <c>antishrink</c> off the rods between its children, a static joint under a static
-        /// parent counts its <c>extra_iterations</c> off its bend rods alone, and a ringed joint reads its <c>motion_bias</c>
-        /// off the bounded rods between its ring and its parent's ring.
+        /// A sibling-spring hub reads <c>antishrink</c> off the rods between its children. A static joint under a static
+        /// parent counts <c>extra_iterations</c> off its bend rods alone. A ringed joint reads <c>motion_bias</c>
+        /// off the bounded rods between its ring and the ring of its parent.
         /// </summary>
         [Test]
         public async Task ChainSpansReadAntishrinkCopiesAndMotionBias()

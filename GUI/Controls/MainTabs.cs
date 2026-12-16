@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
+using GUI.Types.Exporter;
 using GUI.Types.GLViewers;
 using GUI.Utils;
 
@@ -40,11 +41,11 @@ internal class MainTabs : ThemedTabControl
         tooltipTimer.Tick += TooltipTimer_Tick;
     }
 
-    public bool OpenTab(string tabName)
+    public bool OpenTab(string name)
     {
         foreach (TabPage tabPage in TabPages)
         {
-            if (tabPage.Text == tabName)
+            if (tabPage.Name == name)
             {
                 SelectTab(tabPage);
                 return true;
@@ -177,7 +178,10 @@ internal class MainTabs : ThemedTabControl
 
         Log.Info(nameof(MainForm), $"Closing {tab.Text}");
 
-        RenderLoopThread.UnsetIfClosingParentOfCurrentGLControl(tab);
+        RenderLoopThread.UnsetIfInside(tab);
+
+        // Release the viewer's GL objects while its window is intact, before the tab is hidden and removed
+        (tab.Tag as ExportData)?.DisposeContents();
 
         if (isClosingCurrentTab && tabIndex > 0)
         {

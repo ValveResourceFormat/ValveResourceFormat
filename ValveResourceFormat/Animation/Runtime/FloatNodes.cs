@@ -1,8 +1,4 @@
 using System.Diagnostics;
-using System.Linq;
-using ValveResourceFormat.ResourceTypes;
-using ValveResourceFormat.ResourceTypes.ModelAnimation2;
-using ValveResourceFormat.Serialization.KeyValues;
 
 namespace ValveResourceFormat.Animation
 {
@@ -47,7 +43,6 @@ namespace ValveResourceFormat.Animation
 
             InputValueNode.Initialize(ctx);
 
-            // Cache on entry
             if (Mode == CachedValueMode.OnEntry)
             {
                 CachedValue = InputValueNode.GetValue(ctx);
@@ -533,7 +528,6 @@ namespace ValveResourceFormat.Animation
         protected override float GetValueInternal(GraphContext ctx)
         {
             // Select value
-            //-------------------------------------------------------------------------
             var inputTargetValue = DefaultValue;
             for (var i = 0; i < ConditionNodes.Length; i++)
             {
@@ -550,7 +544,6 @@ namespace ValveResourceFormat.Animation
             }
 
             // Perform easing
-            //-------------------------------------------------------------------------
             FloatEaseNode.PerformRangeEase(
                 ctx.DeltaTime,
                 inputTargetValue,
@@ -592,10 +585,9 @@ namespace ValveResourceFormat.Animation
         protected override float GetValueInternal(GraphContext ctx)
         {
             var target = InputValueNode.GetValue(ctx);
-            var omega = 2f * MathF.PI * Hertz;
+            var omega = MathF.Tau * Hertz;
             var dt = ctx.DeltaTime;
 
-            // Semi-implicit Euler spring integration
             // Implicit Euler, matching Esoterica (stable at high stiffness / large steps)
             var omegaDt = omega * dt;
             var scale = 1f / (1f + omegaDt * (2f * DampingRatio + omegaDt));

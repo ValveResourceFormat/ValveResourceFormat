@@ -61,6 +61,12 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         private Vector3 headColor = Vector3.One;
         private Vector3 tailColor = Vector3.One;
 
+        /// <summary>The longest a trail gets.</summary>
+        internal float MaxLength => maxLength;
+
+        /// <summary>Whether the trail length attribute scales the distance moved per second rather than per step.</summary>
+        internal bool LengthIsPerSecond => usesVerletDelta && !ignoreDeltaTime;
+
         public RenderTrails(ParticleDefinitionParser parse, RendererContext rendererContext, Scene scene)
             : base(parse, rendererContext, scene, DefaultTextureName, instancing: 2)
         {
@@ -83,7 +89,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
 
             usesVerletDelta = prevPositionSource == ParticleField.PositionPrevious;
 
-            // No source still reads the Verlet previous position, but as a plain point
+            // A negative source reads PositionPrevious as a plain point, without the Verlet velocity conversion
             if (prevPositionSource < 0)
             {
                 prevPositionSource = ParticleField.PositionPrevious;
@@ -321,10 +327,10 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             SetViewAngleFadeUniforms(FadesByViewAngle);
 
             // A trail does not zoom between sheet frames
-            Shader.SetUniform2("uFrameZoom", Vector2.One);
+            Shader.SetUniform("g_vFrameZoom", Vector2.One);
 
-            Shader.SetUniform3("uTrailHeadColorScale", headColor);
-            Shader.SetUniform3("uTrailTailColorScale", tailColor);
+            Shader.SetUniform("g_vTrailHeadColorScale", headColor);
+            Shader.SetUniform("g_vTrailTailColorScale", tailColor);
 
             base.SetDrawUniforms(systemState);
         }

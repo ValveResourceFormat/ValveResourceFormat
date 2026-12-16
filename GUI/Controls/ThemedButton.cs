@@ -140,6 +140,7 @@ namespace GUI.Controls
                     using var attributes = new ImageAttributes();
                     var matrix = new ColorMatrix { Matrix33 = 0.35f };
                     attributes.SetColorMatrix(matrix);
+                    pevent.Graphics.CompositingQuality = CompositingQuality.AssumeLinear;
                     pevent.Graphics.DrawImage(Image, imageRect, 0, 0, Image.Width, Image.Height, GraphicsUnit.Pixel, attributes);
                 }
             }

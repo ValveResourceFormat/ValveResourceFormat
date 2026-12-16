@@ -1,13 +1,12 @@
 using ValveResourceFormat.IO.Fgd;
 using ValveResourceFormat.Renderer.Editor.ToolRender;
-using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.Renderer.Editor.Helpers;
 
 /// <summary>
-/// A flat box that turns with an entity, from its origin along its forward and left axes, sized by two of its
-/// keys. It is drawn as lit solid faces in the draw color of the entity, or tinted and outlined while the
-/// entity is selected.
+/// A flat box that turns with an entity, from the origin of the entity along the forward and left axes of the
+/// entity, sized by two keys of the entity. It is drawn as lit solid faces in the draw color of the entity, or
+/// tinted and outlined while the entity is selected.
 /// </summary>
 internal sealed class OrientedWidthHeightHelper : EntityHelper
 {
@@ -54,7 +53,7 @@ internal sealed class OrientedWidthHeightHelper : EntityHelper
     public override AABB? ObjectBounds => GetBox().Transform(Owner.RigidTransform);
 
     /// <inheritdoc/>
-    public override void AddToScene() => AddShapes();
+    public override void AddToScene() => AddShapes(ShapePlacement.Entity);
 
     // From the entity along its forward and left axes, just behind it
     private AABB GetBox() => new(new Vector3(0f, 0f, -Depth), new Vector3(GetFloatKey(WidthKey, DefaultSize), GetFloatKey(HeightKey, DefaultSize), 0f));

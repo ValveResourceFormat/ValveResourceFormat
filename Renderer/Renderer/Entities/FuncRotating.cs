@@ -25,7 +25,7 @@ namespace ValveResourceFormat.Renderer.Entities;
 /// </para>
 /// </remarks>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CFuncRotating">CFuncRotating</seealso>
-public sealed class FuncRotating : BaseModelEntity
+public sealed partial class FuncRotating : BaseModelEntity
 {
     /// <summary>A turning brush shoves the player rather than swallowing them.</summary>
     protected internal override bool IsPusher => true;
@@ -123,8 +123,8 @@ public sealed class FuncRotating : BaseModelEntity
     {
         base.Spawn();
 
-        // Absent means zero rather than the FGD's 20, so the guard below is what a map that omits it gets.
-        FanFriction = KeyValues.GetFloatProperty("fanfriction") / 100f;
+        // Absent means zero rather than the FGD's 20, so a map that omits it takes the guard below.
+        FanFriction = KeyValues.GetInt32Property("fanfriction") / 100f;
 
         // Prevent a divide by zero if the level designer forgot the friction
         if (FanFriction == 0f)
@@ -163,7 +163,7 @@ public sealed class FuncRotating : BaseModelEntity
 
         // Authored 0 to 10, and emitted as a fraction of full volume. A map that leaves it at zero means
         // the default rather than silence, as it did before the keyvalue existed.
-        Volume = MathUtils.Saturate(KeyValues.GetFloatProperty("volume") / 10f);
+        Volume = MathUtils.Saturate(KeyValues.GetInt32Property("volume") / 10f);
 
         if (Volume == 0f)
         {
@@ -388,9 +388,9 @@ public sealed class FuncRotating : BaseModelEntity
         SetMoveDoneTime(GetNextMoveInterval());
     }
 
-    // A pending StopAtStartPos steers the last stretch: over 90 degrees out it keeps its speed, inside that
-    // it eases towards the remaining angle but never below 20 degrees per second, and once slow and within
-    // a degree it lands on the start.
+    // A pending StopAtStartPos steers the last stretch. Over 90 degrees out, the speed is kept.
+    // Inside that, the speed eases towards the remaining angle, never below 20 degrees per second.
+    // Once slow and within a degree, the brush lands on the start.
     private void UpdateSpeed(float newSpeed)
     {
         var oldSpeed = Speed;

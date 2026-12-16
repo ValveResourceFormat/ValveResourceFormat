@@ -1,7 +1,6 @@
 using System.Linq;
 using Microsoft.Extensions.Logging;
 using OpenTK.Graphics.OpenGL;
-using ValveResourceFormat.Renderer.Materials;
 
 namespace ValveResourceFormat.Renderer.SceneEnvironment;
 
@@ -80,7 +79,7 @@ public static class EnvironmentMapArray
 
             for (var level = 0; level < levels; level++)
             {
-                var levelSize = Math.Max(size >> level, 1);
+                var levelSize = MathUtils.MipLevelSize(size, level);
 
                 // The faces of a cube are its layers
                 GL.CopyImageSubData(
@@ -109,7 +108,7 @@ public static class EnvironmentMapArray
     {
         for (var level = 0; level < texture.NumMipLevels; level++)
         {
-            if (Math.Max(texture.Width >> level, 1) == size)
+            if (MathUtils.MipLevelSize(texture.Width, level) == size)
             {
                 return level;
             }

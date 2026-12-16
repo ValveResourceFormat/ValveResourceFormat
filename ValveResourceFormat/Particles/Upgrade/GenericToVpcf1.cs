@@ -1,4 +1,5 @@
 using ValveKeyValue;
+using ValveResourceFormat.Serialization.KeyValues;
 
 namespace ValveResourceFormat.Particles.Upgrade;
 
@@ -15,7 +16,7 @@ internal sealed class GenericToVpcf1 : ParticleUpgradeStep
     {
         UpgradeKV.WalkObjects(root, static node =>
         {
-            var cls = node.GetString("_class", "");
+            var cls = node.GetStringProperty("_class", "");
 
             if (cls == "CParticleSystemDefinition")
             {
@@ -39,7 +40,7 @@ internal sealed class GenericToVpcf1 : ParticleUpgradeStep
 
         value.Flag = KVFlag.Resource;
 
-        var path = value.ValueType == KVValueType.String ? (string)value! : "";
+        var path = value.ValueType == KVValueType.String ? (string)value : "";
 
         if (path.Length == 0)
         {

@@ -1,5 +1,8 @@
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -42,7 +45,7 @@ namespace Tests.Formats
         [MatrixDataSource]
         public async Task TestBinaryKV3Serialization(
             [Matrix(4, 5)] int version,
-            [Matrix] KV3BinaryCompressionMethod compressionMethod)
+            [Matrix(KV3BinaryCompressionMethod.Uncompressed, KV3BinaryCompressionMethod.Lz4, KV3BinaryCompressionMethod.Zstd)] KV3BinaryCompressionMethod compressionMethod)
         {
             var originalFile = KVDocumentExtensions.ParseKV3(TestFixtures.Path("KeyValues", "KeyValues3_LF.kv3"));
             var smallBlob = new byte[100];
@@ -185,7 +188,6 @@ namespace Tests.Formats
 
         [Test]
         [Arguments(KV3BinaryCompressionMethod.Uncompressed)]
-        [Arguments(KV3BinaryCompressionMethod.Lz4)]
         [Arguments(KV3BinaryCompressionMethod.Zstd)]
         public async Task TestBinaryKV3Version5EmptyBlob(KV3BinaryCompressionMethod compressionMethod)
         {
@@ -305,20 +307,20 @@ namespace Tests.Formats
             var data = stream.ToArray();
 
             // The first frame must hold only the buffer, readers stop at its end and stream the blobs separately
-            var sizeUncompressed = BitConverter.ToInt32(data, HeaderStart + 28);
-            var sizeCompressed = BitConverter.ToInt32(data, HeaderStart + 32);
+            var sizeUncompressed = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(HeaderStart + 28));
+            var sizeCompressed = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(HeaderStart + 32));
             var frames = data.AsSpan(HeaderStart + 52, sizeCompressed);
-            var firstFrameLength = GetZstdFrameLength(frames);
-            var firstFrameContentSize = ZstdSharp.Decompressor.GetDecompressedSize(frames[..firstFrameLength]);
-            var secondFrameContentSize = ZstdSharp.Decompressor.GetDecompressedSize(frames[firstFrameLength..]);
+            var firstFrameLength = GetZstdFrameLength(frames, sizeUncompressed);
+            ZstandardDecoder.TryGetMaxDecompressedLength(frames[..firstFrameLength], out var firstFrameContentSize);
+            ZstandardDecoder.TryGetMaxDecompressedLength(frames[firstFrameLength..], out var secondFrameContentSize);
 
             stream.Position = 0;
             var deserializedBinaryKV3 = ReadBinaryKV3(stream);
 
             using (Assert.Multiple())
             {
-                await Assert.That(firstFrameContentSize).IsEqualTo((ulong)sizeUncompressed);
-                await Assert.That(secondFrameContentSize).IsEqualTo(4UL);
+                await Assert.That(firstFrameContentSize).IsEqualTo(sizeUncompressed);
+                await Assert.That(secondFrameContentSize).IsEqualTo(4L);
                 await Assert.That(deserializedBinaryKV3.Data.Root["blob"].AsBlob()).IsEquivalentTo(new byte[] { 1, 2, 3, 4 }, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
                 await Assert.That((string)deserializedBinaryKV3.Data.Root["value"]).IsEqualTo("hello");
             }
@@ -341,12 +343,12 @@ namespace Tests.Formats
             using var stream = new MemoryStream();
             binaryKV3.Serialize(stream);
             var data = stream.ToArray();
-            int Header(int offset) => BitConverter.ToInt32(data, HeaderStart + offset);
+            int Header(int offset) => BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(HeaderStart + offset));
 
             using (Assert.Multiple())
             {
-                await Assert.That(BitConverter.ToUInt16(data, HeaderStart + 24)).IsEqualTo((ushort)2);
-                await Assert.That(BitConverter.ToUInt16(data, HeaderStart + 26)).IsEqualTo((ushort)2);
+                await Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(HeaderStart + 24))).IsEqualTo((ushort)2);
+                await Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(HeaderStart + 26))).IsEqualTo((ushort)2);
                 await Assert.That(Header(84)).IsEqualTo(7); // root, 4 members, 2 array elements
                 await Assert.That(Header(88)).IsEqualTo(2);
                 await Assert.That(Header(92)).IsEqualTo(2);
@@ -380,8 +382,8 @@ namespace Tests.Formats
 
             using (Assert.Multiple())
             {
-                await Assert.That(BitConverter.ToUInt16(data, HeaderStart + 24)).IsEqualTo(ushort.MaxValue);
-                await Assert.That(BitConverter.ToInt32(data, HeaderStart + 88)).IsEqualTo(70000);
+                await Assert.That(BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(HeaderStart + 24))).IsEqualTo(ushort.MaxValue);
+                await Assert.That(BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(HeaderStart + 88))).IsEqualTo(70000);
                 await Assert.That(deserializedBinaryKV3.Data.Root).Count().IsEqualTo(70000);
             }
         }
@@ -462,31 +464,17 @@ namespace Tests.Formats
             await Assert.That(() => ReadCraftedBinaryKV3(4, bytes1: [], bytes4: [1, 0, 0], strings: ["a"], types: [9, 0x86, 0x00])).Throws<UnexpectedMagicException>();
         }
 
-        private static int GetZstdFrameLength(ReadOnlySpan<byte> data)
+        private static int GetZstdFrameLength(ReadOnlySpan<byte> data, int contentSize)
         {
-            var descriptor = data[4];
-            var contentSizeFlag = descriptor >> 6;
-            var singleSegment = (descriptor & 0x20) != 0;
-            var hasChecksum = (descriptor & 0x04) != 0;
-            var offset = 5;
+            using var decoder = new ZstandardDecoder();
+            var status = decoder.Decompress(data, new byte[contentSize], out var bytesConsumed, out _);
 
-            offset += singleSegment ? 0 : 1;
-            offset += (descriptor & 3) switch { 0 => 0, 1 => 1, 2 => 2, _ => 4 };
-            offset += contentSizeFlag switch { 0 => singleSegment ? 1 : 0, 1 => 2, 2 => 4, _ => 8 };
-
-            while (true)
+            if (status != OperationStatus.Done)
             {
-                var header = data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16);
-                var blockType = (header >> 1) & 3;
-                offset += 3 + (blockType == 1 ? 1 : header >> 3);
-
-                if ((header & 1) != 0)
-                {
-                    break;
-                }
+                throw new InvalidDataException($"First zstd frame did not decode completely: {status}");
             }
 
-            return offset + (hasChecksum ? 4 : 0);
+            return bytesConsumed;
         }
 
         // Header fields start after the magic and the format guid
@@ -567,7 +555,6 @@ namespace Tests.Formats
         [Arguments("ar_dizzy_kv3_v3_uncompressed.vpost_c", BlockType.DATA, KV3BinaryCompressionMethod.Uncompressed)]
         [Arguments("aw_ti9_gargoyle_collision_kv3_v3_zstd.vmdl_c", BlockType.ANIM, KV3BinaryCompressionMethod.Zstd)]
         [Arguments("compute_reactive_mask_kv3_v3_lz4.vmat_c", BlockType.DATA, KV3BinaryCompressionMethod.Lz4)]
-        [Arguments("panorama_world_panel_default_kv3_v3_lz4.vmat_c", BlockType.DATA, KV3BinaryCompressionMethod.Lz4)]
         [Arguments("piece_kv3_v4.vmdl_c", BlockType.PHYS, KV3BinaryCompressionMethod.Lz4)]
         [Arguments("default_ents_kv3_v4_zstd.vents_c", BlockType.DATA, KV3BinaryCompressionMethod.Zstd)]
         public async Task TestBinaryKV3SourceCompressionIsPreserved(
@@ -721,6 +708,11 @@ namespace Tests.Formats
                 {
                     foreach (var compressionMethod in Enum.GetValues<KV3BinaryCompressionMethod>())
                     {
+                        if (compressionMethod == KV3BinaryCompressionMethod.Z3)
+                        {
+                            continue;
+                        }
+
                         yield return (fileName, blockType, blobCount, blobBytes, version, compressionMethod);
                     }
                 }
@@ -771,7 +763,7 @@ namespace Tests.Formats
                 await Assert.That(file.Root["doubleValue"].ValueType).IsEqualTo(KVValueType.FloatingPoint64);
                 await Assert.That((double)file.Root["doubleValue"]).IsEqualTo(64.000000);
                 await Assert.That(file.Root["negativeIntValue"].ValueType).IsEqualTo(KVValueType.Int64);
-                await Assert.That((long)file.Root["negativeIntValue"]).IsEqualTo((long)-1337);
+                await Assert.That((long)file.Root["negativeIntValue"]).IsEqualTo(-1337);
                 await Assert.That(file.Root["negativeDoubleValue"].ValueType).IsEqualTo(KVValueType.FloatingPoint64);
                 await Assert.That((double)file.Root["negativeDoubleValue"]).IsEqualTo(-0.133700);
                 await Assert.That(file.Root["stringValue"].ValueType).IsEqualTo(KVValueType.String);

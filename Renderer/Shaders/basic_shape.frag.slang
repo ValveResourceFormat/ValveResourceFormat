@@ -12,7 +12,7 @@
 #define renderMode_Normals 0
 #define renderMode_VertexColor 0
 
-// Order independent transparency: writes the fragment into the layers of the nearest two instead of its color.
+// Order independent transparency: stores the fragment in the two nearest layers instead of writing a color.
 // With D_LINES, the lines read the layers instead, to fade behind the fills in front of them.
 #define D_OIT 0
 
@@ -26,6 +26,8 @@
     layout(early_fragment_tests) in;
 
     layout(binding = 0, r32ui) uniform coherent uimage2DArray g_tOrderIndependentLayers;
+
+    uniform sampler2D g_tBlueNoise; // reserved
 #endif
 
 // Lines fade out between these distances, where they would crowd together into noise
@@ -72,10 +74,24 @@ vec4 SampleToolTexture(vec3 position, vec3 normal)
     return texture(g_tColor, vec2(dot(position, u), dot(position, v)) * toolTextureScale);
 }
 
+// Keeps the edge of label text about a pixel wide where the texture is magnified
+float SharpenToolTextureOpacity(float alpha, float fillAlpha)
+{
+    if (alpha <= fillAlpha)
+    {
+        return alpha;
+    }
+
+    float coverage = (alpha - fillAlpha) / (1.0 - fillAlpha);
+    float sharpness = max(1.0, 0.5 / max(fwidth(coverage), 0.0001));
+    coverage = clamp((coverage - 0.5) * sharpness + 0.5, 0.0, 1.0);
+
+    return mix(fillAlpha, 1.0, coverage);
+}
+
 #if (D_LINES == 1 && D_OIT == 1)
-// How many fills of the order independent layers lie in front of a line at this distance. Past the nearest
-// two only the total is known, so all of them count.
-float CountFillsInFront(float distance)
+// Transmittance of the fills in front of a line. Past the nearest two only their count is known.
+float TransmittanceOfFillsInFront(float distance)
 {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     uint lineNearness = PackOrderIndependentNearness(distance * (1.0 - lineOwnFaceTolerance));
@@ -84,17 +100,20 @@ float CountFillsInFront(float distance)
 
     if ((nearest >> 16) <= lineNearness)
     {
-        return 0.0;
+        return 1.0;
     }
 
+    float nearestTransmittance = 1.0 - UnpackOrderIndependentAlpha(nearest);
     uint second = imageLoad(g_tOrderIndependentLayers, ivec3(pixel, 1)).r;
 
     if ((second >> 16) <= lineNearness)
     {
-        return 1.0;
+        return nearestTransmittance;
     }
 
-    return float(imageLoad(g_tOrderIndependentLayers, ivec3(pixel, 2)).r);
+    uint count = imageLoad(g_tOrderIndependentLayers, ivec3(pixel, 2)).r;
+
+    return nearestTransmittance * OrderIndependentBehindNearest(second, count);
 }
 #endif
 
@@ -119,8 +138,7 @@ vec4 ShadeLine()
     ApplyFog(color, vtxPosWs);
 
 #if (D_OIT == 1)
-    // Each fill in front lets through what sorted layers of the fill's opacity would
-    alpha *= pow(1.0 - vtxColor.a, CountFillsInFront(distance));
+    alpha *= TransmittanceOfFillsInFront(distance);
 #endif
 
     return vec4(color, alpha);
@@ -152,6 +170,7 @@ void main(void)
         if (g_bHasToolTexture)
         {
             outputColor = SampleToolTexture(vtxPos, vtxNormal);
+            outputColor.a = SharpenToolTextureOpacity(outputColor.a, vtxColor.a);
             toolTexture = outputColor.rgb;
         }
 
@@ -168,7 +187,7 @@ void main(void)
             }
         #endif
 
-        outputColor = vec4(lighting, vtxColor.a);
+        outputColor.rgb = lighting;
     }
     else if (!gl_FrontFacing)
     {
@@ -192,9 +211,10 @@ void main(void)
 
 #if (D_OIT == 1)
     ivec2 pixel = ivec2(gl_FragCoord.xy);
-    uint fragment = PackOrderIndependentFragment(outputColor.rgb, length(camPos - vtxPosWs));
+    vec3 dither = texelFetch(g_tBlueNoise, pixel % textureSize(g_tBlueNoise, 0), 0).rgb - 0.5;
+    uint fragment = PackOrderIndependentFragment(outputColor.rgb, outputColor.a, length(camPos - vtxPosWs), dither);
 
-    // The first layer keeps the nearer of it and this fragment, and passes the farther on to the second
+    // The first layer keeps the nearer of the stored fragment and this one, and passes the farther on to the second
     uint previous = imageAtomicMax(g_tOrderIndependentLayers, ivec3(pixel, 0), fragment);
 
     if (previous != 0u)

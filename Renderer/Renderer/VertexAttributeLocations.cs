@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using System.Linq;
 using System.Reflection;
+using OpenTK.Graphics.OpenGL;
 using ValveResourceFormat.Blocks;
 using ValveResourceFormat.ResourceTypes;
 
@@ -69,8 +70,8 @@ namespace ValveResourceFormat.Renderer
         [VertexAttributeName("vTEXCOORD1", Semantic = "TEXCOORD", SemanticIndex = 1)]
         TexCoord1,
 
-        /// <summary>Layer blend weights, or per vertex subsurface curvature on skin.</summary>
-        [VertexAttributeName("vTEXCOORD2", "flSSSCurvature", Semantic = "TEXCOORD", SemanticIndex = 2)]
+        /// <summary>Layer blend weights, subsurface curvature on skin, or the prop origin of baked world meshes.</summary>
+        [VertexAttributeName("vTEXCOORD2", "flSSSCurvature", "vPropWorldOrigin", Semantic = "TEXCOORD", SemanticIndex = 2)]
         TexCoord2,
 
         /// <summary>Layer parameters, or foliage sway parameters.</summary>
@@ -233,8 +234,60 @@ namespace ValveResourceFormat.Renderer
             return location == -1 && attribute.ShaderSemantic is { Length: > 0 } shaderInput ? Get(shaderInput) : location;
         }
 
+        /// <summary>Resolves the other signature names that read the same buffer attribute, such as the
+        /// foliage parameters and the lightmap coordinates that share a texcoord index. The shader decides
+        /// by its combos which of them it reads.</summary>
+        public static List<int> ResolveAliases(Material.VsInputSignature inputSignature, VBIB.RenderInputLayoutField attribute, int primaryLocation)
+        {
+            var aliases = new List<int>();
+
+            if (inputSignature.Elements is not { Length: > 0 })
+            {
+                return aliases;
+            }
+
+            foreach (var element in inputSignature.Elements)
+            {
+                if (element.D3DSemanticName != attribute.SemanticName || element.D3DSemanticIndex != attribute.SemanticIndex)
+                {
+                    continue;
+                }
+
+                var location = Get(element.Name);
+
+                if (location != -1 && location != primaryLocation)
+                {
+                    aliases.Add(location);
+                }
+            }
+
+            return aliases;
+        }
+
         /// <summary>The buffer semantic a slot is filled from, for describing handbuilt geometry as a layout.</summary>
         public static (string Name, int Index) GetSemantic(int slot)
             => SemanticBySlot.GetValueOrDefault(slot, (string.Empty, 0));
+
+        /// <summary>
+        /// Sets the generic value of every vertex attribute in the current GL context to zero, which is what a
+        /// shader reads for an attribute the mesh has no stream for. The engine leaves such an input unbound,
+        /// while the GL default generic value is (0, 0, 0, 1).
+        /// </summary>
+        public static void SetMissingAttributesToZero()
+        {
+            var maxVertexAttributes = GL.GetInteger(GetPName.MaxVertexAttribs);
+
+            for (var location = 0; location < maxVertexAttributes; location++)
+            {
+                if (location is (int)VertexSlot.BlendIndices or (int)VertexSlot.BlendIndices2)
+                {
+                    GL.VertexAttribI4((uint)location, 0u, 0u, 0u, 0u);
+                }
+                else
+                {
+                    GL.VertexAttrib4(location, 0f, 0f, 0f, 0f);
+                }
+            }
+        }
     }
 }

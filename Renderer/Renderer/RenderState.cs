@@ -1,3 +1,4 @@
+using System.Drawing;
 using OpenTK.Graphics.OpenGL;
 
 namespace ValveResourceFormat.Renderer
@@ -21,6 +22,9 @@ namespace ValveResourceFormat.Renderer
         /// <summary>Gets the stencil reference value. Some devices bind it on its own, others set it
         /// with the comparison, so <see cref="SetStencilFunc"/> takes both.</summary>
         public byte StencilRef { readonly get; private set; }
+
+        /// <summary>Gets or sets whether writes to an sRGB framebuffer convert from linear to sRGB.</summary>
+        public bool FramebufferSrgb { get; set; }
 
         // The renderer draws a single render target, so the members below reach index 0 of Blend.
 
@@ -117,8 +121,14 @@ namespace ValveResourceFormat.Renderer
         /// <summary>Whether rendering is confined to the scissor rectangle.</summary>
         public bool ScissorTest { get; set; }
 
+        /// <summary>Viewport rectangle in pixels, x and y from the lower left corner.</summary>
+        public Rectangle Viewport { get; set; }
+
+        /// <summary>Scissor rectangle in pixels, x and y from the lower left corner.</summary>
+        public Rectangle Scissor { get; set; }
+
         /// <summary>Gets the renderer default: the full depth range, clearing to the reverse-Z far
-        /// plane of zero, no scissor.</summary>
+        /// plane of zero, no scissor. The rectangles are empty until a pass sets them.</summary>
         public static DynamicState Default { get; } = new() { DepthRangeNear = 0f, DepthRangeFar = 1f, ClearDepth = 0f };
     }
 
@@ -157,7 +167,8 @@ namespace ValveResourceFormat.Renderer
             RsBlendMode? srcBlend = null,
             RsBlendMode? dstBlend = null,
             RsColorWriteEnableBits? colorWriteMask = null,
-            RsBlendOp? blendOp = null)
+            RsBlendOp? blendOp = null,
+            bool? framebufferSrgb = null)
         {
             var state = CurrentPass;
 
@@ -176,6 +187,7 @@ namespace ValveResourceFormat.Renderer
             state.ColorWriteMask = colorWriteMask ?? state.ColorWriteMask;
             state.SetBlend(srcBlend ?? state.SrcBlend, dstBlend ?? state.DestBlend);
             state.Blend.SetBlendOp(0, blendOp ?? state.Blend.BlendOp[0]);
+            state.FramebufferSrgb = framebufferSrgb ?? state.FramebufferSrgb;
 
             return new RenderPassScope(this, in state);
         }
@@ -187,6 +199,19 @@ namespace ValveResourceFormat.Renderer
         /// <summary>Re-applies <see cref="CurrentPass"/>, for draws that cannot set state themselves
         /// and would otherwise inherit whatever the last draw latched.</summary>
         public void RestorePassBaseline() => Apply(CurrentPass);
+
+        /// <summary>Re-applies the tracked pass and dynamic state after code outside the tracker changed GL state.</summary>
+        public void Resync()
+        {
+            var pass = CurrentPass;
+            var dynamic = CurrentDynamic;
+
+            appliedKnown = false;
+            dynamicKnown = false;
+
+            Apply(in pass);
+            ApplyDynamic(in dynamic);
+        }
 
         /// <summary>Gets the dynamic state currently set.</summary>
         public DynamicState CurrentDynamic { get; private set; } = DynamicState.Default;
@@ -217,6 +242,22 @@ namespace ValveResourceFormat.Renderer
             ApplyDynamic(in state);
         }
 
+        /// <summary>Sets the viewport rectangle.</summary>
+        public void SetViewport(int x, int y, int width, int height)
+        {
+            var state = CurrentDynamic;
+            state.Viewport = new Rectangle(x, y, width, height);
+            ApplyDynamic(in state);
+        }
+
+        /// <summary>Sets the scissor rectangle. It confines rendering only while the scissor test is on.</summary>
+        public void SetScissor(int x, int y, int width, int height)
+        {
+            var state = CurrentDynamic;
+            state.Scissor = new Rectangle(x, y, width, height);
+            ApplyDynamic(in state);
+        }
+
         /// <summary>Sets dynamic state, emitting only the calls whose values changed.</summary>
         public void ApplyDynamic(in DynamicState state)
         {
@@ -237,6 +278,18 @@ namespace ValveResourceFormat.Renderer
             if (pushEverything || state.ScissorTest != CurrentDynamic.ScissorTest)
             {
                 SetEnabled(EnableCap.ScissorTest, state.ScissorTest);
+            }
+
+            if (pushEverything || state.Viewport != CurrentDynamic.Viewport)
+            {
+                CountDriverCall();
+                GL.Viewport(state.Viewport.X, state.Viewport.Y, state.Viewport.Width, state.Viewport.Height);
+            }
+
+            if (pushEverything || state.Scissor != CurrentDynamic.Scissor)
+            {
+                CountDriverCall();
+                GL.Scissor(state.Scissor.X, state.Scissor.Y, state.Scissor.Width, state.Scissor.Height);
             }
 
             CurrentDynamic = state;
@@ -274,6 +327,11 @@ namespace ValveResourceFormat.Renderer
             {
                 PerfStats.Active.Count(Counter.RenderStateGroupEmit);
                 ApplyBlend(in state.Blend, in applied.Blend, pushEverything);
+            }
+
+            if (pushEverything || state.FramebufferSrgb != applied.FramebufferSrgb)
+            {
+                SetEnabled(EnableCap.FramebufferSrgb, state.FramebufferSrgb);
             }
 
             applied = state;

@@ -23,11 +23,11 @@ namespace GUI.Types.Viewers
 
             if (stream != null)
             {
-                svg.Load(stream);
+                svg.Load(stream, UntrustedSvg.Parameters);
             }
             else
             {
-                svg.Load(vrfGuiContext.FileName!);
+                svg.Load(vrfGuiContext.FileName, UntrustedSvg.Parameters);
             }
 
             var renderContext = vrfGuiContext.CreateRendererContext();

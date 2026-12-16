@@ -34,7 +34,7 @@ namespace ValveResourceFormat.Renderer.Utils
         /// The vertex on each edge leaving the grid points of two z slices, plus one so that zero is none.
         /// A slice is cleared once the cells above it are done.
         /// </summary>
-        private int[][] sliceEdgeVertices = [[], []];
+        private readonly int[][] sliceEdgeVertices = [[], []];
 
         private Vector3[] centers = [];
         private int centerCount;
@@ -482,7 +482,7 @@ namespace ValveResourceFormat.Renderer.Utils
             var facing = Vector3.Abs(normal);
 
             var (uv, uAxis) = facing.Z >= facing.X && facing.Z >= facing.Y
-                ? (new Vector2(position.X, position.Y), Vector3.UnitX)
+                ? (position.AsVector2(), Vector3.UnitX)
                 : facing.X >= facing.Y
                     ? (new Vector2(position.Y, position.Z), Vector3.UnitY)
                     : (new Vector2(position.X, position.Z), Vector3.UnitX);

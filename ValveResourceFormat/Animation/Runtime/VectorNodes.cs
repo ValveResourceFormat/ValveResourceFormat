@@ -8,7 +8,7 @@ namespace ValveResourceFormat.Animation
     {
         Vector3 cachedValue;
 
-        // Returns the node's value, evaluating it at most once per graph update (matches the C++ WasUpdated guard).
+        // Returns the node's value, evaluating it at most once per graph update.
         public Vector3 GetValue(GraphContext ctx)
         {
             if (!WasUpdated(ctx))
@@ -44,7 +44,6 @@ namespace ValveResourceFormat.Animation
 
             InputValueNode.Initialize(ctx);
 
-            // Cache on entry
             if (Mode == CachedValueMode.OnEntry)
             {
                 CachedValue = InputValueNode.GetValue(ctx);
@@ -134,8 +133,8 @@ namespace ValveResourceFormat.Animation
         protected override Vector3 GetValueInternal(GraphContext ctx) => ChildNode.GetValue(ctx);
     }
 
-    // Extracts a float from a vector input: a component, the length, or a character-space angle
-    // (Esoterica VectorInfoNode; vectors are assumed to be in character space, forward = -Y).
+    // Extracts a float from a vector input: a component, the length, or a character-space angle.
+    // Vectors are assumed to be in character space, forward = -Y.
     partial class VectorInfoNode
     {
         VectorValueNode InputValueNode;
@@ -204,9 +203,10 @@ namespace ValveResourceFormat.Animation
 
         static readonly Vector3 WorldForward = new(0f, -1f, 0f);
 
-        // Signed rotation around Z between the reference and v (Esoterica CalculateYawAngleBetweenVectors)
+        // Signed rotation around Z between the reference and v
         static float CalculateYawAngleDegrees(Vector3 reference, Vector3 v)
         {
+            // Faster than AsVector2().Length()
             var referenceLength2D = MathF.Sqrt((reference.X * reference.X) + (reference.Y * reference.Y));
             var vLength2D = MathF.Sqrt((v.X * v.X) + (v.Y * v.Y));
             if (referenceLength2D < 1e-4f || vLength2D < 1e-4f)
@@ -215,7 +215,7 @@ namespace ValveResourceFormat.Animation
             }
 
             var dot2D = ((reference.X * v.X) + (reference.Y * v.Y)) / (referenceLength2D * vLength2D);
-            var angle = MathF.Acos(Math.Clamp(dot2D, -1f, 1f));
+            var angle = MathUtils.SafeAcos(dot2D);
 
             // Sign from cross(reference, v) . UnitZ
             var crossZ = (reference.X * v.Y) - (reference.Y * v.X);
@@ -227,7 +227,7 @@ namespace ValveResourceFormat.Animation
             return float.RadiansToDegrees(angle);
         }
 
-        // Elevation angle difference (Esoterica CalculatePitchAngleBetweenUnitVectors, unit inputs)
+        // Elevation angle difference of unit inputs
         static float CalculatePitchAngleDegrees(Vector3 reference, Vector3 v)
         {
             var vElevationAngle = MathF.Asin(Math.Clamp(v.Z, -1f, 1f));

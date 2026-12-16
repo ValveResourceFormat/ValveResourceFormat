@@ -1,17 +1,17 @@
 using System.Diagnostics;
 using System.Linq;
-using System.Windows.Forms;
+using GUI.Controls;
 using GUI.Utils;
 using ValveResourceFormat.Renderer;
 
 namespace GUI.Types.GLViewers
 {
     /// <summary>
-    /// Base for scene viewers that expose the scene's layers as a multi-selection list.
+    /// Base for scene viewers that expose the scene's layers as checkable items, nested by the slashes in their names.
     /// </summary>
     abstract class GLSceneLayerViewer : GLSceneViewer
     {
-        private CheckedListBox? layersListBox;
+        private GLViewerTreeSelectionControl? layersTree;
 
         protected GLSceneLayerViewer(VrfGuiContext vrfGuiContext, RendererContext rendererContext)
             : base(vrfGuiContext, rendererContext)
@@ -32,7 +32,7 @@ namespace GUI.Types.GLViewers
         {
             base.Dispose();
 
-            layersListBox?.Dispose();
+            layersTree?.Dispose();
         }
 
         protected override void AddUiControls()
@@ -41,27 +41,9 @@ namespace GUI.Types.GLViewers
 
             AddRenderModeSelectionControl();
 
-            var layerNames = Scene.AllNodes.Select(static x => x.LayerName).OfType<string>().Distinct().ToList();
-            var enabledLayers = new HashSet<string>(layerNames.Count);
+            var listedLayers = Scene.AllNodes.SelectMany(static node => node.Layers).Where(static layer => !layer.IsInternal).Distinct().ToList();
 
-            layersListBox = UiControl.AddMultiSelection(LayersControlName, (listBox) =>
-            {
-                for (var i = 0; i < layerNames.Count; i++)
-                {
-                    var enabled = IsLayerEnabledByDefault(i);
-                    listBox.Items.Add(layerNames[i], enabled);
-
-                    if (enabled)
-                    {
-                        enabledLayers.Add(layerNames[i]);
-                    }
-                }
-            }, (layers) =>
-            {
-                SetEnabledLayers([.. layers]);
-            });
-
-            SetEnabledLayers(enabledLayers);
+            layersTree = AddLayersTree(LayersControlName, listedLayers, layer => IsLayerEnabledByDefault(listedLayers.IndexOf(layer)));
 
             base.AddUiControls();
         }

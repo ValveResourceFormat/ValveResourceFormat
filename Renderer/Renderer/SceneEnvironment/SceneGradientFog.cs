@@ -1,7 +1,7 @@
-using ValveResourceFormat.IO;
 using ValveResourceFormat.Renderer.World;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
+using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.Renderer.SceneEnvironment;
 
@@ -29,7 +29,7 @@ public class SceneGradientFog(Scene scene) : SceneNode(scene)
     /// <summary>Gets or sets the exponent controlling the vertical fog density falloff.</summary>
     public float VerticalExponent { get; set; }
 
-    /// <summary>Gets or sets the base fog color.</summary>
+    /// <summary>Gets or sets the base fog color, in the color space the fog shader mixes it in.</summary>
     public Vector3 Color { get; set; }
 
     /// <summary>Gets or sets the strength multiplier applied to the fog color.</summary>
@@ -37,6 +37,12 @@ public class SceneGradientFog(Scene scene) : SceneNode(scene)
 
     /// <summary>Gets or sets the maximum opacity the fog can reach.</summary>
     public float MaxOpacity { get; set; }
+
+    /// <summary>
+    /// Gets or sets the texture of the fog color and opacity over the distance and the height, or <see langword="null"/>
+    /// when the entity has none. The shaders that fog with a texture ignore the color, exponents and opacity above.
+    /// </summary>
+    public RenderTexture? Texture { get; set; }
 
     /// <summary>
     /// Returns a <see cref="Vector4"/> encoding the distance bias, height bias, distance scale, and height scale for shader use.
@@ -76,15 +82,14 @@ public class SceneGradientFog(Scene scene) : SceneNode(scene)
 
     /// <summary>
     /// Gets the squared start distance and the culling height packed as a <see cref="Vector2"/> for GPU culling.
-    /// The culling height is where the height term reaches zero, or the height start in Half-Life: Alyx.
+    /// The culling height is where the height term reaches zero.
     /// </summary>
     /// <param name="fogSpace">Converts authored distances and heights into the view's space.</param>
     public Vector2 CullingParams(FogSpace fogSpace)
     {
         var startDist = fogSpace.Distance(StartDist);
-        var cullingHeight = Scene.RendererContext.FileLoader.GameInfo.Game == Game.Hlvr ? HeightStart : HeightEnd;
 
-        return new Vector2(startDist * startDist, fogSpace.Height(cullingHeight));
+        return new Vector2(startDist * startDist, fogSpace.Height(HeightEnd));
     }
 
     /// <summary>Creates the fog an <c>env_gradient_fog</c> entity describes.</summary>
@@ -110,6 +115,12 @@ public class SceneGradientFog(Scene scene) : SceneNode(scene)
         var strength = entity.GetFloatProperty("fogstrength");
         var color = entity.GetColor32Property("fogcolor");
         var maxOpacity = entity.GetFloatProperty("fogmaxopacity");
+
+        // The VR forward pipeline mixes the fog color without linearizing it
+        if (!scene.RendererContext.FileLoader.GameInfo.TonemappingVrForward)
+        {
+            color = ColorSpace.SrgbGammaToLinear(color);
+        }
 
         if (!useHeightFog && entity.ContainsKey("heightfog"))
         {
@@ -137,8 +148,18 @@ public class SceneGradientFog(Scene scene) : SceneNode(scene)
             distExponent = 2.0f; // Need the value for SteamVR
         }
 
+        RenderTexture? texture = null;
+        var textureName = entity.GetStringProperty("gradientfogtexture");
+
+        if (!string.IsNullOrEmpty(textureName))
+        {
+            texture = scene.RendererContext.MaterialLoader.GetTexture(textureName, srgbRead: true);
+            texture.SetWrapMode(RsTextureAddressMode.Clamp);
+        }
+
         return new SceneGradientFog(scene)
         {
+            Texture = texture,
             StartDist = startDist,
             EndDist = endDist,
             FalloffExponent = distExponent,

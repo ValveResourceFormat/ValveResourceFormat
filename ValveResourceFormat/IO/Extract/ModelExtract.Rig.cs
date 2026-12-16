@@ -44,31 +44,31 @@ partial class ModelExtract
 
     static void AddBoneConstraintProperty<T>(KVObject sourceObject, KVObject targetObject, string sourceName, string targetName)
     {
-        if (sourceObject.ContainsKey(sourceName))
+        if (sourceObject.TryGetValue(sourceName, out var value))
         {
             if (typeof(T) == typeof(Quaternion))
             {
-                var rot = sourceObject.GetSubCollection(sourceName).ToQuaternion();
+                var rot = value.ToQuaternion();
                 var angles = EntityTransformHelper.ToEulerAngles(rot);
                 targetObject.Add(targetName, ToKVArray(angles));
             }
             else if (typeof(T) == typeof(Vector3))
             {
-                var pos = sourceObject.GetSubCollection(sourceName).ToVector3();
+                var pos = value.ToVector3();
                 targetObject.Add(targetName, ToKVArray(pos));
             }
             else
             {
-                targetObject.Add(targetName, sourceObject[sourceName]);
+                targetObject.Add(targetName, value);
             }
         }
     }
 
-    // Bone and attachment names as spelled in this model, the global string token table is only a fallback
+    // Bone and attachment names as spelled in this model
     private readonly Dictionary<uint, string> rigNames = [];
 
     bool TryGetRigName(uint hash, [MaybeNullWhen(false)] out string name)
-        => rigNames.TryGetValue(hash, out name) || StringToken.InvertedTable.TryGetValue(hash, out name);
+        => rigNames.TryGetValue(hash, out name);
 
     KVObject? ProcessBoneConstraintTarget(KVObject target)
     {
@@ -115,7 +115,7 @@ partial class ModelExtract
     bool ProcessBoneConstraintChildren(KVObject boneConstraint, KVObject node)
     {
         var targets = boneConstraint.GetArray("m_targets")
-                                    .Select(p => ProcessBoneConstraintTarget(p))
+                                    .Select(ProcessBoneConstraintTarget)
                                     .OfType<KVObject>();
 
         IEnumerable<KVObject> children;
@@ -150,7 +150,7 @@ partial class ModelExtract
         else
         {
             var slaves = boneConstraint.GetArray("m_slaves")
-                                        .Select(p => ProcessBoneConstraintSlave(p))
+                                        .Select(ProcessBoneConstraintSlave)
                                         .OfType<KVObject>();
 
             children = slaves.Concat(targets);
@@ -210,16 +210,13 @@ partial class ModelExtract
 
     KVObject ExtractBoneConstraints(Model model)
     {
-        var stringTokenKeys = model.Skeleton.Bones.Select(b => b.Name);
-        if (RenderMeshesToExtract.Count > 0)
-        {
-            var mesh = RenderMeshesToExtract.First().Mesh;
-            stringTokenKeys = stringTokenKeys.Concat(mesh.Attachments.Keys);
-        }
+        var rigNameSources = model.Skeleton.Bones.Select(b => b.Name)
+            .Concat(model.Attachments.Keys)
+            .Concat(RenderMeshesToExtract.SelectMany(renderMesh => renderMesh.Mesh.Attachments.Keys));
 
-        foreach (var name in stringTokenKeys)
+        foreach (var name in rigNameSources)
         {
-            rigNames.TryAdd(StringToken.Store(name), name);
+            rigNames.TryAdd(StringToken.Get(name), name);
         }
 
         var childrenKV = KVObject.Array();
@@ -494,7 +491,7 @@ partial class ModelExtract
         var boneMasks = sequenceData.Data.GetArray("m_localBoneMaskArray");
         var boneNames = sequenceData.Data.GetArray<string>("m_localBoneNameArray");
 
-        foreach (var boneMask in boneMasks!)
+        foreach (var boneMask in boneMasks)
         {
             var name = boneMask.GetStringProperty("m_sName");
             var boneArray = boneMask.GetIntegerArray("m_nLocalBoneArray");
@@ -521,7 +518,7 @@ partial class ModelExtract
             foreach (var (boneIndex, boneWeight) in boneArray.Zip(boneWeights))
             {
                 var weightDefinition = KVObject.Collection();
-                var boneName = boneNames![boneIndex];
+                var boneName = boneNames[boneIndex];
 
                 weightDefinition.Add("bone", boneName);
                 weightDefinition.Add("weight", boneWeight);
@@ -559,13 +556,13 @@ partial class ModelExtract
             var boneScaleArray = scaleSet.GetFloatArray("m_flBoneScaleArray");
             var rootOffset = scaleSet.GetSubCollection("m_vRootOffset").ToVector3();
 
-            // A compiled bone scale is the authored one divided by its nearest scaled ancestor's within
-            // the same set, 1 with no such ancestor. Invert that walk to recover the authored value.
+            // A compiled bone scale is the authored scale divided by the scale of the nearest scaled
+            // ancestor in the same set, or 1 with no such ancestor. Invert that walk to recover the authored value.
             var compiledScaleByBone = new Dictionary<string, float>(boneArray.Length);
 
             for (var i = 0; i < boneArray.Length; i++)
             {
-                compiledScaleByBone[boneNames![boneArray[i]]] = boneScaleArray[i];
+                compiledScaleByBone[boneNames[boneArray[i]]] = boneScaleArray[i];
             }
 
             var authoredScaleByBone = new Dictionary<string, float>(boneArray.Length);
@@ -601,7 +598,7 @@ partial class ModelExtract
 
             foreach (var boneIndex in boneArray)
             {
-                var boneName = boneNames![boneIndex];
+                var boneName = boneNames[boneIndex];
                 var scaleDefinition = KVObject.Collection();
                 scaleDefinition.Add("bone", boneName);
                 scaleDefinition.Add("scale", GetAuthoredScale(boneName));

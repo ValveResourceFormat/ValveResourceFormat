@@ -1,5 +1,4 @@
 using ValveKeyValue;
-using ValveResourceFormat.Blocks;
 using ValveResourceFormat.ResourceTypes.ModelAnimation;
 using ValveResourceFormat.ResourceTypes.ModelFlex;
 using ValveResourceFormat.Serialization.KeyValues;
@@ -208,7 +207,8 @@ namespace ValveResourceFormat.ResourceTypes.ModelData
                     poseParam.GetStringProperty("m_sName"),
                     poseParam.GetFloatProperty("m_flStart"),
                     poseParam.GetFloatProperty("m_flEnd"),
-                    poseParam.GetBooleanProperty("m_bLooping")));
+                    poseParam.GetBooleanProperty("m_bLooping"),
+                    poseParam.GetFloatProperty("m_flLoop")));
             }
 
             return poseParameters;

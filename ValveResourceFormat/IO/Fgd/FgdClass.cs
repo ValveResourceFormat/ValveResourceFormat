@@ -1,6 +1,5 @@
 using System.Linq;
 using ValveKeyValue;
-using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.IO.Fgd;
 
@@ -66,6 +65,12 @@ public enum FgdClassType
 
     /// <summary><c>@VDataDerived</c></summary>
     VDataDerived = 19,
+
+    /// <summary>
+    /// <c>@ExtendClass</c>, which adds its helpers and variables to a class of the same name once every file
+    /// is read, and is dropped where there is none.
+    /// </summary>
+    ExtendClass = 20,
 }
 
 /// <summary>
@@ -181,7 +186,7 @@ public sealed class FgdVariable
     /// <summary>Gets the values of a variable that has a list of them.</summary>
     public List<FgdChoice> Choices { get; internal set; } = [];
 
-    /// <summary>Gets what else is declared of the variable, such as <c>report</c> or <c>group</c>.</summary>
+    /// <summary>Gets the metadata keys declared on the variable, such as <c>report</c> or <c>group</c>.</summary>
     public KVObject Metadata { get; internal set; } = new();
 
     internal FgdVariable Clone()
@@ -203,13 +208,13 @@ public sealed class FgdInputOutput
     /// <summary>Gets the type of the value that goes with it.</summary>
     public FgdInputOutputType Type { get; internal set; }
 
-    /// <summary>Gets whether it is declared as <c>api</c>, which the game declares the type of.</summary>
+    /// <summary>Gets whether it is declared as <c>api</c>, in which case the game declares the type of the value.</summary>
     public bool IsApi { get; internal set; }
 
     /// <summary>Gets the description.</summary>
     public string Description { get; internal set; } = string.Empty;
 
-    /// <summary>Gets what else is declared of it, with the class, file and line it comes from.</summary>
+    /// <summary>Gets the metadata keys declared on it, with the class, file and line it comes from.</summary>
     public KVObject Metadata { get; internal set; } = new();
 
     internal void CopyFrom(FgdInputOutput other)
@@ -224,7 +229,7 @@ public sealed class FgdInputOutput
 
 /// <summary>
 /// A class of an FGD file: an entity class, or one of the other kinds of class the tools declare
-/// the same way.
+/// with the same syntax.
 /// </summary>
 public sealed class FgdClass
 {
@@ -236,6 +241,9 @@ public sealed class FgdClass
 
     /// <summary>Gets the description.</summary>
     public string Description { get; internal set; } = string.Empty;
+
+    /// <summary>Gets the link to help on the class, which files written for other editors give after the description.</summary>
+    public string HelpLink { get; internal set; } = string.Empty;
 
     /// <summary>Gets the kind of class.</summary>
     public FgdClassType Type { get; internal set; }
@@ -285,7 +293,15 @@ public sealed class FgdClass
     /// <param name="name">Name of the key.</param>
     /// <returns>The variable, or <see langword="null"/> when the class has none of that name.</returns>
     public FgdVariable? FindVariable(string name)
-        => Variables.Find(variable => variable.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+    {
+        var index = IndexOfVariable(name);
+        return index < 0 ? null : Variables[index];
+    }
+
+    internal int IndexOfVariable(string name)
+    {
+        return Variables.FindIndex(variable => variable.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+    }
 
     internal void AddTag(string tag)
     {
@@ -296,11 +312,13 @@ public sealed class FgdClass
     }
 
     /// <summary>
-    /// Adds a variable the way the editor does, where the class may have one of that name already.
+    /// Adds a variable. A variable of the same name already in the class is replaced, or removed when the new one
+    /// is of type <see cref="FgdVariableType.RemoveKey"/>. When both have the same type with a list of values, the
+    /// values of the old one that the new one lacks are kept, as the editor does.
     /// </summary>
     internal void AddVariable(FgdVariable variable)
     {
-        var index = Variables.FindIndex(other => other.Name.Equals(variable.Name, StringComparison.OrdinalIgnoreCase));
+        var index = IndexOfVariable(variable.Name);
 
         if (index < 0)
         {
@@ -334,7 +352,8 @@ public sealed class FgdClass
         or FgdVariableType.TagList
         or FgdVariableType.TagListDynamic
         or FgdVariableType.Suggestions
-        or FgdVariableType.FlagChoices;
+        or FgdVariableType.FlagChoices
+        or FgdVariableType.ResourceChoices;
 
     // The values the variable does not have yet are taken from the other one
     private static void MergeChoices(FgdVariable variable, FgdVariable other)
@@ -364,6 +383,14 @@ public sealed class FgdClass
 /// <param name="Name">Name of the group.</param>
 /// <param name="StartExpanded">Whether the group is shown open.</param>
 public sealed record FgdEntityGroup(string Name, bool StartExpanded);
+
+/// <summary>
+/// A group of the editor that shows or hides the entities of the classes it lists. It is listed under another group.
+/// </summary>
+/// <param name="Parent">Name of the group it is listed under.</param>
+/// <param name="Name">Name of the group.</param>
+/// <param name="Classes">The entity classes in the group.</param>
+public sealed record FgdAutoVisGroup(string Parent, string Name, List<string> Classes);
 
 /// <summary>
 /// Something an FGD file declares that could not be read.

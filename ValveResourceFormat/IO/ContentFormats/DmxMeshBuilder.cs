@@ -25,7 +25,6 @@ internal readonly record struct DmxMeshBuildOptions
     /// <summary>Pre-parsed input signatures used to map DirectX semantic names to engine semantic names.</summary>
     public Dictionary<string, Material.VsInputSignature>? MaterialInputSignatures { get; init; }
 
-    /// <summary>Remap table for the mesh bone indices.</summary>
     public int[]? BoneRemapTable { get; init; }
 
     /// <summary>
@@ -36,6 +35,9 @@ internal readonly record struct DmxMeshBuildOptions
 
     /// <summary>The cloth proxy bones the mesh is skinned to, written back as <c>cloth_enable</c> paint.</summary>
     public ClothRenderBinding? Cloth { get; init; }
+
+    /// <summary>Leave out a morph set without morph targets, whose controllers and rules the model writes itself.</summary>
+    public bool SkipEmptyMorphSet { get; init; }
 }
 
 /// <summary>
@@ -51,9 +53,9 @@ internal static class DmxMeshBuilder
     private static readonly string[] NamedVertexStreams = ["VertexPaintBlendParams", "VertexPaintTintColor", "PivotPaint", "FoliageAnimation"];
 
     /// <summary>
-    /// The values the streams of one vertex data element are decoded against: the input signature of the
-    /// first material its draw calls use that has one, the mesh's skinning, and the cloth binding with the triangles
-    /// its <c>cloth_enable</c> paint is grown over.
+    /// Inputs for decoding the streams of one vertex data element: the input signature of the first material
+    /// of the draw calls that has one, the bone weight count and remap table of the mesh, and the cloth binding
+    /// with the triangles the <c>cloth_enable</c> paint is grown over.
     /// </summary>
     private readonly record struct VertexStreams(Material.VsInputSignature MaterialInputSignature, int BoneWeightCount, int[]? BoneRemapTable,
         ClothRenderBinding? Cloth, List<int>? ClothTriangles);
@@ -147,6 +149,7 @@ internal static class DmxMeshBuilder
         var boneArrayComponents = boneWeightCount > 4 ? 8 : 4;
         int[]? clothBlendIndices = null;
         float[]? clothBlendWeights = null;
+        string? clothWeightsSemantic = null;
         Vector3[]? clothPositions = null;
 
         foreach (var attribute in vertexBuffer.InputLayoutFields)
@@ -230,6 +233,7 @@ internal static class DmxMeshBuilder
                 }
 
                 clothBlendWeights = compactWeights;
+                clothWeightsSemantic = weightsSemantic;
                 vertexData.AddStream(weightsSemantic, compactWeights);
                 continue;
             }
@@ -297,6 +301,11 @@ internal static class DmxMeshBuilder
         {
             streams.Cloth.Apply(vertexData, indices, boneWeightCount, streams.ClothTriangles, clothBlendIndices, clothBlendWeights,
                 clothPositions);
+
+            if (clothWeightsSemantic != null && clothBlendWeights != null)
+            {
+                vertexData[clothWeightsSemantic] = new Datamodel.FloatArray(clothBlendWeights);
+            }
         }
     }
 
@@ -314,7 +323,7 @@ internal static class DmxMeshBuilder
 
         if (!HasStream(vertexData, "texcoord$0"))
         {
-            vertexData.AddIndexedStream("texcoord$0", Enumerable.Repeat(Vector2.Zero, elementCount).ToArray(), indices);
+            vertexData.AddIndexedStream("texcoord$0", new Vector2[elementCount], indices);
         }
     }
 
@@ -336,9 +345,6 @@ internal static class DmxMeshBuilder
     private static bool HasStream(DmeVertexData vertexData, string name)
         => vertexData.VertexFormat.Contains(name, StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// Converts a mesh to a datamodel mesh representation.
-    /// </summary>
     public static Datamodel.Datamodel Build(Mesh mesh, string name, DmxMeshBuildOptions options)
     {
         var mdat = mesh.Data;
@@ -476,14 +482,14 @@ internal static class DmxMeshBuilder
 
         DmxScaffolding.TieElementRoot(datamodel, dmeModel);
 
-        if (mesh.MorphData != null)
+        if (mesh.MorphData is { } morph && (morph.HasMorphTargets || !options.SkipEmptyMorphSet))
         {
             var morphTargets = dmeVertexBuffers
                 .Select(pair => ((DmeMesh)pair.Value.Dag.Shape!, morphVertexOffsets[pair.Key],
                     (int)(merged?.Buffer.ElementCount ?? mbuf.VertexBuffers[pair.Key.Item1].ElementCount)))
                 .ToList();
 
-            AddMorphData(datamodel, mesh.MorphData, morphTargets);
+            AddMorphData(datamodel, morph, morphTargets);
         }
 
         return datamodel;
@@ -579,16 +585,16 @@ internal static class DmxMeshBuilder
                 }
 
                 var deltaState = new DmeVertexDeltaData { Name = FlexRecovery.Identifier(flexName) };
-                deltaState.AddIndexedStream("position$0", positions.ToArray(), positionIndices.ToArray());
+                deltaState.AddIndexedStream("position$0", positions.ToArray(), [.. positionIndices]);
 
                 if (normals.Count > 0)
                 {
-                    deltaState.AddIndexedStream("normal$0", normals.ToArray(), normalIndices.ToArray());
+                    deltaState.AddIndexedStream("normal$0", normals.ToArray(), [.. normalIndices]);
                 }
 
                 if (wrinkles.Count > 0)
                 {
-                    deltaState.AddIndexedStream("wrinkle$0", wrinkles.ToArray(), wrinkleIndices.ToArray());
+                    deltaState.AddIndexedStream("wrinkle$0", wrinkles.ToArray(), [.. wrinkleIndices]);
                 }
 
                 dmeMesh.DeltaStates.Add(deltaState);

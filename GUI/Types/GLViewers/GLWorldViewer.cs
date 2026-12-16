@@ -10,7 +10,6 @@ using GUI.Forms;
 using GUI.Utils;
 using ValveResourceFormat.Blocks;
 using ValveResourceFormat.IO;
-using ValveResourceFormat.IO.Fgd;
 using ValveResourceFormat.Renderer;
 using ValveResourceFormat.Renderer.Editor;
 using ValveResourceFormat.Renderer.Editor.Collision;
@@ -18,10 +17,8 @@ using ValveResourceFormat.Renderer.Editor.Entities;
 using ValveResourceFormat.Renderer.Editor.Picking;
 using ValveResourceFormat.Renderer.Entities;
 using ValveResourceFormat.Renderer.Input;
-using ValveResourceFormat.Renderer.Materials;
 using ValveResourceFormat.Renderer.SceneEnvironment;
 using ValveResourceFormat.Renderer.SceneNodes;
-using ValveResourceFormat.Renderer.Utils;
 using ValveResourceFormat.Renderer.World;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
@@ -37,7 +34,7 @@ namespace GUI.Types.GLViewers
         private readonly World? world;
         private readonly WorldNode? worldNode;
         private readonly ResourceExtRefList? mapExternalReferences;
-        private CheckedListBox? worldLayersComboBox;
+        private GLViewerTreeSelectionControl? worldLayersTree;
         private GLViewerTreeSelectionControl? collisionTree;
         private ComboBox? cameraComboBox;
         private SavedCameraPositionsControl? savedCameraPositionsControl;
@@ -47,14 +44,17 @@ namespace GUI.Types.GLViewers
         private System.Drawing.Image? playImage;
         private System.Drawing.Image? pauseImage;
         private System.Drawing.Image? stopImage;
+        private System.Drawing.Image? walkImage;
         private ThemedToggleButton? toolsButton;
+        private ThemedToggleButton? walkButton;
         private SimulationState simulationState;
+
+        private int walkRequest;
 
         // Whether tools were shown before playing hid them, which stopping shows again
         private bool showToolsBeforePlay;
         private int simulationRequest;
-        private bool ignoreLayersChangeEvents = true;
-        private string[] unlistedEnabledLayers = [];
+        private WorldLayer[] listedLayers = [];
         private List<Matrix4x4> CameraMatrices = [];
         private WorldNodeLoader? LoadedWorldNode;
         public WorldLoader? LoadedWorld;
@@ -83,6 +83,13 @@ namespace GUI.Types.GLViewers
             Stop,
         }
 
+        private enum WalkRequest
+        {
+            None,
+            Fly,
+            Walk,
+        }
+
         /// <summary>Jump from the entity info popup to the entity's node in the I/O graph tab, when the map has one.</summary>
         public Func<EntityLump.Entity, bool>? ShowEntityInGraph { get; set; }
 
@@ -107,7 +114,7 @@ namespace GUI.Types.GLViewers
         {
             base.Dispose();
 
-            worldLayersComboBox?.Dispose();
+            worldLayersTree?.Dispose();
             collisionTree?.Dispose();
             cameraComboBox?.Dispose();
             savedCameraPositionsControl?.Dispose();
@@ -117,7 +124,9 @@ namespace GUI.Types.GLViewers
             playImage?.Dispose();
             pauseImage?.Dispose();
             stopImage?.Dispose();
+            walkImage?.Dispose();
             toolsButton?.Dispose();
+            walkButton?.Dispose();
         }
 
         private void AddSceneExposureSlider()
@@ -127,7 +136,7 @@ namespace GUI.Types.GLViewers
             var exposureLabel = new Label();
             void UpdateExposureText(float exposure)
             {
-                exposureLabel.Text = $"Exposure: {exposure:0.00}";
+                exposureLabel.Text = string.Create(CultureInfo.InvariantCulture, $"Exposure: {exposure:0.00}");
             }
 
             UiControl.AddControl(exposureLabel);
@@ -196,7 +205,7 @@ namespace GUI.Types.GLViewers
                     // Saved cameras predate the camera holding pitch the engine's way round, and are
                     // stored positive upwards, so already saved ones keep pointing where they did.
                     Input.Camera.SetLocationPitchYaw(
-                        new Vector3(savedFloats[0], savedFloats[1], savedFloats[2]),
+                        new Vector3(savedFloats),
                         -savedFloats[3],
                         savedFloats[4]);
                 }
@@ -260,18 +269,19 @@ namespace GUI.Types.GLViewers
                 LoadedWorld = new WorldLoader(world, Scene, Renderer.EntitySystem)
                 {
                     LoadingProgress = GuiContext.LoadingProgress,
-                    DefaultEnabledLayers = { HammerEntityVisuals.MarkerLayerName },
+                    DefaultEnabledLayers = { HammerEntityVisuals.MarkerLayer },
                 };
 
                 LoadedWorld.Load(mapExternalReferences);
 
+                Scene.RendererContext.CancellationToken.ThrowIfCancellationRequested();
                 NavMeshSceneNode.AddNavNodesToScene(LoadedWorld.NavMesh, Scene, LoadedWorld.NavigationHullNames);
                 NavSpaceSceneNode.AddToScene(LoadedWorld.NavSpace, Scene);
                 NavMeshSceneNode.AddFlowMapNodesToScene(LoadedWorld.NavFlowMap, LoadedWorld.NavMesh, Scene, LoadedWorld.NavigationHullNames);
                 CS2BombDamageSceneNode.AddBakedBombDamageToScene(LoadedWorld.BombDamage, Scene);
 
                 // Prewarm draws before the sidebar picks the layers, so it starts from the same defaults
-                SetEnabledLayers(LoadedWorld.DefaultEnabledLayers);
+                SetEnabledLayers(GetListedLayers(), LoadedWorld.DefaultEnabledLayers);
 
                 if (LoadedWorld.CameraMatrices.Count > 0)
                 {
@@ -296,7 +306,7 @@ namespace GUI.Types.GLViewers
                 Input.PlayerMovement.AutoBunnyHop = isKzMap;
 
                 var gameInfo = Renderer.RendererContext.FileLoader.GameInfo;
-                Input.PlayerMovement.CompactHull = gameInfo.Game is Game.Hlvr or Game.Steamtours;
+                Input.PlayerMovement.CompactHull = gameInfo.Game is Game.Hlvr or Game.Steamtours or Game.Vr;
                 Input.PlayerMovement.AirAccelerate = isKzMap
                     ? PlayerMovement.AirAccelerateMovementMaps
                     : PlayerMovement.AirAccelerateCompetitive;
@@ -320,6 +330,9 @@ namespace GUI.Types.GLViewers
             }
         }
 
+        // The compiled map geometry, without entities, navigation or debug nodes
+        protected override AABB GetSceneBounds() => LoadedWorld?.WorldNodeBounds ?? LoadedWorldNode?.Bounds ?? default;
+
         protected override bool PrewarmsRenderer => true;
 
         protected override void OnFirstPaint()
@@ -341,15 +354,7 @@ namespace GUI.Types.GLViewers
                 AddWireframeToggleControl();
             }
 
-            worldLayersComboBox = UiControl.AddMultiSelection("World Layers", null, (worldLayers) =>
-            {
-                if (ignoreLayersChangeEvents)
-                {
-                    return;
-                }
-
-                SetEnabledLayers([.. worldLayers, .. unlistedEnabledLayers]);
-            });
+            AddWorldLayersControl();
             AddToolBrushGroupsControl();
             AddCollisionControl();
 
@@ -371,11 +376,10 @@ namespace GUI.Types.GLViewers
                             Input.Camera.SetFromTransformMatrix(CameraMatrices[index - 1]);
                         }
                     });
-                    cameraComboBox.BeginUpdate();
+                    using var _ = cameraComboBox.SuspendPainting();
                     cameraComboBox.Items.Add("Set view to camera…");
                     cameraComboBox.Items.AddRange([.. LoadedWorld.CameraNames]);
                     cameraComboBox.SelectedIndex = 0;
-                    cameraComboBox.EndUpdate();
                 }
             }
 
@@ -387,50 +391,6 @@ namespace GUI.Types.GLViewers
             if (world != null)
             {
                 AddSimulationToolbar();
-
-                var uniqueWorldLayers = new HashSet<string>(4);
-
-                foreach (var node in Scene.AllNodes)
-                {
-                    if (node.LayerName != null && Scene.IsInternalLayer(node.LayerName))
-                    {
-                        continue;
-                    }
-
-                    if (node.LayerName != null)
-                    {
-                        uniqueWorldLayers.Add(node.LayerName);
-                    }
-                }
-
-                if (uniqueWorldLayers.Count > 0 && LoadedWorld != null)
-                {
-                    Debug.Assert(worldLayersComboBox != null);
-
-                    worldLayersComboBox.BeginUpdate();
-
-                    // Showing helpers also decides what a selected entity shows, so it can be chosen even while nothing
-                    // unselected needs it
-                    var listedLayers = uniqueWorldLayers.Append(HammerEntityVisuals.HelpersLayerName).Distinct().ToArray();
-                    SetAvailableLayers(listedLayers);
-
-                    // Layers that have no nodes yet, such as particles spawned later, are not listed and stay enabled
-                    unlistedEnabledLayers = [.. LoadedWorld.DefaultEnabledLayers.Where(layer => !listedLayers.Contains(layer))];
-
-                    foreach (var worldLayer in LoadedWorld.DefaultEnabledLayers)
-                    {
-                        var checkboxIndex = worldLayersComboBox.FindStringExact(worldLayer);
-
-                        if (checkboxIndex > -1)
-                        {
-                            worldLayersComboBox.SetItemCheckState(checkboxIndex, CheckState.Checked);
-                        }
-                    }
-
-                    worldLayersComboBox.EndUpdate();
-
-                    SetEnabledLayers(LoadedWorld.DefaultEnabledLayers);
-                }
 
                 using (UiControl.BeginGroup("World"))
                 {
@@ -465,16 +425,14 @@ namespace GUI.Types.GLViewers
                     {
                         Renderer.Settings.EnableIndirectDraws = v;
 
-                        if (occlusionCullingCheckBox != null)
-                        {
-                            occlusionCullingCheckBox.Enabled = v;
-                        }
+                        occlusionCullingCheckBox?.Enabled = v;
                     });
 
                     occlusionCullingCheckBox = UiControl.AddCheckBox("GPU Occlusion Culling", Renderer.Settings.EnableOcclusionCulling, (v) => Renderer.Settings.EnableOcclusionCulling = v);
                     occlusionCullingCheckBox.Enabled = Renderer.Settings.EnableIndirectDraws;
 
                     UiControl.AddCheckBox("Depth Prepass", Renderer.Settings.EnableDepthPrepass, (v) => Renderer.Settings.EnableDepthPrepass = v);
+                    UiControl.AddCheckBox("Ambient Occlusion", Renderer.Settings.EnableScreenSpaceAo, (v) => Renderer.Settings.EnableScreenSpaceAo = v);
 
                     UiControl.AddCheckBox("Barn Lights", Renderer.Settings.EnableBarnLights, v => Renderer.Settings.EnableBarnLights = v);
                     UiControl.AddCheckBox("Tiled Light Culling", Renderer.Settings.EnableTiledLightCulling, v => Renderer.Settings.EnableTiledLightCulling = v);
@@ -483,24 +441,7 @@ namespace GUI.Types.GLViewers
                 }
             }
 
-            if (worldNode != null && worldLayersComboBox != null)
-            {
-                var worldLayers = Scene.AllNodes
-                    .Select(static r => r.LayerName)
-                    .OfType<string>()
-                    .Distinct()
-                    .ToList();
-                SetAvailableLayers(worldLayers);
-
-                for (var i = 0; i < worldLayersComboBox.Items.Count; i++)
-                {
-                    worldLayersComboBox.SetItemChecked(i, true);
-                }
-            }
-
             savedCameraPositionsControl.RefreshSavedPositions();
-
-            ignoreLayersChangeEvents = false;
 
             base.AddUiControls();
 
@@ -702,26 +643,24 @@ namespace GUI.Types.GLViewers
 
         private void EnsureNodeVisible(SceneNode node)
         {
-            if (node.LayerName != null && ToolsVisibility.IsToolEntityLayer(node.LayerName) && !Tools.ShowTools)
+            if (!Tools.ShowTools && node.Layers.Any(static layer => layer.IsToolsOnly))
             {
                 Tools.ShowTools = true;
                 toolsButton?.Checked = true;
                 RequestVisibilityUpdate();
             }
 
-            if (!node.LayerEnabled && worldLayersComboBox != null && node.LayerName != null)
+            if (!node.LayerEnabled && worldLayersTree != null)
             {
-                var layerId = worldLayersComboBox.Items.IndexOf(node.LayerName);
-
-                if (layerId >= 0)
+                foreach (var layer in node.Layers.Where(listedLayers.Contains))
                 {
-                    worldLayersComboBox.SetItemChecked(layerId, true);
+                    worldLayersTree.SetChecked(layer.Name, true);
                 }
             }
 
             if (node is PhysSceneNode { Enabled: false } collision)
             {
-                collisionTree?.Check(collision.CollisionLabels[0]);
+                collisionTree?.SetChecked(collision.CollisionLabels[0], true);
             }
         }
 
@@ -740,7 +679,7 @@ namespace GUI.Types.GLViewers
 
             static string FormatVector(Vector3 vector)
             {
-                return $"{vector.X:F2} {vector.Y:F2} {vector.Z:F2}";
+                return string.Create(CultureInfo.InvariantCulture, $"{vector.X:F2} {vector.Y:F2} {vector.Z:F2}");
             }
 
             static string ToRenderColor(Vector4 tint)
@@ -811,21 +750,23 @@ namespace GUI.Types.GLViewers
             }
             else if (sceneNode is PhysSceneNode collision)
             {
-                PhysicsDetails.AddNodeDetails(info, collision);
+                PhysicsDetails.AddNodeDetails(info, collision, GuiContext.GetSurfacePropertyNames());
             }
 
-            if (sceneNode.CubeMapPrecomputedHandshake > 0)
+            var handshakes = sceneNode.LightingCache?.Handshakes ?? default;
+
+            if (handshakes.HasCubeMap)
             {
-                info.AddProperty("Cubemap Handshake", $"{sceneNode.CubeMapPrecomputedHandshake}");
+                info.AddProperty("Cubemap Handshake", $"{handshakes.CubeMap}");
             }
 
-            if (sceneNode.LightProbeVolumePrecomputedHandshake > 0)
+            if (handshakes.HasLightProbeVolume)
             {
-                info.AddProperty("Light Probe Handshake", $"{sceneNode.LightProbeVolumePrecomputedHandshake}");
+                info.AddProperty("Light Probe Handshake", $"{handshakes.LightProbeVolume}");
             }
 
             info.AddProperty("Flags", sceneNode.Flags.ToString());
-            info.AddProperty("Layer", sceneNode.LayerName ?? string.Empty);
+            info.AddProperty("Layers", string.Join(", ", sceneNode.Layers.Select(static layer => layer.Name)));
 
             if (OwnSceneSpawnGroups.FirstOrDefault(group => group.Scene == sceneNode.Scene) is { } spawnGroup)
             {
@@ -845,7 +786,7 @@ namespace GUI.Types.GLViewers
 
             if (modelEntity?.Physics != null)
             {
-                PhysicsDetails.AddEntityDetails(form.EntityInfoControl, modelEntity, modelEntity.Physics);
+                PhysicsDetails.AddEntityDetails(form.EntityInfoControl, modelEntity, modelEntity.Physics, GuiContext.GetSurfacePropertyNames());
             }
 
             var classname = entity.GetStringProperty("classname");
@@ -894,10 +835,7 @@ namespace GUI.Types.GLViewers
 
             entityInfoEntity = entity;
 
-            if (entityInfoForm.ShowInGraphButton != null)
-            {
-                entityInfoForm.ShowInGraphButton.Visible = entity != null && (EntityHasGraphNode?.Invoke(entity) ?? false);
-            }
+            entityInfoForm.ShowInGraphButton?.Visible = entity != null && (EntityHasGraphNode?.Invoke(entity) ?? false);
 
             entityInfoForm.EntityInfoControl.Clear();
 
@@ -988,7 +926,7 @@ namespace GUI.Types.GLViewers
                 //Update the entity properties window if it was opened
                 if (entityInfoForm != null)
                 {
-                    Program.MainForm.Invoke(() =>
+                    Program.MainForm.BeginInvoke(() =>
                     {
                         ShowSceneNodeDetails(sceneNode);
                     });
@@ -998,7 +936,7 @@ namespace GUI.Types.GLViewers
 
             if (result.Intent == PickIntent.Details)
             {
-                Program.MainForm.Invoke(() =>
+                Program.MainForm.BeginInvoke(() =>
                 {
                     ShowSceneNodeDetails(sceneNode);
 
@@ -1044,8 +982,6 @@ namespace GUI.Types.GLViewers
                 throw new InvalidOperationException("Matrix invert failed");
             }
 
-            FullScreenForm?.Close();
-
             foundFile.Context.GLPostLoadAction = (viewerControl) =>
             {
                 // The inverse of a view matrix, so its third row is the camera's backward direction
@@ -1064,23 +1000,7 @@ namespace GUI.Types.GLViewers
                 }
 
                 // Set same mesh groups
-                if (glModelViewer.meshGroupListBox != null)
-                {
-                    foreach (int checkedItemIndex in glModelViewer.meshGroupListBox.CheckedIndices)
-                    {
-                        glModelViewer.meshGroupListBox.SetItemChecked(checkedItemIndex, false);
-                    }
-
-                    foreach (var group in worldModel.GetActiveMeshGroups())
-                    {
-                        var item = glModelViewer.meshGroupListBox.FindStringExact(group);
-
-                        if (item != ListBox.NoMatches)
-                        {
-                            glModelViewer.meshGroupListBox.SetItemChecked(item, true);
-                        }
-                    }
-                }
+                glModelViewer.SetMeshGroupSelection(worldModel.GetActiveMeshGroups());
 
                 // Set same material group
                 if (glModelViewer.materialGroupListBox != null && worldModel.ActiveMaterialGroup != null)
@@ -1105,33 +1025,47 @@ namespace GUI.Types.GLViewers
                 }
             };
 
-            Program.MainForm.Invoke(() =>
+            Program.MainForm.BeginInvoke(() =>
             {
+                FullScreenForm?.Close();
                 Program.MainForm.OpenFile(foundFile.Context, foundFile.PackageEntry);
             });
         }
 
-        private void SetAvailableLayers(IEnumerable<string> worldLayers)
+        // Layers of the map nodes, in the order they are first found. The user chooses among them.
+        private List<WorldLayer> GetListedLayers()
+            => [.. Scene.AllNodes.SelectMany(static node => node.Layers).Where(static layer => !layer.IsInternal).Distinct()];
+
+        // The layers nested by the slashes in their names, as the Auto Vis Groups are, and folded until opened
+        private void AddWorldLayersControl()
         {
-            Debug.Assert(worldLayersComboBox != null);
+            Debug.Assert(UiControl != null);
 
-            worldLayersComboBox.Items.Clear();
+            // Layers that have no nodes yet, such as particles spawned later, are not listed and stay enabled
+            var layers = GetListedLayers();
 
-            var worldLayersArray = worldLayers.ToArray();
-
-            if (worldLayersArray.Length > 0)
+            if (layers.Count == 0)
             {
-                worldLayersComboBox.Enabled = true;
-                worldLayersComboBox.Items.AddRange(worldLayersArray);
+                return;
             }
-            else
+
+            if (LoadedWorld != null)
             {
-                worldLayersComboBox.Enabled = false;
+                // Showing helpers also decides what a selected entity shows, so it can be chosen even while nothing
+                // unselected needs it
+                layers.Add(HammerEntityVisuals.HelpersLayer);
             }
+
+            listedLayers = [.. layers.Distinct()];
+
+            // A world node shows every layer, as it has no default ones
+            var enabledLayers = LoadedWorld?.DefaultEnabledLayers;
+
+            worldLayersTree = AddLayersTree("World Layers", listedLayers, layer => enabledLayers?.Contains(layer) ?? true, foldGroups: true);
         }
 
-        // Hammer's Auto Vis Groups of tools materials, those the loaded map uses nested under the groups above them,
-        // shown until unchecked and folded until opened. A group the brushes of several entity classes use lists
+        // Hammer's Auto Vis Groups of tools materials. The groups the loaded map uses are nested under their parent groups,
+        // shown until unchecked and folded until opened. A group used by the brushes of several entity classes lists
         // each class below it.
         private void AddToolBrushGroupsControl()
         {
@@ -1160,7 +1094,7 @@ namespace GUI.Types.GLViewers
                 return;
             }
 
-            // What each item hides, where a group listing its classes hides nothing of its own
+            // Group and entity class hidden by each item. A group that lists entity classes hides nothing itself.
             var items = new Dictionary<string, (string Group, string? EntityClass)>(StringComparer.Ordinal);
             var paths = new List<string>();
 
@@ -1188,13 +1122,18 @@ namespace GUI.Types.GLViewers
 
             paths.Sort(StringComparer.Ordinal);
 
-            UiControl.AddTreeSelection("Auto Vis Groups", paths, shown => Tools.HiddenToolBrushGroups = items
+            var tree = UiControl.AddTreeSelection("Auto Vis Groups", paths, shown => Tools.HiddenToolBrushGroups = items
                 .ExceptBy(shown, static item => item.Key)
                 .Select(static item => item.Value)
                 .ToFrozenSet(), foldGroups: true);
+
+            foreach (var group in ToolBrushGroups.HiddenByDefault)
+            {
+                tree.SetChecked(group, false);
+            }
         }
 
-        // What the loaded map collides as, hidden until checked and folded until opened, and whether it and tools materials are drawn opaque
+        // Collision labels of the loaded map, hidden until checked and folded until opened, and whether collision and tools materials are drawn opaque
         private void AddCollisionControl()
         {
             Debug.Assert(UiControl != null);
@@ -1223,7 +1162,7 @@ namespace GUI.Types.GLViewers
 
         protected override bool HasToolsVisibilityControls => world != null;
 
-        protected override HashSet<string> FilterLayers(HashSet<string> layers)
+        protected override HashSet<WorldLayer> FilterLayers(HashSet<WorldLayer> layers)
         {
             if (!HasToolsVisibilityControls)
             {
@@ -1233,9 +1172,9 @@ namespace GUI.Types.GLViewers
             var filtered = Tools.FilterLayers(layers);
 
             // While playing the game hides disabled entities itself, so they come and go with the other entities
-            if (simulationState != SimulationState.Stopped && filtered.Contains("Entities"))
+            if (simulationState != SimulationState.Stopped && filtered.Contains(WorldLayer.Entities))
             {
-                filtered.Add(WorldLoader.DisabledEntitiesLayerName);
+                filtered.Add(WorldLayer.DisabledEntities);
             }
 
             return filtered;
@@ -1248,7 +1187,7 @@ namespace GUI.Types.GLViewers
             Tools.ApplyCollisionVisibility(Scene.AllNodes);
         }
 
-        // Above the viewport rather than in the sidebar: what of the tools is drawn
+        // Above the viewport rather than in the sidebar: tools visibility
         private void AddToolsVisibilityToolbar()
         {
             Debug.Assert(UiControl != null);
@@ -1262,7 +1201,7 @@ namespace GUI.Types.GLViewers
             RequestVisibilityUpdate();
         }
 
-        // Above the viewport rather than in the sidebar: how the world is run
+        // Above the viewport rather than in the sidebar: simulation play, pause and stop
         private void AddSimulationToolbar()
         {
             Debug.Assert(UiControl != null);
@@ -1271,9 +1210,11 @@ namespace GUI.Types.GLViewers
             playImage = AppIcons.ImageList.Images[AppIcons.Icons["RendererPlay"]];
             pauseImage = AppIcons.ImageList.Images[AppIcons.Icons["RendererPause"]];
             stopImage = AppIcons.ImageList.Images[AppIcons.Icons["RendererStop"]];
+            walkImage = AppIcons.ImageList.Images[AppIcons.Icons["RendererWalk"]];
 
             playPauseButton = UiControl.AddToolbarButton(playImage, "Play", () => RequestSimulation(SimulationRequest.PlayOrPause), centered: true);
             stopButton = UiControl.AddToolbarButton(stopImage, "Stop", () => RequestSimulation(SimulationRequest.Stop), centered: true);
+            walkButton = UiControl.AddToolbarToggle(walkImage, "Walk", Input.WalkMode, RequestWalkMode, centered: true);
 
             UpdateSimulationButtons(simulationState);
         }
@@ -1282,7 +1223,14 @@ namespace GUI.Types.GLViewers
         {
             Interlocked.Exchange(ref simulationRequest, (int)request);
 
-            // Hands the keyboard back to the viewport, which the click took, so the player can be walked
+            // The click took keyboard focus. Return it to the viewport so the player can be walked
+            GLControl?.Focus();
+        }
+
+        private void RequestWalkMode(bool walk)
+        {
+            var request = walk ? WalkRequest.Walk : WalkRequest.Fly;
+            Interlocked.Exchange(ref walkRequest, (int)request);
             GLControl?.Focus();
         }
 
@@ -1321,15 +1269,27 @@ namespace GUI.Types.GLViewers
         {
             ApplySimulationRequest();
 
+            var walkMode = (WalkRequest)Interlocked.Exchange(ref walkRequest, (int)WalkRequest.None);
+
+            if (walkMode != WalkRequest.None)
+            {
+                Input.SetWalkMode(walkMode == WalkRequest.Walk);
+            }
+
             base.OnUpdate(frameTime);
         }
 
-        // Walking into a world at rest plays it
-        protected override void OnWalkModeEntered()
+        protected override void OnWalkModeChanged(bool walk)
         {
-            if (simulationState == SimulationState.Stopped)
+            // Walking into a world at rest plays it
+            if (walk && simulationState == SimulationState.Stopped)
             {
                 ApplySimulation(SimulationRequest.Play);
+            }
+
+            if (UiControl is { IsHandleCreated: true } control)
+            {
+                control.BeginInvoke(() => walkButton?.Checked = walk);
             }
         }
 
@@ -1360,9 +1320,8 @@ namespace GUI.Types.GLViewers
                     entitySystem.Enabled = true;
                     ResetScene();
                     entitySystem.StartRound();
-                    Input.SetWalkMode(true);
 
-                    // Plays as the game looks
+                    // Hide tools while playing, as the game does
                     showToolsBeforePlay = Tools.ShowTools;
                     Tools.ShowTools = false;
                     RequestVisibilityUpdate();
@@ -1392,10 +1351,10 @@ namespace GUI.Types.GLViewers
                     return;
             }
 
-            var state = simulationState;
-
             if (UiControl is { IsHandleCreated: true } control)
             {
+                // Declared here, as a capture allocates its closure where its scope starts, every frame otherwise
+                var state = simulationState;
                 control.BeginInvoke(() => UpdateSimulationButtons(state));
             }
         }
@@ -1408,7 +1367,7 @@ namespace GUI.Types.GLViewers
         {
             Debug.Assert(LoadedWorld != null);
 
-            // Its nodes are about to go
+            // The nodes of the selection are about to be removed
             Selection.Clear();
 
             Renderer.RemoveEntities();

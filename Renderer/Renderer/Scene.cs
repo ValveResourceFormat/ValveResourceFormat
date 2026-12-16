@@ -1,9 +1,10 @@
+using System.Collections.Immutable;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
-using OpenTK.Graphics.OpenGL;
 using ValveResourceFormat.Blocks;
 using ValveResourceFormat.Renderer.Decals;
 using ValveResourceFormat.Renderer.Entities;
@@ -26,7 +27,7 @@ namespace ValveResourceFormat.Renderer
             /// <summary>One node at a time, in scene order.</summary>
             Place,
 
-            /// <summary>Across the thread pool. Touch only what the node owns.</summary>
+            /// <summary>Across the thread pool. Touch only the node's own state.</summary>
             Simulate,
 
             /// <summary>Finish work done on simulate. Back on the calling thread.</summary>
@@ -123,35 +124,19 @@ namespace ValveResourceFormat.Renderer
         public string? WorldGroup { get; init; }
 
         /// <summary>
-        /// How large an editor marker is drawn here next to the entity it marks. A 3D sky is magnified by
-        /// the camera it is drawn through, so its markers shrink to come back out at their normal size.
+        /// Scale of the editor markers drawn next to entities in this scene. A 3D sky is magnified by the
+        /// camera that draws it, so the markers in it shrink to appear at their normal size.
         /// </summary>
         internal float MarkerScale { get; set; } = 1f;
 
-        /// <summary>Maps this scene's space to where the main camera sees it. Identity, except for a 3D sky.</summary>
+        /// <summary>Transform from this scene's space to the world space of the main camera. Identity, except for a 3D sky.</summary>
         public Matrix4x4 ToViewerWorld { get; internal set; } = Matrix4x4.Identity;
 
         /// <summary>Gets or sets the voxel visibility data.</summary>
-        public IWorldVisibility? VoxelVisibility
-        {
-            get;
-            set
-            {
-                field = value;
-                StaticOctree.Dirty = true;
-            }
-        }
+        public IWorldVisibility? VoxelVisibility { get; set; }
 
         /// <summary>Gets or sets the transform from scene space into the space <see cref="VoxelVisibility"/> was compiled in.</summary>
-        public Matrix4x4 WorldToVisibility
-        {
-            get;
-            set
-            {
-                field = value;
-                StaticOctree.Dirty = true;
-            }
-        } = Matrix4x4.Identity;
+        public Matrix4x4 WorldToVisibility { get; set; } = Matrix4x4.Identity;
 
         /// <summary>Gets the <c>info_visibility_box</c> volumes spawned in this scene.</summary>
         public VisibilityBoxSet VisibilityBoxes { get; } = new();
@@ -164,9 +149,6 @@ namespace ValveResourceFormat.Renderer
 
         /// <summary>Gets or sets the GPU buffer each draw reads at its base instance (tint, transform index, skinning).</summary>
         public StorageBuffer? InstanceBufferGpu { get; set; }
-
-        /// <summary>Gets or sets the GPU buffer holding each scene node's lighting (light probe, env map visibility).</summary>
-        public StorageBuffer? ObjectBufferGpu { get; set; }
 
         /// <summary>Gets or sets the GPU buffer containing world-space transform matrices for all scene nodes.</summary>
         public StorageBuffer? TransformBufferGpu { get; set; }
@@ -201,7 +183,7 @@ namespace ValveResourceFormat.Renderer
         /// <summary>Gets the debug views of this scene's baked lighting.</summary>
         public SceneLightingDebug LightingDebug { get; }
 
-        internal int OctreeVersion { get; private set; }
+        internal int SpatialSetVersion { get; private set; }
 
         internal Shader? FrustumCullShader { get; private set; }
         internal Shader? CompactionShader { get; private set; }
@@ -214,11 +196,11 @@ namespace ValveResourceFormat.Renderer
         /// <summary>Gets the renderer context providing shared GPU resources and shader loading.</summary>
         public RendererContext RendererContext { get; }
 
-        /// <summary>Gets the octree used to spatially partition static scene nodes.</summary>
-        public Octree StaticOctree { get; }
+        /// <summary>Gets the flat spatial set holding static scene nodes.</summary>
+        public SpatialNodeSet StaticSet { get; } = new();
 
         /// <summary>Gets the flat spatial set holding dynamic scene nodes.</summary>
-        public SpatialNodeSet DynamicOctree { get; } = new();
+        public SpatialNodeSet DynamicSet { get; } = new();
 
         /// <summary>Gets the rendering toggles.</summary>
         public RenderSettings Settings { get; internal set; } = new();
@@ -235,6 +217,12 @@ namespace ValveResourceFormat.Renderer
         private readonly List<SceneNode> staticNodes = [];
         private readonly List<SceneNode> dynamicNodes = [];
 
+        private readonly List<SceneNode> staticNodesToUpdate = [];
+
+        internal IReadOnlyList<SceneNode> StaticNodes => staticNodes;
+
+        internal IReadOnlyList<SceneNode> DynamicNodes => dynamicNodes;
+
         internal int NodeCount => staticNodes.Count + dynamicNodes.Count;
 
         internal int ObjectEntryCount => objectEntryCount;
@@ -246,12 +234,9 @@ namespace ValveResourceFormat.Renderer
         private readonly Dictionary<SceneNode, bool> pendingRemovals = [];
         private bool updating;
 
-        /// <summary>The layer the map's own particle systems are put on.</summary>
-        public const string ParticlesLayerName = "Particles";
-
-        private HashSet<string>? enabledLayers;
+        // Every node on one of these is hidden, and any other layer is enabled
+        private readonly HashSet<WorldLayer> disabledLayers = [];
         private InstanceDataStandard[]? instanceDataCpu;
-        private ObjectDataStandard[]? objectDataCpu;
         private ObjectLodInfo[]? lodDataCpu;
         private readonly List<SceneNode> nodeScratch = [];
         private List<OpenTK.Mathematics.Matrix3x4>? transformDataCpu;
@@ -270,7 +255,7 @@ namespace ValveResourceFormat.Renderer
         private List<SceneLightProbe>? boundLightProbes;
 
         /// <summary>
-        /// Initializes a new scene with the given renderer context, its static octree sized to the game's whole map extent.
+        /// Initializes a new scene with the given renderer context, with empty spatial sets.
         /// </summary>
         /// <param name="context">The renderer context providing shared GPU resources.</param>
         public Scene(RendererContext context)
@@ -278,7 +263,6 @@ namespace ValveResourceFormat.Renderer
             RendererContext = context;
 
             var gameInfo = context.FileLoader.GameInfo;
-            StaticOctree = new(gameInfo.MapMaxCoord * 2f);
 
             var defaultExposure = new ExposureSettings();
             PostProcessInfo.DefaultExposureSettings = defaultExposure with
@@ -310,7 +294,7 @@ namespace ValveResourceFormat.Renderer
         /// </summary>
         public void Initialize()
         {
-            UpdateOctrees();
+            UpdateSpatialSets();
             UpdateNodeIndices();
             CreateBuffers();
             CalculateLightProbeBindings();
@@ -332,7 +316,7 @@ namespace ValveResourceFormat.Renderer
         /// update keeps it in the scene instead.
         /// </remarks>
         /// <param name="node">The node to add.</param>
-        /// <param name="dynamic">When <see langword="true"/>, the node is placed in <see cref="DynamicOctree"/>; otherwise in <see cref="StaticOctree"/>.</param>
+        /// <param name="dynamic">When <see langword="true"/>, the node is placed in <see cref="DynamicSet"/>; otherwise in <see cref="StaticSet"/>.</param>
         public void Add(SceneNode node, bool dynamic)
         {
             if (updating)
@@ -345,17 +329,26 @@ namespace ValveResourceFormat.Renderer
                 return;
             }
 
-            ApplyLayerVisibility(node);
+            // A node on no layer keeps the state it was given
+            if (node.Layers.Length > 0)
+            {
+                node.LayerEnabled = AreLayersEnabled(node.Layers);
+            }
 
             if (dynamic)
             {
                 dynamicNodes.Add(node);
-                DynamicOctree.Dirty = true;
+                DynamicSet.Dirty = true;
             }
             else
             {
                 staticNodes.Add(node);
-                StaticOctree.Dirty = true;
+                StaticSet.Dirty = true;
+
+                if (node is not SceneAggregate.Fragment)
+                {
+                    staticNodesToUpdate.Add(node);
+                }
             }
         }
 
@@ -391,11 +384,12 @@ namespace ValveResourceFormat.Renderer
 
             if (dynamic)
             {
-                DynamicOctree.Dirty = true;
+                DynamicSet.Dirty = true;
                 return dynamicNodes.Remove(node);
             }
 
-            StaticOctree.Dirty = true;
+            StaticSet.Dirty = true;
+            staticNodesToUpdate.Remove(node);
             return staticNodes.Remove(node);
         }
 
@@ -471,14 +465,15 @@ namespace ValveResourceFormat.Renderer
 
             dynamicNodes.Clear();
             staticNodes.Clear();
+            staticNodesToUpdate.Clear();
 
             foreach (var node in nodes)
             {
                 node.Delete();
             }
 
-            StaticOctree.Clear();
-            DynamicOctree.Clear();
+            StaticSet.Clear();
+            DynamicSet.Clear();
 
             Skybox2D?.Delete();
             Skybox2D = null;
@@ -486,7 +481,7 @@ namespace ValveResourceFormat.Renderer
         }
 
         /// <summary>
-        /// Forgets what the scene's entities registered with it and left on it, once they are removed: the
+        /// Clears the state that entities registered in the scene, once they are removed: the
         /// environment maps and light probe volumes, post processing and decals.
         /// </summary>
         internal void ClearEntityState()
@@ -505,17 +500,20 @@ namespace ValveResourceFormat.Renderer
         {
             foreach (var node in AllNodes)
             {
-                node.LightProbeBinding = null;
-                node.EnvMapBinding = null;
+                if (node.LightingCache is { } lightingCache)
+                {
+                    lightingCache.LightProbe = null;
+                    lightingCache.EnvMapIndex = 0u;
+                }
             }
 
-            UpdateOctrees();
+            UpdateSpatialSets();
             CalculateLightProbeBindings();
             CalculateEnvironmentMaps();
             UpdateBuffers();
 
             // The bindings reach the shaders through each node's entry, written when the nodes are laid out
-            DynamicOctree.Dirty = true;
+            DynamicSet.Dirty = true;
         }
 
         /// <summary>
@@ -540,8 +538,8 @@ namespace ValveResourceFormat.Renderer
         }
 
         /// <summary>
-        /// An entity can own several nodes, such as its model and the collision hulls drawn for it, and the
-        /// one to hand out for it is the one it is drawn as, whichever was added to the scene first.
+        /// An entity can have several nodes, such as its model and the collision hulls drawn for it.
+        /// Returns the entity's <c>RootNode</c> instead of the node that was added to the scene first.
         /// </summary>
         private static SceneNode? PreferRootNode(SceneNode? node) => node?.EntityInstance?.RootNode ?? node;
 
@@ -604,8 +602,8 @@ namespace ValveResourceFormat.Renderer
         }
 
         /// <summary>
-        /// The dynamic nodes are the work: the index picks one, so no filtered list is kept in step
-        /// with the scene. Holds the list itself, not a copy, so running it allocates nothing.
+        /// Parallel work over the dynamic nodes, picked by index, so no filtered list has to be kept in
+        /// sync with the scene. Holds the list itself, not a copy, so running it allocates nothing.
         /// </summary>
         private sealed class SimulationWork(Scene scene, List<SceneNode> nodes) : IParallelWork
         {
@@ -657,6 +655,9 @@ namespace ValveResourceFormat.Renderer
             }
         }
 
+        /// <summary>Gets the position of the scene camera, which every view measures <see cref="SceneNode.FadeEndDistanceSquared"/> from.</summary>
+        internal Vector3 FadeOrigin { get; private set; }
+
         /// <summary>
         /// Updates all scene nodes for the current frame, advancing animations and rebuilding spatial sets and GPU buffers if the scene changed.
         /// </summary>
@@ -664,6 +665,8 @@ namespace ValveResourceFormat.Renderer
         public void Update(Scene.UpdateContext updateContext)
         {
             LightingDebug.Update(updateContext);
+
+            FadeOrigin = updateContext.Camera.Location;
 
             updating = true;
 
@@ -687,15 +690,15 @@ namespace ValveResourceFormat.Renderer
 
             foreach (var node in dynamicNodes)
             {
-                DynamicOctree.Update(node);
+                DynamicSet.Update(node);
             }
 
-            if (StaticOctree.Dirty || DynamicOctree.Dirty)
+            if (StaticSet.Dirty || DynamicSet.Dirty)
             {
                 // Indirect draw commands bake node ids, so recreate them only after reindexing
-                var staticDirty = StaticOctree.Dirty;
+                var staticDirty = StaticSet.Dirty;
 
-                UpdateOctrees();
+                UpdateSpatialSets();
                 UpdateNodeIndices();
                 CreateInstanceTransformBuffers();
 
@@ -718,7 +721,7 @@ namespace ValveResourceFormat.Renderer
 
         private void UpdateNodes(Scene.UpdateContext updateContext)
         {
-            foreach (var node in staticNodes)
+            foreach (var node in staticNodesToUpdate)
             {
                 if (node.Parent == null)
                 {
@@ -794,7 +797,7 @@ namespace ValveResourceFormat.Renderer
             firstDynamicId = entryCount;
 
             // Mesh draw calls get entries of their own behind the node entries, since tint and skinning differ
-            // per draw. The dynamic nodes' come last, so the per frame refresh uploads one span.
+            // per draw. The dynamic nodes' draw entries come last, so the per frame refresh uploads one span.
             var totalEntryCount = entryCount;
 
             AssignObjectIndices(staticNodes, ref totalEntryCount);
@@ -807,18 +810,15 @@ namespace ValveResourceFormat.Renderer
                 instanceDataCpu = new InstanceDataStandard[CapacityFor(totalEntryCount)];
             }
 
-            if (objectDataCpu == null || objectDataCpu.Length < entryCount)
+            if (lodDataCpu == null || lodDataCpu.Length < entryCount)
             {
-                objectDataCpu = new ObjectDataStandard[CapacityFor(entryCount)];
-                lodDataCpu = new ObjectLodInfo[objectDataCpu.Length];
+                lodDataCpu = new ObjectLodInfo[CapacityFor(entryCount)];
             }
 
             var instanceData = instanceDataCpu;
-            var objectData = objectDataCpu;
-            var lodData = lodDataCpu!;
+            var lodData = lodDataCpu;
 
             Array.Clear(instanceData, 0, totalEntryCount);
-            Array.Clear(objectData, 0, entryCount);
             Array.Clear(lodData, 0, entryCount);
 
             transformDataCpu ??= new List<OpenTK.Mathematics.Matrix3x4>(capacity: CapacityFor(entryCount + 1));
@@ -853,7 +853,7 @@ namespace ValveResourceFormat.Renderer
                 }
                 else if ((node.AdditionalFlags & SceneNodeFlags.PreTransformedVertices) != 0 || (neverChangesTransform && node.Transform.IsIdentity))
                 {
-                    transformIndex = 0; // Reuse identity transform at index 0
+                    transformIndex = 0;
                 }
                 else
                 {
@@ -869,6 +869,11 @@ namespace ValveResourceFormat.Renderer
                 // Everything else keeps a zero mask, which the cull shader reads as always drawn
                 if (node is SceneAggregate.Fragment { LodGroupMask: > 0 } lodFragment && lodFragment.LodSetupIndex >= 0)
                 {
+                    if (lodFragment.LodSetupIndex >= lodFragment.Parent.LodSetups.Length)
+                    {
+                        throw new InvalidDataException($"LOD setup index {lodFragment.LodSetupIndex} is out of range of {lodFragment.Parent.LodSetups.Length} setups");
+                    }
+
                     lodData[node.Id] = new ObjectLodInfo
                     {
                         LodGroupMask = lodFragment.LodGroupMask,
@@ -882,9 +887,9 @@ namespace ValveResourceFormat.Renderer
                     TransformIndex = transformIndex,
                     Identification = node.Id,
                     MorphVertexIdOffset = -1,
+                    LightingData = LightingEntry(node),
+                    MeshIndex = NodeMeshIndex(node),
                 };
-
-                objectData[node.Id] = ObjectEntry(node);
 
                 if (node is MeshCollectionNode meshNode)
                 {
@@ -899,8 +904,6 @@ namespace ValveResourceFormat.Renderer
 
             InstanceBufferGpu = Upload<InstanceDataStandard>(InstanceBufferGpu, instanceData.AsSpan(0, totalEntryCount),
                 ReservedBufferSlots.Instances, nameof(ReservedBufferSlots.Instances));
-            ObjectBufferGpu = Upload<ObjectDataStandard>(ObjectBufferGpu, objectData.AsSpan(0, entryCount),
-                ReservedBufferSlots.Objects, nameof(ReservedBufferSlots.Objects));
             TransformBufferGpu = Upload<OpenTK.Mathematics.Matrix3x4>(TransformBufferGpu, CollectionsMarshal.AsSpan(transformData),
                 ReservedBufferSlots.Transforms, nameof(ReservedBufferSlots.Transforms));
             ObjectLodGpu = Upload<ObjectLodInfo>(ObjectLodGpu, lodData.AsSpan(0, entryCount),
@@ -968,6 +971,14 @@ namespace ValveResourceFormat.Renderer
             }
         }
 
+        // Aggregates and their fragments draw from the entry of the node, so it carries the mesh index
+        private static uint NodeMeshIndex(SceneNode node) => node switch
+        {
+            SceneAggregate aggregate => (uint)aggregate.RenderMesh.MeshIndex,
+            SceneAggregate.Fragment fragment => (uint)fragment.RenderMesh.MeshIndex,
+            _ => 0u,
+        };
+
         // Fills a mesh node's draw entries from its own entry, with the tint, skinning and morph rect of each draw
         private void WriteDrawEntries(MeshCollectionNode node)
         {
@@ -977,6 +988,7 @@ namespace ValveResourceFormat.Renderer
             {
                 var entry = entries[node.Id];
                 entry.MeshBoneData = InstanceDataStandard.PackMeshBoneData(mesh);
+                entry.MeshIndex = (uint)mesh.MeshIndex;
 
                 var composite = mesh.FlexStateManager?.MorphComposite;
                 var morphed = composite is { IsPlaced: true };
@@ -1009,8 +1021,7 @@ namespace ValveResourceFormat.Renderer
         /// </summary>
         public void UpdateInstanceTransformBuffers()
         {
-            if (instanceDataCpu == null || objectDataCpu == null || transformDataCpu == null
-                || InstanceBufferGpu == null || ObjectBufferGpu == null || TransformBufferGpu == null)
+            if (instanceDataCpu == null || transformDataCpu == null || InstanceBufferGpu == null || TransformBufferGpu == null)
             {
                 return;
             }
@@ -1033,10 +1044,9 @@ namespace ValveResourceFormat.Renderer
                     RebindMovedNodeLighting(node, rebindProbes, rebindEnvMaps);
                 }
 
-                objectDataCpu[node.Id] = ObjectEntry(node);
-
                 ref var entry = ref instanceDataCpu[node.Id];
                 entry.TintAlpha = EntryTint(node);
+                entry.LightingData = LightingEntry(node);
 
                 // An aggregate's slot starts its own run of instance transforms
                 if (entry.TransformIndex != 0 && node is not SceneAggregate { InstanceTransforms.Count: > 0 })
@@ -1069,9 +1079,8 @@ namespace ValveResourceFormat.Renderer
 
             UploadRange(InstanceBufferGpu, instanceDataCpu, firstDynamicId, objectEntryCount);
             UploadRange(InstanceBufferGpu, instanceDataCpu, drawEntryStart, drawEntryEnd);
-            UploadRange(ObjectBufferGpu, objectDataCpu, firstDynamicId, objectEntryCount);
 
-            // Static skinned models' bones sit before the dynamic span, and move it down when they changed
+            // Static skinned models' bones sit before the dynamic span, so a change in them lowers the upload start
             transformUploadStart = Math.Min(transformUploadStart, dynamicTransformStart);
             UploadRange(TransformBufferGpu, transforms, transformUploadStart, transforms.Length);
             transformUploadStart = int.MaxValue;
@@ -1079,25 +1088,32 @@ namespace ValveResourceFormat.Renderer
 
         private void RebindMovedNodeLighting(SceneNode node, bool rebindProbes, bool rebindEnvMaps)
         {
+            var lightingCache = EnableLightingCache(node);
             var lightingPosition = LightingPosition(node);
 
-            if (node.LightingBindPosition == lightingPosition)
+            if (lightingCache.CachedLightingOrigin == lightingPosition)
             {
                 return;
             }
 
-            node.LightingBindPosition = lightingPosition;
+            lightingCache.CachedLightingOrigin = lightingPosition;
 
-            if (rebindProbes && node.LightProbeVolumePrecomputedHandshake == 0)
+            if (rebindProbes && !lightingCache.Handshakes.HasLightProbeVolume && !BindsByHandshake(node))
             {
-                node.LightProbeBinding = ChooseLightProbeVolume(lightingPosition)!;
+                lightingCache.LightProbe = ChooseLightProbeVolume(lightingPosition, node.BoundingBox, node.LightGroup);
             }
 
-            if (rebindEnvMaps && node.CubeMapPrecomputedHandshake == 0)
+            if (rebindEnvMaps && !lightingCache.Handshakes.HasCubeMap && !BindsByHandshake(node))
             {
-                node.EnvMapBinding = ChooseEnvironmentMap(lightingPosition);
+                if (ChooseEnvironmentMap(lightingPosition) is { } envMap)
+                {
+                    lightingCache.SetEnvMap(envMap);
+                }
             }
         }
+
+        private static SceneNodeLightingCache EnableLightingCache(SceneNode node)
+            => node.LightingCache ??= new SceneNodeLightingCache();
 
         private static void UploadRange<T>(StorageBuffer buffer, ReadOnlySpan<T> data, int start, int end) where T : unmanaged
         {
@@ -1107,15 +1123,20 @@ namespace ValveResourceFormat.Renderer
             }
         }
 
-        private static ObjectDataStandard ObjectEntry(SceneNode node)
+        // Light probe volume index in the low 16 bits, env map index in the high 16. Both arrays cap
+        // far below 65535, so they share a word.
+        private static uint LightingEntry(SceneNode node)
         {
-            var envMapIndex = node.EnvMapBinding is { } envMap ? (uint)envMap.ShaderIndex : node.ShaderEnvMapVisibility.GetFirstShaderIndex();
+            var lightingCache = node.LightingCache;
 
-            return new()
+            if (lightingCache == null)
             {
-                VisibleLPV = (uint)(node.LightProbeBinding?.ShaderIndex ?? 0) | (envMapIndex << 16),
-                EnvMapVisibility = node.ShaderEnvMapVisibility,
-            };
+                return SceneLightProbe.NoLightProbeIndex;
+            }
+
+            var lightProbeIndex = lightingCache.LightProbe is { } probe ? (uint)probe.ShaderIndex : SceneLightProbe.NoLightProbeIndex;
+
+            return lightProbeIndex | (lightingCache.EnvMapIndex << 16);
         }
 
         // A fragment is a single draw call, so its node entry carries that draw's tint along with its own
@@ -1281,6 +1302,14 @@ namespace ValveResourceFormat.Renderer
                         var start = drawCall.FirstMeshlet;
                         var stop = start + drawCall.NumMeshlets;
 
+                        if (start < 0 || drawCall.NumMeshlets < 0 || stop > agg.RenderMesh.Meshlets.Count)
+                        {
+                            throw new InvalidDataException($"Draw call meshlet range {start}+{drawCall.NumMeshlets} exceeds the {agg.RenderMesh.Meshlets.Count} meshlets of the mesh");
+                        }
+
+                        var drawFirstIndex = drawCall.StartIndex / drawCall.IndexSizeInBytes;
+                        var drawEndIndex = drawFirstIndex + drawCall.IndexCount;
+
                         for (var drawMeshletIndex = start; drawMeshletIndex < stop; drawMeshletIndex++)
                         {
                             var meshlet = agg.RenderMesh.Meshlets[drawMeshletIndex];
@@ -1302,12 +1331,17 @@ namespace ValveResourceFormat.Renderer
                                 firstIndex = (uint)(drawMeshletIndex * count);
                             }
 
-                            if (!fragment.LayerEnabled)
+                            if ((long)firstIndex + count > drawEndIndex)
+                            {
+                                throw new InvalidDataException($"Meshlet index range {firstIndex}+{count} exceeds the draw call indices ending at {drawEndIndex}");
+                            }
+
+                            if (!fragment.LayerEnabled || !fragment.Visible)
                             {
                                 count = 0;
                             }
 
-                            // what is meshlet.VertexOffset used for?
+                            // Indices are relative to drawCall.BaseVertex, so meshlet.VertexOffset is not needed
 
                             indirectDrawsGpu[commandIndex] = new DrawElementsIndirectCommand
                             {
@@ -1402,7 +1436,6 @@ namespace ValveResourceFormat.Renderer
         {
             InstanceBufferGpu?.BindBufferBase();
             TransformBufferGpu?.BindBufferBase();
-            ObjectBufferGpu?.BindBufferBase();
         }
 
         /// <summary>
@@ -1461,91 +1494,79 @@ namespace ValveResourceFormat.Renderer
             }
         }
 
-        internal void ActivateLayer(string layerName)
+        /// <summary>Enables or disables a layer.</summary>
+        /// <param name="layer">The layer.</param>
+        /// <param name="enabled">Whether the nodes on it may be shown.</param>
+        public void SetLayerEnabled(WorldLayer layer, bool enabled)
         {
-            foreach (var node in AllNodes)
-            {
-                if (node.LayerName == layerName)
-                {
-                    node.LayerEnabled = true;
-                }
-            }
+            ArgumentNullException.ThrowIfNull(layer);
+
+            SetLayersEnabled([layer], enabled);
         }
 
-        internal void DeactivateLayer(string layerName)
-        {
-            foreach (var node in AllNodes)
-            {
-                if (node.LayerName == layerName)
-                {
-                    node.LayerEnabled = false;
-                }
-            }
-        }
-
-        /// <summary>
-        /// Enables or disables scene nodes based on whether their layer name is present in the given set.
-        /// </summary>
-        /// <param name="layers">The set of layer names that should be visible.</param>
-        public void SetEnabledLayers(HashSet<string> layers)
+        /// <summary>Enables or disables some layers, leaving the others as they are.</summary>
+        /// <param name="layers">The layers.</param>
+        /// <param name="enabled">Whether the nodes on them may be shown.</param>
+        public void SetLayersEnabled(IEnumerable<WorldLayer> layers, bool enabled)
         {
             ArgumentNullException.ThrowIfNull(layers);
 
-            enabledLayers = [.. layers];
+            HashSet<WorldLayer> changed = [];
 
-            foreach (var renderer in AllNodes)
+            foreach (var layer in layers)
             {
-                ApplyLayerVisibility(renderer);
+                if (enabled ? disabledLayers.Remove(layer) : disabledLayers.Add(layer))
+                {
+                    changed.Add(layer);
+                }
+            }
+
+            if (changed.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var node in AllNodes)
+            {
+                if (node.Layers.Any(changed.Contains))
+                {
+                    node.LayerEnabled = AreLayersEnabled(node.Layers);
+                }
             }
         }
 
-        /// <summary>
-        /// Gets whether a layer is internal to the renderer. Internal layers are switched one at a time rather
-        /// than by <see cref="SetEnabledLayers"/>, and are not offered to the user.
-        /// </summary>
-        /// <param name="layerName">The layer name of a node.</param>
-        internal static bool IsInternalLayer(string layerName) => layerName.StartsWith("Internal -", StringComparison.Ordinal);
-
-        /// <summary>
-        /// Gets whether the nodes of a layer are shown by the layers last given to <see cref="SetEnabledLayers"/>,
-        /// which shows every layer until it is first called.
-        /// </summary>
-        /// <param name="layerName">The name of the layer.</param>
-        /// <returns>Whether the layer is shown.</returns>
-        public bool IsLayerEnabled(string layerName)
+        /// <summary>Gets whether a layer is enabled, as every layer is until <see cref="SetLayerEnabled"/> disables it.</summary>
+        /// <param name="layer">The layer.</param>
+        /// <returns>Whether the nodes on the layer may be shown.</returns>
+        public bool IsLayerEnabled(WorldLayer layer)
         {
-            ArgumentNullException.ThrowIfNull(layerName);
+            ArgumentNullException.ThrowIfNull(layer);
 
-            return enabledLayers == null || IsInternalLayer(layerName) || enabledLayers.Contains(layerName);
+            return !disabledLayers.Contains(layer);
         }
 
-        private void ApplyLayerVisibility(SceneNode node)
+        /// <summary>Gets whether every one of some layers is enabled, as a node on them needs to be shown.</summary>
+        /// <param name="layers">The layers, of which none means always shown.</param>
+        /// <returns>Whether all of them are enabled.</returns>
+        public bool AreLayersEnabled(ImmutableArray<WorldLayer> layers)
         {
-            if (enabledLayers == null)
+            for (var i = 0; i < layers.Length; i++)
             {
-                return;
+                if (disabledLayers.Contains(layers[i]))
+                {
+                    return false;
+                }
             }
 
-            if (node.LayerName == null)
-            {
-                node.LayerEnabled = false;
-                return;
-            }
-
-            if (IsInternalLayer(node.LayerName))
-            {
-                return;
-            }
-
-            node.LayerEnabled = enabledLayers.Contains(node.LayerName);
+            return true;
         }
 
         /// <summary>
         /// Marks the spatial set that owns the given node as dirty so it will be rebuilt on the next update.
         /// </summary>
         /// <param name="node">The node whose owning set should be dirtied.</param>
-        /// <returns><see langword="true"/> if the node was found and its octree was dirtied; <see langword="false"/> if the node is not part of this scene.</returns>
-        public bool MarkParentOctreeDirty(SceneNode node)
+        /// <returns><see langword="true"/> if the node was found and its set was dirtied; <see langword="false"/> if the node is not part of this scene.</returns>
+        public bool MarkParentSetDirty(SceneNode node)
         {
             var nodeType = GetNodeTypeById(node.Id).Type;
             if (nodeType == NodeType.Unknown)
@@ -1555,71 +1576,56 @@ namespace ValveResourceFormat.Renderer
 
             if (nodeType == NodeType.Static)
             {
-                StaticOctree.Dirty = true;
+                StaticSet.Dirty = true;
             }
             else
             {
-                DynamicOctree.Dirty = true;
+                DynamicSet.Dirty = true;
             }
 
             return true;
         }
 
-        /// <summary>Rebuilds the static octree and the dynamic node set from their current node lists, if dirty.</summary>
-        public void UpdateOctrees()
+        /// <summary>Rebuilds the static and dynamic node sets from their current node lists, if dirty.</summary>
+        public void UpdateSpatialSets()
         {
-            OctreeVersion++;
+            SpatialSetVersion++;
 
-            if (StaticOctree.Dirty)
+            if (StaticSet.Dirty)
             {
-                // static octree is tightly wrapped around the scene
-                var maxBounds = new AABB();
-                var hasBounds = false;
+                StaticSet.Clear();
 
                 foreach (var node in staticNodes)
                 {
                     if (node.LayerEnabled)
                     {
-                        maxBounds = hasBounds ? maxBounds.Union(node.BoundingBox) : node.BoundingBox;
-                        hasBounds = true;
+                        StaticSet.Insert(node);
                     }
                 }
 
-                StaticOctree.Clear(maxBounds, RendererContext.FileLoader.GameInfo.MapMaxCoord);
-
-                foreach (var node in staticNodes)
-                {
-                    if (node.LayerEnabled)
-                    {
-                        StaticOctree.Insert(node);
-                    }
-                }
-
-                StaticOctree.BuildVisClusters(VoxelVisibility, WorldToVisibility);
-                StaticOctree.DebugRenderer?.StaticBuild();
-                StaticOctree.Dirty = false;
+                StaticSet.Dirty = false;
             }
 
-            if (DynamicOctree.Dirty)
+            if (DynamicSet.Dirty)
             {
-                DynamicOctree.Clear();
+                DynamicSet.Clear();
 
                 foreach (var node in dynamicNodes)
                 {
                     if (node.LayerEnabled)
                     {
-                        DynamicOctree.Insert(node);
+                        DynamicSet.Insert(node);
                     }
                 }
 
-                DynamicOctree.Dirty = false;
+                DynamicSet.Dirty = false;
             }
         }
 
         /// <summary>Assigns sequential scene-unique IDs to all static and dynamic nodes, starting at 1 (0 is reserved as an invalid ID).</summary>
         public void UpdateNodeIndices()
         {
-            uint index = 1; // 0 is reserved for invalid index
+            uint index = 1;
 
             foreach (var node in staticNodes)
             {
@@ -1655,11 +1661,12 @@ namespace ValveResourceFormat.Renderer
         /// <param name="viewConstants">The view constants to update.</param>
         /// <param name="fog">The fog the view draws with.</param>
         /// <param name="fogSpace">Converts authored fog distances and heights into the view's space.</param>
-        internal void SetFogConstants(ViewConstants viewConstants, WorldFogInfo fog, FogSpace fogSpace)
+        /// <param name="viewForward">The direction the view looks in.</param>
+        internal void SetFogConstants(ViewConstants viewConstants, WorldFogInfo fog, FogSpace fogSpace, Vector3 viewForward = default)
         {
             ArgumentNullException.ThrowIfNull(fog);
 
-            fog.SetFogUniforms(viewConstants, Settings.FogEnabled, fogSpace);
+            fog.SetFogUniforms(viewConstants, Settings.FogEnabled, fogSpace, viewForward);
 
             viewConstants.EnvWetness = EnvironmentWetness;
             viewConstants.EnvWetnessRipple = new Vector4(PuddleWindDirection, 0f, 0f, 0f);
@@ -1708,20 +1715,32 @@ namespace ValveResourceFormat.Renderer
 
             foreach (var node in AllNodes)
             {
-                node.LightingBindPosition = new Vector3(float.NaN);
+                var lightingCache = EnableLightingCache(node);
 
-                if (FindPrecomputedLightProbe(node) is { } probe && boundSet.Contains(probe))
+                lightingCache.CachedLightingOrigin = null;
+
+                var precomputedProbe = FindPrecomputedLightProbe(node, lightingCache);
+
+                if (precomputedProbe != null && boundSet.Contains(precomputedProbe))
                 {
-                    node.LightProbeBinding = probe;
+                    lightingCache.LightProbe = precomputedProbe;
                 }
-                else if (node.LightProbeBinding == null || !boundSet.Contains(node.LightProbeBinding))
+                else if (precomputedProbe == null && BindsByHandshake(node))
                 {
-                    node.LightProbeBinding = ChooseLightProbeVolume(LightingPosition(node));
+                    lightingCache.LightProbe = null;
+                }
+                else if (lightingCache.LightProbe == null || !boundSet.Contains(lightingCache.LightProbe))
+                {
+                    lightingCache.LightProbe = ChooseLightProbeVolume(LightingPosition(node), node.BoundingBox, node.LightGroup);
                 }
             }
         }
 
-        private SceneLightProbe? FindPrecomputedLightProbe(SceneNode node)
+        // VR maps bind lighting only by precomputed handshakes, so a node that names either is never bound by position
+        private bool BindsByHandshake(SceneNode node)
+            => LightingInfo.LightmapGameVersionNumber == 0 && node.LightingCache is { Handshakes.HasAny: true };
+
+        private SceneLightProbe? FindPrecomputedLightProbe(SceneNode node, SceneNodeLightingCache lightingCache)
         {
             if (node.EntityData is { } entityData
                 && LightingInfo.LightProbes.Find(p => ReferenceEquals(p.EntityData, entityData)) is { } selfProbe)
@@ -1729,23 +1748,16 @@ namespace ValveResourceFormat.Renderer
                 return selfProbe;
             }
 
-            var precomputedHandshake = node.LightProbeVolumePrecomputedHandshake;
-            if (precomputedHandshake == 0)
+            if (!lightingCache.Handshakes.HasLightProbeVolume)
             {
                 return null;
             }
 
-            if (LightingInfo.LightmapGameVersionNumber == 0 && precomputedHandshake <= LightingInfo.LightProbes.Count)
-            {
-                // SteamVR Home node handshake as probe index
-                return LightingInfo.LightProbes[precomputedHandshake - 1];
-            }
-
-            return LightingInfo.ProbeHandshakes.GetValueOrDefault(precomputedHandshake);
+            return LightingInfo.ProbeHandshakes.GetValueOrDefault(lightingCache.Handshakes.LightProbeVolume);
         }
 
         internal IReadOnlyList<SceneLightProbe> ProbeAtlasVolumes
-            => boundLightProbes != null ? boundLightProbes : [];
+            => boundLightProbes ?? [];
 
         /// <summary>
         /// Returns the environment map that best covers a position: one whose volume contains it, the
@@ -1836,10 +1848,17 @@ namespace ValveResourceFormat.Renderer
         }
 
         /// <summary>
-        /// Returns the best probe volume containing the given position, or <see langword="null"/> when
-        /// none does.
+        /// Returns the probe volume that best covers a position: one that contains it, the highest priority among
+        /// those and then the nearest to its origin, otherwise the nearest one that reaches the object.
         /// </summary>
-        public SceneLightProbe? ChooseLightProbeVolume(Vector3 position)
+        /// <param name="position">A position in this scene.</param>
+        /// <param name="objectBounds">
+        /// The bounds of the object lit at the position. A volume that does not contain the position is only chosen
+        /// when it is within half the diagonal of the bounds from their center, or always when this is <see langword="null"/>.
+        /// </param>
+        /// <param name="lightGroup">The light group token of the object, which only volumes listing it can be chosen for.</param>
+        /// <returns>The probe volume, or <see langword="null"/> when the scene has none.</returns>
+        public SceneLightProbe? ChooseLightProbeVolume(Vector3 position, AABB? objectBounds = null, uint lightGroup = 0)
         {
             if (boundLightProbes == null)
             {
@@ -1847,54 +1866,67 @@ namespace ValveResourceFormat.Renderer
             }
 
             SceneLightProbe? best = null;
+            var bestInside = false;
             var bestPriority = int.MinValue;
             var bestScore = float.MaxValue;
 
+            var boundsCenter = objectBounds?.Center ?? position;
+            var maxReachSquared = objectBounds is { } bounds ? Vector3.DistanceSquared(boundsCenter, bounds.Min) : float.MaxValue;
+
             foreach (var probe in CollectionsMarshal.AsSpan(boundLightProbes))
             {
-                if (!probe.BoundingBox.Contains(position))
+                if (!probe.LightGroups.Contains(lightGroup))
+                {
+                    continue;
+                }
+
+                // The world box contains the oriented one, so a probe it neither contains nor reaches is out of reach
+                if (!probe.BoundingBox.Contains(position) && probe.BoundingBox.DistanceSquared(boundsCenter) > maxReachSquared)
                 {
                     continue;
                 }
 
                 var local = Vector3.Transform(position, probe.WorldToLocal);
-                var bounds = probe.LocalBoundingBox;
+                var outsideDistance = probe.LocalBoundingBox.DistanceSquared(local);
+                var inside = outsideDistance == 0f;
 
-                if (!bounds.Contains(local))
+                if (!inside && objectBounds != null)
                 {
-                    continue;
+                    var centerLocal = Vector3.Transform(boundsCenter, probe.WorldToLocal);
+
+                    if (probe.LocalBoundingBox.DistanceSquared(centerLocal) > maxReachSquared)
+                    {
+                        continue;
+                    }
                 }
 
-                var score = (local - bounds.Center).LengthSquared();
+                var score = inside ? local.LengthSquared() : outsideDistance;
 
-                if (probe.IndoorOutdoorLevel < bestPriority
-                    || (probe.IndoorOutdoorLevel == bestPriority && score >= bestScore))
+                if (inside)
                 {
-                    continue;
+                    if (bestInside)
+                    {
+                        if (probe.IndoorOutdoorLevel < bestPriority)
+                        {
+                            continue;
+                        }
+
+                        if (probe.IndoorOutdoorLevel == bestPriority && score > bestScore)
+                        {
+                            continue;
+                        }
+                    }
+                }
+                else
+                {
+                    if (bestInside || score > bestScore)
+                    {
+                        continue;
+                    }
                 }
 
                 best = probe;
-                bestPriority = probe.IndoorOutdoorLevel;
-                bestScore = score;
-            }
-
-            if (best != null)
-            {
-                return best;
-            }
-
-            // Choose a nearby volume
-            foreach (var probe in CollectionsMarshal.AsSpan(boundLightProbes))
-            {
-                var score = probe.BoundingBox.DistanceSquared(position);
-
-                if (probe.IndoorOutdoorLevel < bestPriority
-                    || (probe.IndoorOutdoorLevel == bestPriority && score >= bestScore))
-                {
-                    continue;
-                }
-
-                best = probe;
+                bestInside = inside;
                 bestPriority = probe.IndoorOutdoorLevel;
                 bestScore = score;
             }
@@ -1902,21 +1934,20 @@ namespace ValveResourceFormat.Renderer
             return best;
         }
 
-        /// <summary>Adds the environment maps a node is shaded with, every one its visibility mask selects.</summary>
+        /// <summary>Adds the environment map a node reflects, if it has one.</summary>
         /// <param name="node">A node in this scene.</param>
-        /// <param name="envMaps">The list the environment maps are added to.</param>
+        /// <param name="envMaps">The list the environment map is added to.</param>
         public void GetEnvMapsUsedBy(SceneNode node, List<SceneEnvMap> envMaps)
         {
             ArgumentNullException.ThrowIfNull(node);
             ArgumentNullException.ThrowIfNull(envMaps);
 
             // Shader indices are assigned in order over the sorted list
-            foreach (var shaderIndex in node.ShaderEnvMapVisibility.GetVisibleShaderIndices())
+            var shaderIndex = node.LightingCache?.EnvMapIndex ?? 0u;
+
+            if (shaderIndex < LightingInfo.EnvMaps.Count)
             {
-                if (shaderIndex < LightingInfo.EnvMaps.Count)
-                {
-                    envMaps.Add(LightingInfo.EnvMaps[shaderIndex]);
-                }
+                envMaps.Add(LightingInfo.EnvMaps[(int)shaderIndex]);
             }
         }
 
@@ -1931,12 +1962,21 @@ namespace ValveResourceFormat.Renderer
             {
                 // Zero environment maps tells the shaders to use a flat reflection
                 LightingInfo.LightingData.EnvMapSizeConstants = Vector4.Zero;
+
+                // A node that names an environment map the world does not contain reflects nothing, unlike a node that names none
+                foreach (var node in AllNodes)
+                {
+                    var lightingCache = EnableLightingCache(node);
+                    lightingCache.EnvMapIndex = lightingCache.Handshakes.HasCubeMap ? SceneEnvMap.NoEnvMapIndex : 0u;
+                }
+
                 return;
             }
 
             var firstTexture = LightingInfo.EnvMaps.First().EnvMapTexture;
 
-            var isRgbm = LightingInfo.LightmapVersionNumber > 0 && LightingInfo.LightmapGameVersionNumber == 0;
+            var isRgbm = RendererContext.FileLoader.GameInfo.EnvironmentMapsAreRgbm
+                || (LightingInfo.LightmapVersionNumber > 0 && LightingInfo.LightmapGameVersionNumber == 0);
 
             LightingInfo.LightingData.EnvMapSizeConstants = new Vector4(firstTexture.NumMipLevels - 1, firstTexture.Depth, isRgbm ? 1 : 0, 0);
 
@@ -1969,7 +2009,8 @@ namespace ValveResourceFormat.Renderer
                     continue;
                 }
 
-                StaticOctree.Query(envMap.BoundingBox, nodes);
+                StaticSet.Query(envMap.BoundingBox, nodes);
+                DynamicSet.Query(envMap.BoundingBox, nodes);
 
                 foreach (var node in nodes)
                 {
@@ -1990,8 +2031,9 @@ namespace ValveResourceFormat.Renderer
 
             foreach (var node in AllNodes)
             {
-                node.LightingBindPosition = new Vector3(float.NaN);
-                AssignEnvironmentMaps(node, overlapping.GetValueOrDefault(node) ?? []);
+                var lightingCache = EnableLightingCache(node);
+
+                AssignEnvironmentMaps(node, lightingCache, overlapping.GetValueOrDefault(node) ?? []);
             }
         }
 
@@ -2008,17 +2050,38 @@ namespace ValveResourceFormat.Renderer
                 return;
             }
 
-            AssignEnvironmentMaps(node, [.. LightingInfo.EnvMaps.Take(EnvMapArray.MAX_ENVMAPS).Where(envMap => envMap.BoundingBox.Intersects(node.BoundingBox))]);
+            var overlapping = overlappingEnvMaps;
+            overlapping.Clear();
+
+            var envMapCount = Math.Min(LightingInfo.EnvMaps.Count, EnvMapArray.MAX_ENVMAPS);
+
+            for (var i = 0; i < envMapCount; i++)
+            {
+                var envMap = LightingInfo.EnvMaps[i];
+
+                if (envMap.BoundingBox.Intersects(node.BoundingBox))
+                {
+                    overlapping.Add(envMap);
+                }
+            }
+
+            AssignEnvironmentMaps(node, EnableLightingCache(node), overlapping);
         }
 
-        // Where a node samples lighting from: its lighting origin, or else its bounds center
+        private readonly List<SceneEnvMap> overlappingEnvMaps = [];
+
         private static Vector3 LightingPosition(SceneNode node) => node.LightingOrigin ?? node.BoundingBox.Center;
 
-        // Narrows the env maps a node overlaps to the ones it samples, and builds the visibility the shader reads
-        private void AssignEnvironmentMaps(SceneNode node, List<SceneEnvMap> envMaps)
+        // Picks the one environment map a node reflects from the ones it overlaps
+        private void AssignEnvironmentMaps(SceneNode node, SceneNodeLightingCache lightingCache, List<SceneEnvMap> envMaps)
         {
-            var precomputedHandshake = node.CubeMapPrecomputedHandshake;
+            // A moving node picks its lighting from its position again
+            lightingCache.CachedLightingOrigin = null;
+
+            var precomputedHandshake = lightingCache.Handshakes.CubeMap;
             SceneEnvMap? preComputed = default;
+            var handshakeDecided = false;
+            var hasNoEnvMap = false;
 
             if (node.EntityData is { } entityData
                 && LightingInfo.EnvMaps.Find(e => ReferenceEquals(e.EntityData, entityData)) is { } selfEnvMap)
@@ -2026,18 +2089,20 @@ namespace ValveResourceFormat.Renderer
                 envMaps.Clear();
                 envMaps.Add(selfEnvMap);
             }
-            else if (precomputedHandshake > 0)
+            else if (lightingCache.Handshakes.HasCubeMap)
             {
-                if (LightingInfo.LightmapGameVersionNumber == 0 && precomputedHandshake <= LightingInfo.EnvMaps.Count)
+                if (LightingInfo.LightmapGameVersionNumber == 0 && !LightingInfo.EnvMapHandshakes.ContainsKey(precomputedHandshake))
                 {
-                    // SteamVR Home node handshake as envmap index
+                    // The engine only binds an environment map whose handshake the node names, and has none otherwise
                     envMaps.Clear();
-                    envMaps.Add(LightingInfo.EnvMaps[precomputedHandshake - 1]);
+                    hasNoEnvMap = true;
+                    handshakeDecided = true;
                 }
                 else if (LightingInfo.EnvMapHandshakes.TryGetValue(precomputedHandshake, out preComputed))
                 {
                     envMaps.Clear();
                     envMaps.Add(preComputed);
+                    handshakeDecided = true;
                 }
                 else
                 {
@@ -2046,24 +2111,32 @@ namespace ValveResourceFormat.Renderer
 #endif
                 }
             }
+            else if (BindsByHandshake(node))
+            {
+                envMaps.Clear();
+                hasNoEnvMap = true;
+            }
 
-            var lightingOrigin = node.LightingOrigin ?? Vector3.Zero;
-            if (node.LightingOrigin.HasValue)
+            if (node.LightingOrigin is { } lightingOrigin)
             {
                 if (LightingInfo.LightmapGameVersionNumber <= 1)
                 {
-                    envMaps.Clear();
-                    foreach (var envMap in LightingInfo.EnvMaps)
+                    // A handshake match takes precedence over the lighting origin
+                    if (!handshakeDecided)
                     {
-                        if (envMap.BoundingBox.Contains(lightingOrigin))
+                        envMaps.Clear();
+                        foreach (var envMap in LightingInfo.EnvMaps)
                         {
-                            envMaps.Add(envMap);
+                            if (envMap.BoundingBox.Contains(lightingOrigin))
+                            {
+                                envMaps.Add(envMap);
+                            }
                         }
                     }
                 }
                 else if (LightingInfo.LightmapGameVersionNumber >= 2)
                 {
-                    // CS2 Mapping docs say that the lighting origin should point at an exact cubemap.
+                    // A lighting origin within 0.1 units of an env map origin selects only that env map
                     foreach (var envMap in LightingInfo.EnvMaps)
                     {
                         if (Vector3.DistanceSquared(envMap.Transform.Translation, lightingOrigin) < 0.01f)
@@ -2090,9 +2163,23 @@ namespace ValveResourceFormat.Renderer
                 return aDistance.CompareTo(bDistance);
             });
 
-            node.ShaderEnvMapVisibility = envMaps.Count > 0
-                ? default(SceneEnvMap.EnvMapVisibility128).Store(envMaps)
-                : SceneEnvMap.EnvMapVisibility128.Full;
+            // The first entry is the highest priority one, which is the single map the node reflects
+            lightingCache.EnvMapIndex = 0u;
+
+            if (hasNoEnvMap)
+            {
+                lightingCache.EnvMapIndex = SceneEnvMap.NoEnvMapIndex;
+            }
+            else
+            {
+                foreach (var envMap in envMaps)
+                {
+                    if (lightingCache.SetEnvMap(envMap))
+                    {
+                        break;
+                    }
+                }
+            }
 
 #if DEBUG
             if (preComputed != default)
@@ -2109,8 +2196,9 @@ namespace ValveResourceFormat.Renderer
                     return;
                 }
 
-                var vrfDistance = Vector3.Distance(lightingOrigin, vrfComputed.BoundingBox.Center);
-                var preComputedDistance = Vector3.Distance(lightingOrigin, LightingInfo.EnvMapHandshakes[precomputedHandshake].BoundingBox.Center);
+                var debugOrigin = node.LightingOrigin ?? Vector3.Zero;
+                var vrfDistance = Vector3.Distance(debugOrigin, vrfComputed.BoundingBox.Center);
+                var preComputedDistance = Vector3.Distance(debugOrigin, LightingInfo.EnvMapHandshakes[precomputedHandshake].BoundingBox.Center);
 
                 var anyIndex = envMaps.FindIndex(x => x.HandShake == precomputedHandshake);
 
@@ -2133,6 +2221,8 @@ namespace ValveResourceFormat.Renderer
             envMap.WorldToLocal = worldToLocal;
 
             var boundsExtend = new Vector3(SceneEnvMap.BoundsExtend);
+            var projectionBounds = envMap.ProjectionBounds ?? envMap.LocalBoundingBox;
+            var radius = envMap.LocalBoundingBox.Max.X;
 
             envMapBuffer.Data.EnvMaps[index] = new EnvMapData
             {
@@ -2140,6 +2230,9 @@ namespace ValveResourceFormat.Renderer
                 BoxMins = envMap.LocalBoundingBox.Min - boundsExtend,
                 ArrayIndex = (uint)envMap.ArrayIndex,
                 BoxMaxs = envMap.LocalBoundingBox.Max + boundsExtend,
+                ProjectionMins = projectionBounds.Min,
+                InvRadius = radius > 0f ? 1f / radius : 0f,
+                ProjectionMaxs = projectionBounds.Max,
                 InvEdgeWidth = new Vector4(SceneEnvMap.GetInverseEdgeFade(envMap.EdgeFadeDists), 0),
                 Origin = envMap.Transform.Translation,
                 ProjectionType = (uint)envMap.ProjectionMode,
@@ -2229,13 +2322,11 @@ namespace ValveResourceFormat.Renderer
                 DeleteIndirectDrawBuffers();
                 ClutterCuller?.Delete();
                 InstanceBufferGpu?.Delete();
-                ObjectBufferGpu?.Delete();
                 TransformBufferGpu?.Delete();
                 ObjectLodGpu?.Delete();
                 ActiveLodBitsGpu?.Delete();
 
                 InstanceBufferGpu = null;
-                ObjectBufferGpu = null;
                 TransformBufferGpu = null;
                 ObjectLodGpu = null;
                 ActiveLodBitsGpu = null;

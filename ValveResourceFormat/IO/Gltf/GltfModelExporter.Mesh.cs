@@ -120,7 +120,7 @@ public partial class GltfModelExporter
 
     private static Dictionary<string, VertexAttribute>[] CreateVertexBufferAttributes(VBIB vbib, int boneWeightCount, int[]? boneRemapTable = null)
     {
-        return vbib.VertexBuffers.Select((vertexBuffer, vertexBufferIndex) =>
+        return [.. vbib.VertexBuffers.Select((vertexBuffer, vertexBufferIndex) =>
         {
             var attributes = new Dictionary<string, VertexAttribute>();
 
@@ -299,7 +299,8 @@ public partial class GltfModelExporter
                     }
                     else
                     {
-                        weights = [.. Enumerable.Repeat(baseWeights0, (int)vertexBuffer.ElementCount)];
+                        weights = new Vector4[(int)vertexBuffer.ElementCount];
+                        Array.Fill(weights, baseWeights0);
                     }
                 }
 
@@ -349,7 +350,7 @@ public partial class GltfModelExporter
             }
 
             return attributes;
-        }).ToArray();
+        })];
     }
 
     private MeshPrimitive CreateMeshFromDrawCall(KVObject drawCall, Mesh mesh, VBIB vbib, Dictionary<string,
@@ -565,7 +566,6 @@ public partial class GltfModelExporter
         return exportedMaterial;
     }
 
-    // Copied from ValveResourceFormat.Renderer.SceneAggregate.CreateFragments
     private bool AggregateCreateFragments(ModelRoot exportedModel, Scene scene, VModel model, KVObject aggregateSceneObject, string name)
     {
         var embeddedMeshes = model.GetEmbeddedMeshes().ToList();
@@ -811,7 +811,7 @@ public partial class GltfModelExporter
         if (moved.Count * 4 > deltas.Length * 3)
         {
             var bufferView = model.CreateBufferView(3 * sizeof(float) * deltas.Length, 0, BufferMode.ARRAY_BUFFER);
-            new Vector3Array(bufferView.Content).Fill(deltas);
+            deltas.CopyTo(GetContent<Vector3>(bufferView));
             accessor.SetData(bufferView, 0, deltas.Length, AttributeFormat.Float3);
 
             return accessor;
@@ -835,12 +835,9 @@ public partial class GltfModelExporter
     {
         var indices = new int[count];
 
-        var byteCount = count * (int)indexBuffer.ElementSizeInBytes;
-        var byteStart = start * (int)indexBuffer.ElementSizeInBytes;
-
         if (indexBuffer.ElementSizeInBytes == 4)
         {
-            System.Buffer.BlockCopy(indexBuffer.Data, byteStart, indices, 0, byteCount);
+            MemoryMarshal.Cast<byte, int>(indexBuffer.Data).Slice(start, count).CopyTo(indices);
             TensorPrimitives.Add(indices, baseVertex, indices);
         }
         else if (indexBuffer.ElementSizeInBytes == 2)
@@ -872,12 +869,15 @@ public partial class GltfModelExporter
         return attribute.ScaledLightmapUvAccessor;
     }
 
+    private static Span<T> GetContent<T>(BufferView bufferView) where T : struct
+        => MemoryMarshal.Cast<byte, T>(bufferView.Content.AsSpan());
+
     private static Accessor CreateAccessor(ModelRoot exportedModel, float[] values)
     {
         SanitizeNonFinite(values);
 
         var bufferView = exportedModel.CreateBufferView(sizeof(float) * values.Length, 0, BufferMode.ARRAY_BUFFER);
-        new ScalarArray(bufferView.Content).Fill(values);
+        values.CopyTo(GetContent<float>(bufferView));
 
         var accessor = exportedModel.CreateAccessor();
         accessor.SetVertexData(bufferView, 0, values.Length, AttributeFormat.Float1);
@@ -890,7 +890,7 @@ public partial class GltfModelExporter
         SanitizeNonFinite(MemoryMarshal.Cast<Vector2, float>(vectors.AsSpan()));
 
         var bufferView = exportedModel.CreateBufferView(2 * sizeof(float) * vectors.Length, 0, BufferMode.ARRAY_BUFFER);
-        new Vector2Array(bufferView.Content).Fill(vectors);
+        vectors.CopyTo(GetContent<Vector2>(bufferView));
 
         var accessor = exportedModel.CreateAccessor();
         accessor.SetVertexData(bufferView, 0, vectors.Length, AttributeFormat.Float2);
@@ -903,7 +903,7 @@ public partial class GltfModelExporter
         SanitizeNonFinite(MemoryMarshal.Cast<Vector3, float>(vectors.AsSpan()));
 
         var bufferView = exportedModel.CreateBufferView(3 * sizeof(float) * vectors.Length, 0, BufferMode.ARRAY_BUFFER);
-        new Vector3Array(bufferView.Content).Fill(vectors);
+        vectors.CopyTo(GetContent<Vector3>(bufferView));
 
         var accessor = exportedModel.CreateAccessor();
         accessor.SetVertexData(bufferView, 0, vectors.Length, AttributeFormat.Float3);
@@ -916,7 +916,7 @@ public partial class GltfModelExporter
         SanitizeNonFinite(MemoryMarshal.Cast<Vector4, float>(vectors.AsSpan()));
 
         var bufferView = exportedModel.CreateBufferView(4 * sizeof(float) * vectors.Length, 0, BufferMode.ARRAY_BUFFER);
-        new Vector4Array(bufferView.Content).Fill(vectors);
+        vectors.CopyTo(GetContent<Vector4>(bufferView));
 
         var accessor = exportedModel.CreateAccessor();
         accessor.SetVertexData(bufferView, 0, vectors.Length, AttributeFormat.Float4);
@@ -965,7 +965,7 @@ public partial class GltfModelExporter
         }
 
         var bufferView = exportedModel.CreateBufferView(sizeof(ushort) * joints.Length, 4 * sizeof(ushort), BufferMode.ARRAY_BUFFER);
-        joints.CopyTo(MemoryMarshal.Cast<byte, ushort>(((Memory<byte>)bufferView.Content).Span));
+        joints.CopyTo(GetContent<ushort>(bufferView));
 
         accessor.SetVertexData(bufferView, 0, count, new AttributeFormat(DimensionType.VEC4, EncodingType.UNSIGNED_SHORT));
 
@@ -986,13 +986,13 @@ public partial class GltfModelExporter
         if (maxIndex > ushort.MaxValue - 1)
         {
             var intView = model.CreateBufferView(sizeof(int) * indices.Length, 0, BufferMode.ELEMENT_ARRAY_BUFFER);
-            indices.CopyTo(MemoryMarshal.Cast<byte, int>(((Memory<byte>)intView.Content).Span));
+            indices.CopyTo(GetContent<int>(intView));
             accessor.SetIndexData(intView, 0, indices.Length, IndexEncodingType.UNSIGNED_INT);
         }
         else
         {
             var shortView = model.CreateBufferView(sizeof(ushort) * indices.Length, 0, BufferMode.ELEMENT_ARRAY_BUFFER);
-            var shorts = MemoryMarshal.Cast<byte, ushort>(((Memory<byte>)shortView.Content).Span);
+            var shorts = GetContent<ushort>(shortView);
 
             TensorPrimitives.ConvertToUInt16(indices, shorts);
 

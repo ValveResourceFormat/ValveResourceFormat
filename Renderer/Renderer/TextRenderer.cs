@@ -332,9 +332,9 @@ namespace ValveResourceFormat.Renderer
         /// </summary>
         /// <param name="text">String to measure.</param>
         /// <param name="scale">Text scale in pixels-per-em.</param>
-        public static float MeasureTextWidth(string text, float scale) =>
+        public static float MeasureTextWidth(string text, float scale)
             // Same approximation used by CenterHorizontal above: every glyph in this font has the same advance.
-            text.Length * DefaultAdvance * scale;
+            => text.Length * DefaultAdvance * scale;
 
         /// <summary>Flushes all queued text requests to the GPU and renders them for the current frame.</summary>
         /// <param name="camera">Camera providing the viewport dimensions for the orthographic projection.</param>
@@ -424,7 +424,7 @@ namespace ValveResourceFormat.Renderer
                             }
                         }
 
-                        if (c < 33 || c > 126)
+                        if (c is < '!' or > '~')
                         {
                             x += DefaultAdvance * textRenderRequest.Scale;
                             continue;
@@ -470,18 +470,23 @@ namespace ValveResourceFormat.Renderer
             using var textState = GraphicsContext.RenderState.Scope(depthTest: false, blend: true);
 
             shader.Use();
-            shader.SetUniform4x4("transform", Matrix4x4.CreateOrthographicOffCenter(0f, camera.WindowSize.X, camera.WindowSize.Y, 0f, -100f, 100f));
-            shader.SetTexture(0, "msdf", fontTexture);
+            shader.SetUniform("g_matTransform", Matrix4x4.CreateOrthographicOffCenter(0f, camera.WindowSize.X, camera.WindowSize.Y, 0f, -100f, 100f));
+            shader.SetTexture("g_tMsdf", fontTexture);
 
             if (sceneDepth != null)
             {
-                shader.SetTexture((int)ReservedTextureSlots.SceneDepth, "g_tSceneDepth", sceneDepth);
+                shader.SetTexture("g_tSceneDepth", sceneDepth);
             }
 
             shader.SetUniform("g_fRange", TextureRange);
 
             VertexArray.Bind(vao, shader);
-            GL.DrawElements(PrimitiveType.Triangles, letters * 6, DrawElementsType.UnsignedShort, 0);
+
+            for (var firstLetter = 0; firstLetter < letters; firstLetter += QuadIndexBuffer.SharedQuadCount)
+            {
+                var chunkLetters = Math.Min(letters - firstLetter, QuadIndexBuffer.SharedQuadCount);
+                GL.DrawElementsBaseVertex(PrimitiveType.Triangles, chunkLetters * 6, DrawElementsType.UnsignedShort, 0, firstLetter * 4);
+            }
 
             PerfStats.Active.ResumeTriangleCounter();
 

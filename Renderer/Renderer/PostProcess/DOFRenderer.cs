@@ -29,7 +29,7 @@ public class DOFRenderer
     /// <summary>Gets or sets the world-space focal distance from the camera.</summary>
     public float FocalDistance { get; set; } = 100f;
 
-    private readonly float[] Offsets = new float[MAX_DOF_SAMPLES * 4];
+    private readonly Vector4[] Offsets = new Vector4[MAX_DOF_SAMPLES];
 
     /// <summary>Gets or sets a value indicating whether depth-of-field is active.</summary>
     public bool Enabled { get; set; }
@@ -40,31 +40,6 @@ public class DOFRenderer
     public Dof2InputParams CurrentDofParams { get; private set; }
 
     private Shader? DOF;
-
-    /// <summary>Gets or sets the MSAA sample count passed to the DOF resolve shader.</summary>
-    public byte MsaaSamples
-    {
-        get;
-        set
-        {
-            if (field == value)
-            {
-                return;
-            }
-
-            field = value;
-            msaaResolveDof = null;
-        }
-    }
-
-    private Shader? msaaResolveDof;
-
-    /// <summary>
-    /// Gets the MSAA resolve shader variant that encodes circle-of-confusion in the alpha channel, loading
-    /// it on first use and whenever <see cref="MsaaSamples"/> selects a different variant.
-    /// </summary>
-    public Shader MsaaResolveDof
-        => msaaResolveDof ??= RendererContext.ShaderLoader.LoadShader("msaa_resolve", ("D_DOF", 1), ("D_MSAA_SAMPLES", MsaaSamples));
 
     private readonly RendererContext RendererContext;
 
@@ -125,7 +100,7 @@ public class DOFRenderer
 
             SetShaderParams();
 
-            DOF.SetTexture(0, "g_tInputColor_CoC", input);
+            DOF.SetTexture("g_tInputColor_CoC", input);
 
             GL.BindVertexArray(RendererContext.MeshBufferCache.EmptyVAO);
             GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
@@ -142,8 +117,7 @@ public class DOFRenderer
     /// <param name="msaaDepth">The MSAA depth texture used to reconstruct world-space depth.</param>
     public void SetDofResolveShaderUniforms(Shader shader, Camera camera, RenderTexture msaaDepth)
     {
-        // Not the scene's resolved depth, so it goes above the reserved slots like any other per draw texture.
-        shader.SetTexture(RenderMaterial.TextureUnitStart, "g_tSceneDepthMsaa", msaaDepth);
+        shader.SetTexture("g_tSceneDepthMsaa", msaaDepth);
 
         if (!Matrix4x4.Invert(camera.ViewProjectionMatrix, out var invViewProjMatrix))
         {
@@ -206,13 +180,9 @@ public class DOFRenderer
         while (sample < 256 && radius < CurrentDofParams.MaxBlurSize)
         {
             var x = MathF.Cos(angle) * g_vInvRenderTargetDim.X * radius;
-            var y = MathF.Sin(angle) * g_vInvRenderTargetDim.Y * radius;
+            var y = -MathF.Sin(angle) * g_vInvRenderTargetDim.Y * radius;
 
-            var currentSampleIndex = sample * 4;
-            Offsets[currentSampleIndex] = x;
-            Offsets[currentSampleIndex + 1] = y;
-            Offsets[currentSampleIndex + 2] = radius - 0.5f;
-            Offsets[currentSampleIndex + 3] = radius + 0.5f;
+            Offsets[sample] = new Vector4(x, y, radius - 0.5f, radius + 0.5f);
 
             angle += GOLDEN_ANGLE;
             radius += CurrentDofParams.RadScale / radius;
@@ -220,7 +190,7 @@ public class DOFRenderer
             sample++;
         }
 
-        DOF.SetUniform4Array("g_vSampleOffsetsRadMinMax", sample, Offsets);
+        DOF.SetUniform("g_vSampleOffsetsRadMinMax", Offsets.AsSpan(0, sample));
         DOF.SetUniform("g_nSamples", sample);
     }
 }

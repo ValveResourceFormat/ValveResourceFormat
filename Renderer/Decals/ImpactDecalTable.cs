@@ -1,10 +1,6 @@
-using System.Globalization;
-using System.IO;
-using ValveKeyValue;
 using ValveResourceFormat.IO;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
-using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.Renderer.Decals
 {
@@ -157,7 +153,7 @@ namespace ValveResourceFormat.Renderer.Decals
                 {
                     // Entries that name a sprite sheet sequence rather than a material are not supported
                     if (material.EndsWith(".vmat", StringComparison.OrdinalIgnoreCase)
-                        && float.TryParse((string)weight, NumberStyles.Float, CultureInfo.InvariantCulture, out var probability))
+                        && ValueParsing.TryParseFloat((string)weight, out var probability))
                     {
                         options.Add(new DecalOption(material, null, probability));
                     }
@@ -167,9 +163,14 @@ namespace ValveResourceFormat.Renderer.Decals
             }
         }
 
+        public DecalOption[] GetOptions(string? groupName)
+            => !string.IsNullOrEmpty(groupName) && decalGroups.TryGetValue(groupName, out var options) ? options : [];
+
         public DecalOption? PickOption(string? groupName, Random random)
         {
-            if (string.IsNullOrEmpty(groupName) || !decalGroups.TryGetValue(groupName, out var options) || options.Length == 0)
+            var options = GetOptions(groupName);
+
+            if (options.Length == 0)
             {
                 return null;
             }
@@ -215,7 +216,7 @@ namespace ValveResourceFormat.Renderer.Decals
         public string? FindEffect(uint surfacePropertyHash)
             => FindImpact(surfacePropertyHash, static impact => impact.Effect != null).Effect;
 
-        // A surface without what is asked for inherits it through its base surface
+        // A surface that fails the has check inherits from its base surface
         private SurfaceImpact FindImpact(uint surfacePropertyHash, Func<SurfaceImpact, bool> has)
         {
             var name = surfaceNamesByHash.GetValueOrDefault(surfacePropertyHash, "default");

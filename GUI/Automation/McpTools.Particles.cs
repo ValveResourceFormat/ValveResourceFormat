@@ -1,49 +1,63 @@
 #if DEBUG
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using GUI.Types.GLViewers;
 using GUI.Utils;
+using OpenTK.Graphics.OpenGL;
 using OpenTK.Windowing.GraphicsLibraryFramework;
 using ValveResourceFormat.IO;
 using ValveResourceFormat.Particles;
 using ValveResourceFormat.Renderer;
+using ValveResourceFormat.Renderer.Materials;
 using ValveResourceFormat.Renderer.SceneNodes;
 using ValveResourceFormat.ResourceTypes;
-using ValveResourceFormat.Serialization.KeyValues;
+using Windows.Win32;
+using Windows.Win32.Foundation;
+using Windows.Win32.Graphics.Dwm;
+using Windows.Win32.Graphics.Gdi;
+using Windows.Win32.Storage.Xps;
 
 namespace GUI.Automation;
 
 /// <summary>Tools that control simulation time and inspect, place and drive particle systems.</summary>
 internal sealed partial class McpTools
 {
-    private const string ControlPointsDescription = "Control point positions by index from 0 to 63, such as {\"1\": [0, 0, 100]}. Only the position changes. The orientation stays.";
+    private const string ControlPointsDescription = "Control point positions by index, 0 to 63, such as {\"1\": [0, 0, 100]}. Orientations stay.";
     private const int MaxControlPoint = 63;
 
     // Stepped frames are requested in small batches, so a pause that ends the step stops them soon
     private const int StepBatchFrames = 64;
 
+    private VideoRecording? Recording;
+
+    private sealed record CameraKey(Vector3? Position = null, Vector3? Angles = null, Vector3? LookAt = null, float? Fov = null);
+
     /// <summary>The particle systems that spawn_particle added, the only ones set_particles removes. Only the keys are used.</summary>
     private readonly ConditionalWeakTable<ParticleSceneNode, object?> SpawnedParticles = [];
 
-    [Tool("Freeze the simulation in every tab: entities, particles, animation and shader time. Frames still render, so the camera can move and screenshots are repeatable. Particles do not emit while paused, so use step to run them. "
-        + "This freezes time only. Whether a map's entity logic runs at all is the simulation tool's state, the Play and Stop buttons.", Concurrent = true, Redraws = true)]
-    private static object Pause([Description("False to return to real time. This also ends a running step.")] bool paused = true)
+    [Tool("Freeze time in every tab: entities, particles, animation and shader time. Frames still render, so the camera can move and screenshots repeat. Particles do not emit while paused, so use step to run them.", Concurrent = true, Redraws = true)]
+    private static object Pause([Description("False returns to real time and ends a running step.")] bool paused = true)
     {
         AutomationClock.SetPaused(paused);
         return new { Paused = paused };
     }
 
-    [Tool("Pause, advance the simulation of a 3D tab by exactly 'seconds' in fixed frames, and stay paused. A tab reloaded while paused restarts at time zero, so two runs with the same steps match. The seed of a particle system comes from its effect and placement, and each replay continues from the last. So a system restarted in place plays differently each time, unless set_particles pins its seed. Returns the scene time in seconds. If pause ends the step early, the time is less than the full step. "
-        + "A map's entity logic, such as logic_auto and point_template spawns, only runs in the steps after the simulation tool sets it playing.")]
+    [Tool("Pause, advance a 3D tab by exactly 'seconds' in fixed frames, and stay paused. Returns the scene time in seconds, which is short of the full step when pause ended it. A tab reloaded while paused restarts at time zero, so two runs with the same steps match. "
+        + "A particle system restarted in place plays differently each time, unless set_particles pins its seed.")]
     private static async Task<object> Step(
         GLSceneViewer viewer,
         [Description("Seconds to simulate.")][Range(0d, 600d, MinimumIsExclusive = true)] float seconds,
-        [Description("Seconds per simulated frame. Defaults to one entity tick, 1/64.")][Range(0.002, 0.125)] float timestep = 1f / 64f,
+        [Description("Seconds per frame. Defaults to one entity tick, 1/64.")][Range(0.002, 0.125)] float timestep = 1f / 64f,
         CancellationToken cancellationToken = default)
     {
         await ShowForFrames(viewer, readsPixels: false, cancellationToken).ConfigureAwait(false);
@@ -78,12 +92,134 @@ internal sealed partial class McpTools
         return new { Time = viewer.Renderer.Uptime };
     }
 
-    [Tool("Read or set the world simulation of a map tab, as its Play, Pause and Stop buttons do, and return the state once a frame has applied it. "
-        + "Playing from stopped spawns the map's entities again at round start, runs their logic, and walks the camera as the player, with gravity. Stopping puts the world back as it loaded and lifts the camera off the player. Both spawn the entities again, and the map's entities keep their ids. "
-        + "This is apart from pause and step, which freeze or advance time in every tab: a playing world advances only while time runs, so after playing, step to run logic such as logic_auto outputs and point_template spawns.", Redraws = true)]
+    [Tool("Record a video of a 3D tab: for each frame, step the simulation by 'timestep' as step does, and capture the frame as screenshot does, or with 'window' the whole window. ffmpeg on the PATH encodes the frames as libx264 yuv420p, at 1/timestep frames per second. "
+        + "'cameras' moves the camera before each frame, as the camera tool does. With 'finish' false the video stays open, so later calls add frames to it, such as one frame per call while other tools change the scene in between. Returns the frames written so far and the scene time.")]
+    private async Task<object> RecordVideo(
+        GLSceneViewer viewer,
+        [Description("Absolute path of the .mp4 file. While a video is open, only calls with its path add to it.")] string path,
+        [Description("Frames to step and capture in this call. Defaults to the number of 'cameras', or 1.")][Range(1, 36000)] int? frames = null,
+        [Description("Seconds per frame, 1/60 for a 60 fps video. The first call of a video sets its frame rate.")][Range(0.002, 0.125)] float timestep = 1f / 60f,
+        [Description("x264 constant rate factor of the first call of a video. Lower is better quality.")][Range(0, 51)] int crf = 16,
+        [Description("False keeps the video open for more calls. True ends the file.")] bool finish = true,
+        [Description("One camera per frame, each with any of 'position', 'angles', 'look_at' and 'fov' as the camera tool takes them.")] List<CameraKey>? cameras = null,
+        [Description("Capture the visible window frame as PrintWindow shows it, with the 3D view's frame in place of its stale pixels, instead of the 3D view alone. The first call of a video sets it. Each frame then waits on the UI thread.")] bool window = false,
+        [Description("Crop each frame to [x, y, width, height] in pixels from the top left. The first call of a video sets it.")] int[]? region = null,
+        CancellationToken cancellationToken = default)
+    {
+        RequireAbsolute(path, nameof(path));
+
+        if (Recording != null && !string.Equals(Recording.Path, path, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ToolException($"'{Recording.Path}' is still open. Finish it first.");
+        }
+
+        var count = frames ?? cameras?.Count ?? 1;
+
+        if (cameras != null && cameras.Count != count)
+        {
+            throw new ArgumentException($"'cameras' has {cameras.Count} cameras for {count} frames.");
+        }
+
+        if (cameras?.Exists(static key => key.Angles != null && key.LookAt != null) == true)
+        {
+            throw new ArgumentException("Pass 'angles' or 'look_at' in a camera, not both.");
+        }
+
+        await ShowForFrames(viewer, readsPixels: true, cancellationToken).ConfigureAwait(false);
+        var crash = ReportedErrors.NextAsync();
+        var recording = Recording ??= new VideoRecording(path, timestep, crf, window, region);
+
+        var streaming = viewer.RendererContext.TextureStreaming;
+        var streamingMode = streaming.Mode;
+        streaming.Mode = TextureStreamingMode.Immediate;
+        await WithGl(viewer, () => GLFW.SwapInterval(0), cancellationToken).ConfigureAwait(false);
+        var frame = 0;
+        var stepped = false;
+
+        try
+        {
+            // A window frame is captured on the UI thread between two frames
+            var batch = recording.Window ? 1 : StepBatchFrames;
+
+            for (var drawn = 0; drawn < count; drawn += batch)
+            {
+                // Each frame draws a second time without advancing, so occlusion culling and auto exposure use its own camera
+                await DrawShownFrames(viewer, 2 * Math.Min(count - drawn, batch), crash, cancellationToken, BeforeFrame, AfterFrame).ConfigureAwait(false);
+
+                if (recording.Window)
+                {
+                    await OnUi(() => recording.AddWindow(viewer), cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            if (finish)
+            {
+                Recording = null;
+                await recording.Finish().ConfigureAwait(false);
+            }
+        }
+        catch
+        {
+            AutomationClock.SetPaused(true);
+            Recording = null;
+            recording.Dispose();
+            throw;
+        }
+        finally
+        {
+            streaming.Mode = streamingMode;
+            await RestoreWithGl(viewer, () =>
+            {
+                GLFW.SwapInterval(Settings.Config.Vsync);
+                recording.DeletePixelBuffers();
+            }).ConfigureAwait(false);
+        }
+
+        return new { Path = path, recording.Frames, Finished = finish, Time = viewer.Renderer.Uptime };
+
+        void BeforeFrame()
+        {
+            if (stepped)
+            {
+                return;
+            }
+
+            if (cameras?[frame] is { } key)
+            {
+                MoveCamera(viewer, key.Position, key.Angles, key.LookAt, key.Fov);
+            }
+
+            AutomationClock.Step(timestep, timestep);
+        }
+
+        void AfterFrame()
+        {
+            stepped = !stepped;
+
+            if (stepped)
+            {
+                return;
+            }
+
+            if (recording.Window)
+            {
+                recording.ReadView(viewer);
+            }
+            else
+            {
+                recording.Add(viewer, last: frame == count - 1);
+            }
+
+            frame++;
+        }
+    }
+
+    [Tool("Read or set the world simulation of a map tab, as its Play, Pause and Stop buttons do. "
+        + "Playing from stopped spawns the map's entities again at round start, and runs their logic. The camera keeps flying until walk mode is turned on. Stopping puts the world back as it loaded and leaves walk mode. Entities keep their ids. "
+        + "A playing world advances only while time runs. So while the pause tool holds time, step to run logic such as logic_auto outputs and point_template spawns.", Redraws = true)]
     private static async Task<object> Simulation(
         GLWorldViewer viewer,
-        [Description("The state to set. Paused from stopped plays first, so the world spawns and holds. Setting the current state changes nothing. Omit to only read the state.")] GLWorldViewer.SimulationState? state = null,
+        [Description("State to set. Paused from stopped plays first, so the world spawns and holds. Omit to read the state.")] GLWorldViewer.SimulationState? state = null,
         CancellationToken cancellationToken = default)
     {
         if (state == null || state == viewer.Simulation)
@@ -111,7 +247,7 @@ internal sealed partial class McpTools
         viewer.QueueSimulation(request);
         await DrawShownFrames(viewer, 1, crash, cancellationToken).ConfigureAwait(false);
 
-        // Stopping lifts the camera with a fly-out, which would run on scene time
+        // Stopping leaves walk mode with a fly-out, which would run on scene time
         if (state == GLWorldViewer.SimulationState.Stopped)
         {
             await WithGl(viewer, () => viewer.Input.SaveCameraForTransition(transitionDuration: 0f), cancellationToken).ConfigureAwait(false);
@@ -126,14 +262,14 @@ internal sealed partial class McpTools
         return new { State = viewer.Simulation };
     }
 
-    [Tool("Inspect the particle systems of a 3D tab: paused or finished, age in seconds, live particle count including children, and control points. It also lists the renderer classes that are not implemented and so draw nothing.")]
+    [Tool("List the particle systems of a 3D tab. 'age' is in seconds, 'particles' counts the live particles of the system and its children, and 'skipped_renderers' are renderer classes that are not implemented and draw nothing.")]
     private object GetParticles(
         GLSceneViewer viewer,
         [Description("Only systems that this entity plays.")] int? entity = null,
         [Description("Only systems within 'radius' of this world point, nearest first.")] Vector3? near = null,
         [Description("Distance from 'near', in world units.")][Range(0, double.MaxValue)] float radius = 512f,
-        [Description("Maximum number of systems to return.")][Range(1, int.MaxValue)] int limit = 20,
-        [Description("Add the tree of child systems. Each child has its particle count, its age, and the average color, alpha, radius and position of its particles.")] bool tree = false)
+        [Description("Maximum systems to return.")][Range(1, int.MaxValue)] int limit = 20,
+        [Description("Add the tree of child systems, each with its own particle count and the average color, alpha, radius and position of its particles.")] bool tree = false)
     {
         var entities = MapEntities(viewer);
         var data = EntityData(entities, entity);
@@ -164,7 +300,7 @@ internal sealed partial class McpTools
             Paused = Flag(node.IsPaused),
             Finished = Flag(node.IsFinished),
             simulation.RenderState.Age,
-            Particles = CountParticles(simulation),
+            Particles = NonZero(CountParticles(simulation)),
             Position = position,
             ControlPoints = UsedControlPoints(simulation.RenderState),
             SkippedRenderers = node.SkippedRendererClasses.Distinct().ToList(),
@@ -205,7 +341,7 @@ internal sealed partial class McpTools
         return new
         {
             simulation.Name,
-            Particles = particles.Length,
+            Particles = NonZero(particles.Length),
             simulation.RenderState.Age,
             Finished = Flag(simulation.IsFinished()),
             Average = particles.IsEmpty ? null : AverageParticle(particles, toViewerWorld),
@@ -239,16 +375,16 @@ internal sealed partial class McpTools
         };
     }
 
-    [Tool("Add a particle system to a 3D tab, such as an effect on a map. The tab's files supply it. By default it plays once, as an effect dispatched in game does. To put it on the ground of a map, trace down onto the spot and pass the hit position.")]
+    [Tool("Add a particle system to a 3D tab, loaded from the tab's files. It plays once unless 'loop' is true. To put it on the ground of a map, trace down and pass the hit position.")]
     private async Task<object> SpawnParticle(
         GLSceneViewer viewer,
         [Description("Particle system, such as particles/explosions_fx/explosion_basic.vpcf.")] string path,
         [Description("Position of control point 0.")] Vector3? position = null,
         [Description("Orientation of control point 0.")] Vector3? angles = null,
         [Description(ControlPointsDescription)] Dictionary<int, Vector3>? controlPoints = null,
-        [Description("Random seed for every replay, so every run plays the same.")][Range(0, 4095)] int? seed = null,
+        [Description("Random seed pinned for every replay, so every run plays the same.")][Range(0, 4095)] int? seed = null,
         [Description("Restart when finished.")] bool loop = false,
-        [Description("Use its preview control points and preview model, as the particle viewer does, instead of its game configuration.")] bool preview = false,
+        [Description("Use its preview control points and model, as the particle viewer does.")] bool preview = false,
         CancellationToken cancellationToken = default)
     {
         var scene = viewer.Renderer.Scene;
@@ -275,13 +411,13 @@ internal sealed partial class McpTools
             var spawned = new ParticleSceneNode(scene, system, preview: preview)
             {
                 Name = path,
-                LayerName = Scene.ParticlesLayerName,
+                Layers = [WorldLayer.Particles],
                 Loop = loop,
                 Transform = EntityTransformHelper.ToRigidTransformationMatrix(angles ?? Vector3.Zero, position ?? Vector3.Zero),
             };
 
             // The scene holds the preview model beside the system, so the model goes on the system's layer
-            spawned.PreviewModel?.LayerName = spawned.LayerName;
+            spawned.PreviewModel?.Layers = spawned.Layers;
 
             SetUpParticles(spawned, seed, controlPoints, restart: seed != null);
             scene.Add(spawned, true);
@@ -300,14 +436,14 @@ internal sealed partial class McpTools
         };
     }
 
-    [Tool("Change the particle systems in 'nodes', or all systems of a 3D tab. It can pin their random seed, move their control points, restart them, or remove the ones that spawn_particle added. If a map entity drives a control point, the entity resets it on the next frame. The playback buttons of a particle tab are sidebar controls.", Redraws = true)]
+    [Tool("Change the particle systems in 'nodes', or every system of a 3D tab. A map entity that drives a control point resets it on the next frame. The playback buttons of a particle tab are sidebar controls.", Redraws = true)]
     private object SetParticles(
         GLSceneViewer viewer,
         [Description("Particle node ids from spawn_particle or get_particles.")] int[]? nodes = null,
-        [Description("Random seed for every replay from now on. Each child gets its own seed from it. -1 unpins it, so each replay continues the random sequence of the last, as the engine does. The seed applies from the next restart.")][Range(-1, 4095)] int? seed = null,
+        [Description("Random seed pinned for every replay, from the next restart. Each child derives its own from it. -1 unpins it, so each replay continues the random sequence of the last.")][Range(-1, 4095)] int? seed = null,
         [Description(ControlPointsDescription)] Dictionary<int, Vector3>? controlPoints = null,
-        [Description("Restart the systems. Defaults to true when 'seed' is given.")] bool? restart = null,
-        [Description("Remove the systems from the tab. Only systems that spawn_particle added can be removed. Without 'nodes', removes all of them.")] bool remove = false)
+        [Description("Restart the systems. Defaults to true with 'seed'.")] bool? restart = null,
+        [Description("Remove the systems. Only those that spawn_particle added can be removed. Without 'nodes', removes all of them.")] bool remove = false)
     {
         CheckControlPoints(controlPoints);
 
@@ -344,7 +480,7 @@ internal sealed partial class McpTools
                 }
                 else if (nodes != null)
                 {
-                    throw new ToolException($"spawn_particle did not add node {NodeIds.IdOf(node)}, so it cannot be removed. Use hidden_nodes to hide it.");
+                    throw new ToolException($"spawn_particle did not add node {NodeIds.IdOf(node)}, so it cannot be removed.");
                 }
             }
 
@@ -408,28 +544,300 @@ internal sealed partial class McpTools
         }
     }
 
-    [Tool("List the functions of a particle system tab by group, as its sidebar does. Each class shows whether the viewer implements it, and the class it was upgraded from. The list includes classes that the format upgrade removed, and child systems.")]
-    private static Task<object> ListParticleFunctions(GLParticleViewer viewer)
+    /// <summary>
+    /// A video that record_video pipes raw frames into ffmpeg for. A frame of the 3D view is read back on the render
+    /// thread into one of two pixel buffers, and copied out while the next frame renders. A writer thread feeds ffmpeg.
+    /// </summary>
+    private sealed class VideoRecording(string path, float timestep, int crf, bool window, int[]? region) : IDisposable
     {
-        // Reads only what the system loaded with, so it returns a task to run on the thread pool instead of between frames
-        var lists = viewer.functionLists ?? throw new ToolException("The particle system has not loaded yet.");
-        var system = viewer.particleSystem;
+        private readonly BlockingCollection<byte[]> queue = new(boundedCapacity: 3);
+        private readonly ConcurrentBag<byte[]> spare = [];
+        private readonly int[] pixelBuffers = new int[2];
+        private int pendingBuffer;
+        private Process? ffmpeg;
+        private Task<string> errors = Task.FromResult(string.Empty);
+        private Task writer = Task.CompletedTask;
+        private (int Width, int Height) size;
+        private byte[] view = [];
+        private Size viewSize;
 
-        return Task.FromResult<object>(new
+        public string Path => path;
+        public bool Window => window;
+        public int Frames { get; private set; }
+
+        /// <summary>
+        /// Reads back the frame the viewer just drew, on the render thread. The frame read before it is passed on now,
+        /// and with <paramref name="last"/> this one too.
+        /// </summary>
+        public void Add(GLBaseControl viewer, bool last)
         {
-            Groups = GLParticleViewer.FunctionGroups
-                .Where(group => lists.GetValueOrDefault(group.ListName) is { Count: > 0 })
-                .ToDictionary(static group => JsonNamingPolicy.SnakeCaseLower.ConvertName(group.ListName[2..]), group => lists[group.ListName].Select(function => new
+            byte[]? previous;
+            byte[]? current = null;
+
+            using (viewer.MakeCurrent())
+            {
+                var frameSize = viewer.WindowPixelsSize ?? throw new ToolException("The viewer has nothing to capture yet.");
+                CheckSize(frameSize);
+                var length = frameSize.Width * frameSize.Height * 4;
+
+                if (pixelBuffers[0] == 0)
                 {
-                    function.Class,
-                    Status = GLParticleViewer.GetFunctionSupport(function, group.IsSupported),
-                    Was = function.RemovedByUpgrade ? null : function.OriginalClass,
-                }).ToList()),
-            Children = system.GetChildren()
-                .Where(static child => !string.IsNullOrEmpty(child.GetStringProperty("m_ChildRef")))
-                .Select(child => new { Ref = child.GetStringProperty("m_ChildRef"), Disabled = Flag(!system.IsChildEnabled(child)) })
-                .ToList(),
-        });
+                    GL.CreateBuffers(pixelBuffers.Length, pixelBuffers);
+
+                    foreach (var buffer in pixelBuffers)
+                    {
+                        GL.NamedBufferStorage(buffer, length, IntPtr.Zero, BufferStorageFlags.MapReadBit);
+                    }
+                }
+
+                var reading = pixelBuffers[Frames % pixelBuffers.Length];
+                GL.BindBuffer(BufferTarget.PixelPackBuffer, reading);
+                viewer.ReadWindowPixels(0);
+                GL.BindBuffer(BufferTarget.PixelPackBuffer, 0);
+
+                previous = pendingBuffer != 0 ? CopyOut(pendingBuffer, length) : null;
+
+                if (last)
+                {
+                    current = CopyOut(reading, length);
+                }
+
+                pendingBuffer = last ? 0 : reading;
+                Frames++;
+            }
+
+            if (previous != null)
+            {
+                Queue(previous);
+            }
+
+            if (current != null)
+            {
+                Queue(current);
+            }
+        }
+
+        /// <summary>Reads back the frame the viewer just drew, on the render thread, for <see cref="AddWindow"/>.</summary>
+        public unsafe void ReadView(GLBaseControl viewer)
+        {
+            using var lockedGl = viewer.MakeCurrent();
+            var (width, height) = viewer.WindowPixelsSize ?? throw new ToolException("The viewer has nothing to capture yet.");
+
+            if (view.Length != width * height * 4)
+            {
+                view = GC.AllocateUninitializedArray<byte>(width * height * 4);
+            }
+
+            viewSize = new Size(width, height);
+
+            fixed (byte* pixels = view)
+            {
+                viewer.ReadWindowPixels((nint)pixels);
+            }
+        }
+
+        /// <summary>Captures the visible window frame with the frame of <see cref="ReadView"/> over the 3D view, on the UI thread.</summary>
+        public unsafe void AddWindow(GLBaseControl viewer)
+        {
+            var form = Program.MainForm;
+            var hwnd = (HWND)form.Handle;
+            RECT frame;
+            PInvoke.DwmGetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE.DWMWA_EXTENDED_FRAME_BOUNDS, &frame, (uint)sizeof(RECT)).ThrowOnFailure();
+
+            var bounds = form.Bounds;
+            var visible = Rectangle.FromLTRB(frame.left, frame.top, frame.right, frame.bottom);
+            var glControl = viewer.GLControl ?? throw new ToolException("The viewer has nothing to capture yet.");
+            var shown = glControl.RectangleToScreen(glControl.ClientRectangle);
+
+            if (shown.Size != viewSize || !visible.Contains(shown))
+            {
+                throw new ToolException($"The 3D view renders {viewSize.Width}x{viewSize.Height} but shows {shown.Width}x{shown.Height} in the window. set_viewport without a size fits it.");
+            }
+
+            CheckSize((visible.Width, visible.Height));
+
+            using var bitmap = new Bitmap(bounds.Width, bounds.Height, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+
+            using (var graphics = Graphics.FromImage(bitmap))
+            {
+                var dc = graphics.GetHdc();
+
+                try
+                {
+                    if (!PInvoke.PrintWindow(hwnd, (HDC)dc, (PRINT_WINDOW_FLAGS)PInvoke.PW_RENDERFULLCONTENT))
+                    {
+                        throw new ToolException("PrintWindow could not capture the window.");
+                    }
+                }
+                finally
+                {
+                    graphics.ReleaseHdc(dc);
+                }
+            }
+
+            visible.Offset(-bounds.X, -bounds.Y);
+            var pixels = Take(visible.Width * visible.Height * 4);
+            var row = visible.Width * 4;
+            var data = bitmap.LockBits(visible, ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+
+            try
+            {
+                for (var y = 0; y < visible.Height; y++)
+                {
+                    new ReadOnlySpan<byte>((byte*)data.Scan0 + y * data.Stride, row).CopyTo(pixels.AsSpan(y * row));
+                }
+            }
+            finally
+            {
+                bitmap.UnlockBits(data);
+            }
+
+            var viewRow = viewSize.Width * 4;
+            var left = shown.X - frame.left;
+            var top = shown.Y - frame.top;
+
+            for (var y = 0; y < viewSize.Height; y++)
+            {
+                view.AsSpan(y * viewRow, viewRow).CopyTo(pixels.AsSpan((top + y) * row + left * 4));
+            }
+
+            Frames++;
+            Queue(pixels);
+        }
+
+        /// <summary>Deletes the pixel buffers of <see cref="Add"/>, which pass on their last frame before a call ends. Call with the context current.</summary>
+        public void DeletePixelBuffers()
+        {
+            if (pixelBuffers[0] != 0)
+            {
+                GL.DeleteBuffers(pixelBuffers.Length, pixelBuffers);
+                Array.Clear(pixelBuffers);
+                pendingBuffer = 0;
+            }
+        }
+
+        public async Task Finish()
+        {
+            if (ffmpeg != null)
+            {
+                queue.CompleteAdding();
+                await writer.ConfigureAwait(false);
+                await ffmpeg.WaitForExitAsync().ConfigureAwait(false);
+
+                if (ffmpeg.ExitCode != 0)
+                {
+                    throw new ToolException($"ffmpeg failed: {await errors.ConfigureAwait(false)}");
+                }
+
+                ffmpeg.Dispose();
+                ffmpeg = null;
+            }
+
+            Dispose();
+        }
+
+        /// <summary>Ends the video after the frames already queued, without waiting for them.</summary>
+        public void Dispose()
+        {
+            queue.CompleteAdding();
+        }
+
+        private void CheckSize((int Width, int Height) frameSize)
+        {
+            ffmpeg ??= Start(size = frameSize);
+
+            if (frameSize != size)
+            {
+                throw new ToolException($"The frame size changed from {size.Width}x{size.Height} to {frameSize.Width}x{frameSize.Height}. set_viewport can hold it.");
+            }
+        }
+
+        private byte[] Take(int length) => spare.TryTake(out var pixels) && pixels.Length == length ? pixels : GC.AllocateUninitializedArray<byte>(length);
+
+        private unsafe byte[] CopyOut(int buffer, int length)
+        {
+            var pixels = Take(length);
+            var mapped = GL.MapNamedBufferRange(buffer, IntPtr.Zero, length, BufferAccessMask.MapReadBit);
+            new ReadOnlySpan<byte>((void*)mapped, length).CopyTo(pixels);
+            GL.UnmapNamedBuffer(buffer);
+            return pixels;
+        }
+
+        private void Queue(byte[] pixels)
+        {
+            try
+            {
+                queue.Add(pixels);
+            }
+            catch (InvalidOperationException)
+            {
+                throw new ToolException($"ffmpeg stopped reading frames: {(errors.Wait(TimeSpan.FromSeconds(5)) ? errors.Result : string.Empty)}");
+            }
+        }
+
+        private void Write(Stream input)
+        {
+            try
+            {
+                foreach (var pixels in queue.GetConsumingEnumerable())
+                {
+                    input.Write(pixels);
+                    spare.Add(pixels);
+                }
+
+                input.Close();
+            }
+            catch (IOException)
+            {
+                // ffmpeg quit, so adding a frame fails with its error
+                queue.CompleteAdding();
+            }
+        }
+
+        private Process Start((int Width, int Height) frameSize)
+        {
+            var fps = 1d / timestep;
+            var crop = string.Empty;
+
+            if (region != null)
+            {
+                var bounds = RegionBounds(region, frameSize.Width, frameSize.Height, nameof(region));
+                crop = string.Create(CultureInfo.InvariantCulture, $"crop={bounds.Width}:{bounds.Height}:{bounds.Left}:{bounds.Top},");
+            }
+
+            var info = new ProcessStartInfo("ffmpeg")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardInput = true,
+                RedirectStandardError = true,
+            };
+
+            foreach (var argument in (string[])[
+                "-y", "-loglevel", "error",
+                "-f", "rawvideo", "-pix_fmt", "bgra", "-s", $"{frameSize.Width}x{frameSize.Height}", "-framerate", fps.ToString("0.######", CultureInfo.InvariantCulture), "-i", "-",
+                "-vf", $"{crop}crop=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-c:v", "libx264", "-crf", crf.ToString(CultureInfo.InvariantCulture), "-preset", "veryfast", "-g", Math.Round(fps).ToString(CultureInfo.InvariantCulture), "-pix_fmt", "yuv420p",
+                "-movflags", "+faststart", path])
+            {
+                info.ArgumentList.Add(argument);
+            }
+
+            Process process;
+
+            try
+            {
+                process = Process.Start(info)!;
+            }
+            catch (Win32Exception e)
+            {
+                throw new ToolException($"Could not start ffmpeg, which must be on the PATH: {e.Message}");
+            }
+
+            errors = process.StandardError.ReadToEndAsync();
+            writer = Task.Factory.StartNew(() => Write(process.StandardInput.BaseStream), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            return process;
+        }
     }
 }
 #endif

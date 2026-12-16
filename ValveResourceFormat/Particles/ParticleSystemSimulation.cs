@@ -12,7 +12,6 @@ using ValveResourceFormat.Particles.Operators;
 using ValveResourceFormat.Particles.PreEmissionOperators;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
-using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.Particles
 {
@@ -95,11 +94,29 @@ namespace ValveResourceFormat.Particles
             : boundsComputed && boundsValid ? bounds : null;
 
         /// <summary>
-        /// The squared camera distance past which the system is not drawn (<c>m_flMaxDrawDistance</c>),
-        /// or <see cref="float.MaxValue"/> when it draws at any distance. Each system in a tree carries
-        /// its own, so a child can drop out while its parent still draws.
+        /// Whether the system is never culled and adds nothing to its parent's bounds (<c>m_bInfiniteBounds</c>).
+        /// </summary>
+        internal bool HasInfiniteBounds => infiniteBounds;
+
+        /// <summary>The draw distance of a system that asks for the default one.</summary>
+        private const float DefaultMaxDrawDistance = 1e6f;
+
+        /// <summary>
+        /// The squared camera distance from which the system is not drawn (<c>m_flMaxDrawDistance</c>),
+        /// or <see cref="float.MaxValue"/> when it draws at any distance. Only the root of a tree is
+        /// measured, and it culls the whole tree.
         /// </summary>
         public float MaxDrawDistanceSquared { get; }
+
+        /// <summary>
+        /// The squared camera distance from which the system fades out, reaching zero alpha at
+        /// <see cref="MaxDrawDistanceSquared"/> (<c>m_flStartFadeDistance</c>), or
+        /// <see cref="float.MaxValue"/> when it never fades. Only the root of a tree is measured.
+        /// </summary>
+        public float StartFadeDistanceSquared { get; }
+
+        // Distances large enough to overflow when squared count as no limit
+        private static float SquareDistance(float distance) => distance < 1e10f ? distance * distance : float.MaxValue;
 
         /// <summary>
         /// Whether the system is drawn over the screen rather than in the world (<c>m_bScreenSpaceEffect</c>).
@@ -115,28 +132,15 @@ namespace ValveResourceFormat.Particles
         public float DepthSortBias { get; }
 
         /// <summary>
+        /// Control point whose position the system is sorted by among translucent objects
+        /// (<c>m_nSortOverridePositionCP</c>), or -1 to sort by the bounds of the system.
+        /// </summary>
+        public int SortOverridePositionControlPoint { get; }
+
+        /// <summary>
         /// Seconds the system keeps simulating after it was last drawn (<c>m_flNoDrawTimeToGoToSleep</c>).
         /// </summary>
         public float NoDrawTimeToGoToSleep { get; }
-
-        /// <summary>
-        /// Whether the camera is near enough for the system to draw. Measured to the nearest point of
-        /// its bounds rather than to their centre, so a system wide enough to reach the camera is kept
-        /// wherever its centre happens to sit.
-        /// </summary>
-        /// <param name="cameraPosition">The world position to measure from.</param>
-        public bool IsWithinDrawDistance(Vector3 cameraPosition)
-        {
-            if (MaxDrawDistanceSquared == float.MaxValue)
-            {
-                return true;
-            }
-
-            var box = LocalBoundingBox.Translate(MainControlPoint.Position);
-            var nearest = Vector3.Clamp(cameraPosition, box.Min, box.Max);
-
-            return Vector3.DistanceSquared(cameraPosition, nearest) <= MaxDrawDistanceSquared;
-        }
 
         /// <summary>
         /// Set by the drawing layer watching this system, or null when nothing draws it.
@@ -276,7 +280,7 @@ namespace ValveResourceFormat.Particles
         private int skipDepth;
 
         /// <summary>The parent particle events any child of this system emits from.</summary>
-        private ParticleEventType eventListenMask;
+        private readonly ParticleEventType eventListenMask;
 
         /// <inheritdoc cref="eventListenMask"/>
         internal ParticleEventType ListenedEvents => eventListenMask;
@@ -298,7 +302,7 @@ namespace ValveResourceFormat.Particles
 
         /// <summary>Where the next particle id is drawn from, before the seed displaces it.</summary>
         private int particleIdCounter;
-        private ParticleSystemState systemState;
+        private readonly ParticleSystemState systemState;
 
         /// <summary>Builds a runnable system from its definition.</summary>
         /// <param name="particleSystem">The system definition, read through its upgraded tree.</param>
@@ -337,14 +341,35 @@ namespace ValveResourceFormat.Particles
             HitboxesFallBackToRenderBounds = parse.Boolean("m_bShouldHitboxesFallbackToRenderBounds", true);
             HitboxesFallBackToSnapshot = parse.Boolean("m_bShouldHitboxesFallbackToSnapshot", false);
 
-            // Non-positive distances, and ones large enough to overflow when squared, draw at any range.
             var maxDrawDistance = parse.Float("m_flMaxDrawDistance", -1f);
-            MaxDrawDistanceSquared = maxDrawDistance is <= 0f or >= 1e10f
-                ? float.MaxValue
-                : maxDrawDistance * maxDrawDistance;
+            var startFadeDistance = parse.Float("m_flStartFadeDistance", 200000f);
+
+            if (maxDrawDistance == -1f)
+            {
+                maxDrawDistance = DefaultMaxDrawDistance;
+            }
+
+            // Any other non-positive distance draws at any range and never fades
+            if (maxDrawDistance > 0f)
+            {
+                // A negative start fade counts back from the draw distance
+                if (startFadeDistance < 0f)
+                {
+                    startFadeDistance = MathF.Max(0f, maxDrawDistance + startFadeDistance);
+                }
+
+                MaxDrawDistanceSquared = SquareDistance(maxDrawDistance);
+                StartFadeDistanceSquared = SquareDistance(startFadeDistance);
+            }
+            else
+            {
+                MaxDrawDistanceSquared = float.MaxValue;
+                StartFadeDistanceSquared = float.MaxValue;
+            }
 
             IsScreenSpaceEffect = parse.Boolean("m_bScreenSpaceEffect", false);
             DepthSortBias = parse.Float("m_flDepthSortBias", 0f);
+            SortOverridePositionControlPoint = parse.Int32("m_nSortOverridePositionCP", -1);
 
             // A negative time keeps the system awake for practically ever
             var noDrawTimeToGoToSleep = parse.Float("m_flNoDrawTimeToGoToSleep", 8f);
@@ -439,10 +464,11 @@ namespace ValveResourceFormat.Particles
         /// <remarks>A transform named value takes the vector as its position, with no rotation.</remarks>
         public bool SetNamedValue(string name, Vector3 value) => SetNamedValue(name, ParticleNamedValue.FromVector(value));
 
-        /// <inheritdoc cref="SetNamedValue(string, float)"/>
+        /// <inheritdoc cref="SetNamedValue(string, float)" path="/summary"/>
         /// <param name="name">The named value, as the definition's <c>m_NamedValueLocals</c> or its inputs name it.</param>
         /// <param name="position">The transform's position.</param>
         /// <param name="rotation">The transform's rotation. A vector named value takes only the position.</param>
+        /// <inheritdoc cref="SetNamedValue(string, float)" path="/returns"/>
         public bool SetNamedValue(string name, Vector3 position, Quaternion rotation)
             => SetNamedValue(name, ParticleNamedValue.FromTransform(position, rotation));
 
@@ -476,9 +502,9 @@ namespace ValveResourceFormat.Particles
         }
 
         /// <summary>
-        /// Seeds this system and its children, starts their draws over and rebuilds every function's
-        /// state from it. Every entry of <c>m_Children</c> steps the seed by 129, including entries that
-        /// are skipped, so the child in slot n takes the seed 129 * (n + 1) above it and this system the
+        /// Seeds this system and its children, starts their draws over and rebuilds the state of every
+        /// function from the seed. Every entry of <c>m_Children</c> steps the seed by 129, including
+        /// skipped entries. The child in slot n takes seed + 129 * (n + 1) and this system takes the
         /// step after the last slot. A new system is seeded from its name rather than the clock, so
         /// instances of one effect play out alike unless each is seeded apart, such as from where it is
         /// placed.
@@ -512,6 +538,7 @@ namespace ValveResourceFormat.Particles
             }
 
             systemState.Random.Start(ChildSeed(seed, childSlotCount - 1), counter);
+            systemState.ThreadRandom = new();
             particleIdCounter = 0;
         }
 

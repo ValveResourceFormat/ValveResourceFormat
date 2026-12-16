@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
+using ValveResourceFormat.Serialization.VfxEval;
 using static ValveResourceFormat.Renderer.Shaders.ShaderLoader;
 
 namespace ValveResourceFormat.Renderer.Shaders
@@ -56,14 +57,28 @@ namespace ValveResourceFormat.Renderer.Shaders
         [GeneratedRegex(@"^in\s+[a-z0-9]+\s+(?<Name>[A-Za-z_][A-Za-z0-9_]*)\s*;", RegexOptions.Multiline)]
         private static partial Regex RegexVertexAttribute();
 
-        // A declaration that places itself, which the allocation has to work around rather than stamp
+        // A declaration with an explicit location, which the allocation keeps instead of stamping
         [GeneratedRegex(@"^layout\s*\(\s*location\s*=\s*(?<Location>[0-9]+)\s*\)\s*in\s+[a-z0-9]+\s+(?<Name>[A-Za-z_][A-Za-z0-9_]*)\s*;", RegexOptions.Multiline)]
         private static partial Regex RegexLocatedVertexAttribute();
 
+        // [type] name = value, the statement of an expressions block
+        [GeneratedRegex(@"^\s*(?:[A-Za-z_][A-Za-z0-9_]*\s+)?(?<Name>[A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)(?<Value>.*)$", RegexOptions.Singleline)]
+        private static partial Regex RegexExpressionStatement();
+
+        [GeneratedRegex("//[^\n]*")]
+        private static partial Regex RegexLineComment();
+
+        // type name(, the start of a function definition in an expressions block
+        [GeneratedRegex(@"\G\s*[A-Za-z_][A-Za-z0-9_]*\s+[A-Za-z_][A-Za-z0-9_]*\s*\(")]
+        private static partial Regex RegexExpressionFunction();
+
+        [GeneratedRegex(@"[A-Za-z_][A-Za-z0-9_]*")]
+        private static partial Regex RegexIdentifier();
+
         /// <summary>
         /// Writes each attribute's location into its declaration, once every declaration in the shader is
-        /// known. A custom attribute takes a slot this set leaves free, so a vertex struct declaring the same
-        /// set reaches the same numbers without either side naming one.
+        /// known. A custom attribute takes a slot that the declared attributes leave free. A vertex struct
+        /// declaring the same attributes gets the same locations, so neither side names one.
         /// </summary>
         private static string StampAttributeLocations(string source, HashSet<string> declaredAttributes)
         {
@@ -93,14 +108,43 @@ namespace ValveResourceFormat.Renderer.Shaders
         /// <returns>The preprocessed GLSL source text ready for driver compilation.</returns>
         public string PreprocessShader(string shaderFile, ParsedShaderData parsedData)
         {
-            var sourceFileNumber = parsedData.SourceFiles.Count;
-            var resolvedIncludes = new HashSet<string>(4);
             var isVertexStage = GetTypeFromFileName(shaderFile) == ShaderProgramType.Vertex;
-            var declaredAttributes = new HashSet<string>(StringComparer.Ordinal);
+            var preprocessor = new ShaderPreprocessor(builder, parsedData, isVertexStage);
 
-            var uniformAliases = new Dictionary<string, string>(0);
+            // simulate first time compile
+            // builder.Append($"// {Guid.CreateVersion7()}");
 
-            void AppendLineNumber(int a, int b)
+            preprocessor.LoadShaderString(shaderFile, null);
+
+            return preprocessor.DeclaredAttributes.Count > 0 ? StampAttributeLocations(builder.ToString(), preprocessor.DeclaredAttributes) : builder.ToString();
+        }
+
+        /// <summary>
+        /// Appends a shader file and the files it includes to the builder, collecting what they declare.
+        /// </summary>
+        private sealed class ShaderPreprocessor(StringBuilder builder, ParsedShaderData parsedData, bool isVertexStage)
+        {
+            // The line state of one source file, which an include interrupts
+            private sealed class SourceFile(string name, int number)
+            {
+                public string Name { get; } = name;
+                public int Number { get; } = number;
+                public int LineNumber { get; set; } = 1;
+                public Match? GenericHeader { get; set; }
+                public List<string> GenericLines { get; } = [];
+                public StringBuilder? ExpressionBlock { get; set; }
+                public int ExpressionBlockLine { get; set; }
+#if DEBUG
+                public List<string> Lines { get; } = [];
+#endif
+            }
+
+            private readonly HashSet<string> resolvedIncludes = new(4);
+            private readonly Dictionary<string, string> uniformAliases = new(0);
+
+            public HashSet<string> DeclaredAttributes { get; } = new(StringComparer.Ordinal);
+
+            private void AppendLineNumber(int a, int b)
             {
                 builder.Append("#line ");
                 builder.Append(a.ToString(CultureInfo.InvariantCulture));
@@ -109,10 +153,7 @@ namespace ValveResourceFormat.Renderer.Shaders
                 builder.Append('\n');
             }
 
-            // simulate first time compile
-            // builder.Append($"// {Guid.CreateVersion7()}");
-
-            void LoadShaderString(string shaderFileToLoad, string? parentFile, bool isInclude)
+            public void LoadShaderString(string shaderFileToLoad, string? parentFile)
             {
                 if (parentFile != null)
                 {
@@ -136,254 +177,533 @@ namespace ValveResourceFormat.Renderer.Shaders
 
                 using var stream = GetShaderStream(shaderFileToLoad);
                 using var reader = new StreamReader(stream);
-                string? line;
-                var lineNum = 1;
-                var currentSourceFileNumber = sourceFileNumber++;
+                var file = new SourceFile(shaderFileToLoad, parsedData.SourceFiles.Count);
                 parsedData.SourceFiles.Add(shaderFileToLoad);
 
 #if DEBUG
-                var currentSourceLines = new List<string>();
-                parsedData.SourceFileLines.Add(currentSourceLines);
+                parsedData.SourceFileLines.Add(file.Lines);
 #endif
 
                 builder.EnsureCapacity(builder.Length + (int)stream.Length);
 
-                Match? genericHeader = null;
-                List<string> genericLines = [];
+                string? line;
 
                 while ((line = reader.ReadLine()) != null)
                 {
-                    lineNum++;
-
-#if DEBUG
-                    if (!line.All(static c => char.IsAscii(c)))
-                    {
-                        // At least on nvidia, trying to compile GLSL with non ascii characters will throw bizarre errors like
-                        // wrong #line source-line error, or EOF.
-                        throw new ShaderCompilerException($"Line {lineNum} in '{shaderFileToLoad}' contains non-ASCII characters.");
-                    }
-#endif
-
-                    if (lineNum == 2)
-                    {
-                        if (line != ExpectedShaderVersion)
-                        {
-                            throw new ShaderCompilerException($"First line must be '{ExpectedShaderVersion}' in '{shaderFileToLoad}'");
-                        }
-
-#if DEBUG
-                        currentSourceLines.Add($"// :VrfPreprocessed {line}");
-#endif
-
-                        builder.Append('\n');
-
-                        AppendLineNumber(lineNum, currentSourceFileNumber);
-
-                        // We add #version even in includes so that they can be compiled individually for better editing experience
-                        // Skip #version for main shader - will be prepended in header
-                        continue;
-                    }
-
-#if DEBUG
-                    currentSourceLines.Add(line);
-#endif
-
-                    {
-                        // Generic functions are held back until their closing brace, then written out per type
-                        var genericMatch = RegexGenericFunction().Match(line);
-
-                        if (genericMatch.Success || genericHeader != null)
-                        {
-                            genericHeader ??= genericMatch;
-                            genericLines.Add(line.Trim());
-
-                            if (line.StartsWith('}'))
-                            {
-                                genericLines[0] = string.Concat(genericHeader.Groups["Head"].Value, genericHeader.Groups["Tail"].Value);
-
-                                var function = string.Join('\n', genericLines);
-                                var parameter = $@"\b{genericHeader.Groups["Parameter"].Value}\b";
-
-                                foreach (var type in GenericFloatTypes)
-                                {
-                                    AppendLineNumber(lineNum - genericLines.Count, currentSourceFileNumber);
-                                    builder.Append(Regex.Replace(function, parameter, type)).Append('\n');
-                                }
-
-                                AppendLineNumber(lineNum, currentSourceFileNumber);
-                                genericHeader = null;
-                                genericLines.Clear();
-                            }
-
-                            continue;
-                        }
-
-                        line = line.Trim(); // we will be outputting trimmed lines to compile too
-
-                        if (line == IgnoreMaterialDataPragma)
-                        {
-                            parsedData.IgnoreMaterialData = true;
-                            continue;
-                        }
-
-                        // Includes
-                        var match = RegexInclude().Match(line);
-
-                        if (match.Success)
-                        {
-                            // Recursively append included shaders
-
-                            var includeName = match.Groups["IncludeName"].Value;
-
-                            AppendLineNumber(1, sourceFileNumber);
-                            LoadShaderString(includeName, shaderFileToLoad, isInclude: true);
-                            AppendLineNumber(lineNum, currentSourceFileNumber);
-
-                            continue;
-                        }
-
-                        // Defines
-                        match = RegexDefine().Match(line);
-
-                        if (match.Success)
-                        {
-                            var defineName = match.Groups["ParamName"].Value;
-                            var defaultValueStr = match.Groups["DefaultValue"].Value;
-                            var value = byte.Parse(defaultValueStr, CultureInfo.InvariantCulture);
-
-                            if (defineName.StartsWith(RenderModeDefinePrefix, StringComparison.Ordinal))
-                            {
-                                var renderMode = defineName[RenderModeDefinePrefix.Length..];
-
-                                parsedData.RenderModes.Add(renderMode);
-
-                                value = RenderModes.GetOrAddShaderId(renderMode);
-
-                                builder.Append("#define ");
-                                builder.Append(defineName);
-                                builder.Append(' ');
-                                builder.Append(value.ToString(CultureInfo.InvariantCulture));
-                                builder.Append(" // :VrfPreprocessed\n");
-
-                                continue;
-                            }
-
-                            // Defines are removed from source code and will be prepended later
-                            if (!parsedData.Defines.TryAdd(defineName, value))
-                            {
-                                // Defines can be shared between vert and frag
-                                if (parsedData.Defines[defineName] != value)
-                                {
-                                    throw new ShaderCompilerException($"Line {lineNum} in '{shaderFileToLoad}' contains a duplicate define '{defineName}' with different default value");
-                                }
-                            }
-
-                            continue;
-                        }
-
-                        match = RegexExtension().Match(line);
-
-                        if (match.Success)
-                        {
-                            parsedData.Extensions.Add(line);
-
-                            builder.Append("// :VrfHoisted ");
-                            builder.Append(line);
-                            builder.Append('\n');
-                            continue;
-                        }
-
-                        match = RegexUniformAlias().Match(line);
-
-                        if (match.Success)
-                        {
-                            uniformAliases[match.Groups["From"].Value] = match.Groups["To"].Value;
-                        }
-
-                        // sRGB uniforms or samplers
-                        match = RegexUniform().Match(line);
-                        if (match.Success)
-                        {
-                            var uniformType = match.Groups["Type"].Value;
-                            var uniformName = match.Groups["Name"].Value;
-
-                            if (uniformAliases.TryGetValue(uniformName, out var aliasedName))
-                            {
-                                uniformName = aliasedName;
-                            }
-
-                            parsedData.Uniforms.Add(uniformName);
-
-                            if (uniformType.StartsWith("sampler", StringComparison.Ordinal) && MaterialLoader.IsReservedTexture(uniformName))
-                            {
-                                parsedData.ReservedTextures.Add(uniformName);
-                            }
-
-                            if (match.Groups["SrgbRead"].Success)
-                            {
-                                parsedData.SrgbUniforms.Add(uniformName);
-                            }
-                            if (match.Groups["SamplerUserConfig"].Success)
-                            {
-                                parsedData.SamplerUserConfigUniforms.Add(uniformName);
-                            }
-                            if (match.Groups["RepresentativeTexture"].Success)
-                            {
-                                if (parsedData.RepresentativeTexture != null && parsedData.RepresentativeTexture != uniformName)
-                                {
-                                    throw new ShaderCompilerException($"Line {lineNum} in '{shaderFileToLoad}' marks '{uniformName}' as the representative texture, but '{parsedData.RepresentativeTexture}' already is");
-                                }
-
-                                parsedData.RepresentativeTexture = uniformName;
-                            }
-
-                            if (!match.Groups["Array"].Success
-                            && IsPackableUniformName(uniformName)
-                            && GlobalsLayout.TryGetType(uniformType, out var constantType))
-                            {
-                                var defaultGroup = match.Groups["Default"];
-
-                                parsedData.GlobalsDeclarations.Add(new GlobalsDeclaration(uniformName, constantType,
-                                    defaultGroup.Success ? defaultGroup.Value : null, match.Groups["SrgbRead"].Success));
-
-                                builder.Append("// :VrfPacked ");
-                                builder.Append(line);
-                                builder.Append('\n');
-                                continue;
-                            }
-                        }
-
-                        // Collected now, located once the whole declaring set is known
-                        if (isVertexStage)
-                        {
-                            match = RegexVertexAttribute().Match(line);
-
-                            if (match.Success)
-                            {
-                                declaredAttributes.Add(match.Groups["Name"].Value);
-                            }
-                        }
-                    }
-
-                    builder.Append(line);
-                    builder.Append('\n');
-
-                    if (line.Contains("#endif", StringComparison.Ordinal))
-                    {
-                        // Fix an issue where #include is inside of an #if, which messes up line numbers
-                        AppendLineNumber(lineNum, currentSourceFileNumber);
-                    }
+                    ProcessLine(file, line);
                 }
 
-                if (genericHeader != null)
+                if (file.GenericHeader != null)
                 {
-                    throw new ShaderCompilerException($"Generic function '{genericHeader.Groups["Head"].Value}' in '{shaderFileToLoad}' has no closing brace at the start of a line");
+                    throw new ShaderCompilerException($"Generic function '{file.GenericHeader.Groups["Head"].Value}' in '{shaderFileToLoad}' has no closing brace at the start of a line");
+                }
+
+                if (file.ExpressionBlock != null)
+                {
+                    throw new ShaderCompilerException($"Expressions block in '{shaderFileToLoad}' has no closing '{ExpressionBlockEnd}'");
                 }
             }
 
-            LoadShaderString(shaderFile, null, isInclude: false);
+            private void ProcessLine(SourceFile file, string line)
+            {
+                file.LineNumber++;
 
-            return declaredAttributes.Count > 0 ? StampAttributeLocations(builder.ToString(), declaredAttributes) : builder.ToString();
+#if DEBUG
+                if (!Ascii.IsValid(line))
+                {
+                    // At least on nvidia, trying to compile GLSL with non ascii characters will throw bizarre errors like
+                    // wrong #line source-line error, or EOF.
+                    throw new ShaderCompilerException($"Line {file.LineNumber} in '{file.Name}' contains non-ASCII characters.");
+                }
+#endif
+
+                if (file.LineNumber == 2)
+                {
+                    if (line != ExpectedShaderVersion)
+                    {
+                        throw new ShaderCompilerException($"First line must be '{ExpectedShaderVersion}' in '{file.Name}'");
+                    }
+
+#if DEBUG
+                    file.Lines.Add($"// :VrfPreprocessed {line}");
+#endif
+
+                    builder.Append('\n');
+
+                    AppendLineNumber(file.LineNumber, file.Number);
+
+                    // We add #version even in includes so that they can be compiled individually for better editing experience
+                    // Skip #version for main shader - will be prepended in header
+                    return;
+                }
+
+#if DEBUG
+                file.Lines.Add(line);
+#endif
+
+                if (TryCollectExpressionBlock(file, line))
+                {
+                    return;
+                }
+
+                // Generic functions are held back until their closing brace, then written out per type
+                var genericMatch = RegexGenericFunction().Match(line);
+
+                if (genericMatch.Success || file.GenericHeader != null)
+                {
+                    AppendGenericFunctionLine(file, genericMatch, line);
+                    return;
+                }
+
+                line = line.Trim(); // we will be outputting trimmed lines to compile too
+
+                if (line == IgnoreMaterialDataPragma)
+                {
+                    parsedData.IgnoreMaterialData = true;
+                    return;
+                }
+
+                if (TryLoadInclude(file, line))
+                {
+                    return;
+                }
+
+                if (TryAddDefine(file, line))
+                {
+                    return;
+                }
+
+                if (TryHoistExtension(line))
+                {
+                    return;
+                }
+
+                var aliasMatch = RegexUniformAlias().Match(line);
+
+                if (aliasMatch.Success)
+                {
+                    uniformAliases[aliasMatch.Groups["From"].Value] = aliasMatch.Groups["To"].Value;
+                }
+
+                if (TryPackUniform(file, line))
+                {
+                    return;
+                }
+
+                // Collected now, located once the whole declaring set is known
+                if (isVertexStage)
+                {
+                    var attributeMatch = RegexVertexAttribute().Match(line);
+
+                    if (attributeMatch.Success)
+                    {
+                        DeclaredAttributes.Add(attributeMatch.Groups["Name"].Value);
+                    }
+                }
+
+                builder.Append(line);
+                builder.Append('\n');
+
+                if (line.Contains("#endif", StringComparison.Ordinal))
+                {
+                    // Fix an issue where #include is inside of an #if, which messes up line numbers
+                    AppendLineNumber(file.LineNumber, file.Number);
+                }
+            }
+
+            // Assignments of uniforms computed per material, after the declarations they read
+            private const string ExpressionBlockStart = "/* Expressions";
+            private const string ExpressionBlockEnd = "*/";
+
+            // Collects the lines of an expressions block, and returns whether the line was part of one
+            private bool TryCollectExpressionBlock(SourceFile file, string line)
+            {
+                var trimmed = line.AsSpan().Trim();
+
+                if (file.ExpressionBlock == null)
+                {
+                    if (!trimmed.SequenceEqual(ExpressionBlockStart))
+                    {
+                        return false;
+                    }
+
+                    file.ExpressionBlock = new StringBuilder(256);
+                    file.ExpressionBlockLine = file.LineNumber + 1;
+                }
+                else if (trimmed.SequenceEqual(ExpressionBlockEnd))
+                {
+                    // Both stages see a block in a shared include
+                    if (!parsedData.ExpressionBlocks.Exists(block => block.File == file.Name && block.Line == file.ExpressionBlockLine))
+                    {
+                        parsedData.ExpressionBlocks.Add(new(file.ExpressionBlock.ToString(), file.Name, file.ExpressionBlockLine));
+                    }
+
+                    file.ExpressionBlock = null;
+                }
+                else
+                {
+                    file.ExpressionBlock.Append(line).Append('\n');
+                }
+
+                // Blank lines keep the line numbers of the GLSL source
+                builder.Append('\n');
+                return true;
+            }
+
+            private void AppendGenericFunctionLine(SourceFile file, Match genericMatch, string line)
+            {
+                var header = file.GenericHeader ?? genericMatch;
+                file.GenericHeader = header;
+                file.GenericLines.Add(line.Trim());
+
+                if (!line.StartsWith('}', StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                var genericLines = file.GenericLines;
+                genericLines[0] = string.Concat(header.Groups["Head"].Value, header.Groups["Tail"].Value);
+
+                var function = string.Join('\n', genericLines);
+                var parameter = $@"\b{header.Groups["Parameter"].Value}\b";
+
+                foreach (var type in GenericFloatTypes)
+                {
+                    AppendLineNumber(file.LineNumber - genericLines.Count, file.Number);
+                    builder.Append(Regex.Replace(function, parameter, type)).Append('\n');
+                }
+
+                AppendLineNumber(file.LineNumber, file.Number);
+                file.GenericHeader = null;
+                genericLines.Clear();
+            }
+
+            private bool TryLoadInclude(SourceFile file, string line)
+            {
+                var match = RegexInclude().Match(line);
+
+                if (!match.Success)
+                {
+                    return false;
+                }
+
+                // Recursively append included shaders
+                var includeName = match.Groups["IncludeName"].Value;
+
+                AppendLineNumber(1, parsedData.SourceFiles.Count);
+                LoadShaderString(includeName, file.Name);
+                AppendLineNumber(file.LineNumber, file.Number);
+
+                return true;
+            }
+
+            private bool TryAddDefine(SourceFile file, string line)
+            {
+                var match = RegexDefine().Match(line);
+
+                if (!match.Success)
+                {
+                    return false;
+                }
+
+                var defineName = match.Groups["ParamName"].Value;
+                var defaultValueStr = match.Groups["DefaultValue"].Value;
+                var value = byte.Parse(defaultValueStr, CultureInfo.InvariantCulture);
+
+                if (defineName.StartsWith(RenderModeDefinePrefix, StringComparison.Ordinal))
+                {
+                    var renderMode = defineName[RenderModeDefinePrefix.Length..];
+
+                    parsedData.RenderModes.Add(renderMode);
+
+                    value = RenderModes.GetOrAddShaderId(renderMode);
+
+                    builder.Append("#define ");
+                    builder.Append(defineName);
+                    builder.Append(' ');
+                    builder.Append(value.ToString(CultureInfo.InvariantCulture));
+                    builder.Append(" // :VrfPreprocessed\n");
+
+                    return true;
+                }
+
+                // Defines are removed from source code and will be prepended later
+                if (!parsedData.Defines.TryAdd(defineName, value))
+                {
+                    // Defines can be shared between vert and frag
+                    if (parsedData.Defines[defineName] != value)
+                    {
+                        throw new ShaderCompilerException($"Line {file.LineNumber} in '{file.Name}' contains a duplicate define '{defineName}' with different default value");
+                    }
+                }
+
+                return true;
+            }
+
+            private bool TryHoistExtension(string line)
+            {
+                if (!RegexExtension().IsMatch(line))
+                {
+                    return false;
+                }
+
+                parsedData.Extensions.Add(line);
+
+                builder.Append("// :VrfHoisted ");
+                builder.Append(line);
+                builder.Append('\n');
+
+                return true;
+            }
+
+            /// <summary>Records a uniform declaration, and returns whether it was packed into the globals block.</summary>
+            private bool TryPackUniform(SourceFile file, string line)
+            {
+                // sRGB uniforms or samplers
+                var match = RegexUniform().Match(line);
+
+                if (!match.Success)
+                {
+                    return false;
+                }
+
+                var uniformType = match.Groups["Type"].Value;
+                var uniformName = match.Groups["Name"].Value;
+
+                if (uniformAliases.TryGetValue(uniformName, out var aliasedName))
+                {
+                    uniformName = aliasedName;
+                }
+
+                parsedData.Uniforms.Add(uniformName);
+
+                if (uniformType.StartsWith("sampler", StringComparison.Ordinal) && MaterialLoader.IsReservedTexture(uniformName))
+                {
+                    parsedData.ReservedTextures.Add(uniformName);
+                }
+
+                if (match.Groups["SrgbRead"].Success)
+                {
+                    parsedData.SrgbUniforms.Add(uniformName);
+                }
+                if (match.Groups["SamplerUserConfig"].Success)
+                {
+                    parsedData.SamplerUserConfigUniforms.Add(uniformName);
+                }
+                if (match.Groups["RepresentativeTexture"].Success)
+                {
+                    if (parsedData.RepresentativeTexture != null && parsedData.RepresentativeTexture != uniformName)
+                    {
+                        throw new ShaderCompilerException($"Line {file.LineNumber} in '{file.Name}' marks '{uniformName}' as the representative texture, but '{parsedData.RepresentativeTexture}' already is");
+                    }
+
+                    parsedData.RepresentativeTexture = uniformName;
+                }
+
+                var arrayText = match.Groups["Array"].Value;
+                var typeBracket = uniformType.IndexOf('[', StringComparison.Ordinal);
+
+                if (typeBracket >= 0)
+                {
+                    arrayText = uniformType[typeBracket..];
+                    uniformType = uniformType[..typeBracket];
+                }
+
+                if (!IsPackableUniformName(uniformName)
+                || !GlobalsLayout.TryGetType(uniformType, out var constantType))
+                {
+                    return false;
+                }
+
+                var defaultGroup = match.Groups["Default"];
+                var arrayLength = 0;
+
+                if (arrayText.Length > 0)
+                {
+                    arrayLength = ParseArrayLength(uniformName, arrayText, constantType, defaultGroup.Success);
+                }
+
+                parsedData.GlobalsDeclarations.Add(new GlobalsDeclaration(uniformName, constantType,
+                    defaultGroup.Success ? defaultGroup.Value : null, match.Groups["SrgbRead"].Success, arrayLength));
+
+                builder.Append("// :VrfPacked ");
+                builder.Append(line);
+                builder.Append('\n');
+
+                return true;
+            }
+
+            private static int ParseArrayLength(string uniformName, string arrayText, GlobalsType type, bool hasInitializer)
+            {
+                // A vec4 element's std140 stride equals its size, so the array packs with no padding
+                if (type != GlobalsType.Vec4)
+                {
+                    throw new ShaderCompilerException($"Uniform array '{uniformName}' has element type '{GlobalsLayout.GetGlslName(type)}', only vec4 arrays can be packed");
+                }
+
+                if (hasInitializer)
+                {
+                    throw new ShaderCompilerException($"Uniform array '{uniformName}' cannot have an initializer");
+                }
+
+                var length = arrayText.AsSpan(1, arrayText.Length - 2).Trim();
+
+                if (!int.TryParse(length, NumberStyles.None, CultureInfo.InvariantCulture, out var arrayLength) || arrayLength <= 0)
+                {
+                    throw new ShaderCompilerException($"Uniform array '{uniformName}' needs a literal positive length, got '{arrayText}'");
+                }
+
+                return arrayLength;
+            }
+        }
+
+        /// <summary>Compiles the expressions blocks into <see cref="ParsedShaderData.Expressions"/> and <see cref="ParsedShaderData.ExpressionInputs"/>.</summary>
+        /// <param name="parsedData">The parsed stages of the shader, with the uniforms they declare.</param>
+        public static void CompileExpressions(ParsedShaderData parsedData)
+        {
+            List<GlobalsDeclaration> inputs = [];
+            var functions = new StringBuilder();
+            var blocks = parsedData.ExpressionBlocks.ConvertAll(block => (block, Statements: ParseExpressionStatements(block, inputs, functions)));
+            var functionSource = functions.ToString();
+
+            foreach (var (block, statements) in blocks)
+            {
+                for (var i = 0; i < statements.Count; i++)
+                {
+                    var (name, value, line) = statements[i];
+
+                    if (!parsedData.Uniforms.Contains(name))
+                    {
+                        continue;
+                    }
+
+                    var source = string.Concat(functionSource, GetLocalsReadBy(statements, i, parsedData.Uniforms), value);
+
+                    try
+                    {
+                        if (!parsedData.Expressions.TryAdd(name, VfxEvalCompiler.Compile(source)))
+                        {
+                            throw new InvalidDataException($"'{name}' is assigned twice");
+                        }
+                    }
+                    catch (InvalidDataException e)
+                    {
+                        throw new ShaderCompilerException($"Line {line} in '{block.File}': {e.Message}");
+                    }
+                }
+            }
+
+            parsedData.ExpressionInputs = GlobalsLayout.Build(inputs);
+        }
+
+        private static List<(string Name, string Value, int Line)> ParseExpressionStatements(ExpressionBlock block, List<GlobalsDeclaration> inputs,
+            StringBuilder functions)
+        {
+            List<(string Name, string Value, int Line)> statements = [];
+
+            // Comments go, their line breaks stay
+            var source = RegexLineComment().Replace(block.Source, string.Empty);
+            var line = block.Line;
+            var start = 0;
+
+            while (start < source.Length)
+            {
+                // Definitions are compiled with every statement, the compiler inlines them where called
+                if (RegexExpressionFunction().IsMatch(source, start))
+                {
+                    var close = source.IndexOf('}', start, StringComparison.Ordinal);
+
+                    if (close < 0)
+                    {
+                        throw new ShaderCompilerException($"Line {line} in '{block.File}': Function has no closing brace");
+                    }
+
+                    functions.Append(source, start, close + 1 - start).Append('\n');
+                    line += source.AsSpan(start, close + 1 - start).Count('\n');
+                    start = close + 1;
+                    continue;
+                }
+
+                var end = source.IndexOf(';', start, StringComparison.Ordinal);
+                var text = end < 0 ? source[start..] : source[start..end];
+
+                var leading = text.Length - text.TrimStart().Length;
+                line += source.AsSpan(start, leading).Count('\n');
+
+                if (end < 0 && text.AsSpan().Trim().IsEmpty)
+                {
+                    break;
+                }
+
+                if (end < 0)
+                {
+                    throw new ShaderCompilerException($"Line {line} in '{block.File}': Expected ';'");
+                }
+
+                var trimmed = text.Trim();
+
+                if (trimmed.StartsWith("uniform ", StringComparison.Ordinal))
+                {
+                    var declaration = RegexUniform().Match(string.Concat(trimmed, ";"));
+
+                    if (!declaration.Success || !GlobalsLayout.TryGetType(declaration.Groups["Type"].Value, out var type))
+                    {
+                        throw new ShaderCompilerException($"Line {line} in '{block.File}': Expected 'uniform type name = default;'");
+                    }
+
+                    var initializer = declaration.Groups["Default"];
+                    inputs.Add(new GlobalsDeclaration(declaration.Groups["Name"].Value, type, initializer.Success ? initializer.Value : null, SrgbRead: false));
+                }
+                else
+                {
+                    var match = RegexExpressionStatement().Match(text);
+
+                    if (!match.Success)
+                    {
+                        throw new ShaderCompilerException($"Line {line} in '{block.File}': Expected 'name = expression;'");
+                    }
+
+                    statements.Add((match.Groups["Name"].Value, match.Groups["Value"].Value.Trim(), line));
+                }
+
+                line += text.AsSpan(leading).Count('\n');
+                start = end + 1;
+            }
+
+            return statements;
+        }
+
+        // Locals assigned before the uniform that it reads, directly or through other locals
+        private static string GetLocalsReadBy(List<(string Name, string Value, int Line)> statements, int index, HashSet<string> uniforms)
+        {
+            HashSet<string> read = [];
+            AddIdentifiers(read, statements[index].Value);
+
+            var locals = new List<string>();
+
+            for (var i = index - 1; i >= 0; i--)
+            {
+                var (name, value, _) = statements[i];
+
+                if (uniforms.Contains(name) || !read.Remove(name))
+                {
+                    continue;
+                }
+
+                AddIdentifiers(read, value);
+                locals.Add($"{name} = {value};\n");
+            }
+
+            locals.Reverse();
+            return string.Concat(locals);
+
+            static void AddIdentifiers(HashSet<string> set, string value)
+            {
+                foreach (Match identifier in RegexIdentifier().Matches(value))
+                {
+                    set.Add(identifier.Value);
+                }
+            }
         }
 
         internal static readonly Dictionary<ShaderProgramType, string> ProgramTypeToExtension = new()
@@ -537,17 +857,15 @@ namespace ValveResourceFormat.Renderer.Shaders
         {
             try
             {
-                return File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                return File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             }
-            catch (IOException e)
+            catch (IOException)
             {
-                Console.Error.WriteLine(e.Message);
-
                 // Sometimes hot reloading shaders throws "The process cannot access the file x because it is being used by another process."
                 // Just sleep for a second and try again
                 System.Threading.Thread.Sleep(TimeSpan.FromSeconds(1));
 
-                return File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                return File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             }
         }
     }

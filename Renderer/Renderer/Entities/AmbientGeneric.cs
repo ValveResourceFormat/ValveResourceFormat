@@ -9,7 +9,7 @@ namespace ValveResourceFormat.Renderer.Entities;
 /// entity I/O. The pitch controls, dynamic presets, and LFO modulation are not simulated.
 /// </summary>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CAmbientGeneric">CAmbientGeneric</seealso>
-public sealed class AmbientGeneric : BaseEntity
+public sealed partial class AmbientGeneric : BaseEntity
 {
     /// <summary>What an <c>ambient_generic</c>'s <c>spawnflags</c> mean.</summary>
     [Flags]
@@ -41,7 +41,7 @@ public sealed class AmbientGeneric : BaseEntity
     public bool IsPlaying => playing.Playing;
 
     private SoundHandle playing;
-    private SceneNode? soundSource;
+    private BaseEntity? soundSource;
     private float fadeInSeconds;
     private float fadeOutSeconds;
 
@@ -57,10 +57,10 @@ public sealed class AmbientGeneric : BaseEntity
 
         SoundName = KeyValues.GetStringProperty("message");
 
-        Volume = MathUtils.Saturate(KeyValues.GetFloatProperty("health", 10f) / 10f);
+        Volume = MathUtils.Saturate(KeyValues.GetInt32Property("health", 10) / 10f);
 
-        fadeInSeconds = KeyValues.GetFloatProperty("fadeinsecs");
-        fadeOutSeconds = KeyValues.GetFloatProperty("fadeoutsecs");
+        fadeInSeconds = KeyValues.GetInt32Property("fadeinsecs");
+        fadeOutSeconds = KeyValues.GetInt32Property("fadeoutsecs");
 
         if (string.IsNullOrEmpty(SoundName))
         {
@@ -79,7 +79,7 @@ public sealed class AmbientGeneric : BaseEntity
 
         if (!string.IsNullOrEmpty(sourceName))
         {
-            soundSource = EntitySystem.FindByTargetName(sourceName)?.RootNode;
+            soundSource = EntitySystem.FindByTargetName(sourceName);
 
             if (soundSource == null)
             {

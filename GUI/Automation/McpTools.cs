@@ -69,11 +69,11 @@ internal sealed class IdRegistry<T>
     where T : class
 {
     private static int LastId;
-    private static readonly ConditionalWeakTable<T, StrongBox<int>>.CreateValueCallback NextId = static _ => new StrongBox<int>(Interlocked.Increment(ref LastId));
+    private static readonly Func<T, StrongBox<int>> NextId = static _ => new StrongBox<int>(Interlocked.Increment(ref LastId));
 
     private readonly ConditionalWeakTable<T, StrongBox<int>> Ids = [];
 
-    public int IdOf(T item) => Ids.GetValue(item, NextId).Value;
+    public int IdOf(T item) => Ids.GetOrAdd(item, NextId).Value;
 
     public T? Find(int id)
     {
@@ -123,7 +123,7 @@ internal sealed partial class McpTools : IDisposable
         TransformSchemaNode = static (context, schema) =>
         {
             // The custom converters leave these unconstrained
-            var type = Nullable.GetUnderlyingType(context.TypeInfo.Type) ?? context.TypeInfo.Type;
+            var type = context.TypeInfo.Type.GetNullableUnderlyingType() ?? context.TypeInfo.Type;
 
             if (type == typeof(Vector3))
             {
@@ -151,6 +151,17 @@ internal sealed partial class McpTools : IDisposable
                 if (obj["type"] is JsonArray types)
                 {
                     obj["type"] = types.First(static type => (string?)type != "null")!.DeepClone();
+                }
+
+                if (obj["enum"] is JsonArray names)
+                {
+                    for (var i = names.Count - 1; i >= 0; i--)
+                    {
+                        if (names[i] == null)
+                        {
+                            names.RemoveAt(i);
+                        }
+                    }
                 }
 
                 if (obj.TryGetPropertyValue("default", out var defaultValue) && defaultValue == null)
@@ -210,7 +221,11 @@ internal sealed partial class McpTools : IDisposable
 
     public IEnumerable<string> Names => Tools.Keys;
 
-    public void Dispose() => CallLock.Dispose();
+    public void Dispose()
+    {
+        Recording?.Dispose();
+        CallLock.Dispose();
+    }
 
     public JsonObject List() => new()
     {
@@ -306,7 +321,7 @@ internal sealed partial class McpTools : IDisposable
                 properties["tab"] = new JsonObject
                 {
                     ["type"] = "integer",
-                    ["description"] = "Tab id from open_file or get_status. Defaults to the active tab.",
+                    ["description"] = "Tab id. Defaults to the active tab.",
                 };
                 continue;
             }
@@ -319,7 +334,7 @@ internal sealed partial class McpTools : IDisposable
 
             if (parameter.GetCustomAttribute<RangeAttribute>() is { } range)
             {
-                var valueType = Nullable.GetUnderlyingType(parameter.ParameterType) ?? parameter.ParameterType;
+                var valueType = parameter.ParameterType.GetNullableUnderlyingType() ?? parameter.ParameterType;
 
                 // Integer bounds would truncate the value before comparing it
                 if (range.OperandType == typeof(int) && valueType == typeof(float))
@@ -340,16 +355,43 @@ internal sealed partial class McpTools : IDisposable
             if (!parameter.HasDefaultValue)
             {
                 required.Add(name);
+                continue;
+            }
+
+            var defaultValue = parameter.DefaultValue;
+
+            if (IsTrivialDefault(defaultValue))
+            {
+                continue;
+            }
+
+            if (defaultValue is float number)
+            {
+                // Not through the reply converter, which rounds floats
+                schema["default"] = JsonValue.Create((decimal)number);
+            }
+            else
+            {
+                schema["default"] = JsonSerializer.SerializeToNode(defaultValue, parameter.ParameterType, Json);
             }
         }
 
-        return new JsonObject
+        var result = new JsonObject
         {
             ["type"] = "object",
             ["properties"] = properties,
-            ["required"] = required,
         };
+
+        if (required.Count > 0)
+        {
+            result["required"] = required;
+        }
+
+        return result;
     }
+
+    /// <summary>Whether a default tells a caller nothing: no value, false, zero or blank text.</summary>
+    private static bool IsTrivialDefault(object? value) => value is null or false or 0 or 0L or 0f or "";
 
     private static bool IsTabTarget(Type type) => type == typeof(TabPage) || type.IsAssignableTo(typeof(GLBaseControl));
 
@@ -487,20 +529,25 @@ internal sealed partial class McpTools : IDisposable
                 return null;
             }, cancellationToken).ConfigureAwait(false);
 
-            try
+            if (loading != null)
             {
-                if (loading != null)
-                {
-                    await loading.WaitAsync(LoadTimeout, cancellationToken).ConfigureAwait(false);
-                }
-            }
-            catch (TimeoutException)
-            {
-                throw new ToolException(string.Create(CultureInfo.InvariantCulture, $"The tab is still loading after {LoadTimeout.TotalSeconds:F0}s."));
+                await WaitForLoad(loading, cancellationToken).ConfigureAwait(false);
             }
         }
 
         return target;
+    }
+
+    private static async Task WaitForLoad(Task loading, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await loading.WaitAsync(LoadTimeout, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            throw new ToolException(string.Create(CultureInfo.InvariantCulture, $"The tab is still loading after {LoadTimeout.TotalSeconds:F0}s."));
+        }
     }
 
     /// <summary>Runs a tool on the thread it needs.</summary>
@@ -605,13 +652,13 @@ internal sealed partial class McpTools : IDisposable
                 _ => "has no rendered view",
             };
             var errors = LoadErrors(page);
-            var failure = errors != null ? $" Opening it failed: {errors}" : string.Empty;
+            var failure = errors != null ? $" Opening it failed: {string.Join(" | ", errors)}" : string.Empty;
             var implicitTab = activeTab ? " No 'tab' was given, so the tool used the active tab." : string.Empty;
 
             throw new ToolException($"Tab {TabIds.IdOf(page)} '{page.Text}' {needs}.{failure}{implicitTab}");
         }
 
-        return viewer!;
+        return viewer;
     }
 
     /// <summary>
@@ -664,7 +711,7 @@ internal sealed partial class McpTools : IDisposable
         }
         catch (RegexParseException e)
         {
-            throw new ArgumentException($"'{argument}' is a regular expression, not a wildcard, and a plain word matches anywhere. {e.Message}");
+            throw new ArgumentException($"'{argument}' is a regular expression, not a wildcard. {e.Message}");
         }
     }
 
@@ -774,12 +821,12 @@ internal sealed partial class McpTools : IDisposable
 
     /// <summary>
     /// Draws frames of a viewer that <see cref="ShowViewer"/> attached to the render loop, failing with
-    /// <paramref name="crash"/> when an error is reported first.
+    /// <paramref name="crash"/> when an error is reported first. The hooks are those of <see cref="RenderLoopThread.DrawFrames"/>.
     /// </summary>
-    private static async Task DrawShownFrames(GLBaseControl viewer, int count, Task<string> crash, CancellationToken cancellationToken)
+    private static async Task DrawShownFrames(GLBaseControl viewer, int count, Task<string> crash, CancellationToken cancellationToken, Action? beforeFrame = null, Action? afterFrame = null)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var frames = RenderLoopThread.DrawFrames(viewer, count, FrameTimeout, stop.Token);
+        var frames = RenderLoopThread.DrawFrames(viewer, count, FrameTimeout, stop.Token, beforeFrame, afterFrame);
 
         // An error reported while drawing ends the wait for the frames
         if (await Task.WhenAny(crash, frames).ConfigureAwait(false) == crash)
@@ -843,15 +890,55 @@ internal sealed partial class McpTools : IDisposable
     /// <summary>An optional count, left out of a reply rather than written as zero.</summary>
     private static int? NonZero(int value) => value > 0 ? value : null;
 
+    /// <summary>Two replies as one object, with the properties of the first before those of the second.</summary>
+    private static JsonObject Merge(object first, object second)
+    {
+        var merged = (JsonObject)JsonSerializer.SerializeToNode(first, Json)!;
+
+        foreach (var (name, value) in (JsonObject)JsonSerializer.SerializeToNode(second, Json)!)
+        {
+            merged[name] = value?.DeepClone();
+        }
+
+        return merged;
+    }
+
     private static void SkipEmpty(JsonTypeInfo info)
     {
         foreach (var property in info.Properties)
         {
             if (property.PropertyType.IsAssignableTo(typeof(IEnumerable)))
             {
-                property.ShouldSerialize = static (_, value) => value is not (null or "" or ICollection { Count: 0 } or JsonArray { Count: 0 } or JsonObject { Count: 0 });
+                property.ShouldSerialize = static (_, value) => !IsEmpty(value);
             }
         }
+    }
+
+    /// <summary>Whether a text or collection property has nothing in it.</summary>
+    private static bool IsEmpty(object? value)
+    {
+        if (value is null or "")
+        {
+            return true;
+        }
+
+        if (value is string)
+        {
+            return false;
+        }
+
+        if (value is ICollection collection)
+        {
+            return collection.Count == 0;
+        }
+
+        // A set or a JSON node has no count without its item type
+        foreach (var _ in (IEnumerable)value)
+        {
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>Writes a float rounded, or null when it is not finite, since JSON has no number for that.</summary>

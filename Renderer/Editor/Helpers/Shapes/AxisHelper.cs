@@ -1,11 +1,10 @@
 using ValveResourceFormat.IO.Fgd;
 using ValveResourceFormat.Renderer.Editor.ToolRender;
-using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.Renderer.Editor.Helpers;
 
 /// <summary>
-/// The two points of an axis one key of a selected entity holds, such as what a door turns about, with a
+/// The two points of an axis held by a key of a selected entity, such as the axis a door turns about, with a
 /// handle at each over everything and a line between them that is dashed where the scene hides it. The points
 /// are in world space, or in the space of the entity for a local axis.
 /// </summary>
@@ -28,7 +27,7 @@ internal sealed class AxisHelper : EntityHelper
 
     public AxisHelper(IHelperOwner owner, HelperDeclaration declaration) : base(owner, declaration)
     {
-        AxisKey = (GetArgument(0) ?? DefaultAxisKey).ToLowerInvariant();
+        AxisKey = GetArgument(0) ?? DefaultAxisKey;
         IsLocal = declaration.Name.Equals("localaxis", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -52,14 +51,17 @@ internal sealed class AxisHelper : EntityHelper
     // Both points are at the entity until the key holds all six numbers, comma and all
     private (Vector3 Start, Vector3 End) GetPoints()
     {
-        var start = Vector3.Zero;
-        var end = Vector3.Zero;
+        Span<float> components = stackalloc float[6];
+        var count = ValueParsing.ParseAxis(GetStringKey(AxisKey), components);
 
-        if (KeyValueScanner.ReadAxis(GetStringKey(AxisKey), ref start, ref end) < 6)
+        if (count < components.Length)
         {
             var origin = Owner.RigidTransform.Translation;
             return (origin, origin);
         }
+
+        var start = new Vector3(components[..3]);
+        var end = new Vector3(components[3..]);
 
         return IsLocal
             ? (Vector3.Transform(start, Owner.RigidTransform), Vector3.Transform(end, Owner.RigidTransform))

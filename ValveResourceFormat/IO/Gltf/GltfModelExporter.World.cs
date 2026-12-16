@@ -5,7 +5,6 @@ using SharpGLTF.Schema2;
 using ValveKeyValue;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
-using Mesh = SharpGLTF.Schema2.Mesh;
 using VEntityLump = ValveResourceFormat.ResourceTypes.EntityLump;
 using VMesh = ValveResourceFormat.ResourceTypes.Mesh;
 using VModel = ValveResourceFormat.ResourceTypes.Model;
@@ -15,7 +14,7 @@ using VWorldNode = ValveResourceFormat.ResourceTypes.WorldNode;
 namespace ValveResourceFormat.IO;
 
 /// <summary>
-/// Exports the models world nodes place, the entities lumps declare, and the lights they carry.
+/// Exports the models placed by world nodes, the entities declared in entity lumps, and the lights of those entities.
 /// </summary>
 public partial class GltfModelExporter
 {
@@ -152,7 +151,7 @@ public partial class GltfModelExporter
             // TODO: skybox/skydome
 
             var model = (VModel)modelResource.DataBlock!;
-            var skinName = GetSkinName(entity, "skin");
+            var skinName = GetSkinName(entity.GetStringProperty("skin"));
 
             // Add meshes and their skeletons
             LoadModel(exportedModel, scene, model, Path.GetFileNameWithoutExtension(modelName),
@@ -161,16 +160,14 @@ public partial class GltfModelExporter
             var phys = GetModelPhysics(model);
             if (phys != null)
             {
-                PhysicsToExport.Add((phys, className, transform));
+                var drawsMeshes = model.GetEmbeddedMeshes().Any() || model.GetReferenceMeshNamesAndLoD().Any();
+                PhysicsToExport.Add((phys, className, drawsMeshes, transform));
             }
         }
     }
 
-    private static string? GetSkinName(KVObject placement, string key)
-    {
-        var skinName = placement.GetStringProperty(key);
-        return skinName is "" or "0" or "default" ? null : skinName;
-    }
+    private static string? GetSkinName(string? skinName)
+        => skinName is "" or "0" or "default" ? null : skinName;
 
     /// <summary>
     /// Maps each material of the model's default material group to the one at the same index in the named group.
@@ -286,7 +283,7 @@ public partial class GltfModelExporter
                 tintColor = Vector4.One;
             }
 
-            LoadModel(exportedModel, scene, model, name, matrix, tintColor, GetSkinName(sceneObject, "m_skin"),
+            LoadModel(exportedModel, scene, model, name, matrix, tintColor, GetSkinName(sceneObject.GetStringProperty("m_skin")),
                 materialOverrides: [.. materialOverrides[(uint)sceneObjectIndex]]);
         }
 

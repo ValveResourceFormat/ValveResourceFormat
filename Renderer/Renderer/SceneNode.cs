@@ -1,6 +1,8 @@
+using System.Collections.Immutable;
 using System.Globalization;
+using System.Linq;
 using ValveResourceFormat.Blocks;
-using ValveResourceFormat.Renderer.SceneEnvironment;
+using ValveResourceFormat.Renderer.Materials;
 using ValveResourceFormat.ResourceTypes;
 
 namespace ValveResourceFormat.Renderer
@@ -51,10 +53,15 @@ namespace ValveResourceFormat.Renderer
             get => new(Tint, Alpha);
             set
             {
-                Tint = new Vector3(value.X, value.Y, value.Z);
+                Tint = value.AsVector3();
                 Alpha = value.W;
             }
         }
+
+        private RenderAttributes? renderAttributes;
+        /// <summary>Gets render attributes for this node only. Created on first use.</summary>
+        public RenderAttributes RenderAttributes => renderAttributes ??= new();
+        internal RenderAttributes? RenderAttributesOrNull => renderAttributes is { IsEmpty: false } ? renderAttributes : null;
 
         /// <summary>
         /// Gets or sets the world transform. Setting this also updates <see cref="BoundingBox"/>.
@@ -70,23 +77,25 @@ namespace ValveResourceFormat.Renderer
         }
 
         /// <summary>
-        /// Gets or sets the visibility layer name.
+        /// Gets or sets the visibility layers of the node, set before it is added to the scene. The node is shown
+        /// only while all of its layers are enabled. A node with no layers is never hidden by layers.
         /// </summary>
-        public string? LayerName { get; set; }
+        public ImmutableArray<WorldLayer> Layers { get; set => field = value.IsDefault ? [] : value; } = [];
 
         /// <summary>
-        /// Gets or sets whether this node's layer is enabled. Queues a rebuild on the parent spatial structure.
+        /// Gets whether this node's layers are enabled, as kept by the scene. Queues a rebuild on the parent spatial
+        /// structure when it changes. To hide a single node, use <see cref="Visible"/>.
         /// </summary>
         public virtual bool LayerEnabled
         {
             get;
-            set
+            internal set
             {
                 var valueChanged = value != field;
                 field = value;
                 if (valueChanged)
                 {
-                    Scene.MarkParentOctreeDirty(this);
+                    Scene.MarkParentSetDirty(this);
                 }
             }
         } = true;
@@ -95,7 +104,21 @@ namespace ValveResourceFormat.Renderer
         /// Gets or sets whether the node itself wants to be drawn, independently of its layer.
         /// The node remains in the scene graph and is checked each frame.
         /// </summary>
-        public bool Visible { get; set; } = true;
+        public bool Visible
+        {
+            get;
+            set
+            {
+                var valueChanged = value != field;
+                field = value;
+
+                // Indirect draw commands bake whether a fragment is drawn, and are rebuilt with the spatial sets
+                if (valueChanged && this is SceneAggregate.Fragment)
+                {
+                    Scene.MarkParentSetDirty(this);
+                }
+            }
+        } = true;
 
         /// <summary>
         /// Gets the world-space axis-aligned bounding box. Recomputed from <see cref="LocalBoundingBox"/> and
@@ -138,6 +161,12 @@ namespace ValveResourceFormat.Renderer
         public ObjectTypeFlags Flags { get; set; }
 
         /// <summary>
+        /// Gets or sets the squared distance from the scene camera to the closest point of <see cref="BoundingBox"/>
+        /// at which the node stops being drawn. <see cref="float.MaxValue"/> never culls.
+        /// </summary>
+        public float FadeEndDistanceSquared { get; set; } = float.MaxValue;
+
+        /// <summary>
         /// Gets or sets additional non-standard flags.
         /// </summary>
         public SceneNodeFlags AdditionalFlags { get; set; }
@@ -147,7 +176,7 @@ namespace ValveResourceFormat.Renderer
         /// </summary>
         public CustomRenderPasses RenderPasses { get; set; } = CustomRenderPasses.Default;
 
-        /// <summary>Uploads this node's buffers. Called on visible nodes only, before any pass draws.</summary>
+        /// <summary>Uploads this node's buffers. Called by every view that draws the node, before any pass draws.</summary>
         /// <param name="camera">The camera the frame is drawn with.</param>
         public virtual void UpdateBuffers(Camera camera)
         {
@@ -173,14 +202,34 @@ namespace ValveResourceFormat.Renderer
         public bool KeepsMarkerSize { get; set; }
 
         /// <summary>
-        /// How large this node is drawn next to whatever places it. Only a marker differs, and only where its
-        /// scene is magnified.
+        /// Gets or sets whether an entity that places this node moves it with its origin only, leaving it aligned
+        /// to the world axes and unscaled.
+        /// </summary>
+        public bool KeepsWorldAxes { get; set; }
+
+        /// <summary>
+        /// Scale of the transform this node is placed at: <see cref="Scene.MarkerScale"/> when <see cref="KeepsMarkerSize"/>
+        /// is set, otherwise 1. It differs from 1 only where the scene is magnified.
         /// </summary>
         internal float PlacementScale => KeepsMarkerSize ? Scene.MarkerScale : 1f;
 
         /// <summary>Shrinks a transform this node is placed at by <see cref="PlacementScale"/>.</summary>
         internal Matrix4x4 ApplyPlacementScale(in Matrix4x4 transform)
             => PlacementScale == 1f ? transform : Matrix4x4.CreateScale(PlacementScale) * transform;
+
+        /// <summary>Puts the node on more layers, besides those it is on already, before it is added to the scene.</summary>
+        /// <param name="layers">The layers to add.</param>
+        public void AddLayers(ImmutableArray<WorldLayer> layers)
+        {
+            if (Layers.Length == 0)
+            {
+                Layers = layers;
+            }
+            else if (!layers.All(Layers.Contains))
+            {
+                Layers = [.. Layers.Union(layers)];
+            }
+        }
 
         /// <summary>
         /// Gets or sets the node that updates this one, so the scene does not update it on its own. Set by
@@ -279,14 +328,14 @@ namespace ValveResourceFormat.Renderer
         }
 
         /// <summary>
-        /// Gets or sets the environment map visibility bitfield for shaders.
-        /// </summary>
-        public SceneEnvMap.EnvMapVisibility128 ShaderEnvMapVisibility { get; set; } = SceneEnvMap.EnvMapVisibility128.Full;
-
-        /// <summary>
         /// Gets or sets a custom lighting origin override for environment map and light probe sampling.
         /// </summary>
         public Vector3? LightingOrigin { get; set; }
+
+        /// <summary>
+        /// Gets or sets the token of the light group that picks which light probe volumes can light this node, 0 for the default group.
+        /// </summary>
+        public uint LightGroup { get; set; }
 
         /// <summary>
         /// Gets or sets the render order for overlay nodes.
@@ -294,28 +343,10 @@ namespace ValveResourceFormat.Renderer
         public int OverlayRenderOrder { get; set; }
 
         /// <summary>
-        /// Gets or sets the precomputed handshake value for cubemap assignment.
+        /// Gets the environment map and light probe volume this node is lit with, or <see langword="null"/>
+        /// for a node without cached lighting.
         /// </summary>
-        public int CubeMapPrecomputedHandshake { get; set; }
-
-        /// <summary>
-        /// Gets or sets the precomputed handshake value for light probe volume assignment.
-        /// </summary>
-        public int LightProbeVolumePrecomputedHandshake { get; set; }
-
-        /// <summary>
-        /// Gets or sets the bound light probe for this node.
-        /// </summary>
-        public SceneLightProbe? LightProbeBinding { get; set; }
-
-        /// <summary>
-        /// Gets or sets the environment map picked for a moving node, which shades what no environment map box covers.
-        /// Static nodes use the highest priority one they overlap.
-        /// </summary>
-        public SceneEnvMap? EnvMapBinding { get; set; }
-
-        /// <summary>Where a moving node's lighting bindings were last picked from, NaN when they have to be picked again.</summary>
-        internal Vector3 LightingBindPosition { get; set; } = new(float.NaN);
+        public SceneNodeLightingCache? LightingCache { get; internal set; }
 
         /// <summary>
         /// Gets or sets the associated entity data from the map.
@@ -337,9 +368,9 @@ namespace ValveResourceFormat.Renderer
         private AABB visClusterBounds;
 
         /// <summary>
-        /// This node's slot in the scene's <see cref="Scene.DynamicOctree"/>, or -1 when it is not in one.
+        /// This node's slot in the scene's <see cref="Scene.StaticSet"/> or <see cref="Scene.DynamicSet"/>, or -1 when it is not in one.
         /// </summary>
-        internal int DynamicSetIndex { get; set; } = -1;
+        internal int SpatialSetIndex { get; set; } = -1;
 
         /// <summary>
         /// Gets or sets the visibility clusters the map compiler assigned to this node, which replace the
@@ -465,16 +496,17 @@ namespace ValveResourceFormat.Renderer
         /// </summary>
         public virtual void Delete()
         {
+            renderAttributes?.Delete();
         }
 
         /// <summary>
-        /// Gets the squared distance from this node's bounding box center to the camera.
+        /// Gets the distance from the camera to the closest point of this node's bounding box, zero when the camera is inside it.
         /// </summary>
         /// <param name="camera">The camera to measure distance from.</param>
-        /// <returns>The squared distance to the camera.</returns>
+        /// <returns>The distance to the camera.</returns>
         public virtual float GetCameraDistance(Camera camera)
         {
-            return Vector3.DistanceSquared(BoundingBox.Center, camera.Location);
+            return MathF.Sqrt(BoundingBox.DistanceSquared(camera.Location));
         }
     }
 }

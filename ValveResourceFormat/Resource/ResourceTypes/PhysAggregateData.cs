@@ -22,15 +22,13 @@ namespace ValveResourceFormat.ResourceTypes
         /// Gets the bind pose transformation matrices.
         /// </summary>
         public Matrix4x4[] BindPose
-           => bindPose ??= Data.GetArray("m_bindPose")
-                .Select(v => v.ToMatrix4x4())
-                .ToArray();
+           => bindPose ??= [.. Data.GetArray("m_bindPose").Select(v => v.ToMatrix4x4())];
 
         /// <summary>
         /// Gets the physics parts (shapes) in this aggregate.
         /// </summary>
         public Part[] Parts
-            => parts ??= Data.GetArray("m_parts").Select(p => new Part(p)).ToArray();
+            => parts ??= [.. Data.GetArray("m_parts").Select(p => new Part(p))];
 
         /// <summary>
         /// Gets the joints (constraints) between parts in this aggregate.
@@ -53,6 +51,14 @@ namespace ValveResourceFormat.ResourceTypes
         /// </summary>
         public uint[] SurfacePropertyHashes
             => surfacePropertyHashes ??= Data.GetArray<uint>("m_surfacePropertyHashes");
+
+        /// <summary>
+        /// Gets the name of each surface property, in the order of <see cref="SurfacePropertyHashes"/>.
+        /// </summary>
+        /// <param name="gameSurfacePropertyNames">The game's surface property names by hash, which a file loader provides.</param>
+        /// <returns>The names, with a placeholder for each hash that is not named.</returns>
+        public string[] GetSurfacePropertyNames(IReadOnlyDictionary<uint, string>? gameSurfacePropertyNames)
+            => [.. SurfacePropertyHashes.Select(hash => StringToken.GetBuiltInString(hash, gameSurfacePropertyNames))];
 
         /// <summary>
         /// Gets the collision attributes.
@@ -84,7 +90,7 @@ namespace ValveResourceFormat.ResourceTypes
         }
 
         /// <summary>
-        /// Gets what a shape with these collision attributes interacts as. Older assets carry the tags
+        /// Gets the interact-as tags (<c>m_InteractAsStrings</c>) of the collision attributes. Older assets carry the tags
         /// under <c>m_PhysicsTagStrings</c>.
         /// </summary>
         public static string[] GetInteractAsTags(KVObject collisionAttributes)
@@ -97,7 +103,7 @@ namespace ValveResourceFormat.ResourceTypes
         }
 
         /// <summary>
-        /// Gets what a shape interacts as, by index into <see cref="CollisionAttributes"/>.
+        /// Gets the interact-as tags of a shape, by index into <see cref="CollisionAttributes"/>.
         /// </summary>
         public string[] GetInteractAsTags(int collisionAttributeIndex)
             => collisionAttributeIndex >= 0 && collisionAttributeIndex < CollisionAttributes.Count

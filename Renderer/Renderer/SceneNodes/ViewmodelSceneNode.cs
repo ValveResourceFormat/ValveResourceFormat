@@ -42,7 +42,6 @@ public class ViewmodelSceneNode : ModelSceneNode
     private readonly List<ModelSceneNode> thirdpersonItems = [];
 
     readonly List<ModelSceneNode?> Items = [];
-    readonly List<RenderMaterial> legsMaterials = [];
 
     ModelSceneNode? SelectedItem => Items.ElementAtOrDefault(SelectedItemIndex - 1);
 
@@ -141,7 +140,7 @@ public class ViewmodelSceneNode : ModelSceneNode
         }
     }
 
-    // Attack sounds. In the game these come from weapons.vdata (m_aShootSounds).
+    // Attack sound events, the m_aShootSounds of each item
     private const string RifleAttackSound = "Weapon_M4A1.Silenced";      // weapon_m4a1_silencer
     private const string PistolAttackSound = "Weapon_USP.SilencedShot";  // weapon_usp_silencer
     private const float AttackSoundVolume = 0.5f;
@@ -155,8 +154,9 @@ public class ViewmodelSceneNode : ModelSceneNode
     // Both knife buttons share one timer, which a swing that connects pushes back further
     private const float KnifeHitDelay = 0.1f;
 
-    // A missed line trace is retried with swept spheres shrinking from 14 to 2 units, each ending that much
-    // short, keeping the smallest that still connects. We are currently missing sphere traces, so cubes stand in.
+    // A missed line trace is retried with swept spheres whose radius shrinks from 14 to 2 units.
+    // Each sweep ends one radius short of the line trace, and the smallest that still connects is kept.
+    // We are currently missing sphere traces, so cubes stand in.
     private const float KnifeSweepMaxRadius = 14f;
     private const float KnifeSweepRadiusStep = 3f;
 
@@ -269,12 +269,12 @@ public class ViewmodelSceneNode : ModelSceneNode
         }
 
         entitySystem.TempEntities.DispatchEffect("KnifeSlash",
-            new EffectData(Scene, surface.HitPosition, surface.HitNormal, input.Camera.Forward, surface.SurfacePropertyHash, surface.HitEntity));
+            new EffectData(Scene, surface.HitPosition, from, surface.HitNormal, input.Camera.Forward, surface.SurfacePropertyHash, surface.HitEntity));
     }
 
     private const float BulletRange = 8192f;
 
-    // m_szTracerParticle from weapons.vdata
+    // Tracer particle of each item, m_szTracerParticle
     private const string RifleTracer = "particles/weapons/cs_weapon_fx/weapon_tracers_assrifle.vpcf";
     private const string PistolTracer = "particles/weapons/cs_weapon_fx/weapon_tracers_pistol.vpcf";
 
@@ -302,13 +302,13 @@ public class ViewmodelSceneNode : ModelSceneNode
             end = trace.HitPosition;
 
             entitySystem.TempEntities.DispatchEffect("Impact",
-                new EffectData(Scene, trace.HitPosition, trace.HitNormal, direction, trace.SurfacePropertyHash, trace.HitEntity));
+                new EffectData(Scene, trace.HitPosition, camera.Location, trace.HitNormal, direction, trace.SurfacePropertyHash, trace.HitEntity));
         }
 
         if (input.EntitySystem?.TraceWaterSurface(camera.Location, end, out var waterSurface) == true)
         {
             entitySystem.TempEntities.DispatchEffect("gunshotsplash",
-                new EffectData(Scene, waterSurface, Vector3.UnitZ, direction, Scale: float.Lerp(8f, 12f, Random.Shared.NextSingle())));
+                new EffectData(Scene, waterSurface, camera.Location, Vector3.UnitZ, direction, Scale: float.Lerp(8f, 12f, Random.Shared.NextSingle())));
         }
 
         SpawnTracer(SelectedTracer, end);
@@ -400,7 +400,7 @@ public class ViewmodelSceneNode : ModelSceneNode
     // Both silenced weapons are held with the silencer on, which is their second mode
     private const int SilencerOnMode = 1;
 
-    // m_nRecoilSeed, m_bIsFullAuto and the m_flRecoil* keys from weapons.vdata
+    // Recoil pattern of each item: m_nRecoilSeed, m_bIsFullAuto and the m_flRecoil* keys
     private static readonly RecoilPattern RifleRecoil = new(38965, fullAuto: true, angle: [0f, 0f], angleVariance: [65f, 65f], magnitude: [25f, 21f], magnitudeVariance: [3f, 0f]);
 
     private static readonly RecoilPattern PistolRecoil = new(5426, fullAuto: false, angle: [0f, 0f], angleVariance: [0f, 0f], magnitude: [29f, 23f], magnitudeVariance: [0f, 0f]);
@@ -426,8 +426,8 @@ public class ViewmodelSceneNode : ModelSceneNode
         lastShotTime = uptime;
     }
 
-    // Once a tick past the cycle time since the last shot, the recoil index falls to a hundredth of itself
-    // per second
+    // The recoil index falls to a hundredth of its value per second, starting one tick after the
+    // cycle time since the last shot has passed
     private void DecayRecoilIndex(float time, float dt)
     {
         var (cycleTime, _) = GetWeaponFireDelays();
@@ -447,7 +447,7 @@ public class ViewmodelSceneNode : ModelSceneNode
 
     /// <summary>
     /// Gets the running speed the equipped item allows, in world units per second.
-    /// These are <c>max_player_speed</c> from the CS weapon scripts: heavier guns slow the player down.
+    /// These are <c>max_player_speed</c> of each item: heavier guns slow the player down.
     /// </summary>
     public float WeaponMaxSpeed
         => SelectedItemIndex switch
@@ -459,8 +459,8 @@ public class ViewmodelSceneNode : ModelSceneNode
         };
 
     /// <summary>
-    /// Gets how long after this item is drawn before it can be used, <c>m_flDeployDuration</c> in
-    /// weapons.vdata. A second for everything here bar the rifle.
+    /// Gets how long after this item is drawn before it can be used, <c>m_flDeployDuration</c>.
+    /// A second for everything here bar the rifle.
     /// </summary>
     public float DeployDuration
         => SelectedItemIndex switch
@@ -494,12 +494,12 @@ public class ViewmodelSceneNode : ModelSceneNode
         SelectedItem?.SetAnimationByName(TargetAnimation, fadeIn, warp);
     }
 
-    internal const string WorldLayerName = "Internal - First Person Model";
-    internal const string ViewmodelLayerName = "Internal - First Person Viewmodel";
+    private static readonly WorldLayer FirstPersonModelLayer = new("Internal - First Person Model") { IsInternal = true };
+    private static readonly WorldLayer ViewmodelLayer = new("Internal - First Person Viewmodel") { IsInternal = true };
     private const string ViewmodelAnimPath = "animation/anims/viewmodel/";
     private const string MuzzleFlashAttachment = "muzzle_flash2";
 
-    /// <summary>The world the weapons this viewmodel holds spawn their effects into.</summary>
+    /// <summary>The entity system that the weapons of this viewmodel spawn effects into.</summary>
     private readonly EntitySystem entitySystem;
 
     internal ViewmodelSceneNode(Scene scene, EntitySystem entitySystem, Model model)
@@ -515,7 +515,7 @@ public class ViewmodelSceneNode : ModelSceneNode
         var ag2Player = AnimationController.CurrentPlayer!;
         PrimarySkeletonDebug = new SkeletonSceneNode(Scene, ag2Player.Pose, ag2Player.Skeleton)
         {
-            LayerName = WorldLayerName,
+            Layers = [FirstPersonModelLayer],
             Flags = ObjectTypeFlags.DisableVisCulling,
         };
 
@@ -523,7 +523,7 @@ public class ViewmodelSceneNode : ModelSceneNode
 
         Legs = new ModelSceneNode(Scene, model, isWorldPreview: true)
         {
-            LayerName = WorldLayerName,
+            Layers = [FirstPersonModelLayer],
             Flags = ObjectTypeFlags.DisableVisCulling | ObjectTypeFlags.NoShadows,
             Parent = this,
         };
@@ -531,7 +531,7 @@ public class ViewmodelSceneNode : ModelSceneNode
 
         thirdpersonBody = new ModelSceneNode(Scene, model, isWorldPreview: true)
         {
-            LayerName = WorldLayerName,
+            Layers = [FirstPersonModelLayer],
             Flags = ObjectTypeFlags.DisableVisCulling,
             RenderPasses = CustomRenderPasses.DepthOnly,
             Parent = this,
@@ -542,19 +542,6 @@ public class ViewmodelSceneNode : ModelSceneNode
         SetActiveMeshGroups([
             "first_or_third_person_@2_#&firstperson_default"
         ]);
-
-        // Cache material references for efficient uniform updates (exclude arms/viewmodel materials)
-        var armsMaterials = Arms.RenderableMeshes
-            .SelectMany(m => m.DrawCalls)
-            .Select(dc => dc.Material)
-            .ToHashSet();
-
-        legsMaterials.AddRange(
-            Legs.RenderableMeshes
-                .SelectMany(m => m.DrawCalls)
-                .Select(dc => dc.Material)
-                .Except(armsMaterials)
-        );
 
         // The body plays the graph that drives third person models, the model's default one
         if (Legs.AnimationGraphReferences.Count > 0 && Legs.LoadAnimationGraph(Legs.AnimationGraphReferences[0].GraphPath) is { } graph)
@@ -623,7 +610,7 @@ public class ViewmodelSceneNode : ModelSceneNode
     {
         var model = new ModelSceneNode(Scene, item)
         {
-            LayerName = ViewmodelLayerName,
+            Layers = [ViewmodelLayer],
             Flags = ObjectTypeFlags.DisableVisCulling | ObjectTypeFlags.NoShadows,
             RenderPasses = CustomRenderPasses.Default | CustomRenderPasses.Viewmodel,
         };
@@ -634,7 +621,7 @@ public class ViewmodelSceneNode : ModelSceneNode
 
         var shadowItem = new ModelSceneNode(Scene, item)
         {
-            LayerName = WorldLayerName,
+            Layers = [FirstPersonModelLayer],
             Flags = ObjectTypeFlags.DisableVisCulling,
             RenderPasses = CustomRenderPasses.DepthOnly,
             Parent = this,
@@ -655,7 +642,7 @@ public class ViewmodelSceneNode : ModelSceneNode
     /// Try to load the CS2 viewmodel, returning null if the necessary resources are not found.
     /// </summary>
     /// <param name="scene">The scene the viewmodel is drawn in.</param>
-    /// <param name="entitySystem">The world its weapons spawn effects into.</param>
+    /// <param name="entitySystem">The entity system that the weapons spawn effects into.</param>
     /// <returns>The loaded viewmodel, or <see langword="null"/> when its resources are missing.</returns>
     public static ViewmodelSceneNode? TryLoadCs2Viewmodel(Scene scene, EntitySystem entitySystem)
     {
@@ -690,7 +677,7 @@ public class ViewmodelSceneNode : ModelSceneNode
         var primary = viewmodel.Items[0]!;
         var stattrakModule = new ModelSceneNode(scene, models[1])
         {
-            LayerName = ViewmodelLayerName,
+            Layers = [ViewmodelLayer],
             Flags = ObjectTypeFlags.DisableVisCulling | ObjectTypeFlags.NoShadows,
             RenderPasses = CustomRenderPasses.Default | CustomRenderPasses.Viewmodel,
         };
@@ -702,23 +689,23 @@ public class ViewmodelSceneNode : ModelSceneNode
         viewmodel.SelectedItemIndex = KnifeItemIndex;
 
         CacheSounds();
+        entitySystem.TempEntities.PrecacheImpacts(scene, RifleTracer, PistolTracer);
 
-        viewmodel.LayerName = ViewmodelLayerName;
+        viewmodel.Layers = [ViewmodelLayer];
         viewmodel.Flags |= ObjectTypeFlags.DisableVisCulling | ObjectTypeFlags.NoShadows;
         viewmodel.RenderPasses |= CustomRenderPasses.Viewmodel;
 
-        // Load muzzle flash particle
         var muzzleFlashResource = loader.LoadFileCompiled("particles/unified_weapon_fx/uweapon_muzflsh_riffle_fps.vpcf");
         if (muzzleFlashResource?.DataBlock is ParticleSystem particleSystem)
         {
             viewmodel.muzzleFlashParticle = new ParticleSceneNode(scene, particleSystem)
             {
-                LayerName = ViewmodelLayerName,
+                Layers = [ViewmodelLayer],
                 Flags = ObjectTypeFlags.DisableVisCulling,
                 Parent = viewmodel,
             };
 
-            // Added to, not assigned over: the node's passes are the ones its particle renderers draw in.
+            // Added to, not assigned over: the particle renderers of the node draw in the passes it already has.
             viewmodel.muzzleFlashParticle.RenderPasses |= CustomRenderPasses.Viewmodel;
 
             scene.Add(viewmodel.muzzleFlashParticle, true);
@@ -729,8 +716,7 @@ public class ViewmodelSceneNode : ModelSceneNode
         scene.Add(viewmodel, true);
 
         // don't render player model in noclip mode
-        scene.DeactivateLayer(WorldLayerName);
-        scene.DeactivateLayer(ViewmodelLayerName);
+        scene.SetLayersEnabled([FirstPersonModelLayer, ViewmodelLayer], false);
 
         return viewmodel;
     }
@@ -760,8 +746,7 @@ public class ViewmodelSceneNode : ModelSceneNode
             // don't render player model in noclip mode
             if (LayerEnabled)
             {
-                Scene.DeactivateLayer(WorldLayerName);
-                Scene.DeactivateLayer(ViewmodelLayerName);
+                Scene.SetLayersEnabled([FirstPersonModelLayer, ViewmodelLayer], false);
             }
 
             return;
@@ -780,17 +765,16 @@ public class ViewmodelSceneNode : ModelSceneNode
 
         AimPunchServices.Update(dt);
 
-        // Ends the frame it runs out below zero, by how long ago that was
+        // A cooldown that runs out goes below zero by the time that has passed since it ran out
         attackCooldown = attackCooldown > 0f ? attackCooldown - dt : 0f;
         alternateAttackCooldown = MathF.Max(0f, alternateAttackCooldown - dt);
 
         if (!LayerEnabled)
         {
-            Scene.ActivateLayer(WorldLayerName);
-            Scene.ActivateLayer(ViewmodelLayerName);
+            Scene.SetLayersEnabled([FirstPersonModelLayer, ViewmodelLayer], true);
         }
 
-        UpdateBodyAnimator(input, uptime, dt);
+        UpdateBodyAnimator(input, dt);
 
         // Nothing is usable until it is all the way up, whichever item it is.
         if (deployTimeLeft > 0f)
@@ -833,9 +817,9 @@ public class ViewmodelSceneNode : ModelSceneNode
             {
                 SetKnifeCooldown(fireDelay, connected);
             }
-            else if (muzzleFlashParticle != null)
+            else
             {
-                muzzleFlashParticle.Restart();
+                muzzleFlashParticle?.Restart();
             }
         }
         else if (input.Holding(TrackedKeys.MouseRight) && alternateAttackCooldown <= 0f && Deployed)
@@ -880,11 +864,11 @@ public class ViewmodelSceneNode : ModelSceneNode
         UpdateTransforms(input, uptime);
     }
 
-    private PlayerBodyAnimator? bodyAnimator;
+    private readonly PlayerBodyAnimator? bodyAnimator;
     private bool bodyActionRestarted;
 
     // Tells the body's animation graph what is held and what it is being used for
-    private void UpdateBodyAnimator(UserInput input, float uptime, float dt)
+    private void UpdateBodyAnimator(UserInput input, float dt)
     {
         if (bodyAnimator == null)
         {
@@ -942,18 +926,13 @@ public class ViewmodelSceneNode : ModelSceneNode
 
         var forward = Vector3.Normalize(punchedForward);
 
-        // This is the +Y (left) axis rather than right, which is why the rows below come out cyclically
-        // permuted; viewmodelOffsetRot is tuned against that frame, so leave it be. Taken from the camera
-        // rather than as Cross(worldUp, forward), which is the same vector but collapses looking straight down.
+        // The variable named right holds the +Y (left) axis, which is why the rows below come out cyclically
+        // permuted. viewmodelOffsetRot is tuned against that frame, so leave it be. The axis comes from the camera
+        // rather than from Cross(worldUp, forward), which is the same vector but collapses looking straight down.
         var right = -punchedRight;
         var up = Vector3.Cross(forward, right);
 
-        var cameraRotation = Quaternion.CreateFromRotationMatrix(new Matrix4x4(
-            right.X, right.Y, right.Z, 0,
-            up.X, up.Y, up.Z, 0,
-            forward.X, forward.Y, forward.Z, 0,
-            0, 0, 0, 1
-        ));
+        var cameraRotation = Quaternion.CreateFromRotationMatrix(MathUtils.CreateBasis(right, up, forward));
 
         var viewmodelOffsetRot = Quaternion.CreateFromAxisAngle(Vector3.UnitY, -float.DegreesToRadians(90))
             * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -float.DegreesToRadians(90));
@@ -1056,12 +1035,14 @@ public class ViewmodelSceneNode : ModelSceneNode
             Legs.AnimationController.EnableFirstPersonLegs = FirstPersonMode;
             Legs.Transform = PlayerTransform;
 
-            // Enable firstperson legs distortion shader effect
-            var distortionValue = FirstPersonMode ? 1 : 0;
-            foreach (var material in legsMaterials)
+            // Unset in third person, so the legs use the shared material buffer
+            if (FirstPersonMode)
             {
-                material.IntParams["g_bFirstpersonLegsDistortion"] = distortionValue;
-                material.IntParams["F_NO_Z_PREPASS"] = distortionValue;
+                Legs.RenderAttributes["g_bFirstpersonLegsDistortion"] = true;
+            }
+            else
+            {
+                Legs.RenderAttributes.Remove("g_bFirstpersonLegsDistortion");
             }
 
             Legs.UpdateHierarchy(context);
@@ -1074,8 +1055,6 @@ public class ViewmodelSceneNode : ModelSceneNode
         var activeAnimation = AnimationController.ActiveAnimation;
         if (activeAnimation != null)
         {
-            var frame = AnimationController.Frame;
-
             if (AnimationController.ActiveClipFinished && State != AnimationState.Idle)
             {
                 SetState(AnimationState.Idle);
@@ -1155,8 +1134,8 @@ public class ViewmodelSceneNode : ModelSceneNode
         /// </summary>
         public float SwayScale { get; set; } = 0.32f;
 
-        // Past view yaws, newest last. The window only needs one entry per frame, so this reaches
-        // back well past the sway window even at very high framerates; older entries fall off.
+        // Past view yaws, newest last, one entry per frame. Even at very high framerates this reaches
+        // back well past the sway window. Older entries fall off.
         private readonly (float Time, float Yaw)[] history = new (float, float)[512];
         private int newest = -1;
         private int count;
@@ -1176,7 +1155,7 @@ public class ViewmodelSceneNode : ModelSceneNode
                 return Vector3.Zero;
             }
 
-            // Unturned forward minus the forward for the yaw turned through over the window.
+            // The forward vector minus the forward vector turned by deltaYaw, the yaw turned through over the window.
             // Standing still leaves this at zero.
             var deltaYaw = MathF.IEEERemainder(yaw - Sample(currentTime - SwayInterp), MathF.Tau);
             var (yawSin, yawCos) = MathF.SinCos(deltaYaw);

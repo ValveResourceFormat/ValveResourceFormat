@@ -87,14 +87,21 @@ namespace ValveResourceFormat.Compression
         /// </summary>
         public static byte[] DecodeIndexBuffer(int indexCount, int indexSize, ReadOnlySpan<byte> buffer)
         {
-            if (indexCount % 3 != 0)
+            if (indexCount < 0 || indexCount % 3 != 0)
             {
-                throw new ArgumentException("Expected indexCount to be a multiple of 3.");
+                throw new ArgumentException("Expected indexCount to be a non-negative multiple of 3.");
             }
 
-            if (indexSize != 2 && indexSize != 4)
+            if (indexSize is not 2 and not 4)
             {
                 throw new ArgumentException("Expected indexSize to be either 2 or 4");
+            }
+
+            var destinationSize = (long)indexCount * indexSize;
+
+            if (destinationSize > Array.MaxLength)
+            {
+                throw new ArgumentException("Index buffer is too large.");
             }
 
             var dataOffset = 1 + (indexCount / 3);
@@ -138,7 +145,7 @@ namespace ValveResourceFormat.Compression
 
             var codeauxTable = data[dataSafeEnd..];
 
-            var destinationArray = GC.AllocateUninitializedArray<byte>(indexCount * indexSize);
+            var destinationArray = GC.AllocateUninitializedArray<byte>((int)destinationSize);
             ref var destination = ref MemoryMarshal.GetArrayDataReference(destinationArray);
 
             foreach (var codetri in code)

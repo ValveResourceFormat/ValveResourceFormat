@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Extensions.Logging;
 using ValveResourceFormat.Renderer.SceneNodes;
 using ValveResourceFormat.Serialization.KeyValues;
@@ -14,7 +13,7 @@ namespace ValveResourceFormat.Renderer.Entities;
 /// implemented yet, so they gather at the barrier's centre.
 /// </remarks>
 /// <seealso href="https://s2v.app/SchemaExplorer/hlvr/server/CFuncCombineBarrier">CFuncCombineBarrier</seealso>
-public sealed class FuncCombineBarrier : FuncBrush
+public sealed partial class FuncCombineBarrier : FuncBrush
 {
     /// <summary>What the barrier stops.</summary>
     public enum State
@@ -26,7 +25,7 @@ public sealed class FuncCombineBarrier : FuncBrush
         BlocksCombine = 1,
     }
 
-    // Default size of one field cell, which the effect is sized in
+    // Default size of one field cell. The effect is sized in cells.
     private const float CellSpacing = 6f;
 
     private static readonly Vector3 HumanBlockerColor = new(100f, 255f, 255f);
@@ -47,7 +46,7 @@ public sealed class FuncCombineBarrier : FuncBrush
     public override void Spawn()
     {
         // Read first: the base spawn enables the barrier, which applies the state
-        BarrierState = ParseState(KeyValues.GetStringProperty("barrier_state"));
+        BarrierState = KeyValues.GetInt32Property("barrier_state") == 1 ? State.BlocksCombine : State.BlocksHumans;
 
         base.Spawn();
     }
@@ -93,7 +92,7 @@ public sealed class FuncCombineBarrier : FuncBrush
         }
 
         var size = bounds.Size;
-        var width = MathF.Sqrt(size.X * size.X + size.Y * size.Y);
+        var width = size.AsVector2().Length();
         var columns = (int)(width / CellSpacing);
         var rows = (int)(size.Z / CellSpacing);
 
@@ -128,16 +127,11 @@ public sealed class FuncCombineBarrier : FuncBrush
     [EntityInput("SetBarrierState")]
     private void InputSetBarrierState(EntityInputData data)
     {
-        BarrierState = ParseState(data.Parameter);
+        BarrierState = data.Int() == 1 ? State.BlocksCombine : State.BlocksHumans;
 
         if (IsEnabled)
         {
             ApplyState();
         }
     }
-
-    private static State ParseState(string? value)
-        => int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) && number == 1
-            ? State.BlocksCombine
-            : State.BlocksHumans;
 }

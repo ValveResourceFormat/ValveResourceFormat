@@ -12,6 +12,8 @@
 // Deadlock blends the light probe volumes in every lightmap version
 #define ENABLE_LPV_BLENDING 1
 
+#define SCREEN_SPACE_AO 1
+
 #include "../common/surface_base_ps.slang"
 #include "../common/surface_shading.slang"
 #include "../common/surface_environment_layers.slang"
@@ -51,6 +53,10 @@ uniform vec3 g_vLayerSelfIllumTint2 = vec3(1.0);
 uniform vec2 g_vLayerRoughnessContrastBrightness2 = vec2(1.0, 0.0);
 uniform vec2 g_vLayerTintMaskContrastBrightness2 = vec2(1.0, 0.0);
 uniform vec2 g_vLayerMetalnessContrastBrightness2 = vec2(1.0, 0.0);
+
+#if (F_OVERRIDE_BLOOM_AMOUNT == 1)
+    uniform float g_flOverrideBloomAmount2 = 0.0;
+#endif
 
 uniform float g_flRevealOffset2 = 0.0;
 uniform float g_flRevealSoftness2 = 0.125;
@@ -180,6 +186,20 @@ uniform float g_flBorderRoughness2 = 0.5;
         #endif
     #endif
 #endif
+
+/* Expressions
+uniform vec3 g_vAlbedoContrastSaturationBrightness2 = vec3(1.0);
+uniform vec3 g_vColorTint2 = vec3(1.0);
+uniform int g_nTextureColorTintMode2 = 0;
+uniform vec3 g_vAlbedoContrastSaturationBrightness3 = vec3(1.0);
+uniform vec3 g_vColorTint3 = vec3(1.0);
+uniform int g_nTextureColorTintMode3 = 0;
+
+g_mAlbedoColorCorrect2 = MatrixColorCorrect2(g_vAlbedoContrastSaturationBrightness2, TextureAverageColor(g_tColor2));
+g_mTextureColorTint2 = MatrixColorTint3(SrgbGammaToLinear(g_vColorTint2), 0.85, g_nTextureColorTintMode2);
+g_mAlbedoColorCorrect3 = MatrixColorCorrect2(g_vAlbedoContrastSaturationBrightness3, TextureAverageColor(g_tColor3));
+g_mTextureColorTint3 = MatrixColorTint3(SrgbGammaToLinear(g_vColorTint3), 0.85, g_nTextureColorTintMode3);
+*/
 
 // Every layer above the first is revealed by its own mask weighed against a channel of
 // the vertex paint.
@@ -469,10 +489,16 @@ MaterialProperties_t GetMaterial(vec2 texCoord, vec3 vertexNormals)
 
     Layer_t result = layer1;
     vec3 illumColor = illumColor1;
-    CompositeLayer(result, illumColor, layer2, illumColor2, GetLayerWeight(blend2, threshold2, g_flRevealSoftness2));
+    float layer2Weight = GetLayerWeight(blend2, threshold2, g_flRevealSoftness2);
+    CompositeLayer(result, illumColor, layer2, illumColor2, layer2Weight);
     CompositeLayer(result, illumColor, layer3, illumColor3, GetLayerWeight3(blend3, threshold3));
 
     ResolveLayerMaterial(mat, result, illumColor);
+
+#if (F_OVERRIDE_BLOOM_AMOUNT == 1)
+    // Stored as it is, without the scale or a mask
+    mat.BloomAmount = saturate(mix(g_flOverrideBloomAmount1, g_flOverrideBloomAmount2, layer2Weight));
+#endif
 
     return mat;
 }

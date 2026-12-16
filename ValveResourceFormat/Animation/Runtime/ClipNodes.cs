@@ -1,7 +1,5 @@
 using System.Diagnostics;
-using ValveResourceFormat.ResourceTypes.ModelAnimation;
 using ValveResourceFormat.ResourceTypes.ModelAnimation2;
-using ValveResourceFormat.Serialization.KeyValues;
 using Transform = ValveResourceFormat.ResourceTypes.ModelAnimation.FrameBone;
 
 namespace ValveResourceFormat.Animation
@@ -27,7 +25,7 @@ namespace ValveResourceFormat.Animation
             ctx.SetOptionalNodeFromIndex(ResetTimeValueNodeIdx, ref ResetTimeValueNode);
             ctx.SetOptionalNodeFromIndex(PlayInReverseValueNodeIdx, ref PlayInReverseValueNode);
 
-            // DataSlotIdx can be -1 (no clip bound) — leave the node invalid in that case.
+            // DataSlotIdx can be -1 (no clip bound). Leave the node invalid in that case.
             if (DataSlotIdx < 0 || DataSlotIdx >= ctx.Graph.DataSlots.Length)
             {
                 Clip = null;
@@ -45,7 +43,7 @@ namespace ValveResourceFormat.Animation
         SyncTrack? syncTrackWithOffset;
 
         // Whether the clip currently plays backwards. Time still advances forward; pose and event
-        // sampling mirror through (1 - t) (Esoterica AnimationClipNode::CalculateResult).
+        // sampling mirror through (1 - t).
         bool shouldPlayInReverse;
         bool shouldSampleRootMotion = true;
         bool warnedReverseDuringSync;
@@ -56,13 +54,12 @@ namespace ValveResourceFormat.Animation
 
             PlayInReverseValueNode?.Initialize(ctx);
 
-            // Initialize state data
             if (Clip != null)
             {
                 // The exposed duration folds in the speed multiplier so parents see scaled time
                 Duration = SpeedMultiplier != 0f ? Clip.Duration / SpeedMultiplier : 0f;
                 CurrentTime = PreviousTime = SyncTrack.GetPercentageThrough(initialTime);
-                Debug.Assert(CurrentTime >= 0f && CurrentTime <= 1f);
+                Debug.Assert(CurrentTime is >= 0f and <= 1f);
             }
             // C++ warns about a missing animation here; unbound variant slots are routine in compiled
             // graphs, so we stay quiet.
@@ -94,9 +91,8 @@ namespace ValveResourceFormat.Animation
                 return result;
             }
 
-            Debug.Assert(CurrentTime >= 0f && CurrentTime <= 1f);
+            Debug.Assert(CurrentTime is >= 0f and <= 1f);
 
-            // Handle single frame animations
             if (clip.FrameCount == 1)
             {
                 PreviousTime = 1f;
@@ -159,7 +155,7 @@ namespace ValveResourceFormat.Animation
                     LoopCount += loops;
                     CurrentTime -= loops;
 
-                    Debug.Assert(CurrentTime >= 0f && CurrentTime <= 1f);
+                    Debug.Assert(CurrentTime is >= 0f and <= 1f);
                 }
             }
             else
@@ -174,16 +170,23 @@ namespace ValveResourceFormat.Animation
         {
             var snapMode = SampleAnimationEvents(ctx, ref result);
 
-            if (shouldSampleRootMotion)
+            SampleRootMotionAndPose(ctx, clip, ref result, PreviousTime, CurrentTime, shouldPlayInReverse, shouldSampleRootMotion, snapMode);
+            return result;
+        }
+
+        internal static void SampleRootMotionAndPose(GraphContext ctx, GraphClip clip, ref GraphPoseNodeResult result,
+            float previousTime, float currentTime, bool playInReverse, bool sampleRootMotion, FrameSnapEventMode? snapMode)
+        {
+            if (sampleRootMotion)
             {
                 // Reversed playback samples the mirrored range, computed here rather than in the
                 // clip's delta query to keep that free of the rare special case
-                if (shouldPlayInReverse)
+                if (playInReverse)
                 {
-                    var sampleStartTime = 1f - PreviousTime;
-                    var sampleEndTime = 1f - CurrentTime;
+                    var sampleStartTime = 1f - previousTime;
+                    var sampleEndTime = 1f - currentTime;
 
-                    if (PreviousTime <= CurrentTime)
+                    if (previousTime <= currentTime)
                     {
                         result.RootMotionDelta = clip.GetRootMotionDeltaNoLooping(sampleStartTime, sampleEndTime);
                     }
@@ -196,11 +199,11 @@ namespace ValveResourceFormat.Animation
                 }
                 else
                 {
-                    result.RootMotionDelta = clip.GetRootMotionDelta(PreviousTime, CurrentTime);
+                    result.RootMotionDelta = clip.GetRootMotionDelta(previousTime, currentTime);
                 }
             }
 
-            var sampleTime = shouldPlayInReverse ? 1f - CurrentTime : CurrentTime;
+            var sampleTime = playInReverse ? 1f - currentTime : currentTime;
 
             if (snapMode is { } frameSelectionMode)
             {
@@ -211,7 +214,6 @@ namespace ValveResourceFormat.Animation
 
             clip.SamplePoseAtPercentage(sampleTime, result.Pose);
             ctx.RecordClipSample(clip, sampleTime);
-            return result;
         }
 
         /// <summary>
@@ -368,7 +370,6 @@ namespace ValveResourceFormat.Animation
                 Duration = Clip.Duration;
             }
 
-            // Set the initial time from the parameters
             SetCurrentTimeFromParameters(ctx);
             PreviousTime = CurrentTime;
 
@@ -398,15 +399,13 @@ namespace ValveResourceFormat.Animation
                 CurrentTime = 1f;
             }
 
-            // Handle negative input values
             if (CurrentTime < 0f)
             {
                 CurrentTime = 1f - MathF.Abs(CurrentTime);
             }
 
-            Debug.Assert(CurrentTime >= 0f && CurrentTime <= 1f);
+            Debug.Assert(CurrentTime is >= 0f and <= 1f);
 
-            // Invert input time if we are in-reverse
             if (shouldPlayInReverse)
             {
                 CurrentTime = 1f - CurrentTime;
@@ -428,7 +427,6 @@ namespace ValveResourceFormat.Animation
                 ctx.LogWarning(NodeIdx, "Time controlled nodes ignore synchronization!");
             }
 
-            // Should we change the playback direction?
             if (PlayInReverseValueNode != null && shouldPlayInReverse != PlayInReverseValueNode.GetValue(ctx))
             {
                 shouldPlayInReverse = !shouldPlayInReverse;
@@ -450,7 +448,6 @@ namespace ValveResourceFormat.Animation
                 PreviousTime = CurrentTime;
                 SetCurrentTimeFromParameters(ctx);
 
-                // Check for looping
                 if (CurrentTime < PreviousTime)
                 {
                     hasLooped = true;
@@ -480,7 +477,7 @@ namespace ValveResourceFormat.Animation
 
             var eventSampleStartTime = shouldPlayInReverse ? actualSampleEndTime : actualSampleStartTime;
             var eventSampleEndTime = shouldPlayInReverse ? actualSampleStartTime : actualSampleEndTime;
-            var sampleEndTime = shouldPlayInReverse ? 1f - CurrentTime : CurrentTime;
+            var sampleEndTime = actualSampleEndTime;
 
             if (hasLooped)
             {
@@ -523,40 +520,7 @@ namespace ValveResourceFormat.Animation
                 }
             }
 
-            // Root motion
-            if (SampleRootMotion)
-            {
-                if (shouldPlayInReverse)
-                {
-                    if (PreviousTime <= CurrentTime)
-                    {
-                        result.RootMotionDelta = clip.GetRootMotionDeltaNoLooping(actualSampleStartTime, actualSampleEndTime);
-                    }
-                    else
-                    {
-                        var preLoopDelta = clip.GetRootMotionDeltaNoLooping(actualSampleStartTime, 0f);
-                        var postLoopDelta = clip.GetRootMotionDeltaNoLooping(1f, actualSampleEndTime);
-                        result.RootMotionDelta = postLoopDelta * preLoopDelta;
-                    }
-                }
-                else
-                {
-                    result.RootMotionDelta = clip.GetRootMotionDelta(PreviousTime, CurrentTime);
-                }
-            }
-
-            // Pose
-            var sampleTime = shouldPlayInReverse ? 1f - CurrentTime : CurrentTime;
-
-            if (snapMode is { } frameSelectionMode)
-            {
-                var frameTime = clip.GetFrameTime(sampleTime);
-                var frameIndex = frameSelectionMode == FrameSnapEventMode.Round ? frameTime.NearestFrameIndex : frameTime.LowerBoundFrameIndex;
-                sampleTime = clip.GetPercentageThrough(frameIndex);
-            }
-
-            clip.SamplePoseAtPercentage(sampleTime, result.Pose);
-            ctx.RecordClipSample(clip, sampleTime);
+            ClipNode.SampleRootMotionAndPose(ctx, clip, ref result, PreviousTime, CurrentTime, shouldPlayInReverse, SampleRootMotion, snapMode);
 
             isFirstUpdate = false;
             return result;
@@ -586,7 +550,7 @@ namespace ValveResourceFormat.Animation
             base.Instantiate(ctx);
             ctx.SetOptionalNodeFromIndex(PoseTimeValueNodeIdx, ref PoseTimeValueNode);
 
-            // DataSlotIdx can be -1 (no clip bound) — leave the node invalid in that case.
+            // DataSlotIdx can be -1 (no clip bound). Leave the node invalid in that case.
             if (DataSlotIdx < 0 || DataSlotIdx >= ctx.Graph.DataSlots.Length)
             {
                 Clip = null;
@@ -632,13 +596,11 @@ namespace ValveResourceFormat.Animation
 
             var timeValue = PoseTimeValueNode?.GetValue(ctx) ?? UserSpecifiedTime;
 
-            // Optional remap
             if (InputTimeRemapRange.IsSet)
             {
                 timeValue = InputTimeRemapRange.GetPercentageThroughClamped(timeValue);
             }
 
-            // Convert to percentage
             if (UseFramesAsInput)
             {
                 timeValue /= clip.FrameCount - 1;
@@ -698,11 +660,8 @@ namespace ValveResourceFormat.Animation
 
         protected void ShutdownSelection(GraphContext ctx)
         {
-            if (SelectedOption != null)
-            {
-                SelectedOption.Shutdown(ctx);
-                SelectedOption = null;
-            }
+            SelectedOption?.Shutdown(ctx);
+            SelectedOption = null;
         }
 
         public override GraphPoseNodeResult Update(GraphContext ctx, SyncTrackTimeRange? updateRange = null)

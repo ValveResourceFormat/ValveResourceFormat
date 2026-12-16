@@ -89,7 +89,6 @@ public sealed class TiledCullFeeder
     private readonly Vector2[] hull = new Vector2[(20 * 4) + 1];
     private readonly int[] batchItemCount = new int[BatchCount];
     private readonly int[] batchBinnedCount = new int[BatchCount];
-    private readonly int[] batchFirstItem = new int[BatchCount];
 
     private CullParams cullParams;
     private int tileCols;
@@ -259,10 +258,7 @@ public sealed class TiledCullFeeder
         batchItemCount[BatchDecals] = Math.Min(decals, MaxItemsPerBatch);
 
         // Nothing was projected, so nothing was rejected either: every slot reaches every tile.
-        for (var batch = 0; batch < BatchCount; batch++)
-        {
-            batchBinnedCount[batch] = batchItemCount[batch];
-        }
+        batchItemCount.CopyTo(batchBinnedCount, 0);
     }
 
     /// <summary>
@@ -338,16 +334,13 @@ public sealed class TiledCullFeeder
         var count = 0;
         var binned = 0;
 
-        for (var i = 0; i < MaxItemsPerBatch; i++)
-        {
-            items[first + i] = RejectAll;
-        }
+        items.AsSpan(first, MaxItemsPerBatch).Fill(RejectAll);
 
         foreach (var envMap in envMaps)
         {
             var index = envMap.ShaderIndex;
 
-            if (index < 0 || index >= MaxItemsPerBatch)
+            if (index is < 0 or >= MaxItemsPerBatch)
             {
                 continue;
             }
@@ -473,12 +466,7 @@ public sealed class TiledCullFeeder
                 Array.Copy(items, source, items, itemCursor, count);
             }
 
-            for (var i = count; i < masks * ItemsPerMask; i++)
-            {
-                items[itemCursor + i] = RejectAll;
-            }
-
-            batchFirstItem[batch] = itemCursor;
+            items.AsSpan(itemCursor + count, (masks * ItemsPerMask) - count).Fill(RejectAll);
 
             var batchEntry = new CullBatch
             {
@@ -627,17 +615,19 @@ public sealed class TiledCullFeeder
 
         for (var i = 0; i < 8; i++)
         {
-            var viewDepth = Vector3.Dot(corners[i] - cameraPosition, cameraDirection);
+            var corner = corners[i];
+            var viewDepth = Vector3.Dot(corner - cameraPosition, cameraDirection);
             depthMin = MathF.Min(depthMin, viewDepth);
             depthMax = MathF.Max(depthMax, viewDepth);
 
-            clip[i] = Vector4.Transform(new Vector4(corners[i], 1f), worldToProjection);
+            var clipCorner = Vector4.Transform(new Vector4(corner, 1f), worldToProjection);
+            clip[i] = clipCorner;
 
-            if (clip[i].W >= cameraNearPlane)
+            if (clipCorner.W >= cameraNearPlane)
             {
-                projected[pointCount++] = NdcToPixel(new Vector2(clip[i].X, clip[i].Y) / clip[i].W);
+                projected[pointCount++] = NdcToPixel(clipCorner.AsVector2() / clipCorner.W);
 
-                ndcDepthNear = MathF.Max(ndcDepthNear, clip[i].Z / clip[i].W);
+                ndcDepthNear = MathF.Max(ndcDepthNear, clipCorner.Z / clipCorner.W);
             }
             else
             {
@@ -669,20 +659,17 @@ public sealed class TiledCullFeeder
                     continue;
                 }
 
-                var wNear = clip[i].W;
-                var wFar = clip[i | bit].W;
+                var near = clip[i];
+                var far = clip[i | bit];
 
-                if ((wNear >= cameraNearPlane) == (wFar >= cameraNearPlane))
+                if ((near.W >= cameraNearPlane) == (far.W >= cameraNearPlane))
                 {
                     continue;
                 }
 
-                var t = MathUtils.Remap(cameraNearPlane, wNear, wFar);
+                var t = MathUtils.Remap(cameraNearPlane, near.W, far.W);
 
-                var crossing = Vector2.Lerp(
-                    new Vector2(clip[i].X, clip[i].Y),
-                    new Vector2(clip[i | bit].X, clip[i | bit].Y),
-                    t) / cameraNearPlane;
+                var crossing = Vector2.Lerp(near.AsVector2(), far.AsVector2(), t) / cameraNearPlane;
 
                 projected[pointCount++] = NdcToPixel(crossing);
             }
@@ -716,8 +703,8 @@ public sealed class TiledCullFeeder
         }
 
         if (projection.HullCount == 0
-            || projection.RawMin.X > viewportSize.X || projection.RawMin.Y > viewportSize.Y
-            || projection.RawMax.X < 0f || projection.RawMax.Y < 0f)
+            || Vector2.GreaterThanAny(projection.RawMin, viewportSize)
+            || Vector2.LessThanAny(projection.RawMax, Vector2.Zero))
         {
             return false;
         }
@@ -763,10 +750,7 @@ public sealed class TiledCullFeeder
 
         if (projection.HullCount <= MaxHullVertices && planeCount + projection.HullCount <= planes.Length)
         {
-            for (var i = 0; i < projection.HullCount; i++)
-            {
-                planes[planeCount + i] = hull[i];
-            }
+            hull.AsSpan(0, projection.HullCount).CopyTo(planes.AsSpan(planeCount));
 
             item.NumPlanes0 = (uint)projection.HullCount;
             planeCount += projection.HullCount;
@@ -816,17 +800,14 @@ public sealed class TiledCullFeeder
 
         if (projection.HullCount <= MaxHullVertices && planeCount + projection.HullCount <= planes.Length)
         {
-            for (var i = 0; i < projection.HullCount; i++)
-            {
-                planes[planeCount + i] = hull[i];
-            }
+            hull.AsSpan(0, projection.HullCount).CopyTo(planes.AsSpan(planeCount));
 
             item.NumPlanes1 = (uint)projection.HullCount;
             planeCount += projection.HullCount;
         }
     }
 
-    private Vector2 NdcToPixel(Vector2 ndc) => ((ndc * 0.5f) + new Vector2(0.5f)) * viewportSize;
+    private Vector2 NdcToPixel(Vector2 ndc) => new Vector2((ndc.X * 0.5f) + 0.5f, 0.5f - (ndc.Y * 0.5f)) * viewportSize;
 
     /// <summary>
     /// Convex hull of the projected points summed with the tile square, counter clockwise, by Andrew's
@@ -838,10 +819,11 @@ public sealed class TiledCullFeeder
 
         for (var i = 0; i < pointCount; i++)
         {
-            minkowski[count++] = projected[i] + new Vector2(-tileHalfSize, -tileHalfSize);
-            minkowski[count++] = projected[i] + new Vector2(tileHalfSize, -tileHalfSize);
-            minkowski[count++] = projected[i] + new Vector2(tileHalfSize, tileHalfSize);
-            minkowski[count++] = projected[i] + new Vector2(-tileHalfSize, tileHalfSize);
+            var point = projected[i];
+            minkowski[count++] = point + new Vector2(-tileHalfSize, -tileHalfSize);
+            minkowski[count++] = point + new Vector2(tileHalfSize, -tileHalfSize);
+            minkowski[count++] = point + new Vector2(tileHalfSize, tileHalfSize);
+            minkowski[count++] = point + new Vector2(-tileHalfSize, tileHalfSize);
         }
 
         for (var i = 1; i < count; i++)
@@ -862,24 +844,28 @@ public sealed class TiledCullFeeder
 
         for (var i = 0; i < count; i++)
         {
-            while (k >= 2 && Cross(hull[k - 2], hull[k - 1], minkowski[i]) <= 0f)
+            var point = minkowski[i];
+
+            while (k >= 2 && Cross(hull[k - 2], hull[k - 1], point) <= 0f)
             {
                 k--;
             }
 
-            hull[k++] = minkowski[i];
+            hull[k++] = point;
         }
 
         var lower = k + 1;
 
         for (var i = count - 2; i >= 0; i--)
         {
-            while (k >= lower && Cross(hull[k - 2], hull[k - 1], minkowski[i]) <= 0f)
+            var point = minkowski[i];
+
+            while (k >= lower && Cross(hull[k - 2], hull[k - 1], point) <= 0f)
             {
                 k--;
             }
 
-            hull[k++] = minkowski[i];
+            hull[k++] = point;
         }
 
         var hullCount = k - 1;
@@ -966,10 +952,10 @@ public sealed class TiledCullFeeder
 
         var a = m00 * sx * sx;
         var b = m11 * sy * sy;
-        var cc = 2f * m01 * sx * sy;
-        var d = 2f * sx * (m02 - m00 - m01);
-        var e = 2f * sy * (m12 - m11 - m01);
-        var f = m00 + m11 + m22 + (2f * m01) - (2f * m02) - (2f * m12);
+        var cc = -2f * m01 * sx * sy;
+        var d = 2f * sx * (m02 - m00 + m01);
+        var e = -2f * sy * (m12 + m11 - m01);
+        var f = m00 + m11 + m22 - (2f * m01) - (2f * m02) + (2f * m12);
 
         var scale = MathF.Max(MathUtils.Max(MathF.Abs(a), MathF.Abs(b), MathF.Abs(cc)), MathUtils.Max(MathF.Abs(d), MathF.Abs(e), MathF.Abs(f)));
 
@@ -1015,8 +1001,8 @@ public sealed class TiledCullFeeder
             return 0f;
         }
 
-        var pc = NdcToPixel(new Vector2(atCentre.X, atCentre.Y) / atCentre.W);
-        var pe = NdcToPixel(new Vector2(atEdge.X, atEdge.Y) / atEdge.W);
+        var pc = NdcToPixel(atCentre.AsVector2() / atCentre.W);
+        var pe = NdcToPixel(atEdge.AsVector2() / atEdge.W);
 
         return Vector2.Distance(pe, pc);
     }

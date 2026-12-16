@@ -47,7 +47,8 @@ namespace ValveResourceFormat.IO
                     {
                         foundPath = GetRegistryPath(Registry.CurrentUser, "SOFTWARE\\Valve\\Steam", "SteamPath")
                             ?? GetRegistryPath(Registry.LocalMachine, "SOFTWARE\\WOW6432Node\\Valve\\Steam", "InstallPath")
-                            ?? GetRegistryPath(Registry.LocalMachine, "SOFTWARE\\Valve\\Steam", "InstallPath");
+                            ?? GetRegistryPath(Registry.LocalMachine, "SOFTWARE\\Valve\\Steam", "InstallPath")
+                            ?? FindSteamPathUnderWine();
                     }
                     else if (OperatingSystem.IsLinux())
                     {
@@ -56,16 +57,7 @@ namespace ValveResourceFormat.IO
                             ? xdgDataHome
                             : Path.Join(home, ".local", "share");
 
-                        string[] paths =
-                        [
-                            Path.Join(home, ".steam", "root"),
-                            Path.Join(home, ".steam", "steam"),
-                            Path.Join(dataHome, "Steam"),
-                            Path.Join(home, ".var", "app", "com.valvesoftware.Steam", ".local", "share", "Steam"),
-                            Path.Join(home, "snap", "steam", "common", ".local", "share", "Steam"),
-                        ];
-
-                        foundPath = paths.FirstOrDefault(path => Directory.Exists(Path.Join(path, "appcache")));
+                        foundPath = FindSteamRoot([.. GetSteamLinks(home), .. GetSteamFolders(home, dataHome)]);
                     }
                     else if (OperatingSystem.IsMacOS())
                     {
@@ -84,6 +76,70 @@ namespace ValveResourceFormat.IO
 
                 return steamPath;
             }
+        }
+
+        private static string[] GetSteamFolders(string home, string dataHome)
+        {
+            return
+            [
+                Path.Join(dataHome, "Steam"),
+                Path.Join(home, ".steam", "debian-installation"),
+                Path.Join(home, ".var", "app", "com.valvesoftware.Steam", ".local", "share", "Steam"),
+                Path.Join(home, "snap", "steam", "common", ".local", "share", "Steam"),
+            ];
+        }
+
+        private static string[] GetSteamLinks(string home)
+        {
+            return
+            [
+                Path.Join(home, ".steam", "root"),
+                Path.Join(home, ".steam", "steam"),
+            ];
+        }
+
+        private static string? FindSteamRoot(string[] paths)
+        {
+            return paths.FirstOrDefault(static path => Directory.Exists(Path.Join(path, "appcache")));
+        }
+
+        /// <summary>
+        /// Wine passes the home folder of the host user to Windows processes as <c>\??\Z:\home\user</c>.
+        /// </summary>
+        /// <returns>The home folder as a Windows path, or <c>null</c> when not running under Wine.</returns>
+        private static string? GetWineHome()
+        {
+            const string NtPrefix = @"\??\";
+
+            var home = Environment.GetEnvironmentVariable("WINEHOMEDIR");
+
+            if (home == null || !home.StartsWith(NtPrefix, StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            return home[NtPrefix.Length..];
+        }
+
+        private static string? FindSteamPathUnderWine()
+        {
+            var home = GetWineHome();
+
+            if (home == null)
+            {
+                return null;
+            }
+
+            var dataHome = Path.Join(home, ".local", "share");
+
+            string[] paths =
+            [
+                .. GetSteamLinks(home),
+                .. GetSteamFolders(home, dataHome),
+                Path.Join(home, "Library", "Application Support", "Steam"),
+            ];
+
+            return FindSteamRoot(paths);
         }
 
         /// <summary>
@@ -141,8 +197,6 @@ namespace ValveResourceFormat.IO
                 }
             }
 
-            AddLibrary(root);
-
             var libraryFolders = ReadSteamKeyValues(Path.Join(root, "steamapps", "libraryfolders.vdf"))
                 ?? ReadSteamKeyValues(Path.Join(root, "config", "libraryfolders.vdf"));
 
@@ -155,6 +209,12 @@ namespace ValveResourceFormat.IO
                         AddLibrary(path);
                     }
                 }
+            }
+
+            // Steam lists its main library, so the root is only needed when the file is missing or out of date
+            if (steamAppsPaths.Count == 0)
+            {
+                AddLibrary(root);
             }
 
             return steamAppsPaths;
@@ -326,12 +386,17 @@ namespace ValveResourceFormat.IO
             return match;
         }
 
+        /// <summary>
+        /// Checks whether a path is the folder itself or below it.
+        /// </summary>
         /// <param name="path">Full path.</param>
-        /// <param name="folder">Full path of the folder, ending with a separator.</param>
-        private static bool IsInsideFolder(string path, string folder)
+        /// <param name="folder">Full path of the folder, with or without a trailing separator.</param>
+        internal static bool IsInsideFolder(string path, string folder)
         {
-            return path.StartsWith(folder, PathComparison)
-                || path.AsSpan().Equals(Path.TrimEndingDirectorySeparator(folder.AsSpan()), PathComparison);
+            var prefix = Path.EndsInDirectorySeparator(folder) ? folder : folder + Path.DirectorySeparatorChar;
+
+            return path.StartsWith(prefix, PathComparison)
+                || path.AsSpan().Equals(Path.TrimEndingDirectorySeparator(prefix.AsSpan()), PathComparison);
         }
 
         private static SteamLibraryGameInfo? GetGameInfoFromAppManifestFile(string steamPath, string appManifestPath)
@@ -346,9 +411,10 @@ namespace ValveResourceFormat.IO
             }
 
             // The trailing separator stops prefix matches, such as "Artifact" matching "Artifact 2.0"
-            var gamePath = Path.GetFullPath(Path.Combine(steamPath, "common", installDir)) + Path.DirectorySeparatorChar;
+            var commonPath = Path.GetFullPath(Path.Combine(steamPath, "common"));
+            var gamePath = Path.GetFullPath(Path.Combine(commonPath, installDir)) + Path.DirectorySeparatorChar;
 
-            if (!Directory.Exists(gamePath))
+            if (!IsInsideFolder(gamePath, commonPath) || !Directory.Exists(gamePath))
             {
                 return null;
             }
@@ -364,7 +430,7 @@ namespace ValveResourceFormat.IO
         {
             try
             {
-                using var stream = File.OpenRead(path);
+                using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 
                 return KVSerializer.Create(KVSerializationFormat.KeyValues1Text).Deserialize(stream, new KVSerializerOptions
                 {

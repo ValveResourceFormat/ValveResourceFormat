@@ -81,7 +81,6 @@ namespace ValveResourceFormat.Renderer.Utils
                 apex = count;
                 local[apex] = local[i0] + planeNormal * extent;
                 i3 = apex;
-                count++;
             }
 
             if (Vector3.Dot(planeNormal, local[i3] - local[i0]) > 0)
@@ -149,7 +148,7 @@ namespace ValveResourceFormat.Renderer.Utils
 
         private void AddFace(int a, int b, int c)
         {
-            var normal = Vector3.Normalize(Vector3.Cross(local[b] - local[a], local[c] - local[a]));
+            var normal = Vector3.Normalize(MathUtils.TriangleCross(local[a], local[b], local[c]));
             faces.Add(new Face(a, b, c, normal, Vector3.Dot(normal, local[a])));
         }
 

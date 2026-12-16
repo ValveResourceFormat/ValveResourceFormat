@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Runtime.InteropServices;
+using ValveResourceFormat.IO;
 using ValveResourceFormat.Renderer.SceneNodes;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
@@ -9,9 +10,9 @@ using RnMesh = ValveResourceFormat.ResourceTypes.RubikonPhysics.Shapes.Mesh;
 namespace ValveResourceFormat.Renderer.Editor.Collision
 {
     /// <summary>
-    /// The shapes of one group of collision, which the editor draws to show what collides, as Hammer does with its
-    /// "Show collision models" toggle, colored by the kind of shape. A group built from a tools material, such as a
-    /// clip, shows that material instead, see <see cref="ShapeSceneNode.ToolsMaterial"/>.
+    /// The shapes of one group of collision, drawn by the editor to show what collides, as Hammer does with its
+    /// "Show collision models" toggle. They are colored by the kind of shape. A group built from a tools material,
+    /// such as a clip, shows that material instead, see <see cref="ShapeSceneNode.ToolsMaterial"/>.
     /// </summary>
     public class PhysSceneNode : ShapeSceneNode
     {
@@ -163,11 +164,11 @@ namespace ValveResourceFormat.Renderer.Editor.Collision
                 }
 
                 field = value;
-                Scene.MarkParentOctreeDirty(this);
+                Scene.MarkParentSetDirty(this);
             }
         }
 
-        /// <summary>Gets what the shapes collide as, see <see cref="GetCollisionLabels"/>.</summary>
+        /// <summary>Gets the collision labels of the shapes, see <see cref="GetCollisionLabels"/>.</summary>
         public required string[] CollisionLabels { get; init; }
 
         /// <summary>Gets the physics this node was built from.</summary>
@@ -181,9 +182,9 @@ namespace ValveResourceFormat.Renderer.Editor.Collision
         }
 
         /// <summary>
-        /// Gets what a group of collision collides as, which the collision drawn is chosen by: a label for each of its
-        /// interact-as tags, or for its collision group when it has none, and under each, as a path such as
-        /// <c>default/not player</c>, what it does not collide with.
+        /// Gets the labels of a group of collision, which choose the collision drawn: one label for each interact-as
+        /// tag, or for the collision group when there are no tags. When the group excludes interactions, each label is
+        /// a path such as <c>default/not player</c> that ends in what the group does not collide with.
         /// </summary>
         /// <param name="attributes">The collision attributes of the group.</param>
         /// <returns>The labels, at least one.</returns>
@@ -210,10 +211,10 @@ namespace ValveResourceFormat.Renderer.Editor.Collision
         /// </summary>
         /// <param name="scene">The scene the nodes are for, which they are not added to.</param>
         /// <param name="phys">The collision.</param>
-        /// <param name="name">What the nodes are named.</param>
+        /// <param name="name">The name of the nodes.</param>
         /// <param name="groupToolsMaterial">
-        /// The tools material a group, by its index into <see cref="PhysAggregateData.CollisionAttributes"/>, was built
-        /// from, or <see langword="null"/> for plain collision. All groups are plain collision without it.
+        /// The tools material the group at an index into <see cref="PhysAggregateData.CollisionAttributes"/>
+        /// was built from, or <see langword="null"/> for plain collision. All groups are plain collision without it.
         /// </param>
         public static List<PhysSceneNode> Create(Scene scene, PhysAggregateData phys, string? name, Func<int, string?>? groupToolsMaterial = null)
         {
@@ -236,6 +237,14 @@ namespace ValveResourceFormat.Renderer.Editor.Collision
             for (var collisionAttributeIndex = 0; collisionAttributeIndex < phys.CollisionAttributes.Count; collisionAttributeIndex++)
             {
                 var toolsMaterial = groupToolsMaterial?.Invoke(collisionAttributeIndex);
+
+                // Only collision compiled from map faces can be shown as what Hammer built it from
+                ToolsMaterials.TextureLabel? collisionLabel = null;
+
+                if (toolsMaterial == null && groupToolsMaterial != null)
+                {
+                    collisionLabel = ToolsMaterials.GetCollisionLabel(phys.CollisionAttributes[collisionAttributeIndex]);
+                }
 
                 for (var p = 0; p < phys.Parts.Length; p++)
                 {
@@ -306,56 +315,61 @@ namespace ValveResourceFormat.Renderer.Editor.Collision
 
                         var pose = bindPose.Length == 0 ? Matrix4x4.Identity : bindPose[p];
 
-                        using (var positionsBuffer = new RentedBuffer<Vector3>(vertexPositions.Length))
-                        using (var drawnVerticesBuffer = new RentedBuffer<int>(vertexPositions.Length))
+                        using var positionsBuffer = new RentedBuffer<Vector3>(vertexPositions.Length);
+                        using var drawnVerticesBuffer = new RentedBuffer<int>(vertexPositions.Length);
+                        var positions = positionsBuffer.Span;
+                        var drawnVertices = drawnVerticesBuffer.Span;
+                        drawnVertices.Fill(-1);
+
+                        for (var i = 0; i < vertexPositions.Length; i++)
                         {
-                            var positions = positionsBuffer.Span;
-                            var drawnVertices = drawnVerticesBuffer.Span;
+                            positions[i] = Vector3.Transform(vertexPositions[i], pose);
+                        }
 
-                            for (var i = 0; i < vertexPositions.Length; i++)
+                        var faces = hull.Shape.GetFaces();
+                        var edges = hull.Shape.GetEdges();
+
+                        var numTriangles = edges.Length - faces.Length * 2;
+                        verts.EnsureCapacity(verts.Count + numTriangles * 3);
+                        inds.EnsureCapacity(inds.Count + numTriangles * 3);
+
+                        foreach (var face in faces)
+                        {
+                            foreach (var (ai, bi, ci) in RnHull.GetFaceTriangles(edges, face))
                             {
-                                positions[i] = Vector3.Transform(vertexPositions[i], pose);
+                                var a = positions[ai];
+                                var b = positions[bi];
+                                var c = positions[ci];
+
+                                var normal = ComputeNormal(a, b, c);
+
+                                var offset = verts.Count;
+                                verts.Add(new(a, ColorHull, normal));
+                                verts.Add(new(b, ColorHull, normal));
+                                verts.Add(new(c, ColorHull, normal));
+
+                                AddTriangle(inds, offset, 0, 1, 2);
+
+                                drawnVertices[ai] = offset;
+                                drawnVertices[bi] = offset + 1;
+                                drawnVertices[ci] = offset + 2;
                             }
+                        }
 
-                            var faces = hull.Shape.GetFaces();
-                            var edges = hull.Shape.GetEdges();
+                        // Each edge once, from its half edge with the lower index
+                        for (var i = 0; i < edges.Length; i++)
+                        {
+                            var twin = edges[i].Twin;
 
-                            var numTriangles = edges.Length - faces.Length * 2;
-                            verts.EnsureCapacity(verts.Count + numTriangles * 3);
-                            inds.EnsureCapacity(inds.Count + numTriangles * 3);
-
-                            foreach (var face in faces)
+                            if (i < twin)
                             {
-                                foreach (var (ai, bi, ci) in RnHull.GetFaceTriangles(edges, face))
+                                var start = drawnVertices[edges[i].Origin];
+                                var end = drawnVertices[edges[twin].Origin];
+
+                                if (start >= 0 && end >= 0)
                                 {
-                                    var a = positions[ai];
-                                    var b = positions[bi];
-                                    var c = positions[ci];
-
-                                    var normal = ComputeNormal(a, b, c);
-
-                                    var offset = verts.Count;
-                                    verts.Add(new(a, ColorHull, normal));
-                                    verts.Add(new(b, ColorHull, normal));
-                                    verts.Add(new(c, ColorHull, normal));
-
-                                    AddTriangle(inds, offset, 0, 1, 2);
-
-                                    drawnVertices[ai] = offset;
-                                    drawnVertices[bi] = offset + 1;
-                                    drawnVertices[ci] = offset + 2;
-                                }
-                            }
-
-                            // Each edge once, from its half edge with the lower index
-                            for (var i = 0; i < edges.Length; i++)
-                            {
-                                var twin = edges[i].Twin;
-
-                                if (i < twin)
-                                {
-                                    lines.Add(drawnVertices[edges[i].Origin]);
-                                    lines.Add(drawnVertices[edges[twin].Origin]);
+                                    lines.Add(start);
+                                    lines.Add(end);
                                 }
                             }
                         }
@@ -429,7 +443,7 @@ namespace ValveResourceFormat.Renderer.Editor.Collision
                         {
                             AddMeshTriangles(chunkVerts, chunkInds, chunkLines, mesh, triangles, meshEdges, lineCorners, chunk);
 
-                            physSceneNodes.Add(CreateNode(scene, phys, chunkVerts, chunkInds, chunkLines, labels, name, collisionAttributeIndex, toolsMaterial));
+                            physSceneNodes.Add(CreateNode(scene, phys, chunkVerts, chunkInds, chunkLines, labels, name, collisionAttributeIndex, toolsMaterial, collisionLabel));
 
                             chunkVerts.Clear();
                             chunkInds.Clear();
@@ -445,7 +459,7 @@ namespace ValveResourceFormat.Renderer.Editor.Collision
 
                 if (inds.Count > 0 || !groupHasNode)
                 {
-                    physSceneNodes.Add(CreateNode(scene, phys, verts, inds, lines, labels, name, collisionAttributeIndex, toolsMaterial));
+                    physSceneNodes.Add(CreateNode(scene, phys, verts, inds, lines, labels, name, collisionAttributeIndex, toolsMaterial, collisionLabel));
                 }
 
                 // The node uploads the vertices and does not keep them
@@ -461,7 +475,7 @@ namespace ValveResourceFormat.Renderer.Editor.Collision
         }
 
         // The line indices are appended after the triangle indices
-        private static PhysSceneNode CreateNode(Scene scene, PhysAggregateData phys, List<SimpleVertexNormal> verts, List<int> inds, List<int> lines, string[] labels, string? name, int collisionAttributeIndex, string? toolsMaterial)
+        private static PhysSceneNode CreateNode(Scene scene, PhysAggregateData phys, List<SimpleVertexNormal> verts, List<int> inds, List<int> lines, string[] labels, string? name, int collisionAttributeIndex, string? toolsMaterial, ToolsMaterials.TextureLabel? collisionLabel)
         {
             inds.AddRange(lines);
 
@@ -487,11 +501,15 @@ namespace ValveResourceFormat.Renderer.Editor.Collision
                 CollisionAttributeIndex = collisionAttributeIndex,
             };
 
-            // Shown as its tools material is, rather than as the collision chosen to be shown
-            if (toolsMaterial != null)
+            // A tools material node is always Enabled, whatever collision labels are selected
+            if (toolsMaterial != null && node.SetToolsMaterial(toolsMaterial))
             {
-                node.SetToolsMaterial(toolsMaterial);
                 node.Enabled = true;
+            }
+            else if (collisionLabel is { } label)
+            {
+                // Collision in layers that no tools material compiles to names them instead
+                node.SetToolLabel(label);
             }
 
             return node;
@@ -611,10 +629,7 @@ namespace ValveResourceFormat.Renderer.Editor.Collision
 
         private static Vector3 ComputeNormal(Vector3 a, Vector3 b, Vector3 c)
         {
-            var side1 = b - a;
-            var side2 = c - a;
-
-            return Vector3.Normalize(Vector3.Cross(side1, side2));
+            return Vector3.Normalize(MathUtils.TriangleCross(a, b, c));
         }
     }
 }

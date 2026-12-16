@@ -12,6 +12,11 @@
 // Deadlock blends the light probe volumes in every lightmap version
 #define ENABLE_LPV_BLENDING 1
 
+// Unlit, glass and translucent surfaces do not write the G-buffer flag that accepts it
+#if (F_UNLIT == 0) && (F_GLASS == 0) && (F_TRANSLUCENT == 0)
+    #define SCREEN_SPACE_AO 1
+#endif
+
 #include "../common/surface_base_ps.slang"
 #include "../common/citadel.slang"
 #include "../common/surface_material.slang"
@@ -43,25 +48,22 @@ uniform bool g_bMaskVertexColorTint1 = true;
 uniform bool g_bApplyTintToVertexColors = false;
 uniform float g_fVertexColorStrength1 = 1.0;
 
-// Every sampled texture scrolls on its own clock.
+// Scroll speed and quantization of each sampled texture.
 uniform vec2 g_vAlbedoScrollSpeed1 = vec2(0.0);
 uniform float g_flAlbedoScrollQuantize1 = 0.0;
 uniform vec2 g_vNormalAndRoughnessScrollSpeed1 = vec2(0.0);
 uniform float g_flNormalAndRoughnessScrollQuantize1 = 0.0;
 
 #if (F_ENABLE_TEXTURE_TRANSFORMS == 1)
-    uniform vec2 g_vAlbedoTexcoordScale1 = vec2(1.0);
-    uniform float g_flAlbedoTexcoordRotation1 = 0.0;
-    uniform vec2 g_vAlbedoTexcoordOffset1 = vec2(0.0);
+    uniform vec4 g_vAlbedoTexcoordXform = vec4(1.0, 0.0, 0.0, 1.0);
+    uniform vec2 g_vAlbedoTexcoordXformOffset = vec2(0.0);
 
-    uniform vec2 g_vNormalTexcoordScale1 = vec2(1.0);
-    uniform float g_flNormalTexcoordRotation1 = 0.0;
-    uniform vec2 g_vNormalTexcoordOffset1 = vec2(0.0);
+    uniform vec4 g_vNormalTexcoordXform = vec4(1.0, 0.0, 0.0, 1.0);
+    uniform vec2 g_vNormalTexcoordXformOffset = vec2(0.0);
 
     #if (F_SELF_ILLUM == 1)
-        uniform vec2 g_vSelfIllumTexcoordScale1 = vec2(1.0);
-        uniform float g_flSelfIllumTexcoordRotation1 = 0.0;
-        uniform vec2 g_vSelfIllumTexcoordOffset1 = vec2(0.0);
+        uniform vec4 g_vSelfIllumTexcoordXform = vec4(1.0, 0.0, 0.0, 1.0);
+        uniform vec2 g_vSelfIllumTexcoordXformOffset = vec2(0.0);
     #endif
 #endif
 
@@ -71,15 +73,15 @@ uniform float g_flNormalAndRoughnessScrollQuantize1 = 0.0;
     uniform sampler2D g_tMetalness;
 #endif
 
-// Translucency runs the alpha through the view angle fade, and unlit alpha test tests against that faded value
+// Translucency runs the alpha through the view angle fade, and alpha test tests against that faded value
 // rather than the raw texture alpha.
-#if (F_TRANSLUCENT == 1) || ((F_UNLIT == 1) && (F_ALPHA_TEST == 1))
+#if (F_TRANSLUCENT == 1) || (F_ALPHA_TEST == 1)
     uniform float g_flAlphaAnglePower1 = 0.0;
 
     #if (F_TRANSLUCENT == 1)
         uniform float g_flOpacityScale1 = 1.0;
     #else
-        // Unlit fades in rather than out with distance, to keep thin sprites readable far away.
+        // Alpha test fades in rather than out with distance.
         uniform float g_flAlphaBoostStrength = 3.0;
         uniform float g_flAlphaBoostDistance = 20000.0;
     #endif
@@ -94,6 +96,13 @@ uniform float g_flNormalAndRoughnessScrollQuantize1 = 0.0;
         uniform float g_flTranslucentScrollQuantize0_1 = 0.0;
         uniform vec2 g_vTranslucentScrollSpeed1_1 = vec2(0.0);
         uniform float g_flTranslucentScrollQuantize1_1 = 0.0;
+
+        #if (F_ENABLE_TEXTURE_TRANSFORMS == 1)
+            uniform vec4 g_vTranslucentTexcoordXform0 = vec4(1.0, 0.0, 0.0, 1.0);
+            uniform vec2 g_vTranslucentTexcoordXformOffset0 = vec2(0.0);
+            uniform vec4 g_vTranslucentTexcoordXform1 = vec4(1.0, 0.0, 0.0, 1.0);
+            uniform vec2 g_vTranslucentTexcoordXformOffset1 = vec2(0.0);
+        #endif
     #endif
 #endif
 
@@ -105,7 +114,7 @@ uniform float g_flNormalAndRoughnessScrollQuantize1 = 0.0;
     uniform float g_flSelfIllumAlbedoFactor1 = 1.0;
     uniform vec3 g_vSelfIllumFresnelMaskTint1 = vec3(1.0);
     uniform float g_flSelfIllumFresnelMaskExponent = 5.0;
-    uniform vec2 g_vSelfIllumFresnelMaskRange1 = vec2(0.0);
+    uniform vec2 g_vSelfIllumFresnelMaskRange1 = vec2(0.0, 1.0);
     uniform bool g_bUseSecondaryUvForSelfIllum1 = false;
     uniform vec2 g_vSelfIllumScrollSpeed1 = vec2(0.0);
     uniform float g_flSelfIllumScrollQuantize1 = 0.0;
@@ -119,14 +128,15 @@ uniform float g_flNormalAndRoughnessScrollQuantize1 = 0.0;
     uniform float g_flDetailBlendFactor1 = 1.0;
     uniform vec2 g_vDetailTexCoordScale1 = vec2(1.0);
     uniform vec2 g_vDetailTexCoordOffset1 = vec2(0.0);
-    uniform float g_flDetailTexCoordRotation1 = 0.0;
+    uniform vec4 g_vDetailTexCoordXform = vec4(1.0, 0.0, 0.0, 1.0);
+    uniform vec2 g_vDetailTexCoordXformOffset = vec2(0.0);
     uniform bool g_bUseSecondaryUvForDetail1 = false;
     uniform int g_nDetailBlendMode = 0; // 0="Add to albedo", 1="Add to self illum", 2="Mod2x albedo"
 #endif
 
 #if (F_SHEEN == 1)
     uniform sampler2D g_tSheen; // SrgbRead(true)
-    uniform mat4 g_mSheenTextureColorTint = mat4(1.0); // currently unset
+    uniform mat4 g_mSheenTextureColorTint = mat4(1.0);
 
     uniform bool g_bSheenMaskColorTint1 = true;
     uniform bool g_bSheenMaskVertexColorTint1 = true;
@@ -142,12 +152,62 @@ uniform float g_flNormalAndRoughnessScrollQuantize1 = 0.0;
     uniform float g_flUnlitAdditiveScale1 = 1.0;
 #endif
 
+#if (F_OVERRIDE_BLOOM_AMOUNT == 1)
+    uniform float g_flOverrideBloomAmount1 = 1.0;
+#endif
+
+// Amount of each fog applied to the material
+uniform float g_flGradientFogAmount = 1.0;
+uniform float g_flCubmapFogAmount = 1.0;
+uniform float g_flVolumeFogAmount = 1.0;
+
+/* Expressions
+uniform vec3 g_vAlbedoContrastSaturationBrightness1 = vec3(1.0);
+uniform vec3 g_vColorTint1 = vec3(1.0);
+uniform int g_nTextureColorTintMode1 = 0;
+uniform vec2 g_vAlbedoTexcoordScale1 = vec2(1.0);
+uniform float g_flAlbedoTexcoordRotation1 = 0.0;
+uniform vec2 g_vAlbedoTexcoordOffset1 = vec2(0.0);
+uniform vec2 g_vNormalTexcoordScale1 = vec2(1.0);
+uniform float g_flNormalTexcoordRotation1 = 0.0;
+uniform vec2 g_vNormalTexcoordOffset1 = vec2(0.0);
+uniform vec2 g_vSelfIllumTexcoordScale1 = vec2(1.0);
+uniform float g_flSelfIllumTexcoordRotation1 = 0.0;
+uniform vec2 g_vSelfIllumTexcoordOffset1 = vec2(0.0);
+uniform vec2 g_vTranslucentTexcoordScale0_1 = vec2(1.0);
+uniform float g_flTranslucentTexcoordRotation0_1 = 0.0;
+uniform vec2 g_vTranslucentTexcoordOffset0_1 = vec2(0.0);
+uniform vec2 g_vTranslucentTexcoordScale1_1 = vec2(1.0);
+uniform float g_flTranslucentTexcoordRotation1_1 = 0.0;
+uniform vec2 g_vTranslucentTexcoordOffset1_1 = vec2(0.0);
+uniform float g_flDetailTexCoordRotation1 = 0.0;
+uniform vec3 g_vSheenColorTint1 = vec3(1.0);
+uniform int g_nSheenTextureColorTintMode1 = 0;
+
+g_mAlbedoColorCorrect = MatrixColorCorrect2(g_vAlbedoContrastSaturationBrightness1, TextureAverageColor(g_tColor));
+g_mTextureColorTint = MatrixColorTint3(SrgbGammaToLinear(g_vColorTint1), 0.85, g_nTextureColorTintMode1);
+g_mSheenTextureColorTint = MatrixColorTint3(SrgbGammaToLinear(g_vSheenColorTint1), 0.85, g_nSheenTextureColorTintMode1);
+
+g_vAlbedoTexcoordXform = TexCoordMatrix(g_flAlbedoTexcoordRotation1, g_vAlbedoTexcoordScale1);
+g_vAlbedoTexcoordXformOffset = TexCoordMatrixOffset(g_flAlbedoTexcoordRotation1, g_vAlbedoTexcoordScale1, g_vAlbedoTexcoordOffset1);
+g_vNormalTexcoordXform = TexCoordMatrix(g_flNormalTexcoordRotation1, g_vNormalTexcoordScale1);
+g_vNormalTexcoordXformOffset = TexCoordMatrixOffset(g_flNormalTexcoordRotation1, g_vNormalTexcoordScale1, g_vNormalTexcoordOffset1);
+g_vSelfIllumTexcoordXform = TexCoordMatrix(g_flSelfIllumTexcoordRotation1, g_vSelfIllumTexcoordScale1);
+g_vSelfIllumTexcoordXformOffset = TexCoordMatrixOffset(g_flSelfIllumTexcoordRotation1, g_vSelfIllumTexcoordScale1, g_vSelfIllumTexcoordOffset1);
+g_vTranslucentTexcoordXform0 = TexCoordMatrix(g_flTranslucentTexcoordRotation0_1, g_vTranslucentTexcoordScale0_1);
+g_vTranslucentTexcoordXformOffset0 = TexCoordMatrixOffset(g_flTranslucentTexcoordRotation0_1, g_vTranslucentTexcoordScale0_1, g_vTranslucentTexcoordOffset0_1);
+g_vTranslucentTexcoordXform1 = TexCoordMatrix(g_flTranslucentTexcoordRotation1_1, g_vTranslucentTexcoordScale1_1);
+g_vTranslucentTexcoordXformOffset1 = TexCoordMatrixOffset(g_flTranslucentTexcoordRotation1_1, g_vTranslucentTexcoordScale1_1, g_vTranslucentTexcoordOffset1_1);
+g_vDetailTexCoordXform = TexCoordMatrix(g_flDetailTexCoordRotation1, g_vDetailTexCoordScale1);
+g_vDetailTexCoordXformOffset = TexCoordMatrixOffset(g_flDetailTexCoordRotation1, g_vDetailTexCoordScale1, g_vDetailTexCoordOffset1);
+*/
+
 vec2 GetAlbedoTexCoord(vec2 texCoord)
 {
     vec2 albedoTexCoord = ScrollTexCoord(texCoord, g_vAlbedoScrollSpeed1, g_flAlbedoScrollQuantize1);
 
 #if (F_ENABLE_TEXTURE_TRANSFORMS == 1)
-    albedoTexCoord = RotateVector2D(albedoTexCoord, g_flAlbedoTexcoordRotation1, g_vAlbedoTexcoordScale1, g_vAlbedoTexcoordOffset1);
+    albedoTexCoord = ApplyTexCoordXform(albedoTexCoord, g_vAlbedoTexcoordXform, g_vAlbedoTexcoordXformOffset);
 #endif
 
     return albedoTexCoord;
@@ -158,7 +218,7 @@ vec2 GetNormalTexCoord(vec2 texCoord)
     vec2 normalTexCoord = ScrollTexCoord(texCoord, g_vNormalAndRoughnessScrollSpeed1, g_flNormalAndRoughnessScrollQuantize1);
 
 #if (F_ENABLE_TEXTURE_TRANSFORMS == 1)
-    normalTexCoord = RotateVector2D(normalTexCoord, g_flNormalTexcoordRotation1, g_vNormalTexcoordScale1, g_vNormalTexcoordOffset1);
+    normalTexCoord = ApplyTexCoordXform(normalTexCoord, g_vNormalTexcoordXform, g_vNormalTexcoordXformOffset);
 #endif
 
     return normalTexCoord;
@@ -177,8 +237,8 @@ float GetTintMask(vec2 albedoTexCoord, out float rimLightMask)
 #endif
 }
 
-// The vertex colour goes in either side of the colour correction, which is the
-// difference between tinting the texture and tinting the corrected result.
+// The vertex colour is applied before or after the colour correction, by g_bApplyTintToVertexColors.
+// Before tints the texture, after tints the corrected result.
 vec3 GetCitadelAlbedo(vec3 textureColor, float tintMask)
 {
     float vertexColorAmount = (g_bMaskVertexColorTint1 ? tintMask : 1.0) * g_fVertexColorStrength1;
@@ -209,7 +269,7 @@ void SampleSelfIllum(vec2 texCoord, vec3 albedo, out vec3 illumTint, out float i
 #if (F_SELF_ILLUM == 1)
     vec2 selfIllumTexCoord = ScrollTexCoord(GetUvSet(texCoord, g_bUseSecondaryUvForSelfIllum1), g_vSelfIllumScrollSpeed1, g_flSelfIllumScrollQuantize1);
     #if (F_ENABLE_TEXTURE_TRANSFORMS == 1)
-        selfIllumTexCoord = RotateVector2D(selfIllumTexCoord, g_flSelfIllumTexcoordRotation1, g_vSelfIllumTexcoordScale1, g_vSelfIllumTexcoordOffset1);
+        selfIllumTexCoord = ApplyTexCoordXform(selfIllumTexCoord, g_vSelfIllumTexcoordXform, g_vSelfIllumTexcoordXformOffset);
     #endif
 
     illumMask = texture(g_tSelfIllumMask, selfIllumTexCoord).x;
@@ -240,7 +300,7 @@ void ApplyDetailBlend(vec2 texCoord, vec2 albedoTexCoord, inout vec3 albedo, ino
 #if (F_DETAIL == 1)
     vec2 detailBase = GetUvSet(texCoord, g_bUseSecondaryUvForDetail1);
     #if (F_ENABLE_TEXTURE_TRANSFORMS == 1)
-        vec2 detailTexCoord = RotateVector2D(detailBase, g_flDetailTexCoordRotation1, g_vDetailTexCoordScale1, g_vDetailTexCoordOffset1);
+        vec2 detailTexCoord = ApplyTexCoordXform(detailBase, g_vDetailTexCoordXform, g_vDetailTexCoordXformOffset);
     #else
         vec2 detailTexCoord = detailBase * g_vDetailTexCoordScale1 + g_vDetailTexCoordOffset1;
     #endif
@@ -274,12 +334,17 @@ float GetMetalness(vec2 albedoTexCoord, float colorAlpha)
 #endif
 }
 
-#if (F_TRANSLUCENT == 1) || ((F_UNLIT == 1) && (F_ALPHA_TEST == 1))
+#if (F_TRANSLUCENT == 1) || (F_ALPHA_TEST == 1)
 float GetTranslucencyAlpha(vec2 texCoord, float colorAlpha)
 {
 #if (F_ADVANCED_TRANSLUCENCY == 1)
     vec2 translucencyTexCoord = ScrollTexCoord(GetUvSet(texCoord, g_bUseSecondaryUvForTranslucency), g_vTranslucentScrollSpeed0_1, g_flTranslucentScrollQuantize0_1);
     vec2 altTranslucencyTexCoord = ScrollTexCoord(GetUvSet(texCoord, g_bUseSecondaryUvForAltTranslucency), g_vTranslucentScrollSpeed1_1, g_flTranslucentScrollQuantize1_1);
+
+    #if (F_ENABLE_TEXTURE_TRANSFORMS == 1)
+        translucencyTexCoord = ApplyTexCoordXform(translucencyTexCoord, g_vTranslucentTexcoordXform0, g_vTranslucentTexcoordXformOffset0);
+        altTranslucencyTexCoord = ApplyTexCoordXform(altTranslucencyTexCoord, g_vTranslucentTexcoordXform1, g_vTranslucentTexcoordXformOffset1);
+    #endif
 
     float translucency = texture(g_tColor, translucencyTexCoord).a;
     float altTranslucency = texture(g_tAltTranslucency, altTranslucencyTexCoord).x;
@@ -323,10 +388,8 @@ float GetCitadelOpacity(MaterialProperties_t mat, vec2 texCoord, vec2 albedoTexC
 {
     float opacity = mat.Opacity;
 
-#if (F_TRANSLUCENT == 1) || ((F_UNLIT == 1) && (F_ALPHA_TEST == 1))
+#if (F_TRANSLUCENT == 1) || (F_ALPHA_TEST == 1)
     opacity = GetViewFadedOpacity(mat, GetTranslucencyAlpha(texCoord, color.a));
-#elif (F_ALPHA_TEST == 1)
-    opacity = color.a;
 #endif
 
 #if (F_ALPHA_TEST == 1)
@@ -401,6 +464,12 @@ MaterialProperties_t GetMaterial(vec2 texCoord, vec3 vertexNormals)
     float illumMask;
     float illumScale;
     SampleSelfIllum(texCoord, albedo, illumTint, illumMask, illumScale);
+
+#if (F_OVERRIDE_BLOOM_AMOUNT == 1)
+    // The raw mask, without the self illumination scale or tint
+    mat.BloomAmount = saturate(g_flOverrideBloomAmount1 * illumMask * BLOOM_AMOUNT_TO_STORED);
+#endif
+
     ApplyDetailBlend(texCoord, albedoTexCoord, albedo, illumTint);
 
     vec3 normalTs = DecodeHemiOctahedronNormal(normalRoughness.rg);
@@ -411,7 +480,7 @@ MaterialProperties_t GetMaterial(vec2 texCoord, vec3 vertexNormals)
     ApplySelfIllumFresnel(mat, illumMask, albedo, illumTint);
 
     // Self illumination replaces the albedo rather than adding to it. The deferred pass
-    // re-derives the emissive from the same mask, which is what the second line does.
+    // re-derives the emissive from the same mask, which is what the mat.IllumColor line does.
     float illumAmount = illumMask * saturate(illumScale);
     mat.Albedo = mix(albedo, illumTint, illumAmount);
     mat.IllumColor = mat.Albedo * (illumMask * illumScale);
@@ -488,6 +557,18 @@ void main()
     MaterialProperties_t mat = GetShadedMaterial();
     LightingTerms_t lighting;
     outputColor = ShadeCitadelSurface(mat, lighting);
+
+#if (F_TRANSLUCENT == 0 && F_ADDITIVE_BLEND == 0)
+    // Opaque surfaces end up fogged at full strength whatever amounts the material sets.
+    // Unlit ones are fogged by the material amounts first.
+    #if (F_UNLIT == 1)
+        g_vMaterialFogAmounts = vec3(g_flGradientFogAmount, g_flCubmapFogAmount, g_flVolumeFogAmount);
+        ApplyFog(outputColor.rgb, mat.PositionWS);
+        g_vMaterialFogAmounts = vec3(1.0);
+    #endif
+#else
+    g_vMaterialFogAmounts = vec3(g_flGradientFogAmount, g_flCubmapFogAmount, g_flVolumeFogAmount);
+#endif
 
     ApplyFogAndToneMapping(outputColor, mat.PositionWS);
 

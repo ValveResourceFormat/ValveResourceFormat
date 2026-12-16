@@ -1,21 +1,19 @@
 using Microsoft.Extensions.Logging;
 using ValveResourceFormat.Renderer.SceneEnvironment;
 using ValveResourceFormat.Renderer.SceneNodes;
-using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
-using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.Renderer.Entities;
 
 /// <summary>
 /// The light entities. Owns the <see cref="SceneLight"/>. Real-time lights (barn, rect, omni2) are
 /// re-binned every frame; slot-stored lights (omni, spot, ortho, environment) re-store the lighting
-/// uniforms on change. Volumetric fog is not simulated.
+/// uniforms on change.
 /// </summary>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CLightEntity">CLightEntity</seealso>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CBarnLight">CBarnLight</seealso>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CLightEnvironmentEntity">CLightEnvironmentEntity</seealso>
-public sealed class LightEntity : BaseEntity
+public sealed partial class LightEntity : BaseEntity
 {
     /// <summary>Gets whether the light is on.</summary>
     public bool IsEnabled { get; private set; }
@@ -297,6 +295,12 @@ public sealed class LightEntity : BaseEntity
 
     [EntityInput("Toggle")] private void InputToggle(EntityInputData data) => SetEnabled(!IsEnabled);
 
+    [EntityInput("TurnOn")] private void InputTurnOn(EntityInputData data) => SetEnabled(true);
+
+    [EntityInput("TurnOff")] private void InputTurnOff(EntityInputData data) => SetEnabled(false);
+
+    [EntityInput("SetLightEnabled")] private void InputSetLightEnabled(EntityInputData data) => SetEnabled(data.Bool());
+
     [EntityInput("SetStyle")] private void InputSetStyle(EntityInputData data) => PlayStyles(data.Parameter ?? string.Empty, randomStart: false);
 
     [EntityInput("SetAppearance")] private void InputSetAppearance(EntityInputData data) => PlayStyle(PatternLightStyle.FromAppearance(data.Int()));
@@ -329,6 +333,18 @@ public sealed class LightEntity : BaseEntity
         Changed();
     }
 
+    [EntityInput("SetFogStrength")]
+    private void InputSetFogStrength(EntityInputData data)
+    {
+        light?.BarnFogStrength = data.Float(light.BarnFogStrength);
+    }
+
+    [EntityInput("SetFogScale")]
+    private void InputSetFogScale(EntityInputData data)
+    {
+        light?.BarnFogScale = data.Float(light.BarnFogScale);
+    }
+
     [EntityInput("SetBrightnessScale")]
     private void InputSetBrightnessScale(EntityInputData data)
     {
@@ -341,10 +357,9 @@ public sealed class LightEntity : BaseEntity
     private void InputSetColor(EntityInputData data)
     {
         // A light in color temperature mode keeps its color
-        if (light is { ColorTemperature: null } && data.Parameter is { } parameter
-            && EntityTransformHelper.TryParseVector3(parameter, out var color))
+        if (light is { ColorTemperature: null } && data.Color() is { } color)
         {
-            light.Color = Vector3.Clamp(color / 255f, Vector3.Zero, Vector3.One);
+            light.Color = color / 255f;
             Changed();
         }
     }

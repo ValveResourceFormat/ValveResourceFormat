@@ -2,8 +2,7 @@ using System.Diagnostics;
 
 namespace ValveResourceFormat.Animation
 {
-    // Passes its child pose node through unchanged. Base for speed/duration scaling and (later)
-    // root-motion override / warp / IK nodes.
+    // Passes its child pose node through unchanged. Base for speed/duration scaling nodes and other nodes that wrap one child pose.
     public partial class PassthroughNode
     {
         // Resolved by reference when the graph is instantiated
@@ -58,11 +57,45 @@ namespace ValveResourceFormat.Animation
                 return base.Update(ctx);
             }
 
-            var result = ChildNode.Update(ctx, updateRange);
-            Duration = ChildNode.Duration;
-            PreviousTime = ChildNode.PreviousTime;
-            CurrentTime = ChildNode.CurrentTime;
+            return UpdateFrom(ChildNode, ctx, updateRange);
+        }
+    }
+
+    public partial class PoseNode
+    {
+        // Updates the node this one passes through and takes its timing
+        private protected GraphPoseNodeResult UpdateFrom(PoseNode source, GraphContext ctx, SyncTrackTimeRange? updateRange)
+        {
+            var result = source.Update(ctx, updateRange);
+            Duration = source.Duration;
+            PreviousTime = source.PreviousTime;
+            CurrentTime = source.CurrentTime;
             return result;
+        }
+
+        // Initializes a selected node and takes its timing; an invalid selection is shut down and discarded
+        private protected bool TryInitializeSelection(GraphContext ctx, SyncTrackTime initialTime, ref PoseNode? selected)
+        {
+            Debug.Assert(selected != null);
+            selected.Initialize(ctx, initialTime);
+
+            if (selected.IsValid)
+            {
+                Duration = selected.Duration;
+                PreviousTime = selected.PreviousTime;
+                CurrentTime = selected.CurrentTime;
+                return true;
+            }
+
+            selected.Shutdown(ctx);
+            selected = null;
+            return false;
+        }
+
+        private protected static void ShutdownSelection(GraphContext ctx, ref PoseNode? selected)
+        {
+            selected?.Shutdown(ctx);
+            selected = null;
         }
     }
 
@@ -139,8 +172,7 @@ namespace ValveResourceFormat.Animation
         }
     }
 
-    // Scales the playback speed of the child by adjusting the delta time. Unsynchronized only for now;
-    // the synchronized (transition-driven) path is handled in the later sync-track refine pass.
+    // Scales the playback speed of the child by adjusting the delta time. Synchronized updates keep their time step.
     partial class SpeedScaleBaseNode
     {
         public FloatValueNode? InputValueNode;
@@ -250,7 +282,7 @@ namespace ValveResourceFormat.Animation
                 desiredDuration = 0f;
             }
 
-            var childDuration = (ChildNode?.IsValid ?? false) ? ChildNode!.Duration : -1f;
+            var childDuration = (ChildNode?.IsValid ?? false) ? ChildNode.Duration : -1f;
             if (childDuration > 0f)
             {
                 // A zero desired duration would be an infinite speed; freeze instead of NaN/Inf.
@@ -318,19 +350,7 @@ namespace ValveResourceFormat.Animation
             if (selectedIndex != -1)
             {
                 SelectedNode = OptionNodes[selectedIndex];
-                SelectedNode.Initialize(ctx, initialTime);
-
-                if (SelectedNode.IsValid)
-                {
-                    Duration = SelectedNode.Duration;
-                    PreviousTime = SelectedNode.PreviousTime;
-                    CurrentTime = SelectedNode.CurrentTime;
-                }
-                else
-                {
-                    SelectedNode.Shutdown(ctx);
-                    SelectedNode = null;
-                }
+                TryInitializeSelection(ctx, initialTime, ref SelectedNode);
             }
 
             if (SelectedNode == null)
@@ -341,12 +361,7 @@ namespace ValveResourceFormat.Animation
 
         protected override void ShutdownInternal(GraphContext ctx)
         {
-            if (SelectedNode != null)
-            {
-                SelectedNode.Shutdown(ctx);
-                SelectedNode = null;
-            }
-
+            ShutdownSelection(ctx, ref SelectedNode);
             base.ShutdownInternal(ctx);
         }
 
@@ -375,11 +390,7 @@ namespace ValveResourceFormat.Animation
                 return base.Update(ctx);
             }
 
-            var result = SelectedNode.Update(ctx, updateRange);
-            Duration = SelectedNode.Duration;
-            PreviousTime = SelectedNode.PreviousTime;
-            CurrentTime = SelectedNode.CurrentTime;
-            return result;
+            return UpdateFrom(SelectedNode, ctx, updateRange);
         }
     }
 
@@ -438,29 +449,12 @@ namespace ValveResourceFormat.Animation
                 SelectedNode = FallbackNode;
             }
 
-            bool TryInitializeSelectedNode()
-            {
-                SelectedNode!.Initialize(ctx, initialTime);
-
-                if (SelectedNode.IsValid)
-                {
-                    Duration = SelectedNode.Duration;
-                    PreviousTime = SelectedNode.PreviousTime;
-                    CurrentTime = SelectedNode.CurrentTime;
-                    return true;
-                }
-
-                SelectedNode.Shutdown(ctx);
-                SelectedNode = null;
-                return false;
-            }
-
             if (SelectedNode != null)
             {
-                if (!TryInitializeSelectedNode() && FallbackNode != null)
+                if (!TryInitializeSelection(ctx, initialTime, ref SelectedNode) && FallbackNode != null)
                 {
                     SelectedNode = FallbackNode;
-                    TryInitializeSelectedNode();
+                    TryInitializeSelection(ctx, initialTime, ref SelectedNode);
                 }
             }
 
@@ -472,12 +466,7 @@ namespace ValveResourceFormat.Animation
 
         protected override void ShutdownInternal(GraphContext ctx)
         {
-            if (SelectedNode != null)
-            {
-                SelectedNode.Shutdown(ctx);
-                SelectedNode = null;
-            }
-
+            ShutdownSelection(ctx, ref SelectedNode);
             base.ShutdownInternal(ctx);
         }
 
@@ -492,11 +481,7 @@ namespace ValveResourceFormat.Animation
                 return base.Update(ctx);
             }
 
-            var result = SelectedNode.Update(ctx, updateRange);
-            Duration = SelectedNode.Duration;
-            PreviousTime = SelectedNode.PreviousTime;
-            CurrentTime = SelectedNode.CurrentTime;
-            return result;
+            return UpdateFrom(SelectedNode, ctx, updateRange);
         }
     }
 
@@ -580,19 +565,7 @@ namespace ValveResourceFormat.Animation
             if (selectedIndex != -1)
             {
                 SelectedNode = OptionNodes[selectedIndex];
-                SelectedNode.Initialize(ctx, initialTime);
-
-                if (SelectedNode.IsValid)
-                {
-                    Duration = SelectedNode.Duration;
-                    PreviousTime = SelectedNode.PreviousTime;
-                    CurrentTime = SelectedNode.CurrentTime;
-                }
-                else
-                {
-                    SelectedNode.Shutdown(ctx);
-                    SelectedNode = null;
-                }
+                TryInitializeSelection(ctx, initialTime, ref SelectedNode);
             }
 
             if (SelectedNode == null)
@@ -603,12 +576,7 @@ namespace ValveResourceFormat.Animation
 
         protected override void ShutdownInternal(GraphContext ctx)
         {
-            if (SelectedNode != null)
-            {
-                SelectedNode.Shutdown(ctx);
-                SelectedNode = null;
-            }
-
+            ShutdownSelection(ctx, ref SelectedNode);
             base.ShutdownInternal(ctx);
         }
 
@@ -626,11 +594,7 @@ namespace ValveResourceFormat.Animation
                 return base.Update(ctx);
             }
 
-            var result = SelectedNode.Update(ctx, updateRange);
-            Duration = SelectedNode.Duration;
-            PreviousTime = SelectedNode.PreviousTime;
-            CurrentTime = SelectedNode.CurrentTime;
-            return result;
+            return UpdateFrom(SelectedNode, ctx, updateRange);
         }
     }
 }

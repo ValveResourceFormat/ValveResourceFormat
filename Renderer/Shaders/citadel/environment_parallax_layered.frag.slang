@@ -8,6 +8,8 @@
 #define DIFFUSE_WRAP 0
 #define ANISO_CUBEMAP_WARP_OPTIONAL 0
 
+#define SCREEN_SPACE_AO 1
+
 #include "../common/surface_base_ps.slang"
 #include "../common/surface_material.slang"
 #include "../common/surface_shading.slang"
@@ -74,6 +76,20 @@ vec3 GetLayerAlbedo(vec3 color, mat4 albedoColorCorrect, float vertexColorStreng
 }
 
 uniform float g_flAlphaTestReference = 0.5;
+
+#if (F_OVERRIDE_BLOOM_AMOUNT == 1)
+    uniform float g_flOverrideBloomAmount1 = 1.0;
+#endif
+
+/* Expressions
+uniform vec3 g_vAlbedoContrastSaturationBrightness1 = vec3(1.0);
+uniform vec3 g_vAlbedoContrastSaturationBrightness2 = vec3(1.0);
+uniform vec3 g_vAlbedoContrastSaturationBrightness3 = vec3(1.0);
+
+g_mAlbedoColorCorrect = MatrixColorCorrect2(g_vAlbedoContrastSaturationBrightness1, TextureAverageColor(g_tColor));
+g_mAlbedoColorCorrect2 = MatrixColorCorrect2(g_vAlbedoContrastSaturationBrightness2, TextureAverageColor(g_tColor2));
+g_mAlbedoColorCorrect3 = MatrixColorCorrect2(g_vAlbedoContrastSaturationBrightness3, TextureAverageColor(g_tColor3));
+*/
 
 MaterialProperties_t GetMaterial(vec2 texCoord, vec3 vertexNormals)
 {
@@ -159,6 +175,10 @@ MaterialProperties_t GetMaterial(vec2 texCoord, vec3 vertexNormals)
     albedo = mix(albedo, emissiveTint2 * albedo, (1.0 - layer3Visibility) * saturate(emissive2));
     albedo = mix(albedo, emissiveTint3 * albedo, layer3Visibility * saturate(emissive3));
     float selfIllum = mix(behindLayer1 * emissive2, emissive3, layer3Visibility);
+
+#if (F_OVERRIDE_BLOOM_AMOUNT == 1)
+    mat.BloomAmount = saturate(g_flOverrideBloomAmount1 * selfIllum * BLOOM_AMOUNT_TO_STORED);
+#endif
 
     mat.Albedo = albedo;
     mat.IllumColor = albedo * selfIllum;

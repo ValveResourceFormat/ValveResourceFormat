@@ -55,7 +55,7 @@ namespace GUI.Types.Audio
                 length += bytes.Length;
             }
 
-            public MemoryStream ToStream() => new(samples, 0, length, writable: false);
+            public ReadOnlyMemoryStream ToStream() => new(samples.AsMemory(0, length));
         }
 
         /// <summary>
@@ -75,7 +75,7 @@ namespace GUI.Types.Audio
 
             try
             {
-                WaveStream waveStream = soundData.SoundType switch
+                var waveStream = soundData.SoundType switch
                 {
                     Sound.AudioFileType.WAV => CreateWavStream(new WaveFileReader(stream)),
                     Sound.AudioFileType.MP3 => new Mp3FileReaderBase(stream, wf => new Mp3FrameDecompressor(wf)),

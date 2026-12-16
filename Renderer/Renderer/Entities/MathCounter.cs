@@ -1,6 +1,4 @@
-using System.Globalization;
 using ValveResourceFormat.Serialization.KeyValues;
-using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.Renderer.Entities;
 
@@ -9,7 +7,7 @@ namespace ValveResourceFormat.Renderer.Entities;
 /// the ends of that range. <c>OutValue</c> and <c>OnGetValue</c> carry the held value.
 /// </summary>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CMathCounter">CMathCounter</seealso>
-public sealed class MathCounter : BaseEntity
+public sealed partial class MathCounter : BaseEntity
 {
     private bool hitMin;
     private bool hitMax;
@@ -192,5 +190,5 @@ public sealed class MathCounter : BaseEntity
 
     private float ClampToRange(float value) => HasRange ? MathUtils.Clamp(value, Min, Max) : value;
 
-    private string FormatValue() => Value.ToString(CultureInfo.InvariantCulture);
+    private string FormatValue() => EntityInputData.FormatFloat(Value);
 }

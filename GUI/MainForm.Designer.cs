@@ -50,7 +50,7 @@ namespace GUI
             fileToolStripMenuItem = new ThemedToolStripMenuItem();
             openToolStripMenuItem = new ThemedToolStripMenuItem();
             toolStripSeparator2 = new ToolStripSeparator();
-            registerVpkFileAssociationToolStripMenuItem = new ThemedToolStripMenuItem();
+            installToolStripMenuItem = new ThemedToolStripMenuItem();
             createVpkToolStripMenuItem = new ThemedToolStripMenuItem();
             createVpkFromFolderToolStripMenuItem = new ThemedToolStripMenuItem();
             editVpkToolStripMenuItem = new ThemedToolStripMenuItem();
@@ -72,6 +72,7 @@ namespace GUI
             closeToolStripMenuItemsToLeft = new ThemedToolStripMenuItem();
             muteTabToolStripMenuItem = new ThemedToolStripMenuItem();
             toolStripSeparator5 = new ToolStripSeparator();
+            copyTabUrlToolStripMenuItem = new ThemedToolStripMenuItem();
             exportAsIsToolStripMenuItem = new ThemedToolStripMenuItem();
             decompileExportToolStripMenuItem = new ThemedToolStripMenuItem();
             clearConsoleToolStripMenuItem = new ThemedToolStripMenuItem();
@@ -81,11 +82,13 @@ namespace GUI
             toolStripSeparator1 = new ToolStripSeparator();
             copyFileNameToolStripMenuItem = new ThemedToolStripMenuItem();
             copyFileNameOnDiskToolStripMenuItem = new ThemedToolStripMenuItem();
+            addToBookmarksToolStripMenuItem = new ThemedToolStripMenuItem();
             toolStripSeparator3 = new ToolStripSeparator();
             searchInFolderToolStripMenuItem = new ThemedToolStripMenuItem();
             openWithoutViewerToolStripMenuItem = new ThemedToolStripMenuItem();
             openWithDefaultAppToolStripMenuItem = new ThemedToolStripMenuItem();
             viewAssetInfoToolStripMenuItem = new ThemedToolStripMenuItem();
+            viewPackageMetadataToolStripMenuItem = new ThemedToolStripMenuItem();
             verifyPackageContentsToolStripMenuItem = new ThemedToolStripMenuItem();
             vpkEditingContextMenu = new ThemedContextMenuStrip(components);
             vpkEditCreateFolderToolStripMenuItem = new ThemedToolStripMenuItem();
@@ -128,7 +131,7 @@ namespace GUI
             // 
             // fileToolStripMenuItem
             // 
-            fileToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openToolStripMenuItem, toolStripSeparator2, registerVpkFileAssociationToolStripMenuItem, createVpkToolStripMenuItem, createVpkFromFolderToolStripMenuItem, editVpkToolStripMenuItem, toolStripSeparator4, openWelcomeScreenToolStripMenuItem, validateShadersToolStripMenuItem });
+            fileToolStripMenuItem.DropDownItems.AddRange(new ToolStripItem[] { openToolStripMenuItem, toolStripSeparator2, installToolStripMenuItem, createVpkToolStripMenuItem, createVpkFromFolderToolStripMenuItem, editVpkToolStripMenuItem, toolStripSeparator4, openWelcomeScreenToolStripMenuItem, validateShadersToolStripMenuItem });
             fileToolStripMenuItem.Name = "fileToolStripMenuItem";
             fileToolStripMenuItem.Padding = new Padding(4);
             fileToolStripMenuItem.Size = new System.Drawing.Size(37, 32);
@@ -149,13 +152,13 @@ namespace GUI
             toolStripSeparator2.Name = "toolStripSeparator2";
             toolStripSeparator2.Size = new System.Drawing.Size(200, 6);
             // 
-            // registerVpkFileAssociationToolStripMenuItem
+            // installToolStripMenuItem
             // 
-            registerVpkFileAssociationToolStripMenuItem.Name = "registerVpkFileAssociationToolStripMenuItem";
-            registerVpkFileAssociationToolStripMenuItem.Size = new System.Drawing.Size(203, 22);
-            registerVpkFileAssociationToolStripMenuItem.SVGImageResourceName = "GUI.Icons.VPKLink.svg";
-            registerVpkFileAssociationToolStripMenuItem.Text = "Open VPKs with this app";
-            registerVpkFileAssociationToolStripMenuItem.Click += RegisterVpkFileAssociationToolStripMenuItem_Click;
+            installToolStripMenuItem.Name = "installToolStripMenuItem";
+            installToolStripMenuItem.Size = new System.Drawing.Size(203, 22);
+            installToolStripMenuItem.SVGImageResourceName = "GUI.Icons.VPKLink.svg";
+            installToolStripMenuItem.Text = "Install app";
+            installToolStripMenuItem.Click += InstallToolStripMenuItem_Click;
             // 
             // createVpkToolStripMenuItem
             // 
@@ -282,7 +285,7 @@ namespace GUI
             // 
             tabContextMenuStrip.BackColor = System.Drawing.Color.FromArgb(236, 236, 236);
             tabContextMenuStrip.ImageScalingSize = new System.Drawing.Size(24, 24);
-            tabContextMenuStrip.Items.AddRange(new ToolStripItem[] { closeToolStripMenuItem, closeOtherTabsToolStripMenuItem, closeToolStripMenuItems, closeToolStripMenuItemsToRight, closeToolStripMenuItemsToLeft, muteTabToolStripMenuItem, toolStripSeparator5, exportAsIsToolStripMenuItem, decompileExportToolStripMenuItem, clearConsoleToolStripMenuItem });
+            tabContextMenuStrip.Items.AddRange(new ToolStripItem[] { closeToolStripMenuItem, closeOtherTabsToolStripMenuItem, closeToolStripMenuItems, closeToolStripMenuItemsToRight, closeToolStripMenuItemsToLeft, muteTabToolStripMenuItem, toolStripSeparator5, copyTabUrlToolStripMenuItem, exportAsIsToolStripMenuItem, decompileExportToolStripMenuItem, clearConsoleToolStripMenuItem });
             tabContextMenuStrip.LayoutStyle = ToolStripLayoutStyle.Table;
             tabContextMenuStrip.Name = "contextMenuStrip1";
             tabContextMenuStrip.Size = new System.Drawing.Size(226, 208);
@@ -342,7 +345,15 @@ namespace GUI
             // 
             toolStripSeparator5.Name = "toolStripSeparator5";
             toolStripSeparator5.Size = new System.Drawing.Size(222, 6);
-            // 
+            //
+            // copyTabUrlToolStripMenuItem
+            //
+            copyTabUrlToolStripMenuItem.Name = "copyTabUrlToolStripMenuItem";
+            copyTabUrlToolStripMenuItem.Size = new System.Drawing.Size(225, 22);
+            copyTabUrlToolStripMenuItem.SVGImageResourceName = "GUI.Icons.CopyURL.svg";
+            copyTabUrlToolStripMenuItem.Text = "Copy URL";
+            copyTabUrlToolStripMenuItem.Click += CopyTabUrlToolStripMenuItem_Click;
+            //
             // exportAsIsToolStripMenuItem
             // 
             exportAsIsToolStripMenuItem.Name = "exportAsIsToolStripMenuItem";
@@ -371,7 +382,7 @@ namespace GUI
             // 
             vpkContextMenu.BackColor = System.Drawing.Color.FromArgb(231, 236, 236);
             vpkContextMenu.ImageScalingSize = new System.Drawing.Size(24, 24);
-            vpkContextMenu.Items.AddRange(new ToolStripItem[] { extractToolStripMenuItem, decompileToolStripMenuItem, toolStripSeparator1, copyFileNameToolStripMenuItem, copyFileNameOnDiskToolStripMenuItem, toolStripSeparator3, searchInFolderToolStripMenuItem, openWithoutViewerToolStripMenuItem, openWithDefaultAppToolStripMenuItem, viewAssetInfoToolStripMenuItem, verifyPackageContentsToolStripMenuItem, recoverDeletedToolStripMenuItem, editThisVpkToolStripMenuItem });
+            vpkContextMenu.Items.AddRange(new ToolStripItem[] { extractToolStripMenuItem, decompileToolStripMenuItem, toolStripSeparator1, copyFileNameToolStripMenuItem, copyFileNameOnDiskToolStripMenuItem, addToBookmarksToolStripMenuItem, toolStripSeparator3, searchInFolderToolStripMenuItem, openWithoutViewerToolStripMenuItem, openWithDefaultAppToolStripMenuItem, viewAssetInfoToolStripMenuItem, viewPackageMetadataToolStripMenuItem, verifyPackageContentsToolStripMenuItem, recoverDeletedToolStripMenuItem, editThisVpkToolStripMenuItem });
             vpkContextMenu.Name = "vpkContextMenu";
             vpkContextMenu.Size = new System.Drawing.Size(200, 258);
             // 
@@ -412,6 +423,14 @@ namespace GUI
             copyFileNameOnDiskToolStripMenuItem.Text = "Copy URL";
             copyFileNameOnDiskToolStripMenuItem.Click += CopyFileNameOnDiskToolStripMenuItem_Click;
             // 
+            // addToBookmarksToolStripMenuItem
+            // 
+            addToBookmarksToolStripMenuItem.Name = "addToBookmarksToolStripMenuItem";
+            addToBookmarksToolStripMenuItem.Size = new System.Drawing.Size(199, 22);
+            addToBookmarksToolStripMenuItem.SVGImageResourceName = "GUI.Icons.BookmarksAdd.svg";
+            addToBookmarksToolStripMenuItem.Text = "Add to bookmarks";
+            addToBookmarksToolStripMenuItem.Click += AddToBookmarksToolStripMenuItem_Click;
+            // 
             // toolStripSeparator3
             // 
             toolStripSeparator3.Name = "toolStripSeparator3";
@@ -448,6 +467,14 @@ namespace GUI
             viewAssetInfoToolStripMenuItem.SVGImageResourceName = "GUI.Icons.Info.svg";
             viewAssetInfoToolStripMenuItem.Text = "View asset info";
             viewAssetInfoToolStripMenuItem.Click += OnViewAssetInfoToolStripMenuItemClick;
+            // 
+            // viewPackageMetadataToolStripMenuItem
+            // 
+            viewPackageMetadataToolStripMenuItem.Name = "viewPackageMetadataToolStripMenuItem";
+            viewPackageMetadataToolStripMenuItem.Size = new System.Drawing.Size(199, 22);
+            viewPackageMetadataToolStripMenuItem.SVGImageResourceName = "GUI.Icons.VPKMetadata.svg";
+            viewPackageMetadataToolStripMenuItem.Text = "View package metadata";
+            viewPackageMetadataToolStripMenuItem.Click += OnViewPackageMetadataToolStripMenuItemClick;
             // 
             // verifyPackageContentsToolStripMenuItem
             // 
@@ -680,8 +707,9 @@ namespace GUI
         private ToolStripSeparator vpkEditSeparator2;
         private ThemedToolStripMenuItem vpkEditSaveAsToolStripMenuItem;
         private ThemedToolStripMenuItem vpkEditRenameToolStripMenuItem;
+        private ThemedToolStripMenuItem viewPackageMetadataToolStripMenuItem;
         private ThemedToolStripMenuItem verifyPackageContentsToolStripMenuItem;
-        private ThemedToolStripMenuItem registerVpkFileAssociationToolStripMenuItem;
+        private ThemedToolStripMenuItem installToolStripMenuItem;
         private ThemedToolStripMenuItem clearConsoleToolStripMenuItem;
         private ThemedToolStripMenuItem vpkEditAddExistingFolderToolStripMenuItem;
         private ThemedToolStripMenuItem vpkEditSaveToDiskToolStripMenuItem;
@@ -690,6 +718,7 @@ namespace GUI
         private ThemedToolStripMenuItem vpkEditRemoveThisFolderToolStripMenuItem;
         private ThemedToolStripMenuItem vpkEditRemoveThisFileToolStripMenuItem;
         private ThemedToolStripMenuItem copyFileNameOnDiskToolStripMenuItem;
+        private ThemedToolStripMenuItem addToBookmarksToolStripMenuItem;
         private ToolStripSeparator toolStripSeparator3;
         private ThemedToolStripMenuItem searchInFolderToolStripMenuItem;
         private ToolStripSeparator toolStripSeparator4;
@@ -705,6 +734,7 @@ namespace GUI
         private MainFormBottomPanel mainFormBottomPanel;
         private ThemedToolStripMenuItem validateShadersToolStripMenuItem;
         private ToolStripSeparator toolStripSeparator5;
+        private ThemedToolStripMenuItem copyTabUrlToolStripMenuItem;
     }
 }
 

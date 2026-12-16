@@ -8,7 +8,7 @@ namespace ValveResourceFormat.Renderer.Entities;
 
 /// <summary>A dynamic model.</summary>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CDynamicProp">CDynamicProp</seealso>
-public sealed class PropDynamic : BaseModelEntity
+public sealed partial class PropDynamic : BaseModelEntity
 {
     /// <summary>Spawn flags for dynamic props.</summary>
     [Flags]
@@ -41,7 +41,7 @@ public sealed class PropDynamic : BaseModelEntity
         base.Spawn();
 
         // CS2 names the starting and idle animations apart; Source 1 maps have one default for both
-        IdleAnimation = NonEmpty(KeyValues.GetStringProperty("idleanim")) ?? NonEmpty(KeyValues.GetStringProperty("defaultanim"));
+        IdleAnimation = KeyValues.GetNonEmptyStringProperty("idleanim") ?? KeyValues.GetNonEmptyStringProperty("defaultanim");
         idleLooping = ReadLoopMode("idleanimationloopmode");
         HoldAnimation = KeyValues.GetBooleanProperty("holdanimation");
 
@@ -57,9 +57,9 @@ public sealed class PropDynamic : BaseModelEntity
             SetBodyGroup(bodyGroupChoice.ToString(CultureInfo.InvariantCulture));
         }
 
-        // Replayed over what BaseModelEntity posed, which neither knows the loop mode nor plays a held
-        // animation through before stopping on its last frame
-        if (NonEmpty(KeyValues.GetStringProperty("startinganim")) is { } startingAnimation)
+        // Replayed over the pose BaseModelEntity applied. It does not know the loop mode and does not play a
+        // held animation through before stopping on its last frame
+        if (KeyValues.GetNonEmptyStringProperty("startinganim") is { } startingAnimation)
         {
             PlayAnimation(startingAnimation, ReadLoopMode("startinganimationloopmode"), restart: true, forced: false);
         }
@@ -157,7 +157,7 @@ public sealed class PropDynamic : BaseModelEntity
         string? skin;
 
         // A number is a skin index, even where a group is named like one
-        if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var index))
+        if (ValueParsing.TryParseInt(value, out var index))
         {
             // Every model has a skin 0, whether or not it names any groups
             if (index == 0 && skins.Count == 0)
@@ -202,7 +202,7 @@ public sealed class PropDynamic : BaseModelEntity
             bodyGroup = bodyGroups.Count == 1 ? bodyGroups[0] : null;
         }
 
-        var isIndex = int.TryParse(choiceText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var index);
+        var isIndex = ValueParsing.TryParseInt(choiceText, out var index);
 
         var match = bodyGroup == null ? -1 : choices.FindIndex(choice =>
             choice.BodyGroup.Equals(bodyGroup, StringComparison.OrdinalIgnoreCase)
@@ -257,7 +257,7 @@ public sealed class PropDynamic : BaseModelEntity
     /// <param name="name">The animation to play.</param>
     /// <param name="looping">Whether it loops; null takes a sequence's own flag, and loops anything else.</param>
     /// <param name="restart">Whether an animation already playing starts over, rather than being left alone.</param>
-    /// <param name="forced">Whether an input asked for it, which is what the animation outputs report on.</param>
+    /// <param name="forced">Whether an input asked for it. Only forced animations fire the animation outputs.</param>
     private void PlayAnimation(string name, bool? looping, bool restart, bool forced)
     {
         if (ModelNode is not { HasMeshes: true } node)
@@ -319,6 +319,4 @@ public sealed class PropDynamic : BaseModelEntity
         "ANIM_LOOP_MODE_NOT_LOOPING" => false,
         _ => null,
     };
-
-    private static string? NonEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 }

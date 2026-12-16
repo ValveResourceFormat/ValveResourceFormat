@@ -72,8 +72,8 @@ namespace ValveResourceFormat.CompiledShader
                 };
             }
 
-            if (vcsPlatformType == VcsPlatformType.MOBILE_GLES || vcsPlatformType == VcsPlatformType.ANDROID_VULKAN ||
-                vcsPlatformType == VcsPlatformType.IOS_VULKAN)
+            if (vcsPlatformType is VcsPlatformType.MOBILE_GLES or VcsPlatformType.ANDROID_VULKAN or
+                VcsPlatformType.IOS_VULKAN)
             {
                 shaderNameCutoff--;
             }
@@ -405,10 +405,11 @@ namespace ValveResourceFormat.CompiledShader
         /// Parses a dynamic expression from bytecode.
         /// </summary>
         /// <param name="bytecode">The dynamic expression bytecode.</param>
+        /// <param name="knownNames">Names the expression's attributes and parameters may have, such as the variables of its shader.</param>
         /// <returns>The parsed expression string.</returns>
-        public static string ParseDynamicExpression(byte[] bytecode)
+        public static string ParseDynamicExpression(byte[] bytecode, IEnumerable<string>? knownNames = null)
         {
-            return new VfxEval(bytecode, omitReturnStatement: true).DynamicExpressionResult.Replace("UNKNOWN", "VAR", StringComparison.Ordinal);
+            return new VfxEval(bytecode, omitReturnStatement: true, knownNames: knownNames).DynamicExpressionResult.Replace("UNKNOWN", "VAR", StringComparison.Ordinal);
         }
 
         // This must be in sync with VfxVariableType without gaps

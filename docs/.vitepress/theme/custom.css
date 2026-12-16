@@ -1,31 +1,552 @@
+@font-face {
+    font-family: "Manrope";
+    src: url("/fonts/Manrope.woff2") format("woff2");
+    font-weight: 200 800;
+    font-display: swap;
+}
+
 :root {
     scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scrollbar-color: rgb(28 100 217 / 40%) var(--vp-c-bg);
+
+    --vp-font-family-base:
+        "Manrope", -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans",
+        Helvetica, Arial, sans-serif;
+    --vp-font-family-mono:
+        ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo,
+        monospace;
+
+    --vp-nav-logo-height: 40px;
+    --vp-sidebar-width: 256px;
+    --vp-nav-bg-color: transparent;
+
+    --vp-c-bg: #f8f9fb;
+    --vp-c-bg-alt: #eceef3;
+    --vp-c-bg-elv: #fff;
+    --vp-c-bg-soft: #f0f2f6;
+
+    --vp-c-divider: #e0e2e8;
+    --vp-c-gutter: var(--vp-c-divider);
+    --vp-c-border: #c5cad3;
+
+    --vp-c-text-1: #1a1d21;
+    --vp-c-text-2: #5f6672;
+    --vp-c-text-3: #666e7a;
+
+    --searchbox-placeholder: #6b7280;
+    --sidebar-row-hover: #e2e5ec;
+
+    --vp-c-brand-1: #1c64d9;
+    --vp-c-brand-2: #1553b8;
+    --vp-c-brand-3: #1c64d9;
+    --vp-c-brand-soft: rgb(28 100 217 / 10%);
+
+    --download-text: #1553b8;
 }
 
-/* Style category headers (Classes, Structs, Enums) as small labels */
-.VPSidebarItem .item:not(:has(.link)) > .text {
-    font-size: 0.8em;
+.dark {
+    scrollbar-color: rgb(71 168 255 / 50%) var(--vp-c-bg);
+
+    --vp-c-bg: hsl(216 40% 8%);
+    --vp-c-bg-alt: hsl(216 40% 6%);
+    --vp-c-bg-elv: hsl(216 50% 10%);
+    --vp-c-bg-soft: hsl(216 50% 12%);
+
+    --vp-c-divider: rgb(71 168 255 / 12%);
+    --vp-c-border: rgb(71 168 255 / 30%);
+
+    --vp-c-text-1: #fff;
+    --vp-c-text-2: hsl(216 30% 78%);
+    --vp-c-text-3: hsl(216 15% 62%);
+
+    --searchbox-placeholder: var(--vp-c-text-3);
+    --sidebar-row-hover: hsl(216 50% 13%);
+
+    --vp-c-brand-1: #63a1ff;
+    --vp-c-brand-2: #8bb9ff;
+    --vp-c-brand-3: #63a1ff;
+    --vp-c-brand-soft: rgb(99 161 255 / 16%);
+
+    --download-text: var(--vp-c-brand-1);
+
+    --vp-button-brand-text: #000;
+}
+
+body {
+    font-weight: 500;
+}
+
+.vp-doc strong,
+.vp-doc b {
+    font-weight: 700;
+}
+
+.vp-doc h1,
+.vp-doc h2,
+.vp-doc h3,
+.vp-doc h4 {
+    font-weight: 800;
+}
+
+/* Translucent blurred sidebar-tone background behind the header row and its border */
+.VPNavBar::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 -1px;
+    z-index: -1;
+    background-color: color-mix(in srgb, var(--vp-c-bg-alt) 80%, transparent);
+    backdrop-filter: blur(12px);
+}
+
+/* The divider is the bar's bottom border, inside its height */
+.VPNav .VPNavBar.VPNavBar {
+    border-bottom: 1px solid var(--vp-c-divider);
+}
+
+.VPNav .VPNavBar .divider {
+    display: none;
+}
+
+/* The header stays in the page flow and sticks to the top */
+.Layout .VPNav.VPNav {
+    position: sticky;
+}
+
+.Layout .VPContent.VPContent {
+    padding-top: 0;
+}
+
+.Layout .VPLocalNav.VPLocalNav {
+    top: var(--vp-nav-height);
+}
+
+/* The outline dropdown fits below the header and local nav */
+.VPLocalNav .VPLocalNavOutlineDropdown .items {
+    max-height: calc(100dvh - var(--vp-nav-height) - 86px);
+}
+
+.VPNav .VPNavBar.VPNavBar .wrapper {
+    padding: 0 20px 0 0;
+}
+
+/* The logo cell is sidebar-wide and ends in a short vertical divider */
+.VPNav .VPNavBar.VPNavBar .container > .title {
+    display: flex;
+    position: relative;
+    padding: 0;
+    width: var(--vp-sidebar-width);
+}
+
+.VPNav .VPNavBar.VPNavBar .container > .title::after {
+    content: "";
+    position: absolute;
+    top: 19.5px;
+    right: 0;
+    width: 1px;
+    height: 24px;
+    background-color: var(--vp-c-divider);
+}
+
+.VPNav .VPNavBarTitle .title {
+    margin-left: 12px;
+    width: auto;
+    font-size: 1.05rem;
+    font-weight: 800;
+}
+
+/* The bar's own divider is the only line under the title */
+.VPNav .VPNavBarTitle.VPNavBarTitle .title {
+    border-bottom-color: transparent;
+}
+
+/* The wordmark span carries the logo gap */
+.VPNav .VPNavBarTitle .title .logo {
+    margin-right: 0;
+}
+
+.VPNav .VPNavBarTitle .title > span {
+    margin-left: 0.6rem;
+    line-height: normal;
+}
+
+/* The theme switch is drawn as a 36px icon button */
+.VPNavBar .content-body > .appearance .VPSwitchAppearance {
+    width: 36px;
+    height: 36px;
+    border: 0;
+    background-color: transparent;
+}
+
+.VPNavBar .content-body > .appearance .VPSwitchAppearance .check {
+    position: static;
+    width: 36px;
+    height: 36px;
+    background-color: transparent;
+    box-shadow: none;
+    transform: none;
+}
+
+.VPNavBar .content-body > .appearance .VPSwitchAppearance .icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 0;
+}
+
+.VPNavBar
+    .content-body
+    > .appearance
+    .VPSwitchAppearance
+    .icon
+    [class^="vpi-"] {
+    top: 8px;
+    left: 8px;
+    width: 20px;
+    height: 20px;
+    color: var(--vp-c-text-2);
+}
+
+.VPNavBar
+    .content-body
+    > .appearance
+    .VPSwitchAppearance:hover
+    [class^="vpi-"] {
+    color: var(--vp-c-text-1);
+}
+
+/* The logo cell shrinks to the logo alone */
+@media (max-width: 767px) {
+    .VPNav .VPNavBar.VPNavBar .container > .title {
+        width: 64px;
+    }
+
+    .VPNav .VPNavBarTitle .title > span {
+        display: none;
+    }
+}
+
+/* The menu button reaches the bar edge and centres its icon 12px from it */
+@media (max-width: 767px) {
+    .VPNav .VPNavBar.VPNavBar .wrapper {
+        padding-right: 0;
+    }
+
+    .VPNavBar .content-body > .hamburger {
+        width: 40px;
+    }
+}
+
+/* The theme switch shows in the bar; the overflow menu is hidden */
+@media (min-width: 768px) {
+    .VPNavBar .content-body > .appearance {
+        display: flex;
+        align-items: center;
+    }
+
+    .VPNavBar .content-body > .extra {
+        display: none;
+    }
+}
+
+/* The last icon button's 8px inset is pulled into the bar edge */
+.VPNavBar .content-body > .appearance {
+    margin-right: -8px;
+}
+
+/* The search button is drawn as a 38px field with a key badge */
+@media (min-width: 768px) {
+    .VPNavBarSearch #local-search {
+        display: contents;
+    }
+
+    .VPNavBarSearch .DocSearch-Button.DocSearch-Button {
+        padding: 0 13px 0 11px;
+        height: 38px;
+        border: 1px solid var(--vp-c-divider);
+        border-radius: 8px;
+        background-color: var(--vp-c-bg-elv);
+        color: var(--searchbox-placeholder);
+        transition: box-shadow 0.15s;
+    }
+
+    .VPNavBarSearch .DocSearch-Button.DocSearch-Button:hover {
+        box-shadow: 0 0 0 2px
+            color-mix(in srgb, var(--vp-c-brand-1) 19%, transparent);
+    }
+
+    .VPNavBarSearch .DocSearch-Button.DocSearch-Button:focus-visible {
+        outline: none;
+        box-shadow: 0 0 0 2px var(--vp-c-brand-1);
+    }
+
+    .VPNavBarSearch .DocSearch-Button.DocSearch-Button .DocSearch-Search-Icon {
+        top: 0;
+        margin-right: 8px;
+        width: 16px;
+        height: 16px;
+        color: inherit;
+        transition: none;
+    }
+
+    .VPNavBarSearch
+        .DocSearch-Button.DocSearch-Button
+        .DocSearch-Button-Placeholder {
+        margin: 0 4px 0 0;
+        padding: 0;
+        font-size: 14px;
+        font-weight: 500;
+        line-height: normal;
+        color: inherit;
+        transition: none;
+    }
+
+    /* The two keys form one badge */
+    .VPNavBarSearch .DocSearch-Button.DocSearch-Button .DocSearch-Button-Keys {
+        gap: 3px;
+        margin-left: auto;
+        border: 1px solid currentColor;
+        border-radius: 4px;
+        padding: 1px 6px;
+        opacity: 0.6;
+    }
+
+    .VPNavBarSearch .DocSearch-Button.DocSearch-Button .DocSearch-Button-Key {
+        top: 0;
+        margin: 0;
+        border: 0;
+        padding: 0;
+        height: auto;
+        line-height: 1.4;
+        font-size: 12px;
+        font-weight: 600;
+        color: inherit;
+        transition: none;
+    }
+
+    .VPNavBarSearch
+        .DocSearch-Button.DocSearch-Button
+        .DocSearch-Button-Key:first-child::after {
+        color: inherit;
+    }
+}
+
+/* The search button sits at the right, before the icons */
+.VPNavBar .content-body > .search {
+    margin-left: auto;
+    padding-left: 0;
+    flex-grow: 0;
+}
+
+@media (min-width: 768px) {
+    .VPNavBar .content-body > .search {
+        flex: 0 1 320px;
+        min-width: 160px;
+        margin-right: 12px;
+    }
+}
+
+/* The Wiki link sits between the search button and the icons */
+@media (min-width: 1101px) {
+    .VPNavBar .content-body > .search {
+        margin-right: 16px;
+    }
+}
+
+/* Flex order puts the Wiki link, icons and Download after the search button */
+.VPNavBar .content-body > .appearance {
+    order: 3;
+}
+
+.VPNavBar .content-body > .hamburger {
+    order: 5;
+}
+
+/* Bottom padding reserves the divider pixel */
+.VPNav .VPNavBar .content-body {
+    padding-bottom: 1px;
+}
+
+/* Icon links carry no separators */
+.VPNav .VPNavBar .content-body > .appearance::before {
+    content: none;
+}
+
+.Layout .VPSidebar.VPSidebar {
+    border-right: 1px solid var(--vp-c-divider);
+}
+
+/* The header spans the full width. VitePress adds has-sidebar to the bar only after hydration */
+.VPNav .VPNavBar.VPNavBar .container {
+    max-width: none;
+}
+
+.VPNav .VPNavBar.VPNavBar .container > .content {
+    padding: 0;
+}
+
+@media (min-width: 960px) {
+    /* The sidebar starts below the header */
+    .Layout .VPSidebar.VPSidebar {
+        top: var(--vp-nav-height);
+        padding-top: 0;
+        padding-right: 20px;
+        padding-left: 20px;
+        width: var(--vp-sidebar-width);
+    }
+
+    /* Groups fill the sidebar inside its padding */
+    .VPSidebar.VPSidebar .group {
+        width: auto;
+    }
+
+    .Layout .VPSidebar .curtain {
+        display: none;
+    }
+}
+
+@media (min-width: 1280px) {
+    /* The outline starts below the header */
+    .VPContent .VPDoc .aside-container {
+        top: var(--vp-nav-height);
+        padding-top: 32px;
+        height: calc(100vh - var(--vp-nav-height));
+    }
+}
+
+@media (min-width: 1440px) {
+    .Layout .VPContent.has-sidebar {
+        padding-right: 0;
+        padding-left: var(--vp-sidebar-width);
+    }
+
+    /* The document and outline centre in the space beside the sidebar */
+    .VPContent .VPDoc.has-sidebar .container {
+        max-width: 1104px;
+    }
+}
+
+/* Group labels are small brand-coloured text */
+.VPSidebar
+    .VPSidebarItem.VPSidebarItem.VPSidebarItem
+    .item:not(:has(.link))
+    > .text {
+    font-size: 0.75rem;
     font-weight: 600;
-    color: var(--vp-c-green-2);
+    color: var(--vp-c-brand-1);
 }
 
-/* Nested type names are long dotted chains with no spaces to wrap at */
+/* Link rows are pills extending 8px past the text on both sides */
+.VPSidebar .VPSidebarItem.VPSidebarItem .item:has(.link) {
+    margin: 0 -8px;
+    padding: 0 8px;
+    width: calc(100% + 16px);
+    border-radius: 8px;
+}
+
+.VPSidebar
+    .VPSidebarItem.VPSidebarItem:not(.is-active)
+    > .item:has(.link):hover {
+    background-color: var(--sidebar-row-hover);
+}
+
+.VPSidebar
+    .VPSidebarItem.VPSidebarItem:not(.is-active)
+    > .item:has(.link):hover
+    > .link
+    > .text {
+    color: var(--vp-c-text-1);
+}
+
+.VPSidebar .VPSidebarItem.VPSidebarItem.is-active > .item:has(.link) {
+    background-color: color-mix(in srgb, var(--vp-c-brand-1) 15%, transparent);
+}
+
+.VPSidebar .VPSidebarItem.VPSidebarItem.is-active > .item > .link > .text {
+    font-weight: 600;
+    color: var(--vp-c-brand-1);
+}
+
+.VPSidebar .VPSidebarItem .item > .indicator {
+    display: none;
+}
+
+/* The focus ring is drawn on the row pill */
+.VPSidebar .VPSidebarItem.VPSidebarItem .item:has(> .link:focus-visible) {
+    outline: 2px solid var(--vp-c-brand-1);
+    outline-offset: -2px;
+}
+
+.VPSidebar .VPSidebarItem.VPSidebarItem .item > .link:focus-visible {
+    outline: none;
+}
+
+/* The scrollbar is thin and tinted */
+.Layout .VPSidebar.VPSidebar {
+    padding-bottom: 16px;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--vp-c-brand-1) 33%, transparent)
+        transparent;
+}
+
+/* The last group adds no spacing below its rows */
+.Layout .VPSidebar .group:last-child > .VPSidebarItem.VPSidebarItem.level-0 {
+    padding-bottom: 0;
+}
+
+/* Groups are separated by spacing, not a divider line */
+.VPSidebar .group + .group.group {
+    border-top: 0;
+    padding-top: 11px;
+}
+
+/* Keyboard focus draws a brand-coloured ring */
+.VPNav .VPNavBarTitle .title:focus-visible,
+.VPNav .VPSwitchAppearance.VPSwitchAppearance:focus-visible,
+.VPNav .VPNavBarHamburger.VPNavBarHamburger:focus-visible,
+.vp-doc a:focus-visible {
+    outline: 2px solid var(--vp-c-brand-1);
+    outline-offset: 3px;
+}
+
+/* Rows change colour without a fade */
+.VPSidebar .VPSidebarItem.VPSidebarItem .item .link > .text {
+    transition: none;
+}
+
+/* Long dotted type names wrap at any character */
 .VPSidebarItem .text {
     overflow-wrap: anywhere;
 }
 
-/* API listings and enum fields read better spanning the content column. Narrow screens keep
-   the default block display, which scrolls the table instead of widening the page. */
+/* The document column's top gap */
+@media (min-width: 768px) {
+    .Layout .VPDoc.VPDoc {
+        padding-top: 32px;
+    }
+}
+
+/* Dark theme running text is softer than the headings */
+.dark .vp-doc.vp-doc {
+    color: hsl(216 30% 88%);
+}
+
+.dark .vp-doc.vp-doc :is(h1, h2, h3, h4, h5, h6) {
+    color: var(--vp-c-text-1);
+}
+
+/* Container body text inherits the document colour; the title stays bright */
+.dark .vp-doc .custom-block.custom-block {
+    color: inherit;
+}
+
+.dark .vp-doc .custom-block .custom-block-title {
+    color: var(--vp-c-text-1);
+}
+
+/* API tables fill the content column */
 @media (min-width: 768px) {
     .api-page .vp-doc table {
         display: table;
         width: 100%;
     }
-}
-
-.dark {
-    --vp-c-bg: hsl(216 40% 8%);
-    --vp-c-bg-alt: hsl(216 40% 6%);
-    --vp-c-bg-elv: hsl(216 40% 10%);
-    --vp-c-bg-soft: hsl(216 40% 12%);
 }

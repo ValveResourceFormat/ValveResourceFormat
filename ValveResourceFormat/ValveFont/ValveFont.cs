@@ -18,7 +18,7 @@ namespace ValveResourceFormat.ValveFont
         /// <param name="filename">The file to open and read.</param>
         public byte[] Read(string filename)
         {
-            using var fs = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var fs = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             return Read(fs);
         }
 
@@ -61,10 +61,11 @@ namespace ValveResourceFormat.ValveFont
 
             // Decode the rest
             reader.BaseStream.Seek(0, SeekOrigin.Begin);
+            reader.BaseStream.ReadExactly(output);
 
             for (var i = 0; i < output.Length; i++)
             {
-                var currentByte = reader.ReadByte();
+                var currentByte = output[i];
 
                 output[i] = (byte)(currentByte ^ magic);
 

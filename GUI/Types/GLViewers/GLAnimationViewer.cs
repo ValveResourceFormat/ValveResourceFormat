@@ -40,7 +40,7 @@ namespace GUI.Types.GLViewers
         private void LoadSkeleton(bool firstTime)
         {
             var skeleton = Skeleton.FromSkeletonData(SkeletonData);
-            animationController = new AnimationController(skeleton, []);
+            animationController = new AnimationController(skeleton, [], []);
 
             if (!firstTime && skeletonSceneNode != null)
             {
@@ -107,10 +107,7 @@ namespace GUI.Types.GLViewers
                     SyncAnimationToggles();
                 }
 
-                if (animationPlayPause != null)
-                {
-                    animationPlayPause.Enabled = true;
-                }
+                animationPlayPause?.Enabled = true;
 
                 if (clip.SecondaryAnimations.Length > 0)
                 {
@@ -126,10 +123,7 @@ namespace GUI.Types.GLViewers
                         }
                         BindAnimationUi();
 
-                        if (animationPlayPause != null)
-                        {
-                            animationPlayPause.Enabled = true;
-                        }
+                        animationPlayPause?.Enabled = true;
                     });
 
                     var defaultSkeleton = Path.GetFileNameWithoutExtension(clip.SkeletonName);

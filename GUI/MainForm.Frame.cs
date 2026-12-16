@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using GUI.Controls;
+using GUI.Utils;
 using Microsoft.Win32;
 using Windows.Win32;
 using Windows.Win32.Foundation;
@@ -38,6 +39,11 @@ partial class MainForm
 
     protected override void WndProc(ref Message m)
     {
+        if (TaskbarButtonCreatedMessage != 0 && m.Msg == TaskbarButtonCreatedMessage)
+        {
+            OnTaskbarButtonCreated();
+        }
+
         if (m.Msg == PInvoke.WM_NCCALCSIZE && (int)m.WParam == 1)
         {
             if (IsRunningOnWine.Value)
@@ -80,7 +86,6 @@ partial class MainForm
 
             var rawPoint = LParamToPoint(m.LParam);
 
-            // Convert to client coordinates
             var point = PointToClient(rawPoint);
             var controlsBoxPanelPoint = controlsBoxPanel.PointToClient(rawPoint);
 
@@ -109,7 +114,6 @@ partial class MainForm
                         return;
                     }
 
-                    // Regular top edge
                     m.Result = new IntPtr(PInvoke.HTTOP);
                     return;
                 }
@@ -280,6 +284,19 @@ partial class MainForm
         {
             PInvoke.AppendMenu(menu, MENU_ITEM_FLAGS.MF_STRING, SC_ABOUT, p);
         }
+    }
+
+    /// <summary>Colors the window border so a viewer driven by an agent stands out. Only Windows 11 draws it.</summary>
+    private void SetAutomationBorderColor()
+    {
+        FormBorderColor = Themer.CurrentThemeColors.Accent;
+    }
+
+    /// <summary>Puts the window behind all others before it is first shown, so a viewer started by an agent does not cover what the user is looking at.</summary>
+    private void PlaceAutomationWindowBehind()
+    {
+        PInvoke.SetWindowPos((HWND)Handle, HWND.HWND_BOTTOM, 0, 0, 0, 0,
+            SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
     }
 
     private static readonly Lazy<bool> IsRunningOnWine = new(GetIsRunningOnWine);

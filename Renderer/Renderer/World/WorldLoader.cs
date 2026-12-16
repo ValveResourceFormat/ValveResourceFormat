@@ -9,7 +9,6 @@ using ValveResourceFormat.Blocks;
 using ValveResourceFormat.IO;
 using ValveResourceFormat.NavMesh;
 using ValveResourceFormat.Renderer.Entities;
-using ValveResourceFormat.Renderer.SceneEnvironment;
 using ValveResourceFormat.Renderer.SceneNodes;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.ResourceTypes.GenericData.CS2;
@@ -47,19 +46,15 @@ namespace ValveResourceFormat.Renderer.World
 
         // Kept apart from world_layer_base so the world geometry can be hidden while collision stays visible.
         // Always enabled, the physics group filter decides what actually draws.
-        private const string PhysicsDebugLayerName = "Physics Visualization Layer";
+        private static readonly WorldLayer PhysicsDebugLayer = new("Physics Visualization Layer") { IsInternal = true };
 
-        /// <summary>
-        /// Visibility layer of the entities a <c>point_template</c> shows while the world is stopped. The template
-        /// itself stays on its own layer, and what it spawns in game goes on the layer its lump would spawn on.
-        /// </summary>
-        public const string TemplateLayerName = "Template Entities";
+        /// <summary>Layers that should be visible by default, populated during loading.</summary>
+        public HashSet<WorldLayer> DefaultEnabledLayers { get; } = [WorldLayer.NoLayer, WorldLayer.Entities, WorldLayer.Particles];
 
-        /// <summary>Visibility layer of the entities that start disabled, which the game keeps hidden until enabled.</summary>
-        public const string DisabledEntitiesLayerName = "Entities (disabled)";
+        private AABB? worldNodeBounds;
 
-        /// <summary>Layer names that should be visible by default, populated during loading.</summary>
-        public HashSet<string> DefaultEnabledLayers { get; } = ["No layer", "Entities", Scene.ParticlesLayerName, PhysicsDebugLayerName];
+        /// <summary>Gets the bounds of the objects loaded from the world nodes, or an empty box when there are none.</summary>
+        public AABB WorldNodeBounds => worldNodeBounds ?? default;
 
         /// <summary>Names of info_camera_link entities found in the world.</summary>
         public List<string> CameraNames { get; } = [];
@@ -147,8 +142,7 @@ namespace ValveResourceFormat.Renderer.World
         private static (WorldLoader Loader, ResourceExtRefList? MapReferences) OpenMap(string mapResourceName, Scene scene, EntitySystem entitySystem, Matrix4x4 rootTransform, bool ownsScene)
         {
             var renderContext = scene.RendererContext;
-            Resource? mapResource = null;
-
+            Resource? mapResource;
             if (mapResourceName.EndsWith(GameFileLoader.CompiledFileSuffix, StringComparison.OrdinalIgnoreCase))
             {
                 mapResource = renderContext.FileLoader.LoadFile(mapResourceName);
@@ -348,6 +342,8 @@ namespace ValveResourceFormat.Renderer.World
             loadedAfterEntities = true;
 
             LoadWorldNodes();
+
+            CancellationToken.ThrowIfCancellationRequested();
             LoadWorldPhysics();
 
             if (OwnsScene)
@@ -361,16 +357,16 @@ namespace ValveResourceFormat.Renderer.World
 
         /// <summary>
         /// Spawns the map's entities from its entity lumps, as a spawn group that becomes the active one when
-        /// there is none. Called again once the entities it spawned have been removed, they spawn as they did when
-        /// the map loaded: the 3D sky and the other maps they place load again, reusing the geometry of the
-        /// prefabs that is still in the scene.
+        /// there is none. Can be called again once the entities it spawned have been removed. They spawn as they did
+        /// when the map loaded: the 3D sky and the other maps they place load again, reusing the prefab geometry
+        /// that is still in the scene.
         /// </summary>
         public void LoadEntities()
         {
             ReportLoadingPhase("Loading entities…");
 
-            // Made again each time, a group that already has its world, as the engine reuses the world a spawn
-            // group handle already owns
+            // A new group on every call, given this world as the engine reuses the world a spawn group handle
+            // already owns
             var group = new SpawnGroup(MapName, scene, rootTransform)
             {
                 World = this,
@@ -418,10 +414,8 @@ namespace ValveResourceFormat.Renderer.World
                     var subloader = new WorldNodeLoader(RendererContext, worldNodeData);
                     subloader.Load(scene, rootTransform);
 
-                    foreach (var layer in subloader.LayerNames)
-                    {
-                        DefaultEnabledLayers.Add(layer);
-                    }
+                    DefaultEnabledLayers.UnionWith(subloader.Layers);
+                    worldNodeBounds = worldNodeBounds?.Union(subloader.Bounds) ?? subloader.Bounds;
                 }
             }
         }
@@ -457,7 +451,7 @@ namespace ValveResourceFormat.Renderer.World
                 foreach (var node in entitySystem.ToolVisuals?.CreateCollisionVisuals(scene, phys, physResource.FileName[..^2], null) ?? [])
                 {
                     node.Transform = rootTransform;
-                    node.LayerName = PhysicsDebugLayerName;
+                    node.Layers = [PhysicsDebugLayer];
                     scene.Add(node, false);
                 }
 
@@ -499,7 +493,7 @@ namespace ValveResourceFormat.Renderer.World
 
             var visNode = new VisibilitySceneNode(scene, voxelVisibility)
             {
-                LayerName = "Visibility clusters",
+                Layers = [WorldLayer.VisibilityClusters],
                 Transform = rootTransform,
             };
             scene.Add(visNode, false);
@@ -591,12 +585,22 @@ namespace ValveResourceFormat.Renderer.World
                 }
             }
 
-            scene.RenderAttributes.TryAdd("S_LIGHTMAP_VERSION_MINOR", (byte)scene.LightingInfo.LightmapGameVersionNumber);
+            var attributes = scene.RenderAttributes;
+            attributes.TryAdd("S_LIGHTMAP_VERSION_MINOR", (byte)scene.LightingInfo.LightmapGameVersionNumber);
+
+            var blendsFogByMax = attributes["S_LIGHTMAP_VERSION_MINOR"] < 2
+                || scene.RendererContext.FileLoader.GameInfo.TonemappingVrForward;
+            attributes.TryAdd("S_FOG_CUBE_BLEND_MAX", (byte)(blendsFogByMax ? 1 : 0));
+
+            if (scene.RendererContext.FileLoader.GameInfo.VrLightBinnerSingleLightFastPath)
+            {
+                scene.RenderAttributes.TryAdd("S_VR_FAST_PATH_LIGHTING", 1);
+            }
         }
 
-        // Lumps of entities parsed for Entities that have not spawned yet, by lump name. The first spawn takes
-        // them, so that spawn's entities have the keyvalues Entities lists. Any later spawn parses its own, as each
-        // instance of a template is an entity of its own.
+        // Entities parsed for Entities, by lump name, until the lump spawns. The first spawn of a lump takes them,
+        // so the spawned entities have the keyvalues Entities lists. Later spawns parse the lump again, as each
+        // instance of a template is a separate entity.
         private readonly Dictionary<string, List<Entity>> listedLumpEntities = new(StringComparer.OrdinalIgnoreCase);
 
         // Every lump listed in Entities, so spawning one again lists nothing twice
@@ -634,8 +638,8 @@ namespace ValveResourceFormat.Renderer.World
             => listedLumpEntities.Remove(lump.Name, out var listed) ? listed : lump.GetEntities();
 
         /// <summary>
-        /// Lists the entities of the lumps the world spawns when it loads in <see cref="Entities"/>, starting over
-        /// from what an earlier spawn of the map listed.
+        /// Lists the entities of the lumps the world spawns when it loads in <see cref="Entities"/>. Clears what an
+        /// earlier spawn of the map listed first.
         /// </summary>
         /// <returns>The entities of those lumps alone, as the lumps of their templates spawn when told to.</returns>
         internal List<Entity> ListMapEntities()
@@ -665,7 +669,7 @@ namespace ValveResourceFormat.Renderer.World
         }
 
         /// <summary>Lists a lump's entities in <see cref="Entities"/> unless they already are.</summary>
-        /// <returns>The entities to spawn from the lump, parsed again unless no spawn took the listed ones yet.</returns>
+        /// <returns>The listed entities if no spawn took them yet, otherwise the lump parsed again.</returns>
         internal List<Entity> ListLumpEntities(EntityLump lump)
         {
             ListEntities(lump);
@@ -693,8 +697,8 @@ namespace ValveResourceFormat.Renderer.World
                         OfferSpawnCamera(spawnPoint, spawnPoint.IsMasterPlayerStart);
                         break;
 
-                    case InfoWorldLayer { IsVisibleOnSpawn: true, WorldLayerName: { } worldLayerName }:
-                        DefaultEnabledLayers.Add(worldLayerName);
+                    case InfoWorldLayer { IsVisibleOnSpawn: true, Layer: { } worldLayer }:
+                        DefaultEnabledLayers.Add(worldLayer);
                         break;
                 }
             }
@@ -714,28 +718,28 @@ namespace ValveResourceFormat.Renderer.World
 
                 HashSet<string> visited = new(StringComparer.OrdinalIgnoreCase);
 
-                void Add(string lumpName)
-                {
-                    if (!visited.Add(lumpName) || RendererContext.FileLoader.LoadFileCompiled(lumpName)?.DataBlock is not EntityLump lump)
-                    {
-                        return;
-                    }
-
-                    worldEntityLumps.Add(lump);
-
-                    foreach (var childName in lump.GetChildEntityNames())
-                    {
-                        Add(childName);
-                    }
-                }
-
                 foreach (var lumpName in World.GetEntityLumpNames().OfType<string>())
                 {
-                    Add(lumpName);
+                    AddEntityLump(lumpName, worldEntityLumps, visited);
                 }
             }
 
             return worldEntityLumps.Find(lump => lump.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private void AddEntityLump(string lumpName, List<EntityLump> lumps, HashSet<string> visited)
+        {
+            if (!visited.Add(lumpName) || RendererContext.FileLoader.LoadFileCompiled(lumpName)?.DataBlock is not EntityLump lump)
+            {
+                return;
+            }
+
+            lumps.Add(lump);
+
+            foreach (var childName in lump.GetChildEntityNames())
+            {
+                AddEntityLump(childName, lumps, visited);
+            }
         }
 
         /// <summary>
@@ -792,6 +796,11 @@ namespace ValveResourceFormat.Renderer.World
             }
             catch (Exception e)
             {
+                if (CancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
                 RendererContext.Logger.LogError(e, "Couldn't load navigation mesh from '{NavFilePath}'", navFilePath);
             }
         }
@@ -820,6 +829,11 @@ namespace ValveResourceFormat.Renderer.World
             }
             catch (Exception e)
             {
+                if (CancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
                 RendererContext.Logger.LogError(e, "Couldn't load navigation space from '{NavSpaceFilePath}'", navSpaceFilePath);
             }
         }
@@ -848,6 +862,11 @@ namespace ValveResourceFormat.Renderer.World
             }
             catch (Exception e)
             {
+                if (CancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
                 RendererContext.Logger.LogError(e, "Couldn't load navigation flow map from '{NavFlowMapFilePath}'", navFlowMapFilePath);
             }
         }

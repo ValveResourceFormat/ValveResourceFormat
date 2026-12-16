@@ -1,7 +1,7 @@
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using OpenTK.Graphics.OpenGL;
-using ValveKeyValue;
 using ValveResourceFormat.Blocks;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
@@ -70,7 +70,7 @@ namespace ValveResourceFormat.Renderer
         /// <param name="initialMaterialTable">Optional material name overrides.</param>
         /// <param name="morph">Optional morph data for facial animation.</param>
         /// <param name="isAggregate">When <see langword="true"/>, all draw calls go into the opaque bucket for aggregate rendering.</param>
-        /// <param name="shaderArguments">Optional shader combos set on every draw call, over the ones the scene gives it.</param>
+        /// <param name="shaderArguments">Optional shader combos set on every draw call, overriding the combos from the scene lighting.</param>
         public RenderableMesh(Mesh mesh, int meshIndex, Scene scene, Model? model = null,
             Dictionary<string, string>? initialMaterialTable = null, Morph? morph = null, bool isAggregate = false,
             IReadOnlyDictionary<string, byte>? shaderArguments = null)
@@ -96,14 +96,14 @@ namespace ValveResourceFormat.Renderer
             BoundingBox = new AABB(mesh.MinBounds, mesh.MaxBounds);
             MeshIndex = meshIndex;
 
-            var meshSceneObjects = mesh.Data.GetArray("m_sceneObjects");
-            ConfigureDrawCalls(scene, vbib, gpuVbib, meshSceneObjects, initialMaterialTable, isAggregate, shaderArguments);
-
             // Without an atlas of deltas there is nothing for the composite to sample.
             if (morph?.TextureResource != null)
             {
                 FlexStateManager = new FlexStateManager(renderContext, morph);
             }
+
+            var meshSceneObjects = mesh.Data.GetArray("m_sceneObjects");
+            ConfigureDrawCalls(scene, vbib, gpuVbib, meshSceneObjects, initialMaterialTable, isAggregate, shaderArguments);
         }
 
         /// <summary>Returns render mode names of all draw call materials, without deduplication.</summary>
@@ -189,13 +189,33 @@ namespace ValveResourceFormat.Renderer
         {
             ArgumentNullException.ThrowIfNull(drawCall);
 
-            var material = drawCall.Material;
-
-            // Recycle non-material-derived shader arguments
-            var staticParams = material.Material.GetShaderArguments();
-            var dynamicParams = new Dictionary<string, byte>(material.Shader.Parameters.Except(staticParams));
+            var dynamicParams = GetDynamicShaderParams(drawCall);
 
             drawCall.SetNewMaterial(renderContext.MaterialLoader.GetMaterial(replacementName, dynamicParams));
+        }
+
+        // Shader parameters of the draw call that the material's shader arguments do not set
+        private static Dictionary<string, byte> GetDynamicShaderParams(DrawCall drawCall)
+        {
+            var material = drawCall.Material;
+            var staticParams = material.Material.GetShaderArguments();
+
+            return new Dictionary<string, byte>(material.Shader.Parameters.Except(staticParams));
+        }
+
+        /// <summary>Makes a draw call take its indirect lighting from the baked vertex lighting stream bound to it.</summary>
+        /// <param name="drawCall">One of <see cref="DrawCalls"/>.</param>
+        public void UseBakedLightingFromVertexStream(DrawCall drawCall)
+        {
+            ArgumentNullException.ThrowIfNull(drawCall);
+
+            var dynamicParams = GetDynamicShaderParams(drawCall);
+
+            dynamicParams.Remove("D_BAKED_LIGHTING_FROM_LIGHTMAP");
+            dynamicParams.Remove("D_BAKED_LIGHTING_FROM_PROBE");
+            dynamicParams["D_BAKED_LIGHTING_FROM_VERTEX_STREAM"] = 1;
+
+            drawCall.SetNewMaterial(renderContext.MaterialLoader.GetMaterial(drawCall.Material.Material.Name, dynamicParams));
         }
 
         /// <summary>
@@ -237,12 +257,7 @@ namespace ValveResourceFormat.Renderer
 
             foreach (var drawCall in oldDrawCalls)
             {
-                var material = drawCall.Material;
-                var materialData = material.Material;
-
-                // Recycle non-material-derived shader arguments
-                var staticParams = materialData.GetShaderArguments();
-                var dynamicParams = new Dictionary<string, byte>(material.Shader.Parameters.Except(staticParams));
+                var dynamicParams = GetDynamicShaderParams(drawCall);
 
                 drawCall.SetNewMaterial(renderContext.MaterialLoader.LoadMaterial(resourceMaterial, dynamicParams));
 
@@ -266,13 +281,19 @@ namespace ValveResourceFormat.Renderer
         {
             var hasIndices = false;
             var hasWeights = false;
+            var allWeightsAreTwoComponent = true;
 
             foreach (var buffer in vbib.VertexBuffers)
             {
                 foreach (var field in buffer.InputLayoutFields)
                 {
                     hasIndices |= field.SemanticName == "BLENDINDICES";
-                    hasWeights |= field.SemanticName is "BLENDWEIGHT" or "BLENDWEIGHTS";
+
+                    if (field.SemanticName is "BLENDWEIGHT" or "BLENDWEIGHTS")
+                    {
+                        hasWeights = true;
+                        allWeightsAreTwoComponent &= field.Format == DXGI_FORMAT.R16G16_UNORM;
+                    }
                 }
             }
 
@@ -284,6 +305,11 @@ namespace ValveResourceFormat.Renderer
             if (!hasWeights)
             {
                 return MeshSkinning.OneBone;
+            }
+
+            if (allWeightsAreTwoComponent)
+            {
+                return MeshSkinning.TwoBones;
             }
 
             // The second set of four is split out of the first at draw time, see CreateDrawCall
@@ -344,6 +370,11 @@ namespace ValveResourceFormat.Renderer
                         shaderArguments.Add("D_SKINNING", (byte)Skinning);
                     }
 
+                    if (FlexStateManager != null)
+                    {
+                        shaderArguments.Add(Shader.MorphCombo, 1);
+                    }
+
                     if (Mesh.IsCompressedNormalTangent(objectDrawCall))
                     {
                         var compressedVersion = (byte)1;
@@ -384,7 +415,8 @@ namespace ValveResourceFormat.Renderer
 
                     AddDrawCall(drawCall, isAggregate);
 
-                    drawCall.VertexIdOffset = vertexOffset;
+                    // gl_VertexID includes the base vertex of the draw
+                    drawCall.VertexIdOffset = vertexOffset - drawCall.BaseVertex;
                     vertexOffset += objectDrawCall.GetInt32Property("m_nVertexCount");
 
                     i++;
@@ -429,6 +461,8 @@ namespace ValveResourceFormat.Renderer
         {
             var vertexBuffers = objectDrawCall.GetArray("m_vertexBuffers");
 
+            material.MarkTexturesDrawnByMesh();
+
             var drawCall = new DrawCall
             {
                 Material = material,
@@ -436,6 +470,7 @@ namespace ValveResourceFormat.Renderer
                 MeshName = Name,
                 VertexBuffers = new VertexDrawBuffer[vertexBuffers.Count],
                 Index = drawCallIndex,
+                UvDensity = objectDrawCall.GetFloatProperty("m_flUvDensity"),
             };
 
             var primitiveType = objectDrawCall.GetEnumValue<RenderPrimitiveType>("m_nPrimitiveType");
@@ -460,9 +495,18 @@ namespace ValveResourceFormat.Renderer
                 };
                 drawCall.IndexBuffer = indexBuffer;
 
-                var indexElementSize = vbib.IndexBuffers[(int)bufferIndex].ElementSizeInBytes;
-                drawCall.StartIndex = (nint)(objectDrawCall.GetUInt32Property("m_nStartIndex") * indexElementSize);
-                drawCall.IndexCount = objectDrawCall.GetInt32Property("m_nIndexCount");
+                var indexBufferVbib = vbib.IndexBuffers[(int)bufferIndex];
+                var indexElementSize = indexBufferVbib.ElementSizeInBytes;
+                var startIndex = objectDrawCall.GetUInt32Property("m_nStartIndex");
+                var indexCount = objectDrawCall.GetInt32Property("m_nIndexCount");
+
+                if (indexCount < 0 || startIndex + indexCount > indexBufferVbib.ElementCount)
+                {
+                    throw new InvalidDataException($"Draw call index range {startIndex}+{indexCount} exceeds the index buffer of {indexBufferVbib.ElementCount} elements");
+                }
+
+                drawCall.StartIndex = (nint)((long)startIndex * indexElementSize);
+                drawCall.IndexCount = indexCount;
 
                 drawCall.IndexType = indexElementSize switch
                 {
@@ -540,8 +584,21 @@ namespace ValveResourceFormat.Renderer
                     drawCall.VertexBuffers[bindingIndex++] = vertexBuffer;
                 }
 
-                drawCall.BaseVertex = objectDrawCall.GetInt32Property("m_nBaseVertex");
-                drawCall.VertexCount = objectDrawCall.GetUInt32Property("m_nVertexCount");
+                var baseVertex = objectDrawCall.GetInt32Property("m_nBaseVertex");
+                var vertexCount = objectDrawCall.GetUInt32Property("m_nVertexCount");
+
+                foreach (var vertexBuffer in drawCall.VertexBuffers)
+                {
+                    var elementCount = vbib.VertexBuffers[vertexBuffer.BufferIndex].ElementCount;
+
+                    if (baseVertex < 0 || baseVertex + vertexCount > elementCount)
+                    {
+                        throw new InvalidDataException($"Draw call vertex range {baseVertex}+{vertexCount} exceeds the vertex buffer of {elementCount} elements");
+                    }
+                }
+
+                drawCall.BaseVertex = baseVertex;
+                drawCall.VertexCount = vertexCount;
             }
 
             var tintAlpha = Vector4.One;

@@ -42,22 +42,20 @@ internal sealed class SpawnGroupLoader
 
     private List<BaseEntity> Spawn()
     {
-        // Created with the first map, before any of its entities so it owns them all
+        // The world entity is created with the first map, before the map entities, so it owns them all
         entitySystem.SpawnWorld(group.Scene);
-
-        var layerName = group.LayerName ?? "Entities";
 
         if (group.EntityLumpName == null)
         {
             var mapEntities = world.ListMapEntities();
             group.Entities = world.Entities;
 
-            var spawned = SpawnEntities(mapEntities, layerName);
+            var spawned = SpawnEntities(mapEntities);
 
             // The placing map stores prefab lights once its lump is done
             if (world.OwnsScene)
             {
-                group.Scene.LightingInfo.StoreLights(group.Scene.AllNodes.OfType<SceneLight>().ToList());
+                group.Scene.LightingInfo.StoreLights([.. group.Scene.AllNodes.OfType<SceneLight>()]);
             }
 
             world.LoadAfterEntities();
@@ -89,7 +87,7 @@ internal sealed class SpawnGroupLoader
             var lumpEntities = world.ListLumpEntities(lump);
             group.Entities = lumpEntities;
 
-            return SpawnEntities(lumpEntities, layerName);
+            return SpawnEntities(lumpEntities);
         }
         finally
         {
@@ -101,18 +99,18 @@ internal sealed class SpawnGroupLoader
     /// Spawns the entities as the engine does: every entity is created, then the groups they place finish, then
     /// the group spawns and activates its own entities as one batch.
     /// </summary>
-    private List<BaseEntity> SpawnEntities(List<Entity> groupEntities, string layerName)
+    private List<BaseEntity> SpawnEntities(List<Entity> groupEntities)
     {
         static bool IsCubemapOrProbe(string cls)
-            => cls == "env_combined_light_probe_volume"
-            || cls == "env_light_probe_volume"
-            || cls == "env_cubemap_box"
-            || cls == "env_cubemap";
+            => cls is "env_combined_light_probe_volume"
+            or "env_light_probe_volume"
+            or "env_cubemap_box"
+            or "env_cubemap";
 
         var entitiesReordered = groupEntities
             .Select(entity => (Entity: entity, Classname: entity.GetStringProperty("classname")))
             .Where(x => x.Classname != null)
-            .Select(x => (x.Entity, Classname: x.Classname!))
+            .Select(x => (x.Entity, Classname: x.Classname))
             .OrderByDescending(x => IsCubemapOrProbe(x.Classname));
 
         var batch = new List<BaseEntity>(groupEntities.Count);
@@ -129,7 +127,7 @@ internal sealed class SpawnGroupLoader
                 // The game creates no entity for one that places a map, other than the reference of a 3D sky. A
                 // stopped world still shows it, as the editor does.
                 if ((!placesMap || classname == "skybox_reference" || !entitySystem.Enabled)
-                    && CreateEntity(entity, layerName) is { } created)
+                    && entitySystem.CreateEntity(entity, group) is { } created)
                 {
                     batch.Add(created);
                 }
@@ -139,21 +137,20 @@ internal sealed class SpawnGroupLoader
                     placements.Add((entity, classname));
                 }
             }
-            catch (Exception e)
+            catch (Exception e) when (e is not OperationCanceledException)
             {
                 throw EntitySystem.EntityException(entity, classname, e);
             }
         }
 
-        // Once every entity is created, as the game spawns the groups placed by this one only once it has
-        // created all of its own
+        // Placed groups spawn only after every entity of this group is created, as in the game
         foreach (var (entity, classname) in placements)
         {
             try
             {
                 HandlePointPrefab(entity, classname);
             }
-            catch (Exception e)
+            catch (Exception e) when (e is not OperationCanceledException)
             {
                 throw EntitySystem.EntityException(entity, classname, e);
             }
@@ -170,24 +167,6 @@ internal sealed class SpawnGroupLoader
         return batch;
     }
 
-    private BaseEntity? CreateEntity(Entity entity, string layerName)
-    {
-        var disabled = entity.GetBooleanProperty("startdisabled");
-
-        if (!disabled)
-        {
-            disabled = !entity.GetBooleanProperty("enabled", true);
-        }
-
-        if (disabled && layerName == "Entities")
-        {
-            layerName = WorldLoader.DisabledEntitiesLayerName;
-        }
-
-        // Every entity joins the entity system, so it can be named and targeted, and draws itself
-        return entitySystem.CreateEntity(entity, layerName, group);
-    }
-
     // Any class flagged ispointprefab places a map too, such as the CS2 team select and team intro stages.
     // A point_prefab with prefab_load_dynamic switched off places nothing.
     private static bool IsSpawnGroupPlacement(string classname, Entity entity)
@@ -202,10 +181,9 @@ internal sealed class SpawnGroupLoader
     internal static string? GetPlacedWorldGroup(Entity placement, string? parentWorldGroup)
         => placement.GetStringProperty("worldgroupid") is { Length: > 0 } worldGroup ? worldGroup : parentWorldGroup;
 
-    // Loads the map an entity places as a child group of the one placing it, from the entity's keyvalues
-    // alone. A 3D sky is no different from a prefab, other than going into a world group of its own, which
-    // is drawn as a scene of its own. Compiled maps have prefabs merged in already; the ones left are loaded
-    // by the game at runtime.
+    // Loads the map an entity places as a child group of this group, from the entity's keyvalues alone.
+    // A 3D sky loads like a prefab, but into a world group of its own, drawn as a separate scene.
+    // Compiled maps have prefabs merged in already; the ones left are loaded by the game at runtime.
     private void HandlePointPrefab(Entity placement, string classname)
     {
         if (placement.GetStringProperty("targetmapname") is not { Length: > 0 } targetMapName)
@@ -224,6 +202,7 @@ internal sealed class SpawnGroupLoader
             DescriptiveName = "point_prefab",
             NameFixup = ChildNameFixup(placement),
             HasOwnScene = hasOwnScene,
+            Layers = group.Layers,
         };
 
         var isSky = hasOwnScene && classname == "skybox_reference";
@@ -273,8 +252,8 @@ internal sealed class SpawnGroupLoader
         skyScene.ToViewerWorld = sky.SkyToWorld;
         skyScene.MarkerScale = 1f / sky.Scale;
 
-        // The scale is only known once the sky map has loaded, so the markers it shrinks are already
-        // placed. Whatever an entity owns it re-places itself from here on.
+        // The scale is only known once the sky map has loaded, when its markers are already placed, so
+        // their placement scale is applied here. Entities apply it themselves from here on.
         foreach (var marker in skyScene.AllNodes)
         {
             if (marker.PlacementScale != 1f)
@@ -284,8 +263,8 @@ internal sealed class SpawnGroupLoader
         }
     }
 
-    // A placed map keeps the fixups of the group that placed it, unless asked to set its names apart with a
-    // numbered prefix of its own
+    // A placed map keeps the name fixup of the group that placed it, unless the entity sets fixupnames,
+    // which gives the map names a numbered prefix
     private EntityNameFixup ChildNameFixup(Entity placement)
         => placement.GetBooleanProperty("fixupnames")
             ? group.NameFixup with { Parent = string.Create(CultureInfo.InvariantCulture, $"{entitySystem.SpawnGroupManager.NextNameFixupIndex()}d_{group.NameFixup.Parent}") }

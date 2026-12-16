@@ -44,6 +44,9 @@ void InitProperties(out MaterialProperties_t mat, vec3 GeometricNormal, vec3 Pos
     mat.Roughness = vec2(0.0);
     mat.IsometricRoughness = 0.0;
     mat.RoughnessTex = vec2(0.0);
+    mat.EnvironmentBlur = 1.0;
+    mat.Reflectance = 0.0;
+    mat.FresnelExponent = 5.0;
     mat.AmbientOcclusion = 1.0;
     mat.Height = 0.5;
     mat.DiffuseAO = vec3(1.0);
@@ -60,7 +63,13 @@ void InitProperties(out MaterialProperties_t mat, vec3 GeometricNormal, vec3 Pos
     mat.DiffuseColor = vec3(0.0);
     mat.SpecularColor = vec3(0.04);
     mat.TransmissiveColor = vec3(0.0);
+    mat.DirectDiffuseScale = 1.0;
     mat.IllumColor = vec3(0.0);
+    mat.SnowAmount = 0.0;
+#if (SNOW_GLINT)
+    mat.SnowGlint = SnowGlint_t(0.0, 0.0, vec3(0.0, 0.0, 1.0), 0.0);
+#endif
+    mat.BloomAmount = 0.0;
 
     mat.LightmapUv = vec3(0.0);
 
@@ -75,11 +84,13 @@ void InitProperties(out MaterialProperties_t mat, vec3 GeometricNormal, vec3 Pos
     mat.AnisotropicBitangent = vec3(0.0);
 #endif
 
+#if (F_USE_FRONT_FACE_NORMALS_FOR_BACK_FACES == 0)
     if (F_RENDER_BACKFACES == 1 && F_DONT_FLIP_BACKFACE_NORMALS == 0)
     {
         // when rendering backfaces, they invert normal so it appears front-facing
         mat.GeometricNormal *= gl_FrontFacing ? 1.0 : -1.0;
     }
+#endif
 }
 
 void AdjustRoughnessByGeometricNormal(inout MaterialProperties_t mat)
@@ -89,8 +100,10 @@ void AdjustRoughnessByGeometricNormal(inout MaterialProperties_t mat)
 
     vec2 geometricAdjusted = max(mat.RoughnessTex, vec2(geometricRoughnessFactor));
 
+    mat.GeometricRoughness = geometricRoughnessFactor;
     mat.Roughness = geometricAdjusted;
 #else
+    mat.GeometricRoughness = 0.0;
     mat.Roughness = mat.RoughnessTex;
 #endif
 }
@@ -100,14 +113,12 @@ vec3 CalculateIridescence(float hueAngle, float intensity)
     float segmentIndex = floor(hueAngle * 6.0);
     float segmentPhase = fract(hueAngle * 6.0);
 
-    // Calculate transition values
     float fadeOut = intensity * (1.0 - segmentPhase);
     float fadeIn = intensity * segmentPhase;
 
     // Use modulo arithmetic to create a smooth color wheel
     int colorIndex = int(segmentIndex) % 6;
 
-    // Return color based on segment
     switch(colorIndex)
     {
         case 0: return vec3(intensity, fadeIn, 0.0);  // Red -> Yellow

@@ -1,4 +1,4 @@
-using System.Buffers;
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -109,7 +109,7 @@ namespace ValveResourceFormat.ResourceTypes
                         private static SKRectI ToPixelRect(Vector2 min, Vector2 max, int width, int height)
                         {
                             // Empty frames are stored as a degenerate rectangle
-                            if (max.X <= min.X || max.Y <= min.Y)
+                            if (Vector2.LessThanOrEqualAny(max, min))
                             {
                                 return SKRectI.Empty;
                             }
@@ -180,7 +180,7 @@ namespace ValveResourceFormat.ResourceTypes
                 public Dictionary<string, float> FloatParams { get; } = [];
 
                 /// <summary>
-                /// Gets the playback time span of this sequence, or one second when it has no total of its own.
+                /// Gets the playback time span of this sequence, or one second when <see cref="TotalTime"/> is not positive.
                 /// </summary>
                 public float EffectiveTotalTime => TotalTime > 0f ? TotalTime : 1f;
 
@@ -190,7 +190,7 @@ namespace ValveResourceFormat.ResourceTypes
                 /// </summary>
                 public bool IsNamed => Name.Length > 0
                     && !Name.StartsWith("CDme", StringComparison.Ordinal)
-                    && !Name.Any(char.IsWhiteSpace);
+                    && !Name.AsSpan().ContainsAnyWhiteSpace();
 
                 /// <summary>
                 /// Gets the time at which a frame starts, measured from the start of the sequence.
@@ -600,14 +600,9 @@ namespace ValveResourceFormat.ResourceTypes
                             _ => throw new UnexpectedMagicException("Unknown mip compression method", compressionMethod, nameof(compressionMethod)),
                         };
 
-                        CompressedMips = new int[mips];
-
                         reader.BaseStream.Position += mipsOffset - 8;
 
-                        for (var mip = 0; mip < mips; mip++)
-                        {
-                            CompressedMips[mip] = reader.ReadInt32();
-                        }
+                        CompressedMips = reader.ReadArray<int>(mips);
                     }
                     else if (type == VTexExtraData.CUBEMAP_RADIANCE_SH)
                     {
@@ -615,14 +610,9 @@ namespace ValveResourceFormat.ResourceTypes
                         var coeffs = reader.ReadUInt32();
 
                         //Spherical Harmonics
-                        RadianceCoefficients = new float[coeffs];
-
                         reader.BaseStream.Position += coeffsOffset - 8;
 
-                        for (var c = 0; c < coeffs; c++)
-                        {
-                            RadianceCoefficients[c] = reader.ReadSingle();
-                        }
+                        RadianceCoefficients = reader.ReadArray<float>(coeffs);
                     }
 
                     reader.BaseStream.Position = prevOffset;
@@ -778,6 +768,12 @@ namespace ValveResourceFormat.ResourceTypes
             or VTexFormat.RGBA32323232F
             or VTexFormat.BC6H;
 
+        private bool IsHalfFloat => Format
+            is VTexFormat.R16F
+            or VTexFormat.RG1616F
+            or VTexFormat.RGBA16161616F
+            or VTexFormat.BC6H;
+
         /// <summary>
         /// Gets a value indicating whether this texture contains raw image data, not block data.
         /// </summary>
@@ -830,6 +826,11 @@ namespace ValveResourceFormat.ResourceTypes
         public const SKColorType HdrBitmapColorType = SKColorType.RgbaF32;
 
         /// <summary>
+        /// The color type used for high dynamic range bitmaps of textures stored as half floats.
+        /// </summary>
+        public const SKColorType HalfHdrBitmapColorType = SKColorType.RgbaF16;
+
+        /// <summary>
         /// Generate a bitmap for given parameters.
         /// </summary>
         /// <param name="depth">The depth to extract.</param>
@@ -862,29 +863,26 @@ namespace ValveResourceFormat.ResourceTypes
             {
                 case VTexFormat.JPEG_DXT5:
                 case VTexFormat.JPEG_RGBA8888:
-                    return SKBitmap.Decode(ReadBytesAtData(CalculateJpegSize()));
+                    return DecodeRawImage(CalculateJpegSize());
 
                 case VTexFormat.PNG_DXT5:
                 case VTexFormat.PNG_RGBA8888:
-                    return SKBitmap.Decode(ReadBytesAtData(CalculatePngSize()));
+                    return DecodeRawImage(CalculatePngSize());
 
                 case VTexFormat.WEBP_DXT5:
                 case VTexFormat.WEBP_RGBA8888:
-                    return SKBitmap.Decode(ReadBytesAtData(CalculateWebpSize()));
+                    return DecodeRawImage(CalculateWebpSize());
             }
 
             var isHdrBitmap = IsHighDynamicRange && !decodeFlags.HasFlag(TextureCodec.ForceLDR);
-            var removeDecodeFlags = IsHighDynamicRange
-                ? (TextureCodec.ColorSpaceLinear | TextureCodec.ColorSpaceSrgb)
-                : TextureCodec.None;
+            decodeFlags = ResolveDecodeFlags(decodeFlags);
 
-            decodeFlags = decodeFlags.HasFlag(TextureCodec.Auto)
-                ? (RetrieveCodecFromResourceEditInfo() & ~removeDecodeFlags) | (decodeFlags & ~TextureCodec.Auto)
-                : decodeFlags;
+            var colorType = DefaultBitmapColorType;
 
-            var colorType = isHdrBitmap
-                ? HdrBitmapColorType
-                : DefaultBitmapColorType;
+            if (isHdrBitmap)
+            {
+                colorType = IsHalfFloat ? HalfHdrBitmapColorType : HdrBitmapColorType;
+            }
 
             var skiaBitmap = new SKBitmap(width, height, colorType, SKAlphaType.Unpremul);
 
@@ -895,11 +893,11 @@ namespace ValveResourceFormat.ResourceTypes
             }
 
             var uncompressedSize = CalculateBufferSizeForMipLevel(mipLevel);
-            var buf = ArrayPool<byte>.Shared.Rent(uncompressedSize);
+            using var buf = new RentedBuffer<byte>(uncompressedSize);
 
             try
             {
-                var span = buf.AsSpan(0, uncompressedSize);
+                var span = buf.Span;
 
                 lock (Resource.ReaderLock)
                 {
@@ -942,7 +940,6 @@ namespace ValveResourceFormat.ResourceTypes
             }
             finally
             {
-                ArrayPool<byte>.Shared.Return(buf);
                 skiaBitmap?.Dispose();
             }
         }
@@ -994,7 +991,7 @@ namespace ValveResourceFormat.ResourceTypes
                 VTexFormat.DXT5 => new DecodeBCn(blockWidth, blockHeight, TinyBCSharp.BlockFormat.BC3),
                 VTexFormat.ATI1N => new DecodeBCn(blockWidth, blockHeight, TinyBCSharp.BlockFormat.BC4U),
                 VTexFormat.ATI2N => new DecodeBCn(blockWidth, blockHeight, TinyBCSharp.BlockFormat.BC5U),
-                VTexFormat.BC6H => new DecodeBCn(blockWidth, blockHeight, TinyBCSharp.BlockFormat.BC6HUf32),
+                VTexFormat.BC6H => new DecodeBCn(blockWidth, blockHeight, TinyBCSharp.BlockFormat.BC6HUf16),
                 VTexFormat.BC7 => new DecodeBCn(blockWidth, blockHeight, TinyBCSharp.BlockFormat.BC7),
 
                 // ETC
@@ -1080,6 +1077,16 @@ namespace ValveResourceFormat.ResourceTypes
             var height = MathUtils.MipLevelSize(Height, (int)mipLevel);
             var depth = (Flags & VTexFlags.VOLUME_TEXTURE) == 0 ? Depth : MathUtils.MipLevelSize(Depth, (int)mipLevel);
 
+            if (depth == 0)
+            {
+                if ((Flags & (VTexFlags.CUBE_TEXTURE | VTexFlags.TEXTURE_ARRAY)) != 0)
+                {
+                    throw new InvalidDataException("Texture has no slices.");
+                }
+
+                depth = 1;
+            }
+
             if ((Flags & VTexFlags.CUBE_TEXTURE) != 0)
             {
                 depth *= 6;
@@ -1108,27 +1115,37 @@ namespace ValveResourceFormat.ResourceTypes
                     height += 4 - misalign;
                 }
 
-                if (width < 4 && width > 0)
+                if (width is < 4 and > 0)
                 {
                     width = 4;
                 }
 
-                if (height < 4 && height > 0)
+                if (height is < 4 and > 0)
                 {
                     height = 4;
                 }
 
-                if (depth < 4 && depth > 1)
+                if (depth is < 4 and > 1)
                 {
                     depth = 4;
                 }
 
-                var numBlocks = (width * height) >> 4;
+                var numBlocks = ((long)width * height) >> 4;
 
-                return numBlocks * depth * bytesPerPixel;
+                return CheckBufferSize(numBlocks * depth * bytesPerPixel);
             }
 
-            return width * height * depth * bytesPerPixel;
+            return CheckBufferSize((long)width * height * depth * bytesPerPixel);
+        }
+
+        private static int CheckBufferSize(long size)
+        {
+            if (size > Array.MaxLength)
+            {
+                throw new InvalidDataException($"Texture mip level size {size} is too large.");
+            }
+
+            return (int)size;
         }
 
         private void SkipMipmaps(uint desiredMipLevel)
@@ -1181,16 +1198,8 @@ namespace ValveResourceFormat.ResourceTypes
                 throw new NotSupportedException("Zstd compressed texture mips are not supported.");
             }
 
-            var buf = ArrayPool<byte>.Shared.Rent(compressedSize);
-
-            try
-            {
-                DecompressLz4Mip(buf.AsSpan(0, compressedSize), output);
-            }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(buf);
-            }
+            using var buf = new RentedBuffer<byte>(compressedSize);
+            DecompressLz4Mip(buf.Span, output);
         }
 
         private void DecompressLz4Mip(Span<byte> source, Span<byte> output)
@@ -1332,15 +1341,20 @@ namespace ValveResourceFormat.ResourceTypes
             }
         }
 
-        private byte[] ReadBytesAtData(int size)
+        private SKBitmap DecodeRawImage(int size)
         {
             Debug.Assert(Reader is not null);
+
+            using var buffer = new RentedBuffer<byte>(size);
+            int read;
 
             lock (Resource.ReaderLock)
             {
                 Reader.BaseStream.Position = DataOffset;
-                return Reader.ReadBytes(size);
+                read = Reader.BaseStream.ReadAtLeast(buffer.Span, size, throwOnEndOfStream: false);
             }
+
+            return SKBitmap.Decode(buffer.Span[..read]);
         }
 
         private int CalculateJpegSize()
@@ -1381,9 +1395,7 @@ namespace ValveResourceFormat.ResourceTypes
                 do
                 {
                     // Integers in png are big endian
-                    var number = Reader.ReadBytes(sizeof(uint));
-                    Array.Reverse(number);
-                    size += BitConverter.ToInt32(number);
+                    size += BinaryPrimitives.ReverseEndianness(Reader.ReadInt32());
                     size += 12; // length + chunk type + crc
 
                     chunk = Reader.ReadInt32();
@@ -1431,6 +1443,25 @@ namespace ValveResourceFormat.ResourceTypes
             {
                 Reader.BaseStream.Position = originalPosition;
             }
+        }
+
+        /// <summary>
+        /// Resolves <see cref="TextureCodec.Auto"/> in <paramref name="decodeFlags"/> to the codec the edit info records,
+        /// leaving out <paramref name="removeFlags"/>.
+        /// </summary>
+        internal TextureCodec ResolveDecodeFlags(TextureCodec decodeFlags, TextureCodec removeFlags = TextureCodec.None)
+        {
+            if (!decodeFlags.HasFlag(TextureCodec.Auto))
+            {
+                return decodeFlags;
+            }
+
+            if (IsHighDynamicRange)
+            {
+                removeFlags |= TextureCodec.ColorSpaceLinear | TextureCodec.ColorSpaceSrgb;
+            }
+
+            return (RetrieveCodecFromResourceEditInfo() & ~removeFlags) | (decodeFlags & ~TextureCodec.Auto);
         }
 
         /// <summary>

@@ -1,8 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
-using ValveResourceFormat.ResourceTypes.RubikonPhysics.Softbody;
-using ValveResourceFormat.Utils;
 using static ValveResourceFormat.IO.FeModelIndex;
 
 namespace ValveResourceFormat.IO
@@ -92,7 +90,7 @@ namespace ValveResourceFormat.IO
         /// or zero when there are none.
         /// </summary>
         internal float DefaultGroundFriction => Index.WorldCollisionFriction.Count > 0
-            ? Index.WorldCollisionFriction.Values.GroupBy(static f => f.Ground).OrderByDescending(static g => g.Count()).First().Key
+            ? Index.WorldCollisionFriction.Values.CountBy(static f => f.Ground).MaxBy(static g => g.Value).Key
             : 0f;
 
         /// <summary>Gets the authored relaxation factor of <paramref name="node"/>'s stray radius, or 1 without one.</summary>
@@ -137,7 +135,7 @@ namespace ValveResourceFormat.IO
 
         private static int RingSuffixIndex(string name, out int underscore)
         {
-            underscore = name.LastIndexOf('_');
+            underscore = name.LastIndexOf('_', StringComparison.Ordinal);
             return underscore >= 0
                 && int.TryParse(name.AsSpan(underscore + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var index)
                 ? index

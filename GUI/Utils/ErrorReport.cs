@@ -5,7 +5,6 @@ using System.Windows.Forms;
 using GUI.Forms;
 using ValveResourceFormat.Renderer;
 using ValveResourceFormat.ResourceTypes.ModelAnimation2;
-using ValveResourceFormat.Utils;
 
 namespace GUI.Utils;
 
@@ -24,7 +23,8 @@ static class ErrorReport
     /// </summary>
     /// <param name="exception">The exception to report.</param>
     /// <param name="context">What was being done when the exception happened, such as a file path.</param>
-    public static void ShowError(Exception exception, string? context = null)
+    /// <param name="owner">The window to show the dialog over, only when called on that window's thread.</param>
+    public static void ShowError(Exception exception, string? context = null, IWin32Window? owner = null)
     {
         Log.Error(nameof(ErrorReport), context == null ? exception.ToString() : $"Failed on \"{context}\": {exception}");
 
@@ -33,7 +33,7 @@ static class ErrorReport
 
         var text = context == null ? exception.Message : $"{exception.Message}{Environment.NewLine}{context}";
 
-        ShowDialog(GetHeading(exception), text, report.ToString());
+        ShowDialog(GetHeading(exception), text, report.ToString(), owner);
     }
 
     /// <summary>
@@ -49,7 +49,7 @@ static class ErrorReport
     /// <summary>
     /// Refreshes the bottom panel badge from the recorded update state. Safe to call from any thread.
     /// </summary>
-    public static void RefreshUpdateBadge() => InvokeOnMainForm(() => Program.MainForm.ShowUpdateAfterError());
+    public static void RefreshUpdateBadge() => InvokeOnMainForm(Program.MainForm.ShowUpdateAfterError);
 
     /// <summary>
     /// Writes the exception in a code block, followed by the version line the issue bot reads.
@@ -108,7 +108,8 @@ static class ErrorReport
     /// <param name="heading">The bold line above the text.</param>
     /// <param name="text">The body text, which is followed by advice based on the update state.</param>
     /// <param name="report">The text in the expander, which the copy and report buttons place on the clipboard.</param>
-    public static void ShowDialog(string heading, string text, string report)
+    /// <param name="owner">The window to show the dialog over, only when called on that window's thread.</param>
+    public static void ShowDialog(string heading, string text, string report, IWin32Window? owner = null)
     {
         if (Automation.Automation.TryReportError($"{heading}: {text}{Environment.NewLine}{report}"))
         {
@@ -172,7 +173,11 @@ static class ErrorReport
         TaskDialogButton result;
 
         // Owning it from another thread would tie that thread's input to the UI thread, which may be the one that is stuck
-        if (hasMainForm && !mainForm.InvokeRequired)
+        if (owner != null)
+        {
+            result = TaskDialog.ShowDialog(owner, page);
+        }
+        else if (hasMainForm && !mainForm.InvokeRequired)
         {
             result = TaskDialog.ShowDialog(Form.ActiveForm ?? mainForm, page);
         }
@@ -183,7 +188,7 @@ static class ErrorReport
 
         if (result == checkForUpdatesButton)
         {
-            InvokeOnMainForm(() => Program.MainForm.ShowAbout());
+            InvokeOnMainForm(Program.MainForm.ShowAbout);
         }
         else if (result == reportButton)
         {
@@ -198,33 +203,28 @@ static class ErrorReport
 
     private static string GetAdvice(UpdateChecker.UpdateStatus status)
     {
-        var state = Settings.Config.Update;
-        string newerBuild;
+        var newerBuild = UpdateChecker.GetNewerBuild();
 
-        switch (status)
+        if (newerBuild == null)
         {
-            case UpdateChecker.UpdateStatus.NewerDev:
-                newerBuild = string.Create(CultureInfo.InvariantCulture, $"dev build {state.LatestDevBuild}");
-                break;
-            case UpdateChecker.UpdateStatus.NewerStable:
-                newerBuild = $"version {state.LatestStableVersion}";
-                break;
-            case UpdateChecker.UpdateStatus.UpToDate:
-                return "You are on the latest build. Report this error with your exact steps.";
-            case UpdateChecker.UpdateStatus.Unknown:
-                return "Check for updates in the About window and try the latest dev build before reporting this error.";
-            default:
-                return string.Empty;
+            return status switch
+            {
+                UpdateChecker.UpdateStatus.UpToDate => "You are on the latest build. Report this error with your exact steps.",
+                UpdateChecker.UpdateStatus.Unknown => "Check for updates in the About window and try the latest dev build before reporting this error.",
+                _ => string.Empty,
+            };
         }
+
+        var buildText = newerBuild.Channel == Settings.UpdateChannel.Stable ? $"version {newerBuild.Text}" : newerBuild.Text;
 
         var where = "from the About window";
 
-        if (status == UpdateChecker.UpdateStatus.NewerDev && state.Channel == Settings.UpdateChannel.Stable)
+        if (newerBuild.Channel == Settings.UpdateChannel.Dev && Settings.Config.Update.Channel == Settings.UpdateChannel.Stable)
         {
             where = "by switching to the Dev update channel in the About window";
         }
 
-        return $"A newer build ({newerBuild}) is available {where}. Try it before reporting this error.";
+        return $"A newer build ({buildText}) is available {where}. Try it before reporting this error.";
     }
 
     private static void CopyToClipboard(string text)

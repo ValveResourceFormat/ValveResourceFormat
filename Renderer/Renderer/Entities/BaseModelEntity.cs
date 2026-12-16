@@ -1,8 +1,12 @@
+using System.Globalization;
 using System.Linq;
 using Microsoft.Extensions.Logging;
 using ValveResourceFormat.Renderer.SceneNodes;
+using ValveResourceFormat.Renderer.Utils;
 using ValveResourceFormat.ResourceTypes;
+using ValveResourceFormat.ResourceTypes.ModelData;
 using ValveResourceFormat.Serialization.KeyValues;
+using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.Renderer.Entities;
 
@@ -10,7 +14,7 @@ namespace ValveResourceFormat.Renderer.Entities;
 /// An entity with something to draw.
 /// </summary>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CBaseModelEntity">CBaseModelEntity</seealso>
-public abstract class BaseModelEntity : BaseEntity
+public abstract partial class BaseModelEntity : BaseEntity
 {
     /// <summary>How an entity collides.</summary>
     /// <seealso href="https://s2v.app/SchemaExplorer/cs2/client/SolidType_t">SolidType_t</seealso>
@@ -54,8 +58,11 @@ public abstract class BaseModelEntity : BaseEntity
     /// <summary>Initializes a model entity from its keyvalues.</summary>
     protected BaseModelEntity(EntitySystem system, EntitySpawnInfo spawnInfo) : base(system, spawnInfo)
     {
-        Solid = KeyValues.ContainsKey("solid") ? KeyValues.GetEnumValue<SolidType>("solid") : SolidType.SOLID_NONE;
+        Solid = KeyValues.TryGetValue("solid", out var solid) ? solid.ToEnumValue<SolidType>() : SolidType.SOLID_NONE;
     }
+
+    /// <summary>Returns <paramref name="value"/>, or <see langword="null"/> when it is null or empty.</summary>
+    protected static string? NonEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 
     /// <summary>
     /// Loads the model and makes it this entity's own node. Brush entities carry their geometry
@@ -94,18 +101,34 @@ public abstract class BaseModelEntity : BaseEntity
 
         LoadedModel = model;
 
+        var tint = Data?.GetRenderTint() ?? Vector4.One;
+
+        // A model that spawns fully transparent is faded in by the map later, so an editor shows it opaque
+        if (tint.W == 0f && !EntitySystem.Enabled)
+        {
+            tint.W = 1f;
+        }
+
         var modelNode = new ModelSceneNode(Scene, model, Data?.GetStringProperty("skin"))
         {
             Name = modelName,
-            TintAlpha = Data?.GetRenderTint() ?? Vector4.One,
+            TintAlpha = tint,
         };
+
+        if (Data != null && DisablesShadows(Data))
+        {
+            modelNode.Flags |= ObjectTypeFlags.NoShadows;
+        }
+
+        modelNode.FixupLightingOriginToViewer = Data?.GetBooleanProperty("fixup_lighting_origin_to_player_side") == true;
+        modelNode.LightGroup = StringToken.Get(Data?.GetStringProperty("lightgroup"));
 
         // Model-referenced particles spawn regardless of meshes
         var particleNodes = ParticleSceneNode.CreateModelParticles(Scene, model, modelNode);
 
         foreach (var particleNode in particleNodes)
         {
-            particleNode.LayerName = Scene.ParticlesLayerName;
+            particleNode.Layers = [WorldLayer.Particles];
 
             // Owned, so they leave the scene with the entity
             AddNode(particleNode, followsEntity: false);
@@ -124,9 +147,9 @@ public abstract class BaseModelEntity : BaseEntity
             // Physics is baked in the model's posed frame, but the raw mesh can sit in modeldoc's
             // working frame (de_nuke's doors differ by 90 degrees). Props are always posed by a
             // sequence, so apply the authored animation or the modeldoc ref.
-            var animation = Data?.GetStringProperty("startinganim")
-                ?? Data?.GetStringProperty("defaultanim")
-                ?? Data?.GetStringProperty("idleanim");
+            var animation = Data?.GetNonEmptyStringProperty("startinganim")
+                ?? Data?.GetNonEmptyStringProperty("defaultanim")
+                ?? Data?.GetNonEmptyStringProperty("idleanim");
 
             if (animation != null && modelNode.SetAnimationForWorldPreview(animation))
             {
@@ -146,6 +169,8 @@ public abstract class BaseModelEntity : BaseEntity
             {
                 modelNode.SetActiveMeshGroups(modelNode.GetMeshGroups().Skip((int)body).Take(1));
             }
+
+            ApplyModelState(model, modelNode);
         }
 
         if (EntityCollider.LoadPhysics(model, fileLoader) is { } physics)
@@ -159,7 +184,7 @@ public abstract class BaseModelEntity : BaseEntity
             }
 
             // Owned by the entity, not the model node: a collision-only brush has no model node,
-            // and what the tool draws of its collision is all there is to show.
+            // and the collision visuals are all there is to show.
             foreach (var node in EntitySystem.ToolVisuals?.CreateCollisionVisuals(Scene, physics, modelName, this) ?? [])
             {
                 AddNode(node);
@@ -170,6 +195,86 @@ public abstract class BaseModelEntity : BaseEntity
         }
 
         return ModelNode ?? base.CreateRootNode();
+    }
+
+    // Older games store a boolean, newer ones a cast shadows mode where 1 and 3 turn shadows off
+    private static bool DisablesShadows(EntityLump.Entity data)
+    {
+        if (!data.TryGetValue("disableshadows", out var value))
+        {
+            return false;
+        }
+
+        if (value.ValueType == KVValueType.Boolean)
+        {
+            return (bool)value;
+        }
+
+        if (value.ValueType == KVValueType.String && bool.TryParse((string)value, out var disabled))
+        {
+            return disabled;
+        }
+
+        return value.ToInt32OrDefault() is 1 or 3;
+    }
+
+    // The model state sets the material group and the body groups, then selects among the model configs.
+    // A model with a spawn config is built from it even when the entity has no model state
+    private void ApplyModelState(Model model, ModelSceneNode node)
+    {
+        var modelState = ParseCollectionProperty("model_state");
+
+        if (modelState?.GetStringProperty("material_group") is { Length: > 0 } materialGroup)
+        {
+            node.SetMaterialGroup(materialGroup);
+        }
+
+        var bodyGroups = modelState?.GetSubCollection("body_groups") is { ValueType: KVValueType.Collection } stateBodyGroups
+            ? stateBodyGroups
+            : ParseCollectionProperty("bodygroups");
+
+        if (bodyGroups != null)
+        {
+            foreach (var (name, value) in bodyGroups)
+            {
+                node.SetBodyGroupChoice(name, value.ToInt32OrDefault());
+            }
+        }
+
+        var configState = modelState?.GetSubCollection("config_state") is { ValueType: KVValueType.Collection } state ? state : null;
+
+        if (model.Configs.Evaluate(ModelConfigList.SpawnConfigName, configState, CreateConfigRandom()) is not { } result)
+        {
+            return;
+        }
+
+        foreach (var className in result.UnsupportedElements)
+        {
+            EntitySystem.Logger.LogDebug("{Classname} '{TargetName}' skipped model config element {Element}", Classname, TargetName, className);
+        }
+
+        // Placed by the model they are attached to
+        foreach (var attachedNode in node.ApplyConfig(result, EntityScale))
+        {
+            AddNode(attachedNode, followsEntity: false);
+        }
+    }
+
+    private KVObject? ParseCollectionProperty(string key)
+        => Data?.GetStringProperty(key) is { Length: > 0 } text
+            && KVDocumentExtensions.TryParseKV3WithoutHeader(text, out var block, out _) && block.ValueType == KVValueType.Collection
+                ? block
+                : null;
+
+    // The game picks at random on every spawn. The seed is derived from the entity, so the viewer
+    // picks the same config on every load of a map
+    private Random CreateConfigRandom()
+    {
+        var seed = Data?.GetStringProperty("hammeruniqueid") is { Length: > 0 } id
+            ? id
+            : string.Create(CultureInfo.InvariantCulture, $"{Classname} {WorldOrigin}");
+
+        return new Random(unchecked((int)StringToken.Get(seed)));
     }
 
     /// <summary>
@@ -187,13 +292,13 @@ public abstract class BaseModelEntity : BaseEntity
             return;
         }
 
-        if (data.Parameter == null || !EntityTransformHelper.TryParseVector3(data.Parameter.Trim(), out var color))
+        if (data.Color() is not { } color)
         {
             EntitySystem.Logger.LogWarning("{Classname} '{TargetName}' cannot take Color \"{Value}\", which is not \"R G B\"", Classname, TargetName, data.Parameter);
             return;
         }
 
-        node.Tint = Vector3.Clamp(color / 255f, Vector3.Zero, Vector3.One);
+        node.Tint = color / 255f;
     }
 
     /// <summary>Sets the model's alpha from 0-255.</summary>
@@ -205,15 +310,83 @@ public abstract class BaseModelEntity : BaseEntity
             return;
         }
 
-        var alpha = data.Float(float.NaN);
-
-        if (float.IsNaN(alpha))
+        if (string.IsNullOrEmpty(data.Parameter))
         {
-            EntitySystem.Logger.LogWarning("{Classname} '{TargetName}' cannot take Alpha \"{Value}\", which is not a number", Classname, TargetName, data.Parameter);
+            EntitySystem.Logger.LogWarning("{Classname} '{TargetName}' cannot take Alpha without a parameter", Classname, TargetName);
             return;
         }
 
-        node.Alpha = MathUtils.Saturate(alpha / 255f);
+        node.Alpha = Math.Clamp(data.Int(), 0, 255) / 255f;
+    }
+
+    /// <summary>Sets a render attribute on the model from <c>name=x[,y[,z[,w]]]</c>.</summary>
+    [EntityInput("SetRenderAttribute")]
+    protected void InputSetRenderAttribute(EntityInputData data)
+    {
+        if (ModelNode is not { } node)
+        {
+            return;
+        }
+
+        if (!TryParseRenderAttribute(data.Parameter, out var name, out var value))
+        {
+            EntitySystem.Logger.LogWarning("{Classname} '{TargetName}' cannot take SetRenderAttribute \"{Value}\", which is not \"name=x[,y[,z[,w]]]\"", Classname, TargetName, data.Parameter);
+            return;
+        }
+
+        node.RenderAttributes[name] = value;
+    }
+
+    /// <summary>Removes a render attribute from the model.</summary>
+    [EntityInput("ClearRenderAttribute")]
+    protected void InputClearRenderAttribute(EntityInputData data)
+    {
+        if (ModelNode is not { } node || string.IsNullOrEmpty(data.Parameter))
+        {
+            return;
+        }
+
+        node.RenderAttributes.Remove(data.Parameter.Trim());
+    }
+
+    private static bool TryParseRenderAttribute(string? parameter, out string name, out Variant value)
+    {
+        name = string.Empty;
+        value = default;
+
+        var separator = parameter?.IndexOf('=', StringComparison.Ordinal) ?? -1;
+
+        if (parameter == null || separator <= 0)
+        {
+            return false;
+        }
+
+        name = parameter[..separator].Trim();
+
+        if (name.Length == 0)
+        {
+            return false;
+        }
+
+        var values = parameter.AsSpan(separator + 1);
+        Span<float> components = stackalloc float[4];
+        var count = 0;
+
+        foreach (var range in values.Split(','))
+        {
+            if (count == components.Length || !ValueParsing.TryParseFloat(values[range], out components[count]))
+            {
+                return false;
+            }
+
+            count++;
+        }
+
+        value = count == 1
+            ? components[0]
+            : new Vector4(components[0], components[1], components[2], components[3]);
+
+        return true;
     }
 
     /// <summary>
@@ -232,6 +405,7 @@ public abstract class BaseModelEntity : BaseEntity
             return;
         }
 
+        node.LightingOriginAttachment = null;
         node.LightingOrigin = origin.WorldOrigin;
         Scene.UpdateNodeEnvironmentMaps(node);
     }

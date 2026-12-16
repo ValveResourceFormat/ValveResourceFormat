@@ -2,7 +2,6 @@ using ValveResourceFormat.IO.Fgd;
 using ValveResourceFormat.Renderer.Editor.Entities;
 using ValveResourceFormat.Renderer.Editor.ToolRender;
 using ValveResourceFormat.Renderer.SceneEnvironment;
-using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.Renderer.Editor.Helpers;
 
@@ -19,8 +18,8 @@ internal enum BoxHelperSize
 }
 
 /// <summary>
-/// The box of a volume an entity has, given by its keys. While the entity is selected its faces are tinted,
-/// and where the influence of the volume fades out past its sides the faces fade with it. While the entity is
+/// The box of a volume an entity has, given by its keys. While the entity is selected, the faces are tinted.
+/// Where the influence of the volume fades out past the sides, the faces fade with it. While the entity is
 /// not selected only the edges are drawn.
 /// </summary>
 internal sealed class BoxHelper : EntityHelper
@@ -34,8 +33,8 @@ internal sealed class BoxHelper : EntityHelper
     /// <inheritdoc/>
     public override bool HiddenInGameObjectsOnly => true;
 
-    // There is no selection tool, so what is only drawn while the entity is highlighted by it is drawn while
-    // the entity is selected
+    // There is no selection tool, so a box that is only drawn while the selection tool highlights the entity is
+    // drawn while the entity is selected
     /// <inheritdoc/>
     public override bool RequiresSelection => OnlyVisibleHighlightEnabled;
 
@@ -76,8 +75,8 @@ internal sealed class BoxHelper : EntityHelper
     private bool IsLightProbeVolume { get; }
 
     /// <summary>
-    /// Gets whether the influence of the volume fades out past its sides, rather than inside them, which the
-    /// game decides for all of its volumes.
+    /// Gets whether the influence of the volume fades out past the sides, rather than inside them. The game
+    /// decides this for all volumes.
     /// </summary>
     private bool FadesPastSides { get; }
 
@@ -88,19 +87,19 @@ internal sealed class BoxHelper : EntityHelper
 
         if (size == BoxHelperSize.MinsMaxs)
         {
-            MinsKey = (GetMetadata("box_min") ?? GetArgument(0))?.ToLowerInvariant();
-            MaxsKey = (GetMetadata("box_max") ?? GetArgument(1))?.ToLowerInvariant();
+            MinsKey = GetMetadata("box_min") ?? GetArgument(0);
+            MaxsKey = GetMetadata("box_max") ?? GetArgument(1);
         }
         else
         {
-            SizeKey = (GetMetadata("box_size") ?? GetArgument(0))?.ToLowerInvariant();
+            SizeKey = GetMetadata("box_size") ?? GetArgument(0);
         }
 
-        EdgeFadesKey = GetMetadata("edge_fades")?.ToLowerInvariant();
-        EdgeFadeKey = GetMetadata("single_edge_fade")?.ToLowerInvariant();
+        EdgeFadesKey = GetMetadata("edge_fades");
+        EdgeFadeKey = GetMetadata("single_edge_fade");
         DrawUnselected = GetMetadataFlag("draw_unselected_box", true);
-        OnlyVisibleHighlightEnabled = GetMetadataFlag("only_visible_highlight_enabled", false);
-        IsLightProbeVolume = GetMetadataFlag("is_light_probe_volume", false);
+        OnlyVisibleHighlightEnabled = GetMetadataFlag("only_visible_highlight_enabled");
+        IsLightProbeVolume = GetMetadataFlag("is_light_probe_volume");
         FadesPastSides = owner.Scene.RendererContext.FileLoader.GameInfo.LpvEdgeBlending;
     }
 
@@ -122,7 +121,7 @@ internal sealed class BoxHelper : EntityHelper
     {
         if (DrawUnselected)
         {
-            AddShapes(layerName: HammerEntityVisuals.HelpersLayerName);
+            AddShapes(IsOriented ? ShapePlacement.Entity : ShapePlacement.Origin, layer: HammerEntityVisuals.HelpersLayer);
         }
     }
 
@@ -148,8 +147,7 @@ internal sealed class BoxHelper : EntityHelper
             return;
         }
 
-        // Some volumes only tint their faces while the selection overlay of the editor is on, which it is
-        // until it is turned off. A light probe volume leaves them out while the samples of the volumes show.
+        // A selected box tints its faces. A light probe volume leaves them out while the samples of the volumes show.
         if (!IsLightProbeVolume || Owner.Scene.LightingDebug.LightProbeGrid == LightProbeDebugGridMode.Off)
         {
             DrawFaces(context, bounds, color);
@@ -213,16 +211,17 @@ internal sealed class BoxHelper : EntityHelper
     }
 
     /// <summary>
-    /// Faces that show where the influence of the volume fades: on each side, the part where it is whole is
-    /// tinted, and the band around it fades out in steps towards the edge, with the outline of the whole part
-    /// drawn on it. The fade runs out from the sides of the box when it is past them, and in from them otherwise.
+    /// Faces that show where the influence of the volume fades. On each side, the inner part with full influence
+    /// is tinted and the band around it fades out in steps towards the edge. The outline of the inner part is
+    /// drawn over the band. The band runs out from the sides of the box when the fade is past them, and in from
+    /// them otherwise.
     /// </summary>
     private static void DrawFadingFaces(ToolRenderContext context, in AABB bounds, Vector3 edgeFade, bool fadesPastSides, Color32 color)
     {
         var center = bounds.Center;
         var half = bounds.Size / 2f;
         var (inner, outer) = fadesPastSides ? (half, half + edgeFade) : (half - Vector3.Min(half, edgeFade), half);
-        var steps = (int)MathF.Ceiling(MathF.Max(MathF.Abs(edgeFade.X), MathF.Max(MathF.Abs(edgeFade.Y), MathF.Abs(edgeFade.Z))) / FadeStep);
+        var steps = (int)MathF.Ceiling(Vector3.Abs(edgeFade).MaxComponent() / FadeStep);
 
         var outlines = new List<(Vector3 Start, Vector3 End)>();
 

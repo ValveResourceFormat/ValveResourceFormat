@@ -39,11 +39,10 @@ public partial class AnimationGraphExtract
 
         var count = Math.Min((int)nodePath.GetIntegerProperty("m_nCount"), path.Count);
 
-        return path
+        return [.. path
             .Take(count - 1)
             .Select(id => id.GetIntegerProperty("m_id"))
-            .Where(id => id != uint.MaxValue)
-            .ToArray();
+            .Where(id => id != uint.MaxValue)];
     }
 
     /// <summary>
@@ -78,7 +77,7 @@ public partial class AnimationGraphExtract
                     continue;
                 }
 
-                var common = consumerPath.Zip(sourcePath).TakeWhile(pair => pair.First == pair.Second).Count();
+                var common = consumerPath.AsSpan().CommonPrefixLength(sourcePath);
                 if (common == consumerPath.Length && common == sourcePath.Length)
                 {
                     continue;

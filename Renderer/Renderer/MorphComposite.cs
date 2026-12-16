@@ -1,6 +1,6 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using OpenTK.Graphics.OpenGL;
-using ValveKeyValue;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
 
@@ -65,9 +65,10 @@ namespace ValveResourceFormat.Renderer
         public MorphComposite(RendererContext renderContext, Morph morph)
         {
             ArgumentNullException.ThrowIfNull(morph.TextureResource);
-            sourceAtlas = renderContext.MaterialLoader.LoadTexture(morph.TextureResource);
+            sourceAtlas = renderContext.MaterialLoader.GetTexture(morph.TextureResource);
 
             // The atlas is addressed texel by texel, so the filtering the vtex flags asked for must not apply.
+            // Every composite of the same morph shares it and sets the same filtering.
             sourceAtlas.SetFiltering(TextureMinFilter.Nearest, TextureMagFilter.Nearest);
 
             Width = morph.Data.GetInt32Property("m_nWidth");
@@ -78,6 +79,11 @@ namespace ValveResourceFormat.Renderer
 
             var vertices = new List<MorphRectVertex>();
             hasNormalWrinkleBundle = FillVertices(morph, morphDatas, vertices);
+
+            if (vertices.Count / 4 > QuadIndexBuffer.SharedQuadCount)
+            {
+                throw new InvalidDataException($"Morph has {vertices.Count / 4} rects, more than the {QuadIndexBuffer.SharedQuadCount} that one draw can hold");
+            }
 
             allVertices = [.. vertices];
             usedVertices = new MorphRectVertex[allVertices.Length];
@@ -137,19 +143,19 @@ namespace ValveResourceFormat.Renderer
 
             GL.NamedBufferSubData(bufferHandle, IntPtr.Zero, vertexCount * MorphRectVertex.InputLayout.Stride, usedVertices);
 
-            shader.SetUniform2("vAtlasOrigin", new Vector2(AtlasX, AtlasY));
-            shader.SetTexture(0, "g_tSourceMorphAtlas", sourceAtlas);
+            shader.SetUniform("g_vAtlasOrigin", new Vector2(AtlasX, AtlasY));
+            shader.SetTexture("g_tSourceMorphAtlas", sourceAtlas);
 
             VertexArray.Bind(vao, shader);
 
             var indexCount = vertexCount / 4 * 6;
 
-            shader.SetUniform1("bCompositeNormals", 0);
+            shader.SetUniform("g_nCompositeNormals", 0);
             GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedShort, 0);
 
             if (hasNormalWrinkleBundle)
             {
-                shader.SetUniform1("bCompositeNormals", 1);
+                shader.SetUniform("g_nCompositeNormals", 1);
                 GL.DrawElements(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedShort, 0);
             }
         }

@@ -35,14 +35,9 @@ internal class EntityIOGraphViewer : GLGraphViewer
     {
         try
         {
-            var entities = new List<EntityLump.Entity>();
+            var traversal = EntityLumpTraversal.EnumerateEntities(entityLump, rendererContext.FileLoader, Matrix4x4.Identity);
 
-            foreach (var traversed in EntityLumpTraversal.EnumerateEntities(entityLump, rendererContext.FileLoader, Matrix4x4.Identity))
-            {
-                entities.Add(traversed.Entity);
-            }
-
-            return entities;
+            return [.. traversal.Select(traversed => traversed.Entity)];
         }
         catch (Exception e)
         {
@@ -63,11 +58,11 @@ internal class EntityIOGraphViewer : GLGraphViewer
         [
             new("Output", EntityIOGraphBuilder.OutputHue, GraphLegendKind.Wire),
             new("Input", EntityIOGraphBuilder.InputHue, GraphLegendKind.Wire),
-            // Closes the line samples, meeting the point_template swatch that opens the node rows.
+            // Last of the wire entries. The classname entries below start with the point_template hue when it is present.
             new("Template spawn", EntityIOGraphBuilder.TemplateSpawnHue, GraphLegendKind.DashedWire),
         ]);
 
-        // Named from the classnames this graph draws, resolved through the lookup that colours the cards.
+        // One entry per hue of the classnames in this graph, named by those classnames and coloured by EntityClassHues.
         View.Legend.AddRange(EntityClassHues.Legend(
             entities.Select(entity => entity.GetStringProperty("classname") ?? "unknown")));
 
@@ -283,7 +278,11 @@ internal class EntityIOGraphViewer : GLGraphViewer
         }
     }
 
-    protected override string BuildStatsText(int islandCount) => $"{entityCount} entities\n{base.BuildStatsText(islandCount)}\nIsland: {focusedIslandName ?? "(all)"}";
+    protected override string BuildStatsText(int islandCount)
+    {
+        var entitySuffix = entityCount == 1 ? "entity" : "entities";
+        return $"{entityCount} {entitySuffix}\n{base.BuildStatsText(islandCount)}\nIsland: {focusedIslandName ?? "(all)"}";
+    }
 
     public override void Dispose()
     {
@@ -322,20 +321,10 @@ internal class EntityIOGraphViewer : GLGraphViewer
 
     private static string IslandLabel(List<GraphNode> island)
     {
-        GraphNode? best = null;
-        var bestDegree = -1;
+        var best = island.MaxBy(node => node.Inputs.Count + node.Outputs.Count);
 
-        foreach (var node in island)
-        {
-            var degree = node.Inputs.Count + node.Outputs.Count;
+        var nodeSuffix = island.Count == 1 ? "node" : "nodes";
 
-            if (degree > bestDegree)
-            {
-                bestDegree = degree;
-                best = node;
-            }
-        }
-
-        return $"{best!.Title} ({island.Count} nodes)";
+        return $"{best!.Title} ({island.Count} {nodeSuffix})";
     }
 }

@@ -171,17 +171,10 @@ namespace ValveResourceFormat
         {
             if (disposing)
             {
-                if (FileStream != null)
-                {
-                    FileStream.Dispose();
-                    FileStream = null;
-                }
-
-                if (Reader != null)
-                {
-                    Reader.Dispose();
-                    Reader = null;
-                }
+                FileStream?.Dispose();
+                FileStream = null;
+                Reader?.Dispose();
+                Reader = null;
             }
         }
 
@@ -193,6 +186,11 @@ namespace ValveResourceFormat
         /// <param name="mode">When the blocks are parsed.</param>
         public void Read(string filename, ReadMode mode = ReadMode.Runtime)
         {
+            if (Reader != null)
+            {
+                throw new InvalidOperationException("This resource has already been read.");
+            }
+
             FileName = filename;
             FileStream = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 
@@ -211,6 +209,11 @@ namespace ValveResourceFormat
         /// </remarks>
         public void Read(Stream input, bool leaveOpen = false, ReadMode mode = ReadMode.Runtime)
         {
+            if (Reader != null)
+            {
+                throw new InvalidOperationException("This resource has already been read.");
+            }
+
             Reader = new BinaryReader(input, Encoding.UTF8, leaveOpen);
 
             FileSize = Reader.ReadUInt32();
@@ -296,21 +299,7 @@ namespace ValveResourceFormat
                     {
                         block.EnsureRead();
 
-                        foreach (var specialDep in editInfo.SpecialDependencies)
-                        {
-                            ResourceType = DetermineResourceTypeByCompilerIdentifier(specialDep);
-
-                            if (ResourceType != ResourceType.Unknown)
-                            {
-                                break;
-                            }
-                        }
-
-                        // Try to determine resource type by looking at the input dependency if there is only one
-                        if (ResourceType == ResourceType.Unknown && editInfo.InputDependencies.Count == 1)
-                        {
-                            ResourceType = ResourceTypeExtensions.DetermineByFileExtension(Path.GetExtension(editInfo.InputDependencies[0].ContentRelativeFilename));
-                        }
+                        ResourceType = DetermineResourceTypeByEditInfo(editInfo);
                     }
                 }
 
@@ -442,7 +431,6 @@ namespace ValveResourceFormat
 
             for (var i = 0; i < Blocks.Count; i++)
             {
-                // Align to 16 bytes
                 var currentPos = stream.Position;
                 var padding = (16 - currentPos % 16) % 16;
 
@@ -494,7 +482,6 @@ namespace ValveResourceFormat
 
             var end = stream.Position;
 
-            // Update file size
             var fileSize = end - start;
 
             if (fileSize > uint.MaxValue)
@@ -577,6 +564,7 @@ namespace ValveResourceFormat
                 BlockType.MIDX => new MeshIndexBuffer() { Resource = this },
                 BlockType.MADJ => new MeshAdjacencyBuffer() { Resource = this },
                 BlockType.MSLT => new MeshletBuffer() { Resource = this },
+                BlockType.PCRC => new PanoramaImageReferences() { Resource = this },
                 BlockType.CTRL => new BinaryKV3(BlockType.CTRL) { Resource = this },
                 BlockType.MDAT => new Mesh(BlockType.MDAT) { Resource = this },
                 BlockType.INSG => new BinaryKV3(BlockType.INSG) { Resource = this },
@@ -645,6 +633,49 @@ namespace ValveResourceFormat
                 or ResourceType.PostProcessing;
         }
 
+        private static ResourceType DetermineResourceTypeByEditInfo(ResourceEditInfo editInfo)
+        {
+            var firstCompilerType = ResourceType.Unknown;
+
+            // Prefer the compiler of an input file over those of embedded resources
+            foreach (var specialDep in editInfo.SpecialDependencies)
+            {
+                var compilerType = DetermineResourceTypeByCompilerIdentifier(specialDep);
+
+                if (compilerType == ResourceType.Unknown)
+                {
+                    continue;
+                }
+
+                if (firstCompilerType == ResourceType.Unknown)
+                {
+                    firstCompilerType = compilerType;
+                }
+
+                foreach (var inputDep in editInfo.InputDependencies)
+                {
+                    var inputType = ResourceTypeExtensions.DetermineByFileExtension(Path.GetExtension(inputDep.ContentRelativeFilename));
+
+                    if (inputType == compilerType)
+                    {
+                        return compilerType;
+                    }
+                }
+            }
+
+            if (firstCompilerType != ResourceType.Unknown)
+            {
+                return firstCompilerType;
+            }
+
+            if (editInfo.InputDependencies.Count == 1)
+            {
+                return ResourceTypeExtensions.DetermineByFileExtension(Path.GetExtension(editInfo.InputDependencies[0].ContentRelativeFilename));
+            }
+
+            return ResourceType.Unknown;
+        }
+
         private static ResourceType DetermineResourceTypeByCompilerIdentifier(SpecialDependency input)
         {
             var identifier = input.CompilerIdentifier.AsSpan();
@@ -669,6 +700,7 @@ namespace ValveResourceFormat
                 "DotaVisualNovels" => ResourceType.DotaVisualNovels,
                 "Font" => ResourceType.BitmapFont,
                 "GraphInstance" => ResourceType.ProcessingGraphInstance,
+                "JavaScript" => ResourceType.PanoramaScript,
                 "NmClip" => ResourceType.NmClip,
                 "NmGraph" => ResourceType.NmGraph,
                 "NmGraphVariation" => ResourceType.NmGraphVariation,
@@ -688,6 +720,7 @@ namespace ValveResourceFormat
                 "ResponseRules" => ResourceType.ResponseRules,
                 "SBData" or "ManagedResourceCompiler" => ResourceType.SboxManagedResource,
                 "SmartProp" => ResourceType.SmartProp,
+                "Snap" => ResourceType.ParticleSnapshot,
                 "TypeScript" => ResourceType.PanoramaTypescript,
                 "VCompMat" => ResourceType.CompositeMaterial,
                 "VData" => ResourceType.VData,

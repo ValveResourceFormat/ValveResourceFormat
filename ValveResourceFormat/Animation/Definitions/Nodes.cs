@@ -401,6 +401,8 @@ public partial class FollowBoneNode : PassthroughNode
     public StringToken Bone { get; }
     public StringToken FollowTargetBone { get; }
     public short EnabledNodeIdx { get; } = -1;
+    public short BlendTimeNodeIdx { get; } = -1;
+    public float BlendTimeSeconds { get; }
     public FollowBoneMode Mode { get; }
 }
 
@@ -521,7 +523,7 @@ public partial class IDEventNode : IDValueNode
     public StringToken DefaultValue { get; }
 }
 
-// Note: outputs a float (the percentage through the matched event), FloatValueNode in Esoterica
+// Outputs a float, the percentage through the matched event
 [KV3Transfer]
 public partial class IDEventPercentageThroughNode : FloatValueNode
 {
@@ -626,7 +628,7 @@ public partial class OrientationWarpNode : PoseNode
     public bool IsOffsetRelativeToCharacter { get; } = true;
     public bool WarpTranslation { get; }
     public OrientationWarpNode.AlignmentModeType AlignmentMode { get; }
-    public RootMotionData.SamplingMode SamplingMode { get; } = RootMotionData.SamplingMode.WorldSpace;
+    public RootMotionData.SamplingMode SamplingMode { get; } = RootMotionData.SamplingMode.Delta;
 }
 
 public partial class OrientationWarpNode
@@ -705,8 +707,8 @@ public partial class PassthroughNode : PoseNode
 [KV3Transfer]
 public partial class ReferencedGraphNode : PoseNode
 {
-    public short ReferencedGraphIdx { get; } = -1;
     public short FallbackNodeIdx { get; } = -1;
+    public bool IsInternalGraphSlot { get; } = true;
 }
 
 [KV3Transfer]
@@ -1003,6 +1005,7 @@ public partial class TransitionNode : PoseNode
     [KVProperty("m_flDuration")]
     public float DurationSeconds { get; } // Definition duration from file
     public Percent BoneMaskBlendInTimePercentage { get; }
+    public Percent MaskHoldTimePercentage { get; }
     public float TimeOffset { get; }
     public BitFlags TransitionOptions { get; }
     [KVProperty("m_targetSyncIDNodeIdx")]
@@ -1025,6 +1028,7 @@ public partial class TransitionNode
         PreferClosestSyncEventID = 7,
         MatchTimeInSeconds = 8,
         OffsetTimeInSeconds = 9,
+        MaskModeIsSnapToTargetPose = 10,
     }
 }
 

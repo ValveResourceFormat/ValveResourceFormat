@@ -8,13 +8,14 @@ namespace ValveResourceFormat.Renderer.Entities;
 /// <summary>Where and how a dispatched effect happens.</summary>
 /// <param name="Scene">The scene the effect shows in.</param>
 /// <param name="Origin">Where the effect happens.</param>
+/// <param name="Start">Where whatever caused it started from.</param>
 /// <param name="Normal">The normal of the surface it happens on.</param>
 /// <param name="Direction">The direction whatever caused it was travelling.</param>
 /// <param name="SurfacePropertyHash">The hash of the surface property that was hit, or zero for the default surface.</param>
 /// <param name="Entity">The entity that was hit, or null for the static world.</param>
 /// <param name="Scale">How big the effect is, for effects that come in sizes.</param>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CEffectData">CEffectData</seealso>
-public readonly record struct EffectData(Scene Scene, Vector3 Origin, Vector3 Normal, Vector3 Direction,
+public readonly record struct EffectData(Scene Scene, Vector3 Origin, Vector3 Start, Vector3 Normal, Vector3 Direction,
     uint SurfacePropertyHash = 0, BaseEntity? Entity = null, float Scale = 1f);
 
 /// <summary>
@@ -106,13 +107,54 @@ public sealed class TempEntities
 
         var direction = Vector3.Normalize(data.Direction);
 
-        // The surface normal, the direction the bullet bounces off in, and the way back to the shooter
+        // CP0 faces the surface normal, CP1 the reflected bullet direction, CP2 back toward the shooter
         particle.SetControlPoint(1, ControlPoint(data.Origin, Vector3.Reflect(direction, data.Normal)));
         particle.SetControlPoint(2, ControlPoint(data.Origin, -direction));
 
-        // The effect scale, and the point just off the surface where effects sample the light that tints them
+        // CP3 position is the effect scale, CP4 is always (1, 1, 1), CP5 is the start of the bullet trace
         particle.GetControlPoint(3).Position = Vector3.One;
-        particle.GetControlPoint(4).Position = data.Origin + Vector3.One;
+        particle.GetControlPoint(4).Position = Vector3.One;
+        particle.GetControlPoint(5).Position = data.Start;
+    }
+
+    /// <summary>
+    /// Readies what a bullet leaves on every surface the world collides with: the impact decals and sounds, and
+    /// the impact particle systems, built stopped in the scene so the renderer's prewarm compiles their shaders.
+    /// </summary>
+    /// <param name="scene">The scene the effects show in.</param>
+    /// <param name="particleNames">Further particle systems to ready the same way, such as tracers.</param>
+    internal void PrecacheImpacts(Scene scene, params IEnumerable<string> particleNames)
+    {
+        var decals = scene.ProjectedDecals;
+        var effects = particleNames.ToHashSet();
+        var surfaces = entitySystem.PhysicsWorld.Shapes
+            .Concat(entitySystem.Entities.Select(static entity => entity.Collider?.Shape).OfType<Rubikon>())
+            .SelectMany(static shape => shape.SurfacePropertyHashes)
+            .Append(0u)
+            .ToHashSet();
+
+        foreach (var surface in surfaces)
+        {
+            decals.RegisterImpactDecals(surface);
+
+            if (decals.FindBulletImpactSound(surface) is { } sound)
+            {
+                Sound.Cache(sound);
+            }
+
+            if (decals.FindImpactEffect(surface) is { Length: > 0 } effect)
+            {
+                effects.Add(effect);
+            }
+        }
+
+        foreach (var effect in effects)
+        {
+            if (DispatchParticleEffect(effect, scene, Vector3.Zero, Vector3.UnitX) != null)
+            {
+                Retire(particles.Count - 1);
+            }
+        }
     }
 
     /// <summary>Plays a particle system once, removing it when it has finished.</summary>
@@ -141,7 +183,7 @@ public sealed class TempEntities
             return null;
         }
 
-        // One that is never simulated never finishes, so the oldest makes way
+        // An effect that is never simulated never finishes, so the oldest is retired to make room
         if (particles.Count >= MaxParticles)
         {
             Retire(0);
@@ -158,7 +200,7 @@ public sealed class TempEntities
             {
                 Name = particleName,
                 Transform = ControlPoint(origin, forward),
-                LayerName = Scene.ParticlesLayerName,
+                Layers = [WorldLayer.Particles],
             };
 
             scene.Add(particle, true);
@@ -195,7 +237,7 @@ public sealed class TempEntities
         particles.RemoveAt(index);
     }
 
-    // Takes the effects out of the scenes that still hold them; a scene that was emptied has deleted its own
+    // Takes the effects out of the scenes that still hold them. An emptied scene has already deleted its effects
     internal void Clear()
     {
         foreach (var particle in particles.Concat(idleParticles.Values.SelectMany(static idle => idle)))

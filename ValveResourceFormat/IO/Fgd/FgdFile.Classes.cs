@@ -1,19 +1,16 @@
 using System.Globalization;
 using System.Linq;
 using System.Text;
-using ValveResourceFormat.Serialization.KeyValues;
-using ValveResourceFormat.Utils;
 using Token = ValveResourceFormat.IO.Fgd.FgdTokenizer.Token;
 
 namespace ValveResourceFormat.IO.Fgd;
 
 public sealed partial class FgdFile
 {
-    // What reading a variable comes to
+    // Outcome of reading a variable
     private enum VariableResult
     {
         Failed,
-        Skipped,
         Read,
     }
 
@@ -41,13 +38,12 @@ public sealed partial class FgdFile
 
         if (tokens.Accept(":"))
         {
-            if (!ParseText(tokens, out var description))
-            {
-                Error(tokens, "Bad class description");
-                return false;
-            }
+            gameClass.Description = ParseText(tokens);
 
-            gameClass.Description = description;
+            if (tokens.Accept(":"))
+            {
+                gameClass.HelpLink = ParseText(tokens);
+            }
         }
 
         if (!tokens.Accept("["))
@@ -230,7 +226,7 @@ public sealed partial class FgdFile
             return false;
         }
 
-        numbers = new Vector3(LeadingNumber.ParseFloat(x.Span), LeadingNumber.ParseFloat(y.Span), LeadingNumber.ParseFloat(z.Span));
+        numbers = new Vector3(ValueParsing.ParseLeadingFloat(x.Span), ValueParsing.ParseLeadingFloat(y.Span), ValueParsing.ParseLeadingFloat(z.Span));
         return true;
     }
 
@@ -245,7 +241,10 @@ public sealed partial class FgdFile
             return false;
         }
 
-        gameClass.Color = ParseColor(red, green, blue);
+        gameClass.Color = new Color32(
+            unchecked((byte)ValueParsing.ParseLeadingInt(red.Span)),
+            unchecked((byte)ValueParsing.ParseLeadingInt(green.Span)),
+            unchecked((byte)ValueParsing.ParseLeadingInt(blue.Span)));
         gameClass.HasColor = true;
 
         if (!tokens.Accept(")"))
@@ -317,20 +316,24 @@ public sealed partial class FgdFile
     }
 
     // Strings joined by '+'. It ends without complaint where the next token is not a string.
-    private bool ParseText(FgdTokenizer tokens, out string text)
+    private static string ParseText(FgdTokenizer tokens)
     {
-        var builder = new StringBuilder();
-
-        text = string.Empty;
-
-        while (tokens.TryPeek(0, out var next) && next.IsString)
+        if (!tokens.TryReadString(out var first))
         {
-            if (!tokens.TryRead(out var part) || !part.IsString)
-            {
-                Error(tokens, "Expected a string literal for description");
-                return false;
-            }
+            return string.Empty;
+        }
 
+        var text = first.Unquote();
+
+        if (!tokens.Accept("+"))
+        {
+            return text;
+        }
+
+        var builder = new StringBuilder(text);
+
+        while (tokens.TryReadString(out var part))
+        {
             builder.Append(part.Unquote());
 
             if (!tokens.Accept("+"))
@@ -339,8 +342,7 @@ public sealed partial class FgdFile
             }
         }
 
-        text = builder.ToString();
-        return true;
+        return builder.ToString();
     }
 
     private bool ParseClassBody(FgdTokenizer tokens, FgdClass gameClass)
@@ -419,8 +421,8 @@ public sealed partial class FgdFile
             return false;
         }
 
-        // The game says what an api input or output takes
-        if (type.Is("api"))
+        // The game says what an api input or output takes. Some builds name it cpp
+        if (type.Is("api") || type.Is("cpp"))
         {
             if (tokens.PeekIs(0, "{") && !ParseInputOutputKeys(tokens, inputOutput))
             {
@@ -450,8 +452,7 @@ public sealed partial class FgdFile
 
         if (tokens.Accept(":"))
         {
-            ParseText(tokens, out var description);
-            inputOutput.Description = description;
+            inputOutput.Description = ParseText(tokens);
         }
 
         return true;
@@ -515,7 +516,7 @@ public sealed partial class FgdFile
         while (tokens.TryPeek(0, out var word) && (word.Is("report") || word.Is("readonly")))
         {
             tokens.TryRead(out _);
-            variable.Metadata[word.Text.ToLowerInvariant()] = true;
+            variable.Metadata[word.Text.ToLowerOrdinal()] = true;
         }
 
         if (tokens.PeekIs(0, "["))
@@ -550,13 +551,7 @@ public sealed partial class FgdFile
                 return VariableResult.Failed;
             }
 
-            if (!ParseText(tokens, out var longName))
-            {
-                Error(tokens, "Bad variable long name");
-                return VariableResult.Failed;
-            }
-
-            variable.LongName = longName;
+            variable.LongName = ParseText(tokens);
 
             // Two colons in a row leave the default out
             if (tokens.Accept(":") && !tokens.PeekIs(0, ":") && !ParseDefault(tokens, variable))
@@ -566,13 +561,7 @@ public sealed partial class FgdFile
 
             if (tokens.Accept(":"))
             {
-                if (!ParseText(tokens, out var description))
-                {
-                    Error(tokens, "Bad variable description");
-                    return VariableResult.Failed;
-                }
-
-                variable.Description = description;
+                variable.Description = ParseText(tokens);
             }
         }
 
@@ -638,7 +627,8 @@ public sealed partial class FgdFile
             return false;
         }
 
-        if (!token.IsString && !token.IsInteger)
+        // Files written for other editors can give a number with a fraction without quotes
+        if (!token.IsString && !token.IsFloat)
         {
             Error(tokens, "Expected a string or integer as default value");
             return false;
@@ -654,7 +644,7 @@ public sealed partial class FgdFile
                 break;
 
             case FgdStorage.Integer:
-                SetDefaultInteger(variable, LeadingNumber.ParseInteger(text));
+                SetDefaultInteger(variable, ValueParsing.ParseLeadingInt(text));
                 variable.HasDefault = true;
                 break;
         }
@@ -758,7 +748,7 @@ public sealed partial class FgdFile
             return Invalid();
         }
 
-        if (variable.Type is FgdVariableType.Resource or FgdVariableType.ResourceName)
+        if (variable.Type is FgdVariableType.Resource or FgdVariableType.ResourceName or FgdVariableType.ResourceChoices)
         {
             foreach (var (name, extension) in ResourceSubTypes)
             {
@@ -790,20 +780,19 @@ public sealed partial class FgdFile
 
             var value = string.Empty;
 
-            if (tokens.Accept("=") && !ParseText(tokens, out value))
+            if (tokens.Accept("="))
             {
-                Error(tokens, "Expecting '=' after meta key");
-                return false;
+                value = ParseText(tokens);
             }
 
             if (key.Is("group") || key.Is("min") || key.Is("max") || key.Is("associated_key"))
             {
-                variable.Metadata[key.Text.ToLowerInvariant()] = value;
+                variable.Metadata[key.Text.ToLowerOrdinal()] = value;
             }
             else if (key.Is("important") || key.Is("randomizable") || key.Is("scale_world") || key.Is("scale_bone_relative")
                 || key.Is("readonly") || key.Is("report") || key.Is("hidden"))
             {
-                variable.Metadata[key.Text.ToLowerInvariant()] = true;
+                variable.Metadata[key.Text.ToLowerOrdinal()] = true;
             }
             else
             {
@@ -855,56 +844,66 @@ public sealed partial class FgdFile
                 return false;
             }
 
-            ParseText(tokens, out var caption);
+            var caption = ParseText(tokens);
 
             if (!hasDefaults)
             {
-                var description = string.Empty;
+                var choiceDescription = string.Empty;
 
                 if (tokens.Accept(":"))
                 {
-                    ParseText(tokens, out description);
+                    choiceDescription = ParseText(tokens);
                 }
 
-                variable.Choices.Add(new FgdChoice { ValueText = valueText, Caption = caption, Description = description });
+                variable.Choices.Add(new FgdChoice { ValueText = valueText, Caption = caption, Description = choiceDescription });
                 continue;
             }
 
-            if (!tokens.Accept(":"))
+            var isFlags = type == FgdVariableType.Flags;
+
+            // Files written for other editors can leave out whether a flag is on
+            var isDefault = false;
+
+            if (tokens.Accept(":"))
+            {
+                if (!tokens.TryRead(out var defaultToken) || !defaultToken.IsInteger)
+                {
+                    Error(tokens, isFlags
+                        ? "Expected an integer default value after <description> ':'"
+                        : "Expected an integer default value after <friendlyName> ':'");
+                    return false;
+                }
+
+                isDefault = ValueParsing.ParseLeadingInt(defaultToken.Span) != 0;
+            }
+            else if (!isFlags)
             {
                 Error(tokens, "Expecting ':'");
                 return false;
             }
 
-            if (!tokens.TryRead(out var isDefault) || !isDefault.IsInteger)
+            var description = string.Empty;
+
+            if (tokens.Accept(":"))
             {
-                Error(tokens, type == FgdVariableType.Flags
-                    ? "Expected an integer default value after <description> ':'"
-                    : "Expected an integer default value after <friendlyName> ':'");
-                return false;
+                description = ParseText(tokens);
             }
 
-            if (type == FgdVariableType.Flags)
+            if (isFlags)
             {
-                var value = LeadingNumber.ParseInteger(valueText);
+                var value = ValueParsing.ParseLeadingInt(valueText);
 
                 variable.Choices.Add(new FgdChoice
                 {
                     Value = value,
                     ValueText = value.ToString(CultureInfo.InvariantCulture),
                     Caption = caption,
-                    IsDefault = LeadingNumber.ParseInteger(isDefault.Span) != 0,
+                    Description = description,
+                    IsDefault = isDefault,
                 });
             }
             else
             {
-                var description = string.Empty;
-
-                if (tokens.Accept(":"))
-                {
-                    ParseText(tokens, out description);
-                }
-
                 // A tag is listed once, and an empty one not at all
                 if (valueText.Length == 0 || variable.Choices.Exists(choice => choice.ValueText.Equals(valueText, StringComparison.OrdinalIgnoreCase)))
                 {
@@ -916,7 +915,7 @@ public sealed partial class FgdFile
                     ValueText = valueText,
                     Caption = caption,
                     Description = description,
-                    IsDefault = LeadingNumber.ParseInteger(isDefault.Span) != 0,
+                    IsDefault = isDefault,
                 });
             }
         }
@@ -934,7 +933,7 @@ public sealed partial class FgdFile
         return true;
     }
 
-    // A default that is none of the values can be the name one of them is shown under
+    // A default that matches no value can be the caption of one of the values
     private void CheckDefaultChoice(FgdTokenizer tokens, FgdVariable variable, FgdVariableType type)
     {
         if (type is not (FgdVariableType.Choices or FgdVariableType.IntChoices or FgdVariableType.FloatChoices) || !variable.HasDefault)
@@ -960,7 +959,7 @@ public sealed partial class FgdFile
 
         if (storage == FgdStorage.Integer)
         {
-            SetDefaultInteger(variable, LeadingNumber.ParseInteger(named.ValueText));
+            SetDefaultInteger(variable, ValueParsing.ParseLeadingInt(named.ValueText));
         }
         else if (storage == FgdStorage.String)
         {

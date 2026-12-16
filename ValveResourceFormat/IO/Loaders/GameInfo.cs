@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.IO;
 using ValveKeyValue;
 using ValveResourceFormat.IO.ContentFormats.HalfEdgeMesh;
@@ -24,6 +23,7 @@ namespace ValveResourceFormat.IO
             [205790] = Game.Dota,
             [247040] = Game.Dota,
             [250820] = Game.Steamtours,
+            [450390] = Game.Vr,
             [453170] = Game.Steamtours,
             [546560] = Game.Hlvr,
             [1422450] = Game.Citadel,
@@ -53,6 +53,30 @@ namespace ValveResourceFormat.IO
         /// <summary><c>Engine2/RenderingPipeline/Tonemapping_DefaultAutoExposureMax</c>.</summary>
         public float? DefaultAutoExposureMax { get; }
 
+        /// <summary>
+        /// <c>Engine2/RenderingPipeline/SkipPostProcessing</c>: whether the engine skips its tonemap, bloom and color
+        /// correction pass, leaving the final color to the materials.
+        /// </summary>
+        public bool SkipPostProcessing { get; }
+
+        /// <summary>
+        /// <c>Engine2/RenderingPipeline/TonemappingVRForward</c>: whether the engine tonemaps in its VR forward pipeline,
+        /// which does not clamp the exposed color to the white point and fogs by the stronger of the distance and height terms.
+        /// </summary>
+        public bool TonemappingVrForward { get; }
+
+        /// <summary>
+        /// <c>SceneSystem/VrLightBinnerSingleLightFastPath</c>: whether the VR light binner shades one shadowed light and
+        /// a few unshadowed point lights per pixel, and lights anything without baked lighting with the sky's spherical harmonics.
+        /// </summary>
+        public bool VrLightBinnerSingleLightFastPath { get; }
+
+        /// <summary>
+        /// <c>WorldRenderer/EnvironmentMapMipProcessor</c> names RGBM: whether the environment maps store their
+        /// brightness in the alpha channel.
+        /// </summary>
+        public bool EnvironmentMapsAreRgbm { get; }
+
         /// <summary><c>Particles/ParticlesFoggedByDefault</c>: whether particles that leave fog to the game are fogged.</summary>
         public bool ParticlesFoggedByDefault { get; }
 
@@ -72,9 +96,11 @@ namespace ValveResourceFormat.IO
 
         internal string GameRoot { get; }
 
-        internal string? Name { get; }
+        /// <summary>Gets the name of the game, the <c>game</c> key.</summary>
+        public string? Name { get; }
 
-        internal int SteamAppId { get; }
+        /// <summary>Gets the Steam app id of the game, or 0 when it does not list one.</summary>
+        public int SteamAppId { get; }
 
         internal bool AllowAddonDependencies { get; }
 
@@ -84,30 +110,27 @@ namespace ValveResourceFormat.IO
         {
             FilePath = filePath;
             GameRoot = Path.GetDirectoryName(Path.GetDirectoryName(filePath)) ?? string.Empty;
-            Name = GetString(root, "game");
+            Name = root.GetStringProperty("game");
 
             if (root.TryGetValue("FileSystem", out var fileSystem))
             {
                 AllowAddonDependencies = fileSystem.GetBooleanProperty("AllowAddonDependencies");
 
-                if (int.TryParse(GetString(fileSystem, "SteamAppId"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var steamAppId))
-                {
-                    SteamAppId = steamAppId;
-                    Game = GetGame(steamAppId);
-                }
+                SteamAppId = fileSystem.GetInt32Property("SteamAppId");
+                Game = GetGame(SteamAppId);
 
                 if (fileSystem.TryGetValue("SearchPaths", out var searchPaths))
                 {
                     foreach (var (key, searchPath) in searchPaths)
                     {
-                        SearchPaths.Add(new(key, searchPath.ToString()!));
+                        SearchPaths.Add(new(key, searchPath.ToString()));
                     }
                 }
             }
 
             if (root.TryGetValue("Hammer", out var hammer))
             {
-                var textureScale = ReadSingle(hammer, "DefaultTextureScale") ?? 0f;
+                var textureScale = hammer.GetFloatProperty("DefaultTextureScale");
 
                 if (textureScale != 0f)
                 {
@@ -119,13 +142,20 @@ namespace ValveResourceFormat.IO
 
             if (root.TryGetValue("Engine2", out var engine))
             {
-                MapMaxCoord = ReadSingle(engine, "MapMaxCoord") ?? MapMaxCoord;
+                MapMaxCoord = engine.GetFloatProperty("MapMaxCoord", MapMaxCoord);
 
                 if (engine.TryGetValue("RenderingPipeline", out var pipeline))
                 {
-                    DefaultAutoExposureMin = ReadSingle(pipeline, "Tonemapping_DefaultAutoExposureMin");
-                    DefaultAutoExposureMax = ReadSingle(pipeline, "Tonemapping_DefaultAutoExposureMax");
+                    SkipPostProcessing = pipeline.GetBooleanProperty("SkipPostProcessing");
+                    TonemappingVrForward = pipeline.GetBooleanProperty("TonemappingVRForward");
+                    DefaultAutoExposureMin = pipeline.GetNullableFloatProperty("Tonemapping_DefaultAutoExposureMin");
+                    DefaultAutoExposureMax = pipeline.GetNullableFloatProperty("Tonemapping_DefaultAutoExposureMax");
                 }
+            }
+
+            if (root.TryGetValue("SceneSystem", out var sceneSystem))
+            {
+                VrLightBinnerSingleLightFastPath = sceneSystem.GetBooleanProperty("VrLightBinnerSingleLightFastPath");
             }
 
             if (root.TryGetValue("Particles", out var particles))
@@ -139,12 +169,18 @@ namespace ValveResourceFormat.IO
             {
                 DirectLightBaking = worldRenderer.GetBooleanProperty("DirectLightBaking", defaultValue: true);
                 LpvEdgeBlending = worldRenderer.GetBooleanProperty("LPVEdgeBlending", defaultValue: true);
+
+                var mipProcessor = worldRenderer.GetStringProperty("EnvironmentMapMipProcessor");
+                EnvironmentMapsAreRgbm = mipProcessor != null && mipProcessor.Contains("RGBM", StringComparison.Ordinal);
             }
         }
 
         internal static GameInfo Read(string filePath) => new(filePath, ReadLayered(filePath, depth: 0));
 
-        internal static Game GetGame(int steamAppId) => GamesBySteamAppId.GetValueOrDefault(steamAppId);
+        /// <summary>Gets the game of a Steam app, <see cref="Game.Unknown"/> for an app that is not known.</summary>
+        /// <param name="steamAppId">The Steam app id.</param>
+        /// <returns>The game the app belongs to.</returns>
+        public static Game GetGame(int steamAppId) => GamesBySteamAppId.GetValueOrDefault(steamAppId);
 
         internal static IEnumerable<int> GetSteamAppIds(Game game)
         {
@@ -181,9 +217,9 @@ namespace ValveResourceFormat.IO
                 root = Merge(root, ReadFile(branchSpecificPath));
             }
 
-            var parentMod = GetString(root, "LayeredOnMod");
+            var parentMod = root.GetStringProperty("LayeredOnMod");
 
-            if (depth >= MaxLayerDepth || parentMod == null)
+            if (depth >= MaxLayerDepth || string.IsNullOrEmpty(parentMod))
             {
                 return root;
             }
@@ -200,7 +236,7 @@ namespace ValveResourceFormat.IO
 
         private static KVObject ReadFile(string filePath)
         {
-            using var stream = File.OpenRead(filePath);
+            using var stream = File.Open(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             return KVSerializer.Create(KVSerializationFormat.KeyValues1Text).Deserialize(stream);
         }
 
@@ -236,7 +272,7 @@ namespace ValveResourceFormat.IO
                     continue;
                 }
 
-                var childValue = FindValue(child, key)!;
+                var childValue = GameFolderLocator.GetChild(child, key)!;
 
                 if (childValue.IsCollection && mergedKeys.Add(key))
                 {
@@ -253,40 +289,6 @@ namespace ValveResourceFormat.IO
             }
 
             return merged;
-        }
-
-        private static KVObject? FindValue(KVObject collection, string key)
-        {
-            foreach (var (childKey, value) in collection)
-            {
-                if (childKey.Equals(key, StringComparison.OrdinalIgnoreCase))
-                {
-                    return value;
-                }
-            }
-
-            return null;
-        }
-
-        private static string? GetString(KVObject block, string name)
-        {
-            if (!block.TryGetValue(name, out var value) || value.IsCollection)
-            {
-                return null;
-            }
-
-            var text = value.ToString();
-            return string.IsNullOrEmpty(text) ? null : text;
-        }
-
-        private static float? ReadSingle(KVObject block, string name)
-        {
-            if (!float.TryParse(GetString(block, name), NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
-            {
-                return null;
-            }
-
-            return value;
         }
     }
 }

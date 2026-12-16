@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Linq;
 
 namespace ValveResourceFormat.Animation
 {
@@ -44,7 +43,6 @@ namespace ValveResourceFormat.Animation
 
             InputValueNode.Initialize(ctx);
 
-            // Cache on entry
             if (Mode == CachedValueMode.OnEntry)
             {
                 CachedValue = InputValueNode.GetValue(ctx);

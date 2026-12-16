@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Logging;
-using ValveKeyValue;
 using ValveResourceFormat.Blocks;
 using ValveResourceFormat.Particles;
 using ValveResourceFormat.Particles.Utils;
@@ -15,6 +14,12 @@ namespace ValveResourceFormat.Renderer.SceneNodes
     /// </summary>
     public class ParticleSceneNode : SceneNode
     {
+        /// <summary>
+        /// The smallest box extent at which an effect is too large to be culled by the visibility clusters
+        /// it touches.
+        /// </summary>
+        private const float MaxSizeForVisCulling = 1200f;
+
         private readonly ParticleRenderer particleRenderer;
 
         /// <summary>Gets whether this system samples the resolved opaque depth.</summary>
@@ -24,6 +29,18 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         public bool WantsSceneColor { get; }
 
         internal IEnumerable<ParticleFunctionRenderer> Renderers => particleRenderer.EnumerateRenderers();
+
+        /// <summary>
+        /// Gets whether the effect is drawn wherever the camera looks, as its root is a screen-space system
+        /// or has infinite bounds. Its box covers everything and it is never culled.
+        /// </summary>
+        public bool HasInfiniteBounds { get; }
+
+        /// <summary>
+        /// Gets the alpha every particle of the effect is drawn with this frame: the node's alpha, faded
+        /// out by the camera distance between the root system's start fade and draw distances.
+        /// </summary>
+        public float DrawAlpha { get; private set; } = 1f;
 
         /// <summary>Gets the simulation this node draws, with its particles, control points and child systems.</summary>
         internal ParticleSystemSimulation ParticleSimulation => particleRenderer.Simulation;
@@ -100,15 +117,19 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             };
             RenderPasses = particleRenderer.Passes;
 
-            // Screen-space systems are drawn wherever the camera looks, so the node is never culled
-            if (particleRenderer.DrawsInScreenSpace)
+            // Only the root decides whether the effect is unbounded. A screen-space child adds its box to
+            // the root's like any other child, so a world effect carrying one is still culled.
+            var simulation = particleRenderer.Simulation;
+            HasInfiniteBounds = simulation.IsScreenSpaceEffect || simulation.HasInfiniteBounds;
+
+            if (HasInfiniteBounds)
             {
                 Flags |= ObjectTypeFlags.DisableVisCulling;
                 LocalBoundingBox = new AABB(new Vector3(float.MinValue), new Vector3(float.MaxValue));
             }
             else
             {
-                LocalBoundingBox = particleRenderer.LocalBoundingBox;
+                LocalBoundingBox = new AABB(Vector3.Zero, Vector3.Zero);
             }
 
             WantsSceneDepth = particleRenderer.WantsSceneDepth;
@@ -332,8 +353,8 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         private bool isSeeded;
 
         /// <summary>
-        /// Seeds each placed instance of an effect apart, the same way on every load, from its name and
-        /// where it first runs.
+        /// Random seed that differs per placed instance of an effect and is the same on every load,
+        /// from the simulation name and the rounded node position.
         /// </summary>
         private int PlacementSeed()
         {
@@ -392,8 +413,8 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         public ControlPoint GetControlPoint(int index) => particleRenderer.GetControlPoint(index);
 
         /// <summary>
-        /// Places a control point at a transform, taking its position and full orientation frame the
-        /// same way control point 0 is seeded from this node's transform.
+        /// Places a control point at a transform, taking its position, forward direction and rotation.
+        /// Control point 0 is seeded from this node's transform with the same computation.
         /// </summary>
         /// <param name="index">The index of the control point to place.</param>
         /// <param name="transform">The world transform the control point takes.</param>
@@ -590,17 +611,18 @@ namespace ValveResourceFormat.Renderer.SceneNodes
 
         // Driver vectors can have null components (e.g. m_angOffset = [null, null, null]),
         // which the plain ToVector3 conversion throws on; GetFloatArray maps null elements to 0.
+        // An array shorter than three numbers is zero, where the shared vector getter fills in the missing components
         private static Vector3 ReadDriverVector(KVObject driver, string key)
         {
             var components = driver.GetFloatArray(key);
             return components is { Length: >= 3 }
-                ? new Vector3(components[0], components[1], components[2])
+                ? new Vector3(components)
                 : Vector3.Zero;
         }
 
         private Matrix4x4? seededTransform;
 
-        /// <summary>Where the preview configuration places control point 0 relative to the node.</summary>
+        /// <summary>Offset of control point 0 from the node, set by the preview configuration.</summary>
         private Vector3 previewOrigin;
 
         /// <inheritdoc/>
@@ -633,7 +655,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             }
         }
 
-        /// <summary>Places the effect. The half that reads other nodes: bound control points, the preview attachment.</summary>
+        /// <summary>Place phase. Reads other nodes for the bound control points and the preview model attachment.</summary>
         private void Place()
         {
             if (controlPointBindings != null)
@@ -731,7 +753,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
                 return;
             }
 
-            if (frameTime > 0f && (Preview || particleRenderer.IsWithinDrawDistance(context.Camera)))
+            if (frameTime > 0f)
             {
                 particleRenderer.SetCameraPosition(context.Camera.Location);
                 particleRenderer.Update(frameTime, context.Uptime);
@@ -742,7 +764,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
                     ReflectControlPointTransform();
                 }
 
-                if (!particleRenderer.DrawsInScreenSpace)
+                if (!HasInfiniteBounds)
                 {
                     UpdateBounds();
                 }
@@ -802,13 +824,54 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         }
 
         /// <summary>
-        /// Finishes the step, on the particles it left and where reaching past the effect is safe, and
-        /// hides what renderers that do not draw this frame placed in the scene.
+        /// Act phase, where touching the scene outside the effect is safe. Renderers that draw this frame
+        /// act on the particles of the step, and the others are hidden.
         /// </summary>
         private void Act(Camera camera)
         {
-            particleRenderer.Act(camera, stepped);
+            particleRenderer.Act(IsWithinDrawDistance(camera), stepped);
             stepped = false;
+        }
+
+        /// <summary>
+        /// Whether the camera is near enough for the effect to draw, by the draw distance of its root
+        /// system. Measured to the nearest point of its bounds, so an effect wide enough to reach the
+        /// camera is kept wherever its centre happens to sit. A preview always draws.
+        /// </summary>
+        public bool IsWithinDrawDistance(Camera camera)
+        {
+            var maxDrawDistanceSquared = particleRenderer.Simulation.MaxDrawDistanceSquared;
+
+            if (Preview || HasInfiniteBounds || maxDrawDistanceSquared == float.MaxValue)
+            {
+                return true;
+            }
+
+            return BoundingBox.DistanceSquared(camera.Location) < maxDrawDistanceSquared;
+        }
+
+        /// <summary>
+        /// How faded in the effect is at the camera distance, linear in the squared distance from the root
+        /// system's start fade distance to its draw distance.
+        /// </summary>
+        private float GetDistanceFade(Camera camera)
+        {
+            var simulation = particleRenderer.Simulation;
+
+            if (Preview || HasInfiniteBounds || simulation.StartFadeDistanceSquared == float.MaxValue)
+            {
+                return 1f;
+            }
+
+            var distanceSquared = BoundingBox.DistanceSquared(camera.Location);
+
+            // A start fade past the draw distance never fades before the effect is culled
+            if (distanceSquared <= simulation.StartFadeDistanceSquared)
+            {
+                return 1f;
+            }
+
+            return MathUtils.RemapValClamped(distanceSquared, simulation.StartFadeDistanceSquared, simulation.MaxDrawDistanceSquared, 1f, 0f);
         }
 
         // The node transform mirrors control point 0 after simulation, so movement applied by particle
@@ -825,24 +888,42 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             seededTransform = reflected;
         }
 
-        // The simulation runs in world space with bounds relative to control point 0, so the world box is exact.
-        // The local box is derived so consumers composing it with Transform still get a box containing the particles.
+        // The simulation runs in world space, so the world box is exact. The local box is derived so consumers
+        // composing it with Transform still get a box containing the particles. An effect with nothing to
+        // bound keeps the box it last had.
         private void UpdateBounds()
         {
-            var worldBounds = particleRenderer.LocalBoundingBox.Translate(particleRenderer.MainControlPoint.Position);
+            if (particleRenderer.Simulation.WorldBoundingBox is not { } worldBounds)
+            {
+                return;
+            }
 
             LocalBoundingBox = Matrix4x4.Invert(Transform, out var inverseTransform)
                 ? worldBounds.Transform(inverseTransform)
-                : particleRenderer.LocalBoundingBox;
+                : worldBounds.Translate(-Transform.Translation);
             BoundingBox = worldBounds;
+
+            // The viewmodel is drawn at the eye, not where it is placed
+            var drawnAtEye = (RenderPasses & CustomRenderPasses.Viewmodel) != 0;
+
+            if (drawnAtEye || worldBounds.Size.MinComponent() >= MaxSizeForVisCulling)
+            {
+                Flags |= ObjectTypeFlags.DisableVisCulling;
+            }
+            else
+            {
+                Flags &= ~ObjectTypeFlags.DisableVisCulling;
+            }
         }
 
         /// <inheritdoc/>
         public override void UpdateBuffers(Camera camera)
         {
-            if (IsDrawable && LayerEnabled)
+            // Upload once per frame, for the first view that draws the effect
+            if (!drawnSinceSimulate && IsDrawable && LayerEnabled && Visible)
             {
                 drawnSinceSimulate = true;
+                DrawAlpha = Alpha * GetDistanceFade(camera);
                 particleRenderer.UpdateBuffers(camera);
             }
         }
@@ -881,8 +962,6 @@ namespace ValveResourceFormat.Renderer.SceneNodes
 
             replacement.Use();
 
-            replacement.SetUniform1("meshId", 0u);
-
             // A tube or a card can turn either face toward the camera.
             using var _ = GraphicsContext.RenderState.Scope(cullMode: RsCullMode.None);
 
@@ -890,23 +969,24 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         }
 
         /// <inheritdoc/>
-        /// <remarks>The system's depth sort bias is added to the linear distance, which stops at zero.</remarks>
+        /// <remarks>The system's depth sort bias is added to the distance, which stops at zero.</remarks>
         public override float GetCameraDistance(Camera camera)
         {
             // Translucent particles are blended in sorted order. A moment based order independent blend would
-            // spread out and dim the cores where many glowing sprites overlap, which comes out brighter and
-            // narrower here.
+            // spread out and dim the cores where many glowing sprites overlap. Sorted blending gives brighter
+            // and narrower cores.
 
-            var distanceSquared = base.GetCameraDistance(camera);
-            var bias = particleRenderer.Simulation.DepthSortBias;
+            var simulation = particleRenderer.Simulation;
+            var sortControlPoint = simulation.SortOverridePositionControlPoint;
 
-            if (bias == 0f)
-            {
-                return distanceSquared;
-            }
+            // Unlike other objects, systems are measured to a single point rather than the closest point of their bounds
+            var sortPosition = sortControlPoint >= 0
+                ? particleRenderer.GetControlPoint(sortControlPoint).Position
+                : BoundingBox.Center;
 
-            var biasedDistance = MathF.Max(0f, MathF.Sqrt(distanceSquared) + bias);
-            return biasedDistance * biasedDistance;
+            var distance = Vector3.Distance(sortPosition, camera.Location);
+
+            return MathF.Max(0f, distance + simulation.DepthSortBias);
         }
 
         /// <inheritdoc/>

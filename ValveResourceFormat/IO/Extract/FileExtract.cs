@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.IO;
 using System.Text;
 using ValveKeyValue;
@@ -58,6 +59,16 @@ namespace ValveResourceFormat.IO
         /// </summary>
         protected bool Disposed { get; private set; }
 
+        private readonly List<Resource> OwnedResources = [];
+
+        /// <summary>
+        /// Disposes <paramref name="resource"/> along with this content file, for a resource its sub files read from.
+        /// </summary>
+        internal void TakeOwnership(Resource resource)
+        {
+            OwnedResources.Add(resource);
+        }
+
         /// <summary>
         /// Adds a sub-file to be extracted alongside the main content file.
         /// </summary>
@@ -86,6 +97,47 @@ namespace ValveResourceFormat.IO
         }
 
         /// <summary>
+        /// Joins a sub-file name to <paramref name="folder"/>, the output relative folder of its content file.
+        /// Parent folder segments of <paramref name="name"/> stop at the output folder.
+        /// </summary>
+        internal static string JoinSubFileName(string folder, string name)
+        {
+            name = name.Replace('\\', '/');
+
+            while (name.StartsWith("../", StringComparison.Ordinal))
+            {
+                name = name[3..];
+                folder = Path.GetDirectoryName(folder) ?? string.Empty;
+            }
+
+            return Path.Join(folder, name).Replace('\\', '/');
+        }
+
+        /// <summary>
+        /// Gets the full path of <paramref name="name"/> inside <paramref name="root"/>.
+        /// </summary>
+        /// <exception cref="InvalidDataException">The name resolves to the root itself or outside of it.</exception>
+        internal static string GetPathInsideRoot(string root, string name)
+        {
+            // Colons select alternate data streams and drive relative paths
+            if (OperatingSystem.IsWindows() && name.Contains(':', StringComparison.Ordinal))
+            {
+                throw new InvalidDataException($"The path \"{name}\" is not allowed to contain a colon.");
+            }
+
+            var fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+            var fullPath = Path.GetFullPath(Path.Join(fullRoot, name.Replace('\\', '/')));
+            var isRoot = Path.TrimEndingDirectorySeparator(fullPath).Length <= fullRoot.Length;
+
+            if (isRoot || !GameFolderLocator.IsInsideFolder(fullPath, fullRoot))
+            {
+                throw new InvalidDataException($"The path \"{name}\" is outside of the output folder.");
+            }
+
+            return fullPath;
+        }
+
+        /// <summary>
         /// Releases resources used by this instance.
         /// </summary>
         protected virtual void Dispose(bool disposing)
@@ -95,6 +147,11 @@ namespace ValveResourceFormat.IO
                 foreach (var externalRef in AdditionalFiles)
                 {
                     externalRef.Dispose();
+                }
+
+                foreach (var resource in OwnedResources)
+                {
+                    resource.Dispose();
                 }
             }
 
@@ -163,6 +220,12 @@ namespace ValveResourceFormat.IO
         /// <inheritdoc/>
         public GameInfo GameInfo => fileLoader.GameInfo;
 
+        /// <inheritdoc/>
+        public IEnumerable<string> FindFilesByName(string fileName) => fileLoader.FindFilesByName(fileName);
+
+        /// <inheritdoc/>
+        public IReadOnlyDictionary<uint, string> GetSurfacePropertyNames() => fileLoader.GetSurfacePropertyNames();
+
         /// <summary>
         /// Initializes a new instance of the <see cref="TrackingFileLoader"/> class.
         /// </summary>
@@ -208,151 +271,173 @@ namespace ValveResourceFormat.IO
         {
             ArgumentNullException.ThrowIfNull(options);
 
-            var contentFile = new ContentFile();
-
             switch (resource.ResourceType)
             {
                 case ResourceType.Map:
                 case ResourceType.World:
-                    contentFile = new MapExtract(resource, fileLoader) { ProgressReporter = progress, ReconstructSoftbody = options.ReconstructSoftbody }.ToContentFile();
-                    break;
+                    return new MapExtract(resource, fileLoader) { ProgressReporter = progress, ReconstructSoftbody = options.ReconstructSoftbody }.ToContentFile();
 
                 case ResourceType.Model:
-                    contentFile = new ModelExtract(resource, fileLoader) { ProgressReporter = progress, ReconstructSoftbody = options.ReconstructSoftbody }.ToContentFile();
-                    break;
+                    return new ModelExtract(resource, fileLoader) { ProgressReporter = progress, ReconstructSoftbody = options.ReconstructSoftbody }.ToContentFile();
 
                 case ResourceType.AnimationGraph:
                 {
                     using var animGraphExtract = new AnimationGraphExtract(resource, fileLoader);
-                    contentFile = animGraphExtract.ToContentFile();
+                    return animGraphExtract.ToContentFile();
                 }
-                break;
 
                 case ResourceType.Panorama:
                 case ResourceType.PanoramaScript:
                 case ResourceType.PanoramaTypescript:
                 case ResourceType.PanoramaVectorGraphic:
-                    if (resource.DataBlock == null)
-                    {
-                        contentFile.Data = [];
-                        break;
-                    }
+                    return ExtractPanorama(resource);
 
-                    contentFile.Data = ((Panorama)resource.DataBlock).Data;
-                    break;
+                case ResourceType.VMix:
+                    return new VMixGraphExtract(resource, fileLoader).ToContentFile();
+
+                case ResourceType.Sound when VMixGraphExtract.GetGraphSound(resource) != null:
+                    return new VMixGraphExtract(resource, fileLoader).ToContentFile();
 
                 case ResourceType.Sound:
-                    if (resource.DataBlock is Sound { StreamingDataSize: > 0 } soundData)
-                    {
-                        contentFile.Data = soundData.GetSound();
-
-                        // Lip-sync phoneme data; the compiler bakes this back in when the txt sits next to the source sound.
-                        if (soundData.Sentence != null)
-                        {
-                            contentFile.AdditionalFiles.Add(new ContentFile
-                            {
-                                FileName = Path.ChangeExtension(resource.FileName, "txt") ?? "exported.txt",
-                                Data = Encoding.UTF8.GetBytes(soundData.Sentence.ToValveSentence())
-                            });
-                        }
-
-                        // TODO: Refactor this into a SoundExtract?
-                        if (resource.GetBlockByType(BlockType.CTRL) is BinaryKV3 ctrlData)
-                        {
-                            var wrappedData = KVObject.Collection();
-                            wrappedData.Add("VrfExportedSound", ctrlData.Data);
-                            contentFile.AdditionalFiles.Add(new ContentFile
-                            {
-                                FileName = Path.ChangeExtension(resource.FileName, "vsnd") ?? "exported.vsnd",
-                                Data = Encoding.UTF8.GetBytes(wrappedData.ToKV3String())
-                            });
-                        }
-                    }
-                    else if (resource.GetBlockByType(BlockType.CTRL) is BinaryKV3 ctrlData)
-                    {
-                        // TODO: We may want to cleanup m_vSound (recursively) since it contains random garbage if not actually used
-                        var wrappedData = KVObject.Collection();
-                        wrappedData.Add("VrfExportedSound", ctrlData.Data);
-                        contentFile.Data = Encoding.UTF8.GetBytes(wrappedData.ToKV3String());
-                    }
-
-                    break;
+                    return ExtractSound(resource);
 
                 case ResourceType.Texture:
-                    contentFile = new TextureExtract(resource).ToContentFile();
-                    break;
+                    return new TextureExtract(resource).ToContentFile();
 
                 case ResourceType.Particle:
-                    contentFile.Data = Encoding.UTF8.GetBytes(((ParticleSystem)resource.DataBlock!).ToString()!);
-                    break;
+                    return CreateTextFile(resource.DataBlock!);
 
                 case ResourceType.ParticleSnapshot:
-                    contentFile = new SnapshotExtract(resource).ToContentFile();
-                    break;
+                    return new SnapshotExtract(resource).ToContentFile();
 
                 case ResourceType.Material:
-                    contentFile = new MaterialExtract(resource, fileLoader).ToContentFile();
-                    break;
+                    return new MaterialExtract(resource, fileLoader).ToContentFile();
 
                 case ResourceType.EntityLump:
-                    contentFile.Data = Encoding.UTF8.GetBytes(((EntityLump)resource.DataBlock!).ToEntityDumpString());
-                    break;
+                    return CreateTextFile(((EntityLump)resource.DataBlock!).ToEntityDumpString());
 
                 case ResourceType.PostProcessing:
-                {
-                    var lutFileName = Path.ChangeExtension(resource.FileName, "raw")!;
-                    contentFile.Data = Encoding.UTF8.GetBytes(
-                        ((PostProcessing)resource.DataBlock!).ToValvePostProcessing(preloadLookupTable: true, lutFileName: lutFileName.Replace(Path.DirectorySeparatorChar, '/'))
-                    );
-
-                    contentFile.AddSubFile(
-                        fileName: Path.GetFileName(lutFileName)!,
-                        extractMethod: () => ((PostProcessing)resource.DataBlock!).GetRAWData()
-                    );
-
-                    break;
-                }
+                    return ExtractPostProcessing(resource);
 
                 case ResourceType.NmSkeleton:
-                    contentFile = new NmSkeletonExtract(resource).ToContentFile();
-                    break;
+                    return new NmSkeletonExtract(resource).ToContentFile();
 
                 case ResourceType.NmClip:
-                    contentFile = new NmClipExtract(resource, fileLoader).ToContentFile();
-                    break;
+                    return new NmClipExtract(resource, fileLoader).ToContentFile();
 
                 // A graph variation holds no nodes, only the graph it binds and the skeleton and
                 // clips bound to it; the base graph's document already carries every variation.
                 case ResourceType.NmGraph:
-                    using (var nmGraphExtract = new NmGraphExtract(resource, fileLoader))
-                    {
-                        contentFile = nmGraphExtract.ToContentFile();
-                    }
-                    break;
+                {
+                    using var nmGraphExtract = new NmGraphExtract(resource, fileLoader);
+                    return nmGraphExtract.ToContentFile();
+                }
 
                 // These all just use ToString() and WriteText() to do the job
                 case ResourceType.PanoramaStyle:
                 case ResourceType.PanoramaLayout:
                 case ResourceType.SoundEventScript:
                 case ResourceType.SoundStackScript:
-                    contentFile.Data = Encoding.UTF8.GetBytes(resource.DataBlock!.ToString()!);
-                    break;
+                    return CreateTextFile(resource.DataBlock!);
 
                 case ResourceType.ChoreoSceneFileData:
-                    contentFile = new ChoreoExtract(resource).ToContentFile();
-                    break;
+                    return new ChoreoExtract(resource).ToContentFile();
+
+                case ResourceType.PulseGraphDef:
+                    return new PulseGraphExtract(resource) { ProgressReporter = progress }.ToContentFile();
 
                 default:
-                {
-                    var dataBlock = resource.DataBlock;
-
-                    if (dataBlock != null)
+                    if (resource.DataBlock is { } dataBlock)
                     {
-                        contentFile.Data = Encoding.UTF8.GetBytes(dataBlock.ToString()!);
+                        return CreateTextFile(dataBlock);
                     }
 
-                    break;
+                    return new ContentFile();
+            }
+        }
+
+        private static ContentFile CreateTextFile(string text)
+        {
+            return new ContentFile
+            {
+                Data = Encoding.UTF8.GetBytes(text),
+            };
+        }
+
+        private static ContentFile CreateTextFile(Block block)
+        {
+            return new ContentFile
+            {
+                Data = block.ToUtf8Text(),
+            };
+        }
+
+        private static ContentFile ExtractPanorama(Resource resource)
+        {
+            var data = resource.DataBlock == null ? [] : ((Panorama)resource.DataBlock).Data;
+
+            return new ContentFile
+            {
+                Data = data,
+            };
+        }
+
+        private static ContentFile ExtractSound(Resource resource)
+        {
+            var contentFile = new ContentFile();
+
+            if (resource.DataBlock is Sound { StreamingDataSize: > 0 } soundData)
+            {
+                contentFile.Data = soundData.GetSound();
+
+                // Lip-sync phoneme data; the compiler bakes this back in when the txt sits next to the source sound.
+                if (soundData.Sentence != null)
+                {
+                    contentFile.AdditionalFiles.Add(new ContentFile
+                    {
+                        FileName = Path.ChangeExtension(resource.FileName, "txt") ?? "exported.txt",
+                        Data = Encoding.UTF8.GetBytes(soundData.Sentence.ToValveSentence())
+                    });
                 }
+
+                // TODO: Refactor this into a SoundExtract?
+                if (resource.GetBlockByType(BlockType.CTRL) is BinaryKV3 ctrlData)
+                {
+                    var wrappedData = KVObject.Collection();
+                    wrappedData.Add("VrfExportedSound", ctrlData.Data);
+                    contentFile.AdditionalFiles.Add(new ContentFile
+                    {
+                        FileName = Path.ChangeExtension(resource.FileName, "vsnd") ?? "exported.vsnd",
+                        Data = wrappedData.ToKV3Bytes()
+                    });
+                }
+            }
+            else if (resource.GetBlockByType(BlockType.CTRL) is BinaryKV3 ctrlData)
+            {
+                // TODO: We may want to cleanup m_vSound (recursively) since it contains random garbage if not actually used
+                var wrappedData = KVObject.Collection();
+                wrappedData.Add("VrfExportedSound", ctrlData.Data);
+                contentFile.Data = wrappedData.ToKV3Bytes();
+            }
+
+            return contentFile;
+        }
+
+        private static ContentFile ExtractPostProcessing(Resource resource)
+        {
+            var postProcessing = (PostProcessing)resource.DataBlock!;
+            var lutFileName = Path.ChangeExtension(resource.FileName, "raw")!;
+            var contentFile = new ContentFile
+            {
+                Data = postProcessing.ToValvePostProcessingBytes(preloadLookupTable: true, lutFileName: lutFileName.Replace(Path.DirectorySeparatorChar, '/')),
+            };
+
+            if (postProcessing.HasColorCorrection())
+            {
+                contentFile.AddSubFile(
+                    fileName: Path.GetFileName(lutFileName)!,
+                    extractMethod: postProcessing.GetRAWData
+                );
             }
 
             return contentFile;
@@ -390,7 +475,7 @@ namespace ValveResourceFormat.IO
                 return null;
             }
 
-            var magic = BitConverter.ToUInt32(buffer);
+            var magic = BinaryPrimitives.ReadUInt32LittleEndian(buffer);
 
             return magic switch
             {
@@ -452,7 +537,7 @@ namespace ValveResourceFormat.IO
             navMesh.Read(stream);
 
             var exporter = new GltfModelExporter(new NullFileLoader());
-            var glbStream = new MemoryStream();
+            using var glbStream = new MemoryStream();
             var resourceName = Path.GetFileNameWithoutExtension(fileName);
             exporter.Export(navMesh, resourceName, glbStream);
 
@@ -489,7 +574,7 @@ namespace ValveResourceFormat.IO
                 {
                     var texture = (Texture)resource.DataBlock!;
 
-                    if (IsChildResource(resource) || texture.IsRawAnyImage)
+                    if (texture.IsRawAnyImage)
                     {
                         return TextureExtract.GetImageOutputExtension(texture);
                     }
@@ -498,6 +583,11 @@ namespace ValveResourceFormat.IO
                 }
 
                 case ResourceType.Sound:
+                    if (VMixGraphExtract.GetGraphSound(resource) != null)
+                    {
+                        return "vmix";
+                    }
+
                     if (resource.DataBlock is Sound { StreamingDataSize: > 0 } soundData)
                     {
                         switch (soundData.SoundType)
@@ -533,14 +623,6 @@ namespace ValveResourceFormat.IO
                 ResourceType.PanoramaVectorGraphic => "svg",
                 _ => resourceType.GetExtension() ?? "dat",
             };
-        }
-
-        internal static void EnsurePopulatedStringToken(IFileLoader fileLoader)
-        {
-            if (fileLoader is GameFileLoader gameFileLoader)
-            {
-                gameFileLoader.EnsureStringTokenGameKeys();
-            }
         }
     }
 }

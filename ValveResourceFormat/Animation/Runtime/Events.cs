@@ -33,13 +33,14 @@ partial class Event : IAnimationEvent
     /// <summary>Creates the event for one <c>m_events</c> entry of a clip that lasts <paramref name="clipDuration"/> seconds.</summary>
     public static Event Create(KVObject data, float clipDuration)
     {
-        Event created = data.GetStringProperty("_class", string.Empty) switch
+        var created = data.GetStringProperty("_class", string.Empty) switch
         {
             "CNmBodyGroupEvent" => new BodyGroupEvent(data),
             "CNmCameraDOFEvent" => new CameraDOFEvent(data),
             "CNmCameraFOVEvent" => new CameraFOVEvent(data),
             "CNmClothEvent" => new ClothEvent(data),
             "CNmContactEvent" => new ContactEvent(data),
+            "CNmDestructiblePartDestroyEvent" => new DestructiblePartDestroyEvent(data),
             "CNmEntityAttributeFloatEvent" => new EntityAttributeFloatEvent(data),
             "CNmEntityAttributeIntEvent" => new EntityAttributeIntEvent(data),
             "CNmFloatCurveEvent" => new FloatCurveEvent(data),
@@ -50,8 +51,10 @@ partial class Event : IAnimationEvent
             "CNmMaterialAttributeEvent" => new MaterialAttributeEvent(data),
             "CNmOrientationWarpEvent" => new OrientationWarpEvent(data),
             "CNmParticleEvent" => new ParticleEvent(data),
+            "CNmPlayResponseEvent" => new PlayResponseEvent(data),
             "CNmRootMotionEvent" => new RootMotionEvent(data),
             "CNmSoundEvent" => new SoundEvent(data),
+            "CNmTaggedSoundEvent" => new TaggedSoundEvent(data),
             "CNmTargetWarpEvent" => new TargetWarpEvent(data),
             "CNmTransitionEvent" => new TransitionEvent(data),
             _ => new Event(data),

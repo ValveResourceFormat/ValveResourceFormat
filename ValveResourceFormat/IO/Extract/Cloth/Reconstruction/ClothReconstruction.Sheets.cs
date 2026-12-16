@@ -1,8 +1,4 @@
 using System.Linq;
-using ValveKeyValue;
-using ValveResourceFormat.ResourceTypes.RubikonPhysics.Softbody;
-using ValveResourceFormat.Serialization.KeyValues;
-using ValveResourceFormat.Utils;
 using static ValveResourceFormat.IO.FeModelIndex;
 
 namespace ValveResourceFormat.IO
@@ -136,11 +132,11 @@ namespace ValveResourceFormat.IO
             }
 
             return GatherProxyMesh(mesh, srcOf, clothEnable,
-                [.. mesh.Faces.Select(f => f.Select(v => localToSlot[v]).ToArray())],
+                mesh.Faces.ConvertAll(f => Array.ConvertAll(f, v => localToSlot[v])),
                 mesh.SimulatedCount, mesh.PinnedCount + (total - n), mesh.IsDropRisk, mesh.IsFreeFloating);
         }
 
-        private static T[] GatherSlots<T>(T[] source, int[] sourceOf) => [.. sourceOf.Select(index => source[index])];
+        private static T[] GatherSlots<T>(T[] source, int[] sourceOf) => Array.ConvertAll(sourceOf, index => source[index]);
 
         /// <summary>
         /// Builds a proxy mesh whose vertex <c>i</c> copies vertex <c>sourceOf[i]</c> of <paramref name="source"/>.
@@ -227,7 +223,7 @@ namespace ValveResourceFormat.IO
                 {
                     foreach (var island in islands)
                     {
-                        var vertices = island.OrderBy(v => v).ToArray();
+                        var vertices = island.Order().ToArray();
                         var remap = new Dictionary<int, int>(vertices.Length);
                         for (var i = 0; i < vertices.Length; i++)
                         {
@@ -340,8 +336,8 @@ namespace ValveResourceFormat.IO
                 slotOf[sourceOf[slot]] = slot;
             }
 
-            List<int[]> faces = [.. a.Faces.Select(f => f.Select(v => slotOf[v]).ToArray()),
-                .. b.Faces.Select(f => f.Select(v => slotOf[an + v]).ToArray())];
+            var faces = a.Faces.ConvertAll(f => Array.ConvertAll(f, v => slotOf[v]));
+            faces.AddRange(b.Faces.ConvertAll(f => Array.ConvertAll(f, v => slotOf[an + v])));
             return GatherProxyMesh(both, sourceOf, GatherSlots(both.ClothEnable, sourceOf), faces,
                 a.SimulatedCount + b.SimulatedCount, a.PinnedCount + b.PinnedCount,
                 a.IsDropRisk || b.IsDropRisk, a.IsFreeFloating && b.IsFreeFloating);
@@ -351,7 +347,7 @@ namespace ValveResourceFormat.IO
             => [.. BuildBoneChains().Where(IsIndependentChain)];
 
         private HashSet<int> IndependentChainJointNodes()
-            => IndependentBoneChains().SelectMany(static c => c.Joints).Select(static j => j.Node).ToHashSet();
+            => [.. IndependentBoneChains().SelectMany(static c => c.Joints).Select(static j => j.Node)];
 
         /// <summary>
         /// Gets whether a chain is exported as a standalone <c>ClothChain</c>: no joint is back-solved by a proxy sheet and
@@ -513,13 +509,13 @@ namespace ValveResourceFormat.IO
             var vertices = ComputeProxyVertexArrays(nodeIndices);
 
             var faces = SurfaceFacesInLaneOrder(remap);
-            RestoreStaticQuadCornerOrder(faces, [.. rodsFaces.Select(face => face.Select(corner => remap[corner]).ToArray())], nodeIndices);
+            RestoreStaticQuadCornerOrder(faces, rodsFaces.ConvertAll(face => Array.ConvertAll(face, corner => remap[corner])), nodeIndices);
 
             var surfaceFaceCount = faces.Count;
             rodsFaces.Reverse();
             foreach (var face in rodsFaces)
             {
-                faces.Add([.. face.Select(corner => remap[corner])]);
+                faces.Add(Array.ConvertAll(face, corner => remap[corner]));
             }
 
             var meshOf = Array.ConvertAll(nodeIndices, ProxyMeshIndexOf);
@@ -573,8 +569,8 @@ namespace ValveResourceFormat.IO
         }
 
         /// <summary>
-        /// Gets the source faces of the covered sheets that reach a node outside the solve elements, which make up the
-        /// sheets' rod region, and adds their corners to <paramref name="referenced"/>.
+        /// Gets the source faces of the covered sheets that reach a node outside the solve elements. These faces make up
+        /// the rod region of the sheets. Adds their corners to <paramref name="referenced"/>.
         /// </summary>
         private List<int[]> AddRodRegionFaces(SortedSet<int> referenced, HashSet<int> surfaceNodes, HashSet<int> surfaceMeshes)
         {
@@ -643,7 +639,7 @@ namespace ValveResourceFormat.IO
         private List<int[]> SurfaceFacesInLaneOrder(Dictionary<int, int> remap)
         {
             var faces = new List<int[]>(Index.Quads.Length + Index.Tris.Length);
-            bool Kept(int[] face) => Array.TrueForAll(face, corner => remap.ContainsKey(corner));
+            bool Kept(int[] face) => Array.TrueForAll(face, remap.ContainsKey);
 
             foreach (var q in OrderFacesBySimdLanes(Index.Quads, [.. Fe.SimdQuads.Select(static simd => simd.Nodes)]))
             {
@@ -850,7 +846,7 @@ namespace ValveResourceFormat.IO
                 : int.MaxValue;
 
         private static int ProxyNameSeparator(string name)
-            => name.StartsWith(ProxyNamePrefix, StringComparison.Ordinal) ? name.IndexOf('p', ProxyNamePrefix.Length) : -1;
+            => name.StartsWith(ProxyNamePrefix, StringComparison.Ordinal) ? name.IndexOf('p', ProxyNamePrefix.Length, StringComparison.Ordinal) : -1;
 
         /// <summary>Gets whether <paramref name="node"/> is a proxy-sheet vertex (<c>$cloth_m&lt;N&gt;p&lt;S&gt;</c>).</summary>
         internal bool IsProxyMeshNode(int node) => ProxyMeshIndexOf(node) >= 0;

@@ -1,7 +1,6 @@
 using ValveResourceFormat.IO.Fgd;
 using ValveResourceFormat.Renderer.Editor.ToolRender;
 using ValveResourceFormat.Serialization.KeyValues;
-using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.Renderer.Editor.Helpers;
 
@@ -91,7 +90,8 @@ internal sealed class LineHelper : EntityHelper
             return;
         }
 
-        // Lines from more than one entity are told apart from a single one while selected
+        // While selected, lines from more than one entity use the overlay selection color,
+        // and lines from a single one use the selection color
         var color = !state.IsSelected ? GetDrawColor(state) : startCount > 1 ? SelectionOverlayColor : SelectionColor;
 
         context.PushRenderMode(ToolRenderMode.Wireframe);
@@ -113,8 +113,8 @@ internal sealed class LineHelper : EntityHelper
         context.PopRenderMode();
     }
 
-    // An entity is hidden with its layer, and one in no layer is never hidden
-    private static bool IsShown(IHelperOwner entity) => entity.LayerName.Length == 0 || entity.Scene.IsLayerEnabled(entity.LayerName);
+    // An entity is hidden with any of its layers
+    private static bool IsShown(IHelperOwner entity) => entity.Scene.AreLayersEnabled(entity.Layers);
 
     // Entities are found by name, or by any other key, where the first that has the value is taken
     private IReadOnlyList<IHelperOwner> Find(string key, string valueKey)

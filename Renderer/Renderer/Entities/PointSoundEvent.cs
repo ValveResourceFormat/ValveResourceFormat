@@ -9,7 +9,7 @@ namespace ValveResourceFormat.Renderer.Entities;
 /// tells it to.
 /// </summary>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CSoundEventEntity">CSoundEventEntity</seealso>
-public sealed class PointSoundEvent : BaseEntity
+public sealed partial class PointSoundEvent : BaseEntity
 {
     /// <summary>Gets the sound event this plays.</summary>
     public string? SoundName { get; private set; }
@@ -93,8 +93,14 @@ public sealed class PointSoundEvent : BaseEntity
 
         var sourceEntityName = KeyValues.GetStringProperty("sourceentityname");
 
-        if (string.IsNullOrEmpty(sourceEntityName)
-            || EntitySystem.FindByTargetName(sourceEntityName)?.RootNode is not { } sourceNode)
+        if (string.IsNullOrEmpty(sourceEntityName))
+        {
+            return Transform.Translation;
+        }
+
+        var source = EntitySystem.FindByTargetName(sourceEntityName);
+
+        if (source == null)
         {
             return Transform.Translation;
         }
@@ -102,18 +108,18 @@ public sealed class PointSoundEvent : BaseEntity
         var attachmentName = KeyValues.GetStringProperty("sourceentityattachment");
 
         if (!string.IsNullOrEmpty(attachmentName)
-            && sourceNode is ModelSceneNode sourceModel
+            && source.RootNode is ModelSceneNode sourceModel
             && sourceModel.Attachments.ContainsKey(attachmentName))
         {
             return sourceModel.GetAttachmentTransform(attachmentName).Translation;
         }
 
-        // The offset is authored relative to the source, and this entity was placed at the result of it
+        // The offset is relative to the source, and this entity is already placed at the source plus the offset
         if (KeyValues.GetBooleanProperty("uselocaloffset"))
         {
             return Transform.Translation;
         }
 
-        return sourceNode.Transform.Translation;
+        return source.Transform.Translation;
     }
 }

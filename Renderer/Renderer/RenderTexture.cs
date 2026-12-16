@@ -17,6 +17,9 @@ namespace ValveResourceFormat.Renderer
         /// <summary>Gets the OpenGL texture object handle, or 0 once <see cref="Delete"/> has been called.</summary>
         public int Handle { get; private set; }
 
+        /// <summary>The streaming state of a texture whose mips arrive after load, null for any other.</summary>
+        internal Materials.StreamedTexture? Stream { get; set; }
+
         /// <summary>Gets optional spritesheet layout data when the texture is a sprite atlas.</summary>
         public Texture.SpritesheetData? SpriteSheetData { get; }
 
@@ -262,7 +265,7 @@ namespace ValveResourceFormat.Renderer
         /// <returns>Number of mip levels to use.</returns>
         public static int MaxMipCount(int width, int height)
         {
-            return Math.Max((int)MathF.Log(MathF.Max(width, height), 2) - 2, 1);
+            return Math.Max(int.Log2(Math.Max(width, height)) - 2, 1);
         }
 
         /// <summary>Attaches the specified mip level of this texture to a framebuffer attachment point.</summary>
@@ -278,50 +281,5 @@ namespace ValveResourceFormat.Renderer
 
             GL.NamedFramebufferTexture(framebuffer.FboHandle, attachment, Handle, mipLevel);
         }
-    }
-
-    /// <summary>
-    /// OpenGL sampler object: the filtering and addressing state a texture is read with, overriding
-    /// the parameters set on the texture itself for the unit it is bound to.
-    /// </summary>
-    public sealed class Sampler
-    {
-        /// <summary>Gets the OpenGL sampler object handle.</summary>
-        public int Handle { get; }
-
-        /// <summary>Creates a sampler with default state.</summary>
-        /// <param name="label">Label string visible in graphics debuggers.</param>
-        public Sampler(string label)
-        {
-            Handle = GraphicsDevice.CreateSampler(label);
-        }
-
-        /// <summary>Sets the addressing mode across the width and height.</summary>
-        /// <param name="s">Addressing mode across the width.</param>
-        /// <param name="t">Addressing mode across the height.</param>
-        public void SetWrapMode(RsTextureAddressMode s, RsTextureAddressMode t)
-        {
-            SetParameter(SamplerParameterName.TextureWrapS, (int)s.ToGLTextureWrapMode());
-            SetParameter(SamplerParameterName.TextureWrapT, (int)t.ToGLTextureWrapMode());
-        }
-
-        /// <summary>Sets the minification and magnification filters.</summary>
-        /// <param name="min">Minification filter.</param>
-        /// <param name="mag">Magnification filter.</param>
-        public void SetFiltering(TextureMinFilter min, TextureMagFilter mag)
-        {
-            SetParameter(SamplerParameterName.TextureMinFilter, (int)min);
-            SetParameter(SamplerParameterName.TextureMagFilter, (int)mag);
-        }
-
-        /// <summary>Sets how many samples anisotropic filtering may take.</summary>
-        /// <param name="maxAnisotropy">Maximum anisotropy, clamped by the driver to what it supports.</param>
-        public void SetMaxAnisotropy(float maxAnisotropy)
-        {
-            GL.SamplerParameter(Handle, (SamplerParameterName)ExtTextureFilterAnisotropic.TextureMaxAnisotropyExt, maxAnisotropy);
-        }
-
-        private void SetParameter(SamplerParameterName parameter, int value)
-            => GL.SamplerParameter(Handle, parameter, value);
     }
 }

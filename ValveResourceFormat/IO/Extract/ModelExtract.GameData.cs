@@ -1,5 +1,5 @@
+using System.Globalization;
 using System.IO;
-using System.Linq;
 using ValveKeyValue;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
@@ -30,6 +30,7 @@ partial class ModelExtract
 
         AddRigNodes(model, keyvalues, lists, rootNode);
         AddGameDataNodes(keyvalues, lists, GetMarkedUpPhysicsBodies());
+        AddStickerAndKeychainNodes(keyvalues, lists);
     }
 
     /// <summary>
@@ -40,7 +41,7 @@ partial class ModelExtract
     {
         if (model.Data.ContainsKey("m_refAnimIncludeModels"))
         {
-            foreach (var animIncludeModel in model.Data.GetArray<string>("m_refAnimIncludeModels")!)
+            foreach (var animIncludeModel in model.Data.GetArray<string>("m_refAnimIncludeModels"))
             {
                 lists.Animations.Add(MakeNode("AnimIncludeModel", ("model", animIncludeModel)));
             }
@@ -69,14 +70,10 @@ partial class ModelExtract
             lists.NmSkeletons.Add(MakeNode("NmSkeletonReference", ("filename", skeletonRef)));
         }
 
-        var animGraph2Refs = model.AnimGraph2References;
-
-        for (var i = 0; i < animGraph2Refs.Count; i++)
+        foreach (var (identifier, graphPath) in model.AnimGraph2References)
         {
-            var (identifier, graphPath) = animGraph2Refs[i];
-
-            // The first reference is the model's default graph, which takes a node of its own.
-            lists.AnimGraph2.Add(i == 0
+            // The default graph is the reference without an identifier.
+            lists.AnimGraph2.Add(string.IsNullOrEmpty(identifier)
                 ? MakeNode("DefaultAnimGraph2", ("filename", graphPath))
                 : MakeNode("AnimGraph2", ("name", identifier), ("filename", graphPath)));
         }
@@ -131,6 +128,14 @@ partial class ModelExtract
             "CPhysicsBodyGameMarkupData",
             "electrical_interactions",
             "world_interactions",
+            "door_options",
+            "hand_pose_pair",
+            "keychain_inspect",
+            "muzzle_desc",
+            "unit_status_settings",
+            "cloth_ground_plane",
+            "CitadelUnitQuerySettings_t",
+            "CCitadelDropShadowData_t",
         };
 
         var genericDataClassesList = new (string ListKey, string Class)[] {
@@ -156,7 +161,7 @@ partial class ModelExtract
 
         foreach (var genericDataClass in genericDataClasses)
         {
-            if (!keyvalues.ContainsKey(genericDataClass))
+            if (!keyvalues.TryGetValue(genericDataClass, out var classValue))
             {
                 continue;
             }
@@ -169,7 +174,7 @@ partial class ModelExtract
 
             // Some of these classes hold one entry and others an array; an array wrapped in a single
             // node compiles back to an unnamed member.
-            if (keyvalues[genericDataClass].ValueType == KVValueType.Array)
+            if (classValue.ValueType == KVValueType.Array)
             {
                 foreach (var entry in keyvalues.GetArray(genericDataClass))
                 {
@@ -203,6 +208,11 @@ partial class ModelExtract
             }
         }
 
+        if (keyvalues.GetSubCollection("chicken_metadata") is { } chickenMetadata)
+        {
+            AddGenericGameData(lists.GameData, "chicken_metadata", chickenMetadata)?.Add("disabled", true);
+        }
+
         if (keyvalues.ContainsKey("LookAtList"))
         {
             var lookAtList = keyvalues.GetSubCollection("LookAtList");
@@ -224,7 +234,7 @@ partial class ModelExtract
         if (keyvalues.ContainsKey("FeetSettings"))
         {
             var feetSettings = keyvalues.GetSubCollection("FeetSettings");
-            var feetNode = ConvertFeetSettings(feetSettings!);
+            var feetNode = ConvertFeetSettings(feetSettings);
             if (feetNode != null)
             {
                 lists.GameData.Add(feetNode);
@@ -233,19 +243,114 @@ partial class ModelExtract
 
         if (keyvalues.ContainsKey("break_list"))
         {
-            foreach (var breakPiece in keyvalues.GetArray("break_list")!)
+            foreach (var breakPiece in keyvalues.GetArray("break_list"))
             {
-                var breakPieceFile = MakeNode("BreakPieceExternal", breakPiece);
-                lists.BreakPieces.Add(breakPieceFile);
+                lists.BreakPieces.Add(ConvertBreakPiece(breakPiece));
             }
         }
+
+        if (keyvalues.GetArray("break_command_list") is { } breakCommands)
+        {
+            foreach (var breakCommand in breakCommands)
+            {
+                lists.BreakPieces.Add(ConvertBreakCommand(breakCommand));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Rebuilds a <c>BreakPieceExternal</c> node from a compiled <c>break_list</c> entry.
+    /// </summary>
+    /// <remarks>
+    /// A ragdoll piece is written as <c>is_ragdoll</c>.
+    /// </remarks>
+    private static KVObject ConvertBreakPiece(KVObject breakPiece)
+    {
+        var node = MakeNode("BreakPieceExternal");
+        var inheritOwnerJoints = false;
+
+        foreach (var (key, value) in breakPiece)
+        {
+            switch (key)
+            {
+                case "piece_name":
+                    node["name"] = value;
+                    break;
+                case "collision_group_override":
+                    node["collision_group"] = value;
+                    break;
+                case "placementbone":
+                    node["placement_mode"] = "bone";
+                    node["placement_bone"] = value;
+                    break;
+                case "placementattachment":
+                    node["placement_mode"] = "attachment";
+                    node["placement_attach"] = value;
+                    break;
+                case "inherit_owner_joints":
+                    inheritOwnerJoints = value.ToBoolean(CultureInfo.InvariantCulture);
+                    break;
+                case "ragdoll":
+                    node["model"] = value;
+                    node["is_ragdoll"] = true;
+                    break;
+                case "spawn_entity":
+                    if (value.ToString(CultureInfo.InvariantCulture) == "ragdoll")
+                    {
+                        node["is_ragdoll"] = true;
+                    }
+
+                    break;
+                case "fademindist" or "fademaxdist" or "ragdoll_applies_bind_pose_root":
+                    break;
+                default:
+                    node[key] = value;
+                    break;
+            }
+        }
+
+        if (inheritOwnerJoints && !node.ContainsKey("physics_joint_modification_type"))
+        {
+            node.Add("physics_joint_modification_type", "inherit_all_joints");
+        }
+
+        foreach (var mode in (ReadOnlySpan<string>)["render_color_mode", "material_group_mode"])
+        {
+            if (!node.ContainsKey(mode))
+            {
+                node.Add(mode, "default");
+            }
+        }
+
+        return node;
+    }
+
+    /// <summary>
+    /// Rebuilds a <c>BreakCommand</c> node from a compiled <c>break_command_list</c> entry, whose command name is the
+    /// node's game class and whose other keys pass through.
+    /// </summary>
+    private static KVObject ConvertBreakCommand(KVObject breakCommand)
+    {
+        var gameKeys = KVObject.Collection();
+
+        foreach (var (key, value) in breakCommand)
+        {
+            if (key != "break_command")
+            {
+                gameKeys.Add(key, value);
+            }
+        }
+
+        return MakeNode("BreakCommand",
+            ("game_class", breakCommand.GetStringProperty("break_command")),
+            ("game_keys", gameKeys)
+        );
     }
 
     static KVObject? ConvertFeetSettings(KVObject feetSettings)
     {
         var children = KVObject.Array();
 
-        // Field mappings from compiled to source names
         var footFieldMappings = new (string CompiledName, string SourceName)[]
         {
             ("m_name", "name"),
@@ -266,7 +371,6 @@ partial class ModelExtract
 
             var footNode = MakeNode("Foot");
 
-            // Map compiled field names to source field names
             foreach (var (compiledName, sourceName) in footFieldMappings)
             {
                 if (footEntry.TryGetValue(compiledName, out var footValue))
@@ -288,7 +392,6 @@ partial class ModelExtract
 
         var feetNode = MakeNode("Feet", ("children", children));
 
-        // Parent-level field mappings
         var parentFieldMappings = new (string CompiledName, string SourceName)[]
         {
             ("m_flLockTolerance", "locktolerance"),
@@ -296,7 +399,6 @@ partial class ModelExtract
             ("m_bSanitizeTrajectories", "sanitizetrajectories"),
         };
 
-        // Add parent-level properties if they exist
         foreach (var (compiledName, sourceName) in parentFieldMappings)
         {
             if (feetSettings.TryGetValue(compiledName, out var feetValue))
@@ -308,14 +410,13 @@ partial class ModelExtract
         return feetNode;
     }
 
-    static void AddGenericGameData(KVObject gameDataList, string genericDataClass, KVObject? genericData, string? dataKey = null)
+    static KVObject? AddGenericGameData(KVObject gameDataList, string genericDataClass, KVObject? genericData, string? dataKey = null)
     {
         if (genericData is null)
         {
-            return;
+            return null;
         }
 
-        // Remove quotes from keys by rebuilding the object
         var cleanedData = KVObject.Collection();
         foreach (var (key, value) in genericData.Children)
         {
@@ -346,5 +447,6 @@ partial class ModelExtract
         }
 
         gameDataList.Add(genericGameData);
+        return genericGameData;
     }
 }

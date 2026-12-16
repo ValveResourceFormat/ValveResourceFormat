@@ -1,13 +1,12 @@
 using ValveResourceFormat.Renderer.SceneEnvironment;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
-using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.Renderer.Entities;
 
 /// <summary><c>env_fog_controller</c>. Sets the linear fog of the scene.</summary>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CFogController">CFogController</seealso>
-public sealed class EnvFogController : BaseEntity
+public sealed partial class EnvFogController : BaseEntity
 {
     // The values a transition blends, with colors in sRGB
     private readonly record struct FogValues(Vector3 Color, Vector3 SecondaryColor, float Start, float End, float MaxDensity)
@@ -61,7 +60,7 @@ public sealed class EnvFogController : BaseEntity
         {
             blendDirection = KeyValues.GetBooleanProperty("use_angles")
                 ? EntityTransformHelper.EulerAnglesToForwardDirection(WorldAngles)
-                : Vector3.Normalize(KeyValues.GetVector3Property("fogdir", Vector3.UnitX));
+                : MathUtils.SafeNormalize(KeyValues.GetVector3Property("fogdir", Vector3.UnitX), Vector3.UnitX);
         }
 
         UpdateFog();
@@ -84,7 +83,7 @@ public sealed class EnvFogController : BaseEntity
     private void UpdateFog()
     {
         // A fog that is off covers nothing, though it keeps its color
-        var maxDensity = enabled ? Math.Clamp(current.MaxDensity, 0f, 1f) : 0f;
+        var maxDensity = enabled ? MathUtils.Saturate(current.MaxDensity) : 0f;
 
         Scene.FogInfo.LinearFog = new LinearFog(
             ColorSpace.SrgbGammaToLinear(current.Color) * hdrColorScale,
@@ -107,9 +106,6 @@ public sealed class EnvFogController : BaseEntity
         UpdateFog();
     }
 
-    // "255 200 100" (0-255) to 0-1 sRGB; an unparseable parameter keeps the current color
-    private static Vector3 ParseColor(EntityInputData data, Vector3 color) => Vector3.Clamp(data.Vector(color * 255f) / 255f, Vector3.Zero, Vector3.One);
-
     [EntityInput("TurnOn")]
     private void InputTurnOn(EntityInputData data)
     {
@@ -124,6 +120,9 @@ public sealed class EnvFogController : BaseEntity
         UpdateFog();
     }
 
+    // "255 200 100" (0-255) to 0-1 sRGB; an unparseable parameter keeps the fallback color
+    private static Vector3 ParseColor(EntityInputData data, Vector3 fallback) => data.Color() / 255f ?? fallback;
+
     [EntityInput("SetColor")] private void InputSetColor(EntityInputData data) => Set(current with { Color = ParseColor(data, current.Color) });
 
     [EntityInput("SetColorSecondary")] private void InputSetColorSecondary(EntityInputData data) => Set(current with { SecondaryColor = ParseColor(data, current.SecondaryColor) });
@@ -137,7 +136,7 @@ public sealed class EnvFogController : BaseEntity
     [EntityInput("SetFarZ")]
     private void InputSetFarZ(EntityInputData data)
     {
-        farZ = data.Float(farZ);
+        farZ = data.Int((int)farZ);
         UpdateFog();
     }
 

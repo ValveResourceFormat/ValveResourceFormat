@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 using OpenTK.Graphics.OpenGL;
-using ValveResourceFormat.Renderer.Materials;
+using ValveResourceFormat.IO;
 
 namespace ValveResourceFormat.Renderer.SceneNodes
 {
@@ -38,7 +38,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         protected int indexCount { get; private set; }
 
         // Line index pairs that follow the triangle indices, drawn instead of a wireframe
-        private int lineIndexCount;
+        private readonly int lineIndexCount;
 
         /// <summary>Gets the vertex array state for this shape.</summary>
         protected int vao { get; private set; }
@@ -54,7 +54,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
 
         /// <summary>
         /// Gets the tools material the shape stands for, such as a clip, whose texture is projected onto its faces.
-        /// Whether the shape is drawn is decided by it, see <see cref="RenderSettings.DrawFilter"/>.
+        /// The material decides whether the shape is drawn, see <see cref="RenderSettings.DrawFilter"/>.
         /// </summary>
         public RenderMaterial? ToolsMaterial { get; private set; }
 
@@ -139,10 +139,37 @@ namespace ValveResourceFormat.Renderer.SceneNodes
 
         /// <summary>Makes the shape stand for a tools material, see <see cref="ToolsMaterial"/>.</summary>
         /// <param name="materialName">The path of the material.</param>
-        protected void SetToolsMaterial(string materialName)
+        protected bool SetToolsMaterial(string materialName)
         {
-            ToolsMaterial = Scene.RendererContext.MaterialLoader.GetMaterial(materialName, null);
-            toolTexture = ToolsMaterial.GetColorTexture();
+            var material = Scene.RendererContext.MaterialLoader.GetMaterial(materialName, null);
+
+            // A game that does not ship the material loads the error material, which hiding tools would not hide
+            if (!material.IsToolsMaterial)
+            {
+                return false;
+            }
+
+            ToolsMaterial = material;
+
+            if (ToolsMaterials.GetToolsLabel(materialName) is { } label)
+            {
+                SetToolLabel(label);
+            }
+            else
+            {
+                toolTexture = material.GetColorTexture();
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Shows a label in place of the texture of <see cref="ToolsMaterial"/>.
+        /// </summary>
+        /// <param name="label">The label.</param>
+        internal void SetToolLabel(ToolsMaterials.TextureLabel label)
+        {
+            toolTexture = Scene.RendererContext.MaterialLoader.GetLabelTexture(label, OrderIndependentFillAlpha);
         }
 
         private void Init(List<SimpleVertexNormal> verts, List<int> inds)
@@ -188,7 +215,8 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             // Any vector not parallel to the given vector
             var arbitraryVector = new Vector3(1, 0, 0);
             var arbitraryDot = Vector3.Dot(arbitraryVector, a);
-            if (Math.Abs(arbitraryDot) == 1)
+            var nearlyParallelDot = 0.999f * a.Length();
+            if (MathF.Abs(arbitraryDot) > nearlyParallelDot)
             {
                 arbitraryVector = new Vector3(0, 1, 0);
             }
@@ -259,7 +287,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
 
         /// <summary>
         /// Appends line index pairs along a capsule from <see cref="AddCapsule(List{SimpleVertexNormal}, List{int}, Vector3, Vector3, float, Color32)"/>
-        /// that starts at <paramref name="baseVertex"/>: both rims, and four lines along its length that go on over the caps.
+        /// that starts at <paramref name="baseVertex"/>: both rims, and four lines along the length that continue over the caps.
         /// </summary>
         protected static void AddCapsuleLines(List<int> lines, int baseVertex)
         {
@@ -398,37 +426,6 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             AddLine(vertices, new Vector3(box.Min.X, box.Max.Y, box.Min.Z), new Vector3(box.Min.X, box.Max.Y, box.Max.Z), color);
         }
 
-        /// <summary>Appends a wireframe sphere as three orthogonal circles of line segments to the given vertex list.</summary>
-        public static void AddSphere(List<SimpleVertex> vertices, Vector3 center, float radius, Color32 color)
-        {
-            const int Segments = 16;
-
-            vertices.EnsureCapacity(vertices.Count + 2 * 3 * Segments);
-
-            for (var axis = 0; axis < 3; axis++)
-            {
-                var previous = Vector3.Zero;
-
-                for (var i = 0; i <= Segments; i++)
-                {
-                    var (sin, cos) = MathF.SinCos(MathF.Tau * i / Segments);
-                    var point = center + radius * (axis switch
-                    {
-                        0 => new Vector3(0f, cos, sin),
-                        1 => new Vector3(cos, 0f, sin),
-                        _ => new Vector3(cos, sin, 0f),
-                    });
-
-                    if (i > 0)
-                    {
-                        AddLine(vertices, previous, point, color);
-                    }
-
-                    previous = point;
-                }
-            }
-        }
-
         /// <inheritdoc/>
         public override void Render(Scene.RenderContext context)
         {
@@ -449,9 +446,9 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             renderShader.Use();
 
             renderShader.SetUniform("g_bNormalShaded", Shaded);
-            renderShader.SetUniform("g_bHasToolTexture", toolTexture != null);
+            SetToolTextureUniforms(renderShader);
 
-            renderShader.SetTexture(RenderMaterial.TextureUnitStart, "g_tColor", toolTexture ?? Scene.RendererContext.MaterialLoader.GetDefaultColor());
+            renderShader.SetTexture("g_tColor", toolTexture ?? Scene.RendererContext.MaterialLoader.GetDefaultColor());
 
             VertexArray.Bind(vao, renderShader);
 
@@ -492,10 +489,9 @@ namespace ValveResourceFormat.Renderer.SceneNodes
                 }
 
                 // Triangles
-                var fillState = WithFillDepthBias(state);
-                fillState.BlendEnable = true;
-                fillState.SetBlend(RsBlendMode.SrcAlpha, RsBlendMode.InvSrcAlpha);
-                renderState.Apply(in fillState);
+                state.BlendEnable = true;
+                state.SetBlend(RsBlendMode.SrcAlpha, RsBlendMode.InvSrcAlpha);
+                renderState.Apply(in state);
                 renderShader.SetUniform("g_bNormalShaded", Shaded);
                 GL.DrawElementsInstancedBaseInstance(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0, 1, Id);
             }
@@ -508,74 +504,123 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         }
 
         /// <summary>
-        /// Draws the translucent fill into the order independent layers the caller binds, which the fill shader
-        /// writes instead of its color.
+        /// Draws the translucent fills into the order independent layers the caller binds.
+        /// The fill shader writes to the layers instead of a color.
         /// </summary>
-        internal void RenderOrderIndependentFill()
+        internal static void RenderOrderIndependentFills(List<ShapeSceneNode> shapes)
         {
-            var fillShader = shader.WithCombo("D_OIT", 1);
-            fillShader.Use();
-
-            fillShader.SetUniform("g_bNormalShaded", Shaded);
-            fillShader.SetUniform("g_bHasToolTexture", toolTexture != null);
-
-            // Drawn outside the batch renderer, which rebinds the reserved units after each node it draws
-            fillShader.SetTexture(RenderMaterial.TextureUnitStart, "g_tColor", toolTexture ?? Scene.RendererContext.MaterialLoader.GetDefaultColor());
-
-            VertexArray.Bind(vao, fillShader);
-
             var renderState = GraphicsContext.RenderState;
-            var state = WithFillDepthBias(renderState.CurrentPass);
-            state.DepthStencil.DepthFunc = RsComparison.CloserEqual;
 
-            if (IsDoubleSided)
+            // Each shape applies its own state, which this restores
+            using var _ = renderState.Scope();
+
+            Shader? fillShader = null;
+            RenderTexture? boundTexture = null;
+
+            foreach (var shape in shapes)
             {
-                state.Rasterizer.CullMode = RsCullMode.None;
+                var shapeShader = shape.shader.WithCombo("D_OIT", 1);
+                var shapeTexture = shape.toolTexture ?? shape.Scene.RendererContext.MaterialLoader.GetDefaultColor();
+
+                if (!ReferenceEquals(shapeShader, fillShader))
+                {
+                    fillShader = shapeShader;
+                    boundTexture = null;
+                    fillShader.Use();
+                }
+
+                fillShader.SetUniform("g_bNormalShaded", shape.Shaded);
+                shape.SetToolTextureUniforms(fillShader);
+
+                // Drawn outside the batch renderer, which rebinds the reserved units after each node it draws
+                if (!ReferenceEquals(shapeTexture, boundTexture))
+                {
+                    boundTexture = shapeTexture;
+                    fillShader.SetTexture("g_tColor", shapeTexture);
+                }
+
+                VertexArray.Bind(shape.vao, fillShader);
+
+                var state = WithFillDepthBias(renderState.CurrentPass);
+                state.DepthStencil.DepthFunc = RsComparison.CloserEqual;
+
+                if (shape.IsDoubleSided)
+                {
+                    state.Rasterizer.CullMode = RsCullMode.None;
+                }
+
+                renderState.Apply(in state);
+
+                GL.DrawElementsInstancedBaseInstance(PrimitiveType.Triangles, shape.indexCount, DrawElementsType.UnsignedInt, 0, 1, shape.Id);
             }
-
-            using var _ = renderState.Scope(in state);
-
-            GL.DrawElementsInstancedBaseInstance(PrimitiveType.Triangles, indexCount, DrawElementsType.UnsignedInt, 0, 1, Id);
         }
 
-        /// <summary>Draws the edge lines over the composited order independent fills, faded by the fills in front of them.</summary>
-        internal void RenderOrderIndependentLines()
+        /// <summary>
+        /// Draws the edge lines of the shapes over the composited order independent fills, faded by the fills in
+        /// front of them.
+        /// </summary>
+        internal static void RenderOrderIndependentLines(List<ShapeSceneNode> shapes)
         {
-            if (lineIndexCount == 0)
-            {
-                return;
-            }
-
             var renderState = GraphicsContext.RenderState;
             var state = renderState.CurrentPass;
             state.DepthStencil.DepthFunc = RsComparison.CloserEqual;
 
             using var _ = renderState.Scope(in state);
 
-            DrawLines(shader.WithCombo("D_LINES", 1).WithCombo("D_OIT", 1));
+            Shader? lineShader = null;
+
+            foreach (var shape in shapes)
+            {
+                if (shape.lineIndexCount == 0)
+                {
+                    continue;
+                }
+
+                var shapeShader = shape.shader.WithCombo("D_LINES", 1).WithCombo("D_OIT", 1);
+
+                if (!ReferenceEquals(shapeShader, lineShader))
+                {
+                    lineShader = shapeShader;
+                    lineShader.Use();
+                }
+
+                shape.SetToolTextureUniforms(lineShader);
+                VertexArray.Bind(shape.vao, lineShader);
+                shape.DrawLineIndices();
+            }
         }
 
         private void DrawLines(Shader lineShader)
         {
             lineShader.Use();
-            lineShader.SetUniform("g_bHasToolTexture", toolTexture != null);
-
-            if (toolTexture != null)
-            {
-                lineShader.SetUniform("g_vToolTextureAverage", toolTexture.Reflectivity.AsVector3());
-            }
+            SetToolTextureUniforms(lineShader);
 
             VertexArray.Bind(vao, lineShader);
 
+            DrawLineIndices();
+        }
+
+        private void DrawLineIndices()
+        {
             GL.DrawElementsInstancedBaseInstance(PrimitiveType.Lines, lineIndexCount, DrawElementsType.UnsignedInt, indexCount * sizeof(int), 1, Id);
+        }
+
+        private void SetToolTextureUniforms(Shader target)
+        {
+            target.SetUniform("g_bHasToolTexture", toolTexture != null);
+
+            if (toolTexture != null)
+            {
+                target.SetUniform("g_vToolTextureAverage", toolTexture.Reflectivity.AsVector3());
+            }
         }
 
         // Pulls the fill in front of the scene surfaces it lies on, such as the walls that world collision follows
         private static RenderState WithFillDepthBias(RenderState state)
         {
-            state.Rasterizer.SlopeScaledDepthBias = 2f;
-            state.Rasterizer.DepthBias = 100;
-            state.Rasterizer.DepthBiasClamp = 0.05f;
+            state.Rasterizer.SlopeScaledDepthBias = 0.5f;
+            state.Rasterizer.DepthBias = 1;
+            state.Rasterizer.DepthBiasClamp = 0.0005f;
             return state;
         }
 

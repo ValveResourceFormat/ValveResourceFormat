@@ -1,7 +1,7 @@
 using System.Buffers;
 using System.Diagnostics;
 using System.IO;
-using System.Runtime.CompilerServices;
+using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text;
 using ValveKeyValue;
@@ -93,7 +93,19 @@ namespace ValveResourceFormat.Blocks
             /// <summary>
             /// Total size of the buffer in bytes.
             /// </summary>
-            public readonly uint TotalSizeInBytes => ElementCount * ElementSizeInBytes;
+            public readonly long TotalSizeInBytes => (long)ElementCount * ElementSizeInBytes;
+        }
+
+        private static int GetDecompressedSize(OnDiskBufferData buffer)
+        {
+            var size = buffer.TotalSizeInBytes;
+
+            if (size > Array.MaxLength)
+            {
+                throw new InvalidDataException($"Buffer size {size} is too large.");
+            }
+
+            return (int)size;
         }
 
         /// <summary>
@@ -283,23 +295,15 @@ namespace ValveResourceFormat.Blocks
 
             reader.BaseStream.Position = refB + dataOffset;
 
-            var decompressedSize = (int)buffer.TotalSizeInBytes;
+            var decompressedSize = GetDecompressedSize(buffer);
 
             if (decompressedSize > totalSize)
             {
-                var temp = ArrayPool<byte>.Shared.Rent(totalSize);
+                using var temp = new RentedBuffer<byte>(totalSize);
+                var span = temp.Span;
+                reader.ReadExactly(span);
 
-                try
-                {
-                    var span = temp.AsSpan(0, totalSize);
-                    reader.ReadExactly(span);
-
-                    buffer.Data = DecompressData(buffer, span, decompressedSize, isVertex, isZstdCompressed, isMeshoptCompressed);
-                }
-                finally
-                {
-                    ArrayPool<byte>.Shared.Return(temp);
-                }
+                buffer.Data = DecompressData(buffer, span, decompressedSize, isVertex, isZstdCompressed, isMeshoptCompressed);
             }
             else
             {
@@ -319,13 +323,13 @@ namespace ValveResourceFormat.Blocks
             {
                 if (isZstdCompressed)
                 {
-                    using var zstdDecompressor = new ZstdSharp.Decompressor();
-
                     // There is no expected decompressed size, so we just use buffer size for fully decoded vertex buffer
                     // and then use the return value of zstd decompress to pass into the vertex decoder as the buffer size
                     tempZstd = ArrayPool<byte>.Shared.Rent(decompressedSize);
 
-                    if (!zstdDecompressor.TryUnwrap(span, tempZstd, out var written))
+                    var written = 0;
+
+                    if (!span.IsEmpty && !ZstandardDecoder.TryDecompress(span, tempZstd, out written))
                     {
                         throw new InvalidDataException("Failed to decompress ZSTD.");
                     }
@@ -410,7 +414,7 @@ namespace ValveResourceFormat.Blocks
 
             if (bufferData != null)
             {
-                var decompressedSize = (int)buffer.TotalSizeInBytes;
+                var decompressedSize = GetDecompressedSize(buffer);
 
                 buffer.Data = bufferData.Length == decompressedSize
                     ? bufferData
@@ -424,31 +428,30 @@ namespace ValveResourceFormat.Blocks
                 var isZstdCompressed = data.GetByteProperty("m_bCompressedZSTD") == 1;
                 var compressedSize = (int)dataBlock.Size;
 
-                var temp = ArrayPool<byte>.Shared.Rent(compressedSize);
-
-                try
+                if (data.GetByteProperty("m_bCompressedZ3") == 1)
                 {
-                    Debug.Assert(Resource.Reader != null);
-                    var span = temp.AsSpan(0, compressedSize);
-
-                    lock (Resource.ReaderLock)
-                    {
-                        Resource.Reader.BaseStream.Position = dataBlock.Offset;
-                        Resource.Reader.ReadExactly(span);
-                    }
-
-                    if (isZstdCompressed || isMeshoptCompressed)
-                    {
-                        buffer.Data = DecompressData(buffer, span, (int)buffer.TotalSizeInBytes, isVertex, isZstdCompressed, isMeshoptCompressed);
-                    }
-                    else
-                    {
-                        buffer.Data = span.ToArray();
-                    }
+                    throw new NotSupportedException("Mesh buffers compressed with z3 are not supported yet.");
                 }
-                finally
+
+                using var temp = new RentedBuffer<byte>(compressedSize);
+                var span = temp.Span;
+
+                Debug.Assert(Resource.Reader != null);
+
+                lock (Resource.ReaderLock)
                 {
-                    ArrayPool<byte>.Shared.Return(temp);
+                    Resource.Reader.BaseStream.Position = dataBlock.Offset;
+                    Resource.Reader.ReadExactly(span);
+                }
+
+                if (isZstdCompressed || isMeshoptCompressed)
+                {
+                    var decompressedSize = GetDecompressedSize(buffer);
+                    buffer.Data = DecompressData(buffer, span, decompressedSize, isVertex, isZstdCompressed, isMeshoptCompressed);
+                }
+                else
+                {
+                    buffer.Data = span.ToArray();
                 }
             }
 
@@ -497,8 +500,8 @@ namespace ValveResourceFormat.Blocks
         */
 
         /// <summary>
-        /// Determines whether two vertex buffers hold the same attributes at the same offsets, which is
-        /// what makes their vertices interchangeable.
+        /// Determines whether two vertex buffers hold the same attributes at the same offsets.
+        /// Such buffers have interchangeable vertices.
         /// </summary>
         public static bool HasSameLayout(OnDiskBufferData a, OnDiskBufferData b)
         {
@@ -892,7 +895,7 @@ namespace ValveResourceFormat.Blocks
                 {
                     for (var i = 0; i < weights.Length; i++)
                     {
-                        var packed = Unsafe.ReadUnaligned<uint>(ref MemoryMarshal.GetReference(data[offset..(offset + 4)]));
+                        var packed = MemoryMarshal.Read<uint>(data[offset..]);
 
                         weights[i] = new Vector4(
                             packed & 0x0000FFFF,
@@ -916,13 +919,14 @@ namespace ValveResourceFormat.Blocks
         }
 
         private static void MarshallAttributeArray<T>(T[] result, int size, OnDiskBufferData vertexBuffer, RenderInputLayoutField attribute)
+            where T : struct
         {
             var offset = (int)attribute.Offset;
             var data = vertexBuffer.Data.AsSpan();
 
             for (var i = 0; i < vertexBuffer.ElementCount; i++)
             {
-                result[i] = Unsafe.ReadUnaligned<T>(ref MemoryMarshal.GetReference(data.Slice(offset, size)));
+                result[i] = MemoryMarshal.Read<T>(data.Slice(offset, size));
 
                 offset += (int)vertexBuffer.ElementSizeInBytes;
             }

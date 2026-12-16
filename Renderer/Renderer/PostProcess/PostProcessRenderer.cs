@@ -15,6 +15,9 @@ namespace ValveResourceFormat.Renderer.PostProcess
 
         private readonly RendererContext RendererContext;
         private Shader? shaderMsaaResolve;
+        private Shader? shaderHistogramReduce;
+        private StorageBuffer? histogramBuffer;
+        private StorageBuffer? histogramReadbackBuffer;
         private Shader? shaderDepthResolve;
         private Shader? shaderPostProcess;
         private Shader? shaderPostProcessBloom;
@@ -54,10 +57,25 @@ namespace ValveResourceFormat.Renderer.PostProcess
         public float CustomExposure { get; set; } = -1;
 
         /// <summary>
-        /// Gets whether the game tonemaps with its own fixed curve and applies no exposure, so the scene
-        /// is only exposed when <see cref="CustomExposure"/> is set.
+        /// Gets whether the game skips the engine's post processing and tonemaps in its materials, so the
+        /// scene gets no exposure bias and is only exposed when <see cref="CustomExposure"/> is set.
         /// </summary>
-        private bool UsesGameTonemap => RendererContext.FileLoader.GameInfo.Game == Game.Dota;
+        private bool UsesGameTonemap => RendererContext.FileLoader.GameInfo.SkipPostProcessing;
+
+        /// <summary>Gets whether the game tonemaps with its own fixed curve; other games that skip post processing output the scene as it is.</summary>
+        private bool UsesGameTonemapCurve => RendererContext.FileLoader.GameInfo.Game == Game.Dota;
+
+        // The values of the tonemap modes of post_processing.frag.slang: 0 is the engine curve, 1 leaves the scene as it is
+        // and 2 is the fixed curve of the game
+        private int GetTonemapMode()
+        {
+            if (!UsesGameTonemap)
+            {
+                return 0;
+            }
+
+            return UsesGameTonemapCurve ? 2 : 1;
+        }
 
         /// <summary>Gets or sets the display gamma, the game's brightness setting. 2.2 is identity; lower is brighter.</summary>
         public float FullScreenGamma { get; set; } = 2.2f;
@@ -87,6 +105,12 @@ namespace ValveResourceFormat.Renderer.PostProcess
         /// </summary>
         public RenderTexture? EffectsBloom { get; internal set; }
 
+        /// <summary>
+        /// Gets this frame's bloom amount map at the scene resolution, the amount each pixel of an overriding
+        /// material blooms by and 0 elsewhere, or null when no such material drew.
+        /// </summary>
+        public RenderTexture? BloomAmount { get; internal set; }
+
         /// <summary>Gets the bloom renderer used for the multi-pass Gaussian bloom effect.</summary>
         public BloomRenderer Bloom { get; private set; }
         /// <summary>Gets the depth-of-field renderer.</summary>
@@ -113,14 +137,24 @@ namespace ValveResourceFormat.Renderer.PostProcess
         public void Load(int msaaSamples)
         {
             var msaa = (byte)msaaSamples;
-            shaderMsaaResolve = RendererContext.ShaderLoader.LoadShader("msaa_resolve", ("D_MSAA_SAMPLES", msaa));
+            shaderMsaaResolve = RendererContext.ShaderLoader.LoadShader("msaa_resolve");
             shaderDepthResolve = RendererContext.ShaderLoader.LoadShader("depth_resolve", ("D_MSAA_SAMPLES", msaa));
             shaderPostProcess = RendererContext.ShaderLoader.LoadShader("post_processing", ("D_BLOOM", 0));
             shaderPostProcessBloom = RendererContext.ShaderLoader.LoadShader("post_processing", ("D_BLOOM", 1));
             shaderCombineLuts = RendererContext.ShaderLoader.LoadShader("combine_luts");
+            shaderHistogramReduce = RendererContext.ShaderLoader.LoadShader("histogram");
 
-            DOF.MsaaSamples = msaa;
+            histogramBuffer ??= StorageBuffer.Allocate<uint>(ReservedBufferSlots.BufferSlot15, "Histogram", 256, BufferUsage.GpuOnly);
+            histogramReadbackBuffer ??= StorageBuffer.Allocate<uint>(ReservedBufferSlots.BufferSlot11, "HistogramReadback", 4, BufferUsage.Readback);
+
             Bloom.Load();
+        }
+
+        /// <summary>Releases the GPU buffers of the luminance metering.</summary>
+        public void Delete()
+        {
+            histogramBuffer?.Delete();
+            histogramReadbackBuffer?.Delete();
         }
 
         /// <summary>
@@ -139,7 +173,8 @@ namespace ValveResourceFormat.Renderer.PostProcess
             if (resolveColor)
             {
                 shaderMsaaResolve.Use();
-                shaderMsaaResolve.SetTexture(0, "g_tSourceMsaa", source.Color);
+                shaderMsaaResolve.SetTexture("g_tSourceMsaa", source.Color);
+                shaderMsaaResolve.SetUniform("g_iSampleCount", source.NumSamples);
                 GL.BindImageTexture(1, destColor.Handle, 0, false, 0,
                     TextureAccess.WriteOnly, SizedInternalFormat.Rgba16f);
                 GL.DispatchCompute(groupsX, groupsY, 1);
@@ -148,7 +183,7 @@ namespace ValveResourceFormat.Renderer.PostProcess
             if (resolveDepth)
             {
                 shaderDepthResolve.Use();
-                shaderDepthResolve.SetTexture(0, "g_tSourceDepthMsaa", source.Depth);
+                shaderDepthResolve.SetTexture("g_tSourceDepthMsaa", source.Depth);
                 GL.BindImageTexture(1, destDepth.Handle, 0, false, 0,
                     TextureAccess.WriteOnly, SizedInternalFormat.R32f);
                 GL.DispatchCompute(groupsX, groupsY, 1);
@@ -209,7 +244,7 @@ namespace ValveResourceFormat.Renderer.PostProcess
 
                 weights[i] = weight;
                 totalWeight += weight;
-                shaderCombineLuts.SetTexture(i, LutSamplerNames[i], entry.Lut);
+                shaderCombineLuts.SetTexture(LutSamplerNames[i], entry.Lut);
             }
 
             shaderCombineLuts.SetUniform("g_vColorCorrectionWeights0", weights);
@@ -255,25 +290,39 @@ namespace ValveResourceFormat.Renderer.PostProcess
         /// <summary>
         /// Resolves MSAA, applies DOF/bloom, tonemaps, and writes the final LDR image to <paramref name="colorBufferDraw"/>.
         /// </summary>
+        /// <param name="colorBufferRead">The multisampled HDR scene framebuffer.</param>
+        /// <param name="colorBufferDraw">Where the final LDR image goes.</param>
+        /// <param name="resolveTarget">The texture the MSAA resolve writes the scene color to.</param>
+        /// <param name="camera">The camera the scene was drawn with.</param>
+        /// <param name="meterLuminance">Whether to measure the average luminance of the scene into <see cref="AverageLuminance"/>.</param>
         public void Render(Framebuffer colorBufferRead, Framebuffer colorBufferDraw,
-            RenderTexture resolveTarget, Camera camera, bool flipY)
+            RenderTexture resolveTarget, Camera camera, bool meterLuminance)
         {
             Debug.Assert(shaderMsaaResolve != null);
             Debug.Assert(shaderPostProcess != null && shaderPostProcessBloom != null);
+            Debug.Assert(histogramBuffer != null);
 
             Debug.Assert(BlueNoise != null);
 
             using var _ = GraphicsContext.RenderState.Scope(depthTest: false, depthWrite: false);
 
+            if (meterLuminance)
+            {
+                histogramBuffer.Clear();
+                histogramBuffer.BindBufferBase();
+            }
+
             using (new GLDebugGroup("MSAA Resolve"))
             {
-                var msaaResolveShader = DOF.Enabled ? DOF.MsaaResolveDof : shaderMsaaResolve;
+                var dofCombo = (byte)(DOF.Enabled ? 1 : 0);
+                var histogramCombo = (byte)(meterLuminance ? 1 : 0);
+                var msaaResolveShader = shaderMsaaResolve.WithCombo("D_DOF", dofCombo).WithCombo("D_HISTOGRAM", histogramCombo);
 
                 msaaResolveShader.Use();
-                msaaResolveShader.SetTexture(0, "g_tSourceMsaa", colorBufferRead.Color);
+                msaaResolveShader.SetTexture("g_tSourceMsaa", colorBufferRead.Color);
                 GL.BindImageTexture(1, resolveTarget.Handle, 0, false, 0,
                     TextureAccess.WriteOnly, SizedInternalFormat.Rgba16f);
-                msaaResolveShader.SetUniform("g_bFlipY", flipY);
+                msaaResolveShader.SetUniform("g_iSampleCount", colorBufferRead.NumSamples);
 
                 if (DOF.Enabled)
                 {
@@ -286,7 +335,7 @@ namespace ValveResourceFormat.Renderer.PostProcess
                 GL.MemoryBarrier(MemoryBarrierFlags.ShaderImageAccessBarrierBit | MemoryBarrierFlags.TextureFetchBarrierBit);
             }
 
-            RenderTexture resolvedScene = resolveTarget;
+            var resolvedScene = resolveTarget;
 
             if (DOF.Enabled)
             {
@@ -303,23 +352,23 @@ namespace ValveResourceFormat.Renderer.PostProcess
 
                 if (runBloom)
                 {
-                    Bloom.Render(resolvedScene, EffectsBloom, bloomSettings, sceneWeight: State.HasBloom ? 1f : 0f);
+                    Bloom.Render(resolvedScene, EffectsBloom, BloomAmount, bloomSettings, sceneWeight: State.HasBloom ? 1f : 0f);
                 }
 
                 colorBufferDraw.Bind(FramebufferTarget.DrawFramebuffer);
                 postProcessShader.Use();
-                GL.Viewport(0, 0, colorBufferRead.Width, colorBufferRead.Height);
+                GraphicsContext.RenderState.SetViewport(0, 0, colorBufferRead.Width, colorBufferRead.Height);
 
-                postProcessShader.SetTexture(0, "g_tColorBuffer", resolvedScene);
-                postProcessShader.SetTexture(2, "g_tColorCorrectionLUT",
+                postProcessShader.SetTexture("g_tColorBuffer", resolvedScene);
+                postProcessShader.SetTexture("g_tColorCorrectionLUT",
                     State.ColorCorrectionLUT ?? RendererContext.MaterialLoader.GetDefaultVolume());
 
                 // Bound here too, in case post processing runs before the scene binds it.
-                postProcessShader.SetTexture((int)ReservedTextureSlots.BlueNoise, "g_tBlueNoise", BlueNoise);
+                postProcessShader.SetTexture("g_tBlueNoise", BlueNoise);
 
                 if (runBloom)
                 {
-                    postProcessShader.SetTexture(4, "g_tBloom", Bloom.AccumulationResult);
+                    postProcessShader.SetTexture("g_tBloom", Bloom.AccumulationResult);
                     var bloomStrengths = new Vector3(bloomSettings.AddBloomStrength, bloomSettings.ScreenBloomStrength, bloomSettings.BlurBloomStrength);
                     var unnormalizedStrengths = Vector3.UnitX;
                     var normalizedStrengths = Vector3.UnitX;
@@ -337,9 +386,24 @@ namespace ValveResourceFormat.Renderer.PostProcess
                     postProcessShader.SetUniform("g_bBloomExposed", Bloom.ThresholdsExposedScene);
                 }
 
+                var vignette = State.VignetteSettings;
+                var hasVignette = State.HasVignette && vignette.Strength < 0f;
+                postProcessShader.SetUniform("g_bVignette", hasVignette);
+
+                if (hasVignette)
+                {
+                    postProcessShader.SetUniform("g_vVignetteCenter", vignette.Center);
+                    postProcessShader.SetUniform("g_vVignetteTint", vignette.Tint);
+                    postProcessShader.SetUniform("g_flVignetteScale", vignette.Scale);
+                    postProcessShader.SetUniform("g_flVignetteRadius", vignette.Radius);
+                    postProcessShader.SetUniform("g_flVignetteFeather", vignette.Feather * 2f);
+                    postProcessShader.SetUniform("g_flVignetteExponent", vignette.Exponent);
+                }
+
                 postProcessShader.SetUniform("g_bPostProcessEnabled", Enabled);
                 postProcessShader.SetUniform("g_bRawOutput", RawOutput);
-                postProcessShader.SetUniform("g_bGameTonemap", UsesGameTonemap);
+                postProcessShader.SetUniform("g_nTonemapMode", GetTonemapMode());
+                postProcessShader.SetUniform("g_bClampToWhitePoint", !RendererContext.FileLoader.GameInfo.TonemappingVrForward);
 
                 postProcessShader.SetUniform("g_flToneMapScalarLinear", TonemapScalar);
                 SetPostProcessUniforms(postProcessShader, State.TonemapSettings);
@@ -352,6 +416,34 @@ namespace ValveResourceFormat.Renderer.PostProcess
                 GL.BindVertexArray(RendererContext.MeshBufferCache.EmptyVAO);
                 GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
             }
+
+            if (meterLuminance)
+            {
+                ComputeAverageLuminance(resolveTarget.Width * resolveTarget.Height);
+            }
+        }
+
+        // Reduces the histogram filled by the MSAA resolve into the average luminance
+        private void ComputeAverageLuminance(int totalPixels)
+        {
+            Debug.Assert(shaderHistogramReduce != null);
+            Debug.Assert(histogramReadbackBuffer != null);
+
+            using var _ = new GLDebugGroup("Compute Average Luminance");
+
+            histogramReadbackBuffer.BindBufferBase();
+
+            GL.MemoryBarrier(MemoryBarrierFlags.ShaderStorageBarrierBit);
+
+            shaderHistogramReduce.Use();
+            shaderHistogramReduce.SetUniform("g_nTotalPixels", totalPixels);
+            GL.DispatchCompute(1, 1, 1); // local_size_x = 256
+
+            GL.MemoryBarrier(MemoryBarrierFlags.ShaderStorageBarrierBit | MemoryBarrierFlags.BufferUpdateBarrierBit);
+
+            var output = Vector4.Zero;
+            histogramReadbackBuffer.Read(ref output);
+            AverageLuminance = output.X;
         }
 
         /// <summary>
@@ -385,7 +477,6 @@ namespace ValveResourceFormat.Renderer.PostProcess
             ReportTonemapStats();
         }
 
-        /// <summary> Publishes tonemapping state to the render stats.</summary>
         private void ReportTonemapStats()
         {
             var settings = State.ExposureSettings;
@@ -408,7 +499,7 @@ namespace ValveResourceFormat.Renderer.PostProcess
             }
 
             // A frame that advances no time, such as one drawn while paused, leaves the exposure and its
-            // history as they are, so how many of them were drawn does not change the result
+            // history unchanged, so the number of such frames does not change the result
             if (deltaTime <= 0f)
             {
                 return CurrentExposure;
@@ -447,7 +538,7 @@ namespace ValveResourceFormat.Renderer.PostProcess
             }
 
             // Authored data contains locked (min == max) and even inverted ranges; an inverted range
-            // gives the minimum below it and the maximum above it
+            // gives the minimum for a value below the minimum and the maximum for any other value
             var clampedScalar = averagedScalar < settings.ExposureMin
                 ? settings.ExposureMin
                 : MathF.Min(settings.ExposureMax, averagedScalar);

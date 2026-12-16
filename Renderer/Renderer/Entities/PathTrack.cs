@@ -8,7 +8,7 @@ namespace ValveResourceFormat.Renderer.Entities;
 /// along, linked to the next one by <c>target</c> and optionally branching to an <c>altpath</c>.
 /// </summary>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CPathTrack">CPathTrack</seealso>
-public class PathTrack : BaseEntity
+public partial class PathTrack : BaseEntity
 {
     /// <summary>What a <c>path_track</c>'s <c>spawnflags</c> mean.</summary>
     [Flags]
@@ -211,14 +211,14 @@ public class PathTrack : BaseEntity
         }
         else
         {
-            yaw = MathF.Atan2(forward.Y, forward.X) * (180f / MathF.PI);
+            yaw = float.RadiansToDegrees(MathF.Atan2(forward.Y, forward.X));
 
             if (yaw < 0f)
             {
                 yaw += 360f;
             }
 
-            pitch = MathF.Atan2(-forward.Z, MathF.Sqrt(forward.X * forward.X + forward.Y * forward.Y)) * (180f / MathF.PI);
+            pitch = float.RadiansToDegrees(MathF.Atan2(-forward.Z, forward.AsVector2().Length()));
 
             if (pitch < 0f)
             {

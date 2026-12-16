@@ -10,9 +10,9 @@ namespace ValveResourceFormat.Renderer.Entities;
 /// end or any fraction between. Damage to whatever blocks it is not simulated.
 /// </summary>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CFuncMoveLinear">CFuncMoveLinear</seealso>
-public class FuncMoveLinear : BaseToggle
+public partial class FuncMoveLinear : BaseToggle
 {
-    /// <summary>What a <c>func_movelinear</c>'s <c>spawnflags</c> mean.</summary>
+    /// <summary>The <c>spawnflags</c> of a <c>func_movelinear</c>.</summary>
     [Flags]
     public enum SpawnFlag : uint
     {
@@ -102,8 +102,8 @@ public class FuncMoveLinear : BaseToggle
 
         MovesWithoutPushing = KeyValues.GetBooleanProperty("movewithoutpushingblockers");
 
-        soundStart = NonEmpty(KeyValues.GetStringProperty("startsound"));
-        soundStop = NonEmpty(KeyValues.GetStringProperty("stopsound"));
+        soundStart = KeyValues.GetNonEmptyStringProperty("startsound");
+        soundStop = KeyValues.GetNonEmptyStringProperty("stopsound");
 
         foreach (var sound in (string?[])[soundStart, soundStop])
         {
@@ -290,6 +290,4 @@ public class FuncMoveLinear : BaseToggle
         // Setting off again cancels the stop sound an arrival just scheduled
         SetNextThink(-1f);
     }
-
-    private static string? NonEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 }

@@ -49,7 +49,7 @@ var destinationDir = Path.Combine(repositoryDir, target.DestinationDir);
 
 Converter.Test(target);
 
-var (latestSha, latestSchemaFile) = await GetLatestSchema();
+var (latestSha, latestSchemaFile) = await GetLatestSchema().ConfigureAwait(false);
 Console.WriteLine($"Using schema {SchemaRepository}@{latestSha}");
 
 var newDir = Path.Combine(Path.GetTempPath(), "SchemaConverter", target.Name, "new");
@@ -65,7 +65,7 @@ if (baselineDirArg != null)
 else if (target.GeneratedFrom.Length > 0)
 {
     baselineSha = target.GeneratedFrom;
-    var baselineSchemaFile = await GetSchemaAtCommit(baselineSha);
+    var baselineSchemaFile = await GetSchemaAtCommit(baselineSha).ConfigureAwait(false);
 
     if (baselineSchemaFile != null)
     {
@@ -87,7 +87,7 @@ var hasConflicts = MergeInto(destinationDir, baselineDir, newDir);
 if (!dryRun)
 {
     target.SetGeneratedFrom(latestSha);
-    Process.Start("dotnet", $"build \"{Path.Combine(repositoryDir, target.BuildProject)}\" /p:NoWarn=CA1812")?.WaitForExit();
+    await Process.RunAsync("dotnet", ["build", Path.Combine(repositoryDir, target.BuildProject), "/p:NoWarn=CA1812"]).ConfigureAwait(false);
 }
 
 return hasConflicts ? 1 : 0;
@@ -108,11 +108,11 @@ async Task<(string Sha, string File)> GetLatestSchema()
         {
             using var http = CreateHttpClient();
             var commitsUrl = $"https://api.github.com/repos/{SchemaRepository}/commits?path={SchemaPath}&per_page=1";
-            using var commits = JsonDocument.Parse(await http.GetStringAsync(commitsUrl));
+            using var commits = JsonDocument.Parse(await http.GetStringAsync(new Uri(commitsUrl)).ConfigureAwait(false));
             var sha = commits.RootElement[0].GetProperty("sha").GetString() ?? throw new InvalidDataException("Commit without sha");
 
-            var file = await GetSchemaAtCommit(sha) ?? throw new InvalidDataException($"Failed to download schema at {sha}");
-            File.WriteAllText(latestShaFile, sha);
+            var file = await GetSchemaAtCommit(sha).ConfigureAwait(false) ?? throw new InvalidDataException($"Failed to download schema at {sha}");
+            await File.WriteAllTextAsync(latestShaFile, sha).ConfigureAwait(false);
             return (sha, file);
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
@@ -126,7 +126,7 @@ async Task<(string Sha, string File)> GetLatestSchema()
         throw new InvalidOperationException("No saved schema to fall back to, run once with network access.");
     }
 
-    var savedSha = File.ReadAllText(latestShaFile).Trim();
+    var savedSha = (await File.ReadAllTextAsync(latestShaFile).ConfigureAwait(false)).Trim();
     return (savedSha, CachedSchemaFile(savedSha));
 }
 
@@ -146,10 +146,10 @@ async Task<string?> GetSchemaAtCommit(string sha)
     try
     {
         using var http = CreateHttpClient();
-        var content = await http.GetByteArrayAsync($"https://raw.githubusercontent.com/{SchemaRepository}/{sha}/{SchemaPath}");
+        var content = await http.GetByteArrayAsync(new Uri($"https://raw.githubusercontent.com/{SchemaRepository}/{sha}/{SchemaPath}")).ConfigureAwait(false);
 
         Directory.CreateDirectory(cacheDir);
-        File.WriteAllBytes(file, content);
+        await File.WriteAllBytesAsync(file, content).ConfigureAwait(false);
         return file;
     }
     catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
@@ -304,28 +304,22 @@ static (string Text, bool Conflicted) MergeText(string current, string baseline,
         File.WriteAllText(baseFile, baseline);
         File.WriteAllText(newFile, generated);
 
-        var startInfo = new ProcessStartInfo("git")
-        {
-            RedirectStandardOutput = true,
-            UseShellExecute = false,
-        };
+        string[] arguments = ["merge-file", "-p", "-L", "manual", "-L", "previous schema", "-L", "new schema", currentFile, baseFile, newFile];
+        var result = Process.RunAndCaptureText("git", arguments);
+        var exitCode = result.ExitStatus.ExitCode;
 
-        foreach (var argument in (string[])["merge-file", "-p", "-L", "manual", "-L", "previous schema", "-L", "new schema", currentFile, baseFile, newFile])
+        if (result.StandardError.Length > 0)
         {
-            startInfo.ArgumentList.Add(argument);
+            Console.Error.Write(result.StandardError);
         }
-
-        using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start git");
-        var output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit();
 
         // git merge-file exits with the number of conflicts, negative on errors
-        if (process.ExitCode < 0)
+        if (exitCode < 0)
         {
-            throw new InvalidOperationException($"git merge-file failed with {process.ExitCode}");
+            throw new InvalidOperationException($"git merge-file failed with {exitCode}");
         }
 
-        return (output, process.ExitCode > 0);
+        return (result.StandardOutput, exitCode > 0);
     }
     finally
     {
@@ -488,15 +482,15 @@ abstract partial class SchemaTarget
 abstract record SchemaType(string Name);
 
 /// <param name="Defaults">The schema default of each field by name, from MGetKV3ClassDefaults.</param>
-record SchemaClass(string Name, string? Parent, List<SchemaField> Fields, Dictionary<string, JsonElement> Defaults) : SchemaType(Name);
+sealed record SchemaClass(string Name, string? Parent, List<SchemaField> Fields, Dictionary<string, JsonElement> Defaults) : SchemaType(Name);
 
-record SchemaEnum(string Name, string BaseType, List<(string Name, long Value)> Members) : SchemaType(Name);
+sealed record SchemaEnum(string Name, string BaseType, List<(string Name, long Value)> Members) : SchemaType(Name);
 
 /// <param name="Type">The outer type name, e.g. CUtlVector.</param>
 /// <param name="Args">The template arguments as declared in C++, e.g. "int16, 5".</param>
-record SchemaField(string Type, string? Args, string Name);
+sealed record SchemaField(string Type, string? Args, string Name);
 
-class Schema
+sealed class Schema
 {
     public required List<SchemaType> Types { get; init; }
 
@@ -615,7 +609,7 @@ class Schema
     }
 }
 
-class Converter
+sealed class Converter
 {
     private readonly SchemaTarget target;
     private readonly HashSet<string> enumTypes = [];
@@ -623,7 +617,7 @@ class Converter
     private readonly Dictionary<string, string?> classHierarchies = [];
     private readonly Dictionary<string, HashSet<string>> ownPropertyNames = [];
 
-    // Properties of each class and of the classes deriving from it, which a nested type must not share a name with
+    // Property names of each class and of the classes deriving from it. A nested type must not share a name with them
     private readonly Dictionary<string, HashSet<string>> propertyNames = [];
 
     private static readonly HashSet<string> MatchingTypes =
@@ -789,7 +783,7 @@ class Converter
         {
             var cleanPart = part;
 
-            if (cleanPart.StartsWith('C') && cleanPart.Length > 1 && char.IsUpper(cleanPart[1]))
+            if (cleanPart.StartsWith('C', StringComparison.Ordinal) && cleanPart.Length > 1 && char.IsUpper(cleanPart[1]))
             {
                 cleanPart = cleanPart[1..];
             }
@@ -969,7 +963,7 @@ class Converter
 
                 var components = value.EnumerateArray().Select(c => c.GetDouble()).ToArray();
                 var isIdentity = csType == "Quaternion" && components is [0, 0, 0, 1];
-                if (components.All(c => c == 0) || isIdentity)
+                if (!components.AsSpan().ContainsAnyExcept(0.0) || isIdentity)
                 {
                     return string.Empty;
                 }

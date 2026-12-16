@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Globalization;
 using System.Reflection;
 using SkiaSharp;
@@ -6,49 +5,94 @@ using SkiaSharp;
 namespace ValveResourceFormat.IO;
 
 /// <summary>
-/// Generates placeholder textures for auto-generated physics surfaces.
+/// Generates placeholder textures for auto-generated physics surfaces, tools materials and entity volumes.
 /// </summary>
 internal static class MapAutoPhysTextureGenerator
 {
-    /// <summary>
-    /// Generates a texture with the surface name for auto physics.
-    /// </summary>
+    private const int TextureSize = 256;
+    private const float FontSize = 40f;
+    private const float MinimumFontSize = 24f;
+    private const float LineMargin = 16f;
+    private const float LineSpacing = 1.5f;
+
+    private static readonly SKTypeface Typeface = LoadTypeface();
+
     public static SKBitmap GenerateTexture(string surfaceName)
+        => GenerateTexture(surfaceName, new SKColor(52, 58, 90), SKColors.White);
+
+    /// <summary>
+    /// Generates the texture for a label, such as the name of a tools material, an entity volume or a set of collision layers.
+    /// </summary>
+    /// <param name="label">The label.</param>
+    /// <param name="backgroundOpacity">The alpha of the background. The text is always opaque.</param>
+    public static SKBitmap GenerateTexture(ToolsMaterials.TextureLabel label, float backgroundOpacity = 1f)
     {
-        using var fontStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("ValveResourceFormat.Utils.RobotoAscii.ttf");
-        using var typeface = SKTypeface.FromStream(fontStream);
+        var background = label.Background;
+        var text = label.Text;
+        var backgroundAlpha = (byte)MathF.Round(backgroundOpacity * 255f);
 
-        var backgroundColor = new SKColor(52, 58, 90);
-        var textColor = new SKColor(69, 143, 255);
+        return GenerateTexture(label.Name, new SKColor(background.R, background.G, background.B, backgroundAlpha), new SKColor(text.R, text.G, text.B));
+    }
 
-        var bitmap = new SKBitmap(128, 128);
-        using var canvas = new SKCanvas(bitmap);
-        canvas.Clear(backgroundColor);
+    private static SKTypeface LoadTypeface()
+    {
+        using var fontStream = Assembly.GetExecutingAssembly().GetManifestResourceStream("ValveResourceFormat.Utils.ManropeAscii.ttf");
+        using var fontData = SKData.Create(fontStream);
+        return SKTypeface.FromData(fontData);
+    }
 
-        using var font = new SKFont(typeface, size: 16);
+    // Underscores separate the words of the name
+    private static SKBitmap GenerateTexture(string name, SKColor backgroundColor, SKColor textColor)
+    {
+        using var font = new SKFont(Typeface, FontSize);
         using var textPaint = new SKPaint
         {
             Color = textColor,
             IsAntialias = true,
         };
 
-        var lines = BreakLines($"S2V\nAUTOPHYS\n{surfaceName.ToUpper(CultureInfo.InvariantCulture)}", font, textPaint, bitmap.Width);
+        var text = name.Replace('_', '\n').ToUpper(CultureInfo.InvariantCulture);
 
-        var metrics = font.Metrics;
-        var lineHeight = metrics.Bottom - metrics.Top;
-        var textHeight = lines.Count * lineHeight - metrics.Leading;
+        // A word wider than a line would be split, so the font shrinks until the widest one fits, down to a legible size
+        var lineWidth = TextureSize - LineMargin;
+        var widestWord = 0f;
 
-        var textX = bitmap.Width / 2;
-        var textY = -metrics.Top + (bitmap.Height - textHeight) / 2;
-
-        for (var i = 0; i < lines.Count; i++)
+        foreach (var wordRange in text.AsSpan().Split('\n'))
         {
-            if (i == 2)
-            {
-                textPaint.Color = SKColors.White;
-            }
+            widestWord = MathF.Max(widestWord, font.MeasureText(text.AsSpan(wordRange), textPaint));
+        }
 
-            var line = lines[i];
+        if (widestWord > lineWidth)
+        {
+            // Text width does not scale exactly with the font size, so a pixel of slack keeps the word on one line
+            font.Size = MathF.Max(MinimumFontSize, font.Size * (lineWidth - 1f) / widestWord);
+        }
+
+        var lines = BreakLines(text, font, textPaint, lineWidth);
+        var textHeight = GetTextHeight(font, lines.Count);
+        var maxTextHeight = TextureSize - LineMargin;
+
+        // Too many lines to fit shrink the font further
+        if (textHeight > maxTextHeight)
+        {
+            font.Size = MathF.Max(MinimumFontSize, font.Size * maxTextHeight / textHeight);
+            lines = BreakLines(text, font, textPaint, lineWidth);
+            textHeight = GetTextHeight(font, lines.Count);
+        }
+
+        var lineHeight = GetLineHeight(font);
+
+        // The text is uppercase only, so lines are centered on their cap height
+        var textX = TextureSize / 2;
+        var textY = font.Metrics.CapHeight + (TextureSize - textHeight) / 2;
+
+        // Unpremultiplied keeps the color of a translucent background
+        var bitmap = new SKBitmap(new SKImageInfo(TextureSize, TextureSize, SKColorType.Rgba8888, SKAlphaType.Unpremul));
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(backgroundColor);
+
+        foreach (var line in lines)
+        {
             canvas.DrawText(line, textX, textY, SKTextAlign.Center, font, textPaint);
             textY += lineHeight;
         }
@@ -56,56 +100,27 @@ internal static class MapAutoPhysTextureGenerator
         return bitmap;
     }
 
-    private static List<string> BreakLines(ReadOnlySpan<char> text, SKFont font, SKPaint paint, float width)
+    private static float GetLineHeight(SKFont font) => font.Metrics.CapHeight * LineSpacing;
+
+    private static float GetTextHeight(SKFont font, int lineCount)
+        => (lineCount - 1) * GetLineHeight(font) + font.Metrics.CapHeight;
+
+    // Each word goes on its own line, and a word too wide even at the smallest font size wraps where the line runs out
+    private static List<string> BreakLines(string text, SKFont font, SKPaint paint, float width)
     {
-        var breaks = SearchValues.Create([' ', '_']);
         var lines = new List<string>(6);
 
-        do
+        foreach (var wordRange in text.AsSpan().Split('\n'))
         {
-            var newLine = text.IndexOf('\n');
+            var rest = text.AsSpan(wordRange);
 
-            if (newLine > -1)
+            while (!rest.IsEmpty)
             {
-                // Since we only have 3 line breaks, assume left side is never gonna wrap
-                var left = text[..newLine];
-                lines.Add(left.ToString());
-
-                text = text[(newLine + 1)..];
-
-                continue;
+                var length = Math.Max(1, font.BreakText(rest, width, paint));
+                lines.Add(rest[..length].ToString());
+                rest = rest[length..];
             }
-
-            var lengthBreak = font.BreakText(text, width, paint);
-
-            if (lengthBreak < text.Length)
-            {
-                // Prefer splitting on underscores
-                newLine = text[..lengthBreak].LastIndexOfAny(breaks);
-
-                if (newLine > 0)
-                {
-                    lengthBreak = newLine;
-
-                    if (text.Length - lengthBreak > lengthBreak)
-                    {
-                        // If remaining text is longer than the current break, include underline on it
-                        lengthBreak = newLine + 1;
-                    }
-                }
-            }
-
-            if (lengthBreak == 0)
-            {
-                break;
-            }
-
-            var lastLine = text[..lengthBreak];
-            lines.Add(lastLine.ToString());
-
-            text = text[lengthBreak..];
         }
-        while (text.Length > 0);
 
         return lines;
     }

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -16,8 +17,10 @@ namespace ValveResourceFormat.ResourceTypes
         /// <summary>
         /// Represents a single entity with its properties and connections.
         /// </summary>
-        public class Entity : KVObject
+        public class Entity
         {
+            private readonly Dictionary<uint, (string? Name, KVObject Value)> PropertyTable = [];
+
             /// <summary>
             /// Gets the entity connections (outputs that fire inputs on other entities, part of the entity I/O system).
             /// </summary>
@@ -30,68 +33,128 @@ namespace ValveResourceFormat.ResourceTypes
             /// <summary>
             /// Gets the target name of the entity.
             /// </summary>
-            public string? TargetName => this.GetStringProperty("targetname");
+            public string? TargetName => GetStringProperty("targetname");
             /// <summary>
             /// Gets the target name of the entity with its name fixup markers removed, as the map spawns it.
             /// </summary>
             public string? FriendlyTargetName => TargetName is { } targetName ? ApplyNameFixup(targetName, string.Empty, string.Empty) : null;
 
             /// <summary>
-            /// Gets a Vector2 property value by name.
+            /// Gets the number of properties.
             /// </summary>
-            /// <param name="name">The property name.</param>
-            /// <param name="defaultValue">The default value to return if the property is not found.</param>
-            /// <returns>The Vector2 property value or the default value.</returns>
-            public Vector2 GetVector2Property(string name, Vector2 defaultValue = default)
+            public int Count => PropertyTable.Count;
+
+            /// <summary>
+            /// Gets the properties as name and value pairs. A property read from a hash is named by <see cref="StringToken.GetBuiltInString"/>.
+            /// </summary>
+            public IEnumerable<KeyValuePair<string, KVObject>> Properties
             {
-                if (!TryGetValue(name, out var value))
+                get
                 {
-                    return defaultValue;
-                }
-
-                if (value != null && value.ValueType != KVValueType.Null)
-                {
-                    if (value.ValueType is KVValueType.Collection or KVValueType.Array)
+                    foreach (var (token, (name, value)) in PropertyTable)
                     {
-                        return value.ToVector2();
-                    }
-
-                    if (value.ValueType == KVValueType.String)
-                    {
-                        return EntityTransformHelper.TryParseVector2((string)value, out var parsed) ? parsed : defaultValue;
+                        yield return new(name ?? StringToken.GetBuiltInString(token), value);
                     }
                 }
-
-                return defaultValue;
             }
 
             /// <summary>
-            /// Gets a Vector3 property value by name.
+            /// Gets or sets a property value. Names are case insensitive.
             /// </summary>
             /// <param name="name">The property name.</param>
-            /// <param name="defaultValue">The default value to return if the property is not found.</param>
-            /// <returns>The Vector3 property value or the default value.</returns>
-            public Vector3 GetVector3Property(string name, Vector3 defaultValue = default)
+            public KVObject this[string name]
             {
-                if (!TryGetValue(name, out var value))
+                get => PropertyTable[StringToken.Get(name)].Value;
+                set => PropertyTable[StringToken.Get(name)] = (name, value);
+            }
+
+            internal void Set(uint token, string? name, KVObject value) => PropertyTable[token] = (name, value);
+
+            /// <summary>
+            /// Checks whether a property exists.
+            /// </summary>
+            /// <param name="name">The property name.</param>
+            public bool ContainsKey(string name) => PropertyTable.ContainsKey(StringToken.Get(name));
+
+            /// <summary>
+            /// Gets a property value.
+            /// </summary>
+            /// <param name="name">The property name.</param>
+            /// <param name="value">The value when the property exists.</param>
+            /// <returns>Whether the property exists.</returns>
+            public bool TryGetValue(string name, [MaybeNullWhen(false)] out KVObject value)
+            {
+                if (PropertyTable.TryGetValue(StringToken.Get(name), out var property))
+                {
+                    value = property.Value;
+                    return true;
+                }
+
+                value = null;
+                return false;
+            }
+
+            private bool TryGetScalar(string name, [MaybeNullWhen(false)] out KVObject value)
+                => TryGetValue(name, out value) && !KVObjectExtensions.IsBlankText(value);
+
+            /// <inheritdoc cref="KVObjectExtensions.GetStringProperty"/>
+            public string GetStringProperty(string name, string? defaultValue = null)
+                => TryGetValue(name, out var value) ? value.ToStringOrDefault(defaultValue) : defaultValue!;
+
+            /// <inheritdoc cref="KVObjectExtensions.GetNonEmptyStringProperty"/>
+            public string? GetNonEmptyStringProperty(string name)
+                => GetStringProperty(name) is { Length: > 0 } value ? value : null;
+
+            /// <inheritdoc cref="KVObjectExtensions.GetInt32Property"/>
+            public int GetInt32Property(string name, int defaultValue = 0)
+                => TryGetValue(name, out var value) ? value.ToInt32OrDefault(defaultValue) : defaultValue;
+
+            /// <inheritdoc cref="KVObjectExtensions.GetIntegerProperty"/>
+            public long GetIntegerProperty(string name, long defaultValue = 0)
+                => TryGetValue(name, out var value) ? value.ToInt64OrDefault(defaultValue) : defaultValue;
+
+            /// <inheritdoc cref="KVObjectExtensions.GetUInt32Property"/>
+            public uint GetUInt32Property(string name, uint defaultValue = 0)
+                => TryGetScalar(name, out var value) ? (uint)value : defaultValue;
+
+            /// <inheritdoc cref="KVObjectExtensions.GetFloatProperty"/>
+            public float GetFloatProperty(string name, float defaultValue = 0)
+                => TryGetValue(name, out var value) ? value.ToFloatOrDefault(defaultValue) : defaultValue;
+
+            /// <inheritdoc cref="KVObjectExtensions.GetNullableFloatProperty"/>
+            public float? GetNullableFloatProperty(string name)
+                => TryGetScalar(name, out var value) ? value.ToFloatOrDefault() : null;
+
+            /// <inheritdoc cref="KVObjectExtensions.GetDoubleProperty"/>
+            public double GetDoubleProperty(string name, double defaultValue = 0)
+                => TryGetScalar(name, out var value) ? (double)value : defaultValue;
+
+            /// <inheritdoc cref="KVObjectExtensions.GetBooleanProperty"/>
+            public bool GetBooleanProperty(string name, bool defaultValue = false)
+                => TryGetValue(name, out var value) ? value.ToBooleanOrDefault(defaultValue) : defaultValue;
+
+            /// <inheritdoc cref="KVObjectExtensions.GetVector2Property"/>
+            public Vector2 GetVector2Property(string name, Vector2 defaultValue = default)
+                => TryGetValue(name, out var value) ? value.ToVector2OrDefault(defaultValue) : defaultValue;
+
+            /// <inheritdoc cref="KVObjectExtensions.GetVector3Property"/>
+            public Vector3 GetVector3Property(string name, Vector3 defaultValue = default)
+                => TryGetValue(name, out var value) ? value.ToVector3OrDefault(defaultValue) : defaultValue;
+
+            /// <summary>
+            /// Gets a Color32 property value.
+            /// </summary>
+            /// <param name="key">The property name.</param>
+            /// <param name="defaultValue">The color where the property is missing.</param>
+            /// <returns>The color, <paramref name="defaultValue"/> if the property is missing, or black if it cannot be read.</returns>
+            public Color32 GetColor32(string key, Color32 defaultValue)
+            {
+                if (!TryGetValue(key, out var value) || value == null)
                 {
                     return defaultValue;
                 }
 
-                if (value != null && value.ValueType != KVValueType.Null)
-                {
-                    if (value.ValueType is KVValueType.Collection or KVValueType.Array)
-                    {
-                        return value.ToVector3();
-                    }
-
-                    if (value.ValueType == KVValueType.String)
-                    {
-                        return EntityTransformHelper.TryParseVector3((string)value, out var parsed) ? parsed : defaultValue;
-                    }
-                }
-
-                return defaultValue;
+                return value.ToColor32() ?? new Color32(0, 0, 0);
             }
 
             /// <summary>
@@ -101,9 +164,17 @@ namespace ValveResourceFormat.ResourceTypes
             /// <returns>The normalized color vector (0-1 range).</returns>
             public Vector3 GetColor32Property(string key)
             {
-                var defaultColor = new Vector3(255f);
-                return GetVector3Property(key, defaultColor) / 255f;
+                var color = GetColor32(key, Color32.White);
+                return new Vector3(color.R, color.G, color.B) / 255f;
             }
+
+            /// <summary>
+            /// Gets the alpha of a Color32 property, normalized to 0-1.
+            /// </summary>
+            /// <param name="key">The property name.</param>
+            /// <returns>The alpha, or 1 if the property has no alpha component.</returns>
+            public float GetColor32Alpha(string key)
+                => GetColor32(key, Color32.White).A / 255f;
 
             /// <summary>
             /// Gets the render tint as a colour plus alpha, from <c>rendercolor</c> and <c>renderamt</c>.
@@ -111,16 +182,11 @@ namespace ValveResourceFormat.ResourceTypes
             /// <returns>The tint, with each channel normalized to 0-1.</returns>
             public Vector4 GetRenderTint()
             {
-                // todo: rendercolor might sometimes be vec4, which holds renderamt
+                // A fourth rendercolor component is ignored, opacity only comes from renderamt
                 var color = GetColor32Property("rendercolor");
-                var amount = this.GetFloatProperty("renderamt", 1.0f);
+                var amount = unchecked((byte)GetInt32Property("renderamt", byte.MaxValue));
 
-                if (amount > 1f)
-                {
-                    amount /= 255f;
-                }
-
-                return new Vector4(color, amount);
+                return new Vector4(color, amount / 255f);
             }
 
             /// <summary>
@@ -211,7 +277,7 @@ namespace ValveResourceFormat.ResourceTypes
         /// <returns>An array of child entity lump names.</returns>
         public string[] GetChildEntityNames()
         {
-            return Data.GetArray<string>("m_childLumps")!;
+            return Data.GetArray<string>("m_childLumps");
         }
 
         /// <summary>
@@ -219,10 +285,9 @@ namespace ValveResourceFormat.ResourceTypes
         /// </summary>
         /// <returns>A list of entities.</returns>
         public List<Entity> GetEntities()
-            => Data.GetArray("m_entityKeyValues")
+            => [.. Data.GetArray("m_entityKeyValues")
                 .Select(ParseEntityProperties)
-                .OfType<Entity>()
-                .ToList();
+                .OfType<Entity>()];
 
         private Entity? ParseEntityProperties(KVObject entityKv)
         {
@@ -235,7 +300,7 @@ namespace ValveResourceFormat.ResourceTypes
             }
             else
             {
-                entity = ParseEntityProperties(entityKv.GetArray<byte>("m_keyValuesData")!);
+                entity = ParseEntityProperties(entityKv.GetArray<byte>("m_keyValuesData"));
             }
 
             // are there any kinds of valid entities which don't contain a classname?
@@ -293,9 +358,6 @@ namespace ValveResourceFormat.ResourceTypes
             return entity;
         }
 
-        // TODO: Keep the original casing once entity property lookups are case-insensitive
-        private static string ToPropertyKey(string name) => name.ToLowerInvariant();
-
         private static KVObject MakeColor32(byte[] bytes)
             => KVObject.PackedArray(Array.ConvertAll(bytes, static b => (long)b));
 
@@ -313,8 +375,7 @@ namespace ValveResourceFormat.ResourceTypes
 
             foreach (var child in values.Children)
             {
-                StringToken.Store(child.Key);
-                entity.Add(ToPropertyKey(child.Key), child.Value);
+                entity.Set(StringToken.Store(child.Key), child.Key, child.Value);
             }
         }
 
@@ -338,7 +399,7 @@ namespace ValveResourceFormat.ResourceTypes
             {
                 var type = (EntityFieldType)dataReader.ReadUInt32();
 
-                KVObject entityProperty = type switch
+                var entityProperty = type switch
                 {
                     EntityFieldType.Boolean => dataReader.ReadBoolean(),
                     EntityFieldType.Float => (double)dataReader.ReadSingle(),
@@ -356,8 +417,7 @@ namespace ValveResourceFormat.ResourceTypes
                 // ignore CEntityKeyValues attributes
                 if (keyName == null)
                 {
-                    keyName = ToPropertyKey(StringToken.GetKnownString(keyHash));
-                    entity.Add(keyName, entityProperty);
+                    entity.Set(keyHash, null, entityProperty);
                 }
                 else
                 {
@@ -406,7 +466,7 @@ namespace ValveResourceFormat.ResourceTypes
             {
                 builder.AppendLine(CultureInfo.InvariantCulture, $"===={index++}====");
 
-                foreach (var property in entity.Children)
+                foreach (var property in entity.Properties)
                 {
                     var value = StringifyValue(property.Value, valueStream);
 
@@ -474,7 +534,6 @@ namespace ValveResourceFormat.ResourceTypes
         /// <returns>An FGD-formatted string containing entity class definitions.</returns>
         public string ToForgeGameData()
         {
-            var knownKeys = StringToken.InvertedTable;
             var uniqueEntityProperties = new Dictionary<string, HashSet<(string Name, KVValueType Type)>>();
             var uniqueEntityConnections = new Dictionary<string, HashSet<string>>();
             var brushEntities = new HashSet<string>();
@@ -493,9 +552,9 @@ namespace ValveResourceFormat.ResourceTypes
                     uniqueEntityProperties.Add(classname, entityProperties);
                 }
 
-                foreach (var property in entity.Children)
+                foreach (var property in entity.Properties)
                 {
-                    var key = property.Key;
+                    var key = property.Key.ToLowerInvariant();
 
                     if (key is "hammeruniqueid" or "classname" or "angles" or "scales" or "origin")
                     {
@@ -572,7 +631,7 @@ namespace ValveResourceFormat.ResourceTypes
                 {
                     builder.AppendLine();
 
-                    foreach (var connection in entityConnections.OrderBy(x => x))
+                    foreach (var connection in entityConnections.Order())
                     {
                         // TODO: Inputs?
                         builder.AppendLine(CultureInfo.InvariantCulture, $"\toutput {connection}(void) : \"\"");
@@ -707,11 +766,12 @@ namespace ValveResourceFormat.ResourceTypes
         /// Compares an entity targetname against a target string that may contain wildcards.
         /// Letters compare ignoring ASCII case only, and there is no escape character.
         /// </summary>
-        /// <param name="pattern">Targetname to match against, may contain wildcards: `*` and `?` (e.g. <c>door_*</c>).</param>
+        /// <param name="pattern">Targetname to match against, may contain wildcards: `*`, and `?` only in a pattern that also has a `*` (e.g. <c>door_*</c>).</param>
         /// <param name="targetName">Entity targetname.</param>
         /// <returns>Whether the targetname matches.</returns>
         public static bool EntityNameMatches(string pattern, string targetName)
         {
+            var hasWildcards = pattern.Contains('*', StringComparison.Ordinal);
             var patternIndex = 0;
             var nameIndex = 0;
             var starIndex = -1;
@@ -735,7 +795,7 @@ namespace ValveResourceFormat.ResourceTypes
                     starNameIndex = nameIndex;
                 }
                 else if (patternIndex < pattern.Length
-                    && (pattern[patternIndex] == '?' || ToUpperAscii(pattern[patternIndex]) == ToUpperAscii(targetName[nameIndex])))
+                    && ((hasWildcards && pattern[patternIndex] == '?') || ToUpperAscii(pattern[patternIndex]) == ToUpperAscii(targetName[nameIndex])))
                 {
                     patternIndex++;
                     nameIndex++;

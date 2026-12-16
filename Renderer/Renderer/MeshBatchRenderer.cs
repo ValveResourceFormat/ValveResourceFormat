@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using OpenTK.Graphics.OpenGL;
-using ValveResourceFormat.Renderer.World;
 
 namespace ValveResourceFormat.Renderer
 {
@@ -16,7 +16,7 @@ namespace ValveResourceFormat.Renderer
 #if DEBUG
         [DebuggerDisplay("{Node.DebugName,nq}")]
 #endif
-        public readonly record struct Request(RenderableMesh Mesh, DrawCall? Call, float DistanceFromCamera, int RenderOrder, SceneNode Node);
+        public readonly record struct Request(RenderableMesh Mesh, DrawCall? Call, float DistanceFromCamera, int RenderOrder, SceneNode Node, bool Interior = false);
         record struct BatchRequest(RenderableMesh Mesh, DrawCall Call, SceneNode Node);
 
         /// <summary>Compares two requests by shader pipeline sort ID, placing custom-render nodes at the boundary.</summary>
@@ -44,13 +44,25 @@ namespace ValveResourceFormat.Renderer
             return a.RenderOrder - b.RenderOrder;
         }
 
-        /// <summary>Compares two requests by distance from camera, furthest first (back-to-front), with ties in a stable order.</summary>
+        /// <summary>
+        /// Compares two requests by distance from camera in hundredths of a unit, furthest first (back-to-front).
+        /// Ties are ordered by material, then in a stable order.
+        /// </summary>
         public static int CompareCameraDistance(Request a, Request b)
         {
-            var byDistance = b.DistanceFromCamera.CompareTo(a.DistanceFromCamera);
+            var byDistance = DistanceSortKey(b).CompareTo(DistanceSortKey(a));
             if (byDistance != 0)
             {
                 return byDistance;
+            }
+
+            if (a.Call != null && b.Call != null)
+            {
+                var byMaterial = a.Call.Material.SortId.CompareTo(b.Call.Material.SortId);
+                if (byMaterial != 0)
+                {
+                    return byMaterial;
+                }
             }
 
             var byNode = a.Node.Id.CompareTo(b.Node.Id);
@@ -67,6 +79,8 @@ namespace ValveResourceFormat.Renderer
 
             return a.Call.Index.CompareTo(b.Call.Index);
         }
+
+        private static int DistanceSortKey(Request request) => (int)MathF.Min(request.DistanceFromCamera * 100f, int.MaxValue);
 
         /// <summary>Compares two requests by draw stage first, then by shader program sort ID.</summary>
         public static int CompareStageThenProgram(Request a, Request b)
@@ -93,7 +107,11 @@ namespace ValveResourceFormat.Renderer
         /// <summary>Sorts requests according to the active render pass and issues all draw calls.</summary>
         /// <param name="requests">Draw call requests to process.</param>
         /// <param name="context">Render context describing the current pass and scene state.</param>
-        public static void Render(List<Request> requests, Scene.RenderContext context)
+        /// <param name="staticCount">
+        /// For the translucent pass, the number of leading requests that come from static nodes.
+        /// They are sorted and drawn before the rest, which are sorted on their own.
+        /// </param>
+        public static void Render(List<Request> requests, Scene.RenderContext context, int staticCount = 0)
         {
             // Material-ignoring replacement shaders draw without applying render state, so a scope
             // latches the pass baseline for them.
@@ -115,7 +133,9 @@ namespace ValveResourceFormat.Renderer
             }
             else if (context.RenderPass == RenderPass.Translucent)
             {
-                requests.Sort(CompareCameraDistance);
+                var span = CollectionsMarshal.AsSpan(requests);
+                span[..staticCount].Sort(CompareCameraDistance);
+                span[staticCount..].Sort(CompareCameraDistance);
             }
 
             BindReservedTextures(context);
@@ -136,7 +156,6 @@ namespace ValveResourceFormat.Renderer
 
         private ref struct Uniforms
         {
-            public int MeshId = -1;
             public int ShaderId = -1;
             public int ShaderProgramId = -1;
 
@@ -149,26 +168,31 @@ namespace ValveResourceFormat.Renderer
         }
 
         /// <summary>Picks the program a draw runs with: the pass's replacement shader, the material's mode for this pass, or the material's own.</summary>
-        private static Shader ResolveShader(Scene.RenderContext context, RenderableMesh mesh, RenderMaterial material)
+        private static Shader ResolveShader(Scene.RenderContext context, RenderableMesh mesh, RenderMaterial material, bool interior)
         {
             if (context.ReplacementShader is { } replacement)
             {
-                return replacement.WithSkinning(mesh.ActiveSkinning).WithAlphaTest(material.IsAlphaTest).WithMorph(material.Shader);
+                return replacement.WithSkinning(mesh.ActiveSkinning).WithAlphaTest(material.IsAlphaTest).WithMorph(mesh.FlexStateManager != null);
+            }
+
+            if (context.Layer == RenderLayer.BloomAmount)
+            {
+                return material.Shader.BloomAmountMode ?? material.Shader;
             }
 
             if (context.DepthOnlyShader is { } depthOnly)
             {
                 return material.Shader.DepthMode
-                    ?? depthOnly.WithSkinning(mesh.ActiveSkinning).WithAlphaTest(material.IsAlphaTest).WithMorph(material.Shader);
+                    ?? depthOnly.WithSkinning(mesh.ActiveSkinning).WithAlphaTest(material.IsAlphaTest).WithMorph(mesh.FlexStateManager != null);
             }
 
             if (context.OverdrawShader is { } overdraw)
             {
                 return material.Shader.OverdrawMode
-                    ?? overdraw.WithSkinning(mesh.ActiveSkinning).WithAlphaTest(material.IsAlphaTest);
+                    ?? overdraw.WithSkinning(mesh.ActiveSkinning).WithAlphaTest(material.IsAlphaTest).WithMorph(mesh.FlexStateManager != null);
             }
 
-            return material.Shader;
+            return interior ? material.Shader.InteriorMode ?? material.Shader : material.Shader;
         }
 
         private static void DrawBatch(List<Request> requests, Scene.RenderContext context)
@@ -176,6 +200,7 @@ namespace ValveResourceFormat.Renderer
             var vao = -1;
             Shader? shader = null;
             RenderMaterial? material = null;
+            RenderAttributes? attributes = null;
             Uniforms uniforms = new();
             Config config = new()
             {
@@ -214,9 +239,16 @@ namespace ValveResourceFormat.Renderer
 
                 var requestMaterial = request.Call.Material;
 
-                var requestShader = ResolveShader(context, request.Mesh, requestMaterial);
+                var requestShader = ResolveShader(context, request.Mesh, requestMaterial, request.Interior);
+                var requestAttributes = request.Node.RenderAttributesOrNull;
 
-                if (material != requestMaterial || shader != requestShader)
+                // Passes that swap the shader have no use for the back faces, the translucent draw covers them
+                if (request.Interior && !requestShader.IsInteriorVariant)
+                {
+                    continue;
+                }
+
+                if (material != requestMaterial || shader != requestShader || attributes != requestAttributes)
                 {
                     counters.Count(Counter.MaterialChange);
 
@@ -232,7 +264,6 @@ namespace ValveResourceFormat.Renderer
 
                         if (shader.Name == "picking")
                         {
-                            uniforms.MeshId = shader.GetUniformLocation("meshId");
                             uniforms.ShaderId = shader.GetUniformLocation("shaderId");
                             uniforms.ShaderProgramId = shader.GetUniformLocation("shaderProgramId");
                         }
@@ -242,11 +273,11 @@ namespace ValveResourceFormat.Renderer
                         Debug.Assert(context.Scene.InstanceBufferGpu != null && context.Scene.TransformBufferGpu != null);
                         context.Scene.TransformBufferGpu.BindBufferBase();
                         context.Scene.InstanceBufferGpu.BindBufferBase();
-                        context.Scene.ObjectBufferGpu?.BindBufferBase();
                     }
 
                     material = requestMaterial;
-                    material.Render(shader, depthPass: context.DepthOnlyShader != null);
+                    attributes = requestAttributes;
+                    material.Render(shader, depthPass: context.DepthOnlyShader != null, attributes);
                 }
 
                 var requestVao = request.Call.GetVertexArrayObject();
@@ -260,7 +291,24 @@ namespace ValveResourceFormat.Renderer
                     counters.Count(Counter.VaoChange);
                 }
 
-                Draw(shader!, ref uniforms, ref config, new(request.Mesh, request.Call, request.Node));
+                var batchRequest = new BatchRequest(request.Mesh, request.Call, request.Node);
+
+                if (requestMaterial.WritesDepthBeforeBlending
+                    && context.RenderPass == RenderPass.Translucent
+                    && context.ReplacementShader == null
+                    && context.DepthOnlyShader == null)
+                {
+                    var renderState = GraphicsContext.RenderState;
+                    var materialState = requestMaterial.ComposeRenderState(renderState.CurrentPass);
+                    var depthOnlyState = materialState;
+                    depthOnlyState.ColorWriteMask = RsColorWriteEnableBits.None;
+
+                    renderState.Apply(in depthOnlyState);
+                    Draw(shader!, ref uniforms, ref config, batchRequest);
+                    renderState.Apply(in materialState);
+                }
+
+                Draw(shader!, ref uniforms, ref config, batchRequest);
             }
 
             if (vao > -1)
@@ -272,9 +320,8 @@ namespace ValveResourceFormat.Renderer
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void Draw(Shader shader, ref Uniforms uniforms, ref Config config, BatchRequest request)
         {
-            if (uniforms.MeshId != -1)
+            if (uniforms.ShaderId != -1)
             {
-                GL.ProgramUniform1((uint)shader.Program, uniforms.MeshId, (uint)request.Mesh.MeshIndex);
                 GL.ProgramUniform1((uint)shader.Program, uniforms.ShaderId, request.Call.Material.Shader.NameHash);
                 GL.ProgramUniform1((uint)shader.Program, uniforms.ShaderProgramId, (uint)request.Call.Material.Shader.Program);
             }

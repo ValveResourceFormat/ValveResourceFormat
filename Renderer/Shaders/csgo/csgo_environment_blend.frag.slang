@@ -6,6 +6,7 @@
 #define SUBSURFACE 0
 #define DIFFUSE_WRAP 0
 #define ANISO_CUBEMAP_WARP_OPTIONAL 0
+#define SNOW_GLINT 1
 
 #include "../common/surface_base_ps.slang"
 #include "../common/surface_shading.slang"
@@ -46,7 +47,7 @@ uniform sampler2D g_tNormal1;
     uniform int g_nDetailUVSet1 = -1; // -1=Inherit, 0=Biplanar, 1=UV1, 2=UV2
     uniform vec2 g_vDetailTexCoordScale1 = vec2(1.0);
     uniform float g_fDetailTextureNormalContrast1 = 1.0; // -2 .. 2
-    uniform float g_flDetailTexCoordRotation1 = 0.0;
+    uniform vec4 g_vDetailNormalXform_1 = vec4(1.0, 0.0, 0.0, 1.0);
 #endif
 
 uniform bool g_bMetalness1 = true;
@@ -68,7 +69,7 @@ uniform mat4 g_mTextureAdjust1;
 
 uniform int g_nUVSet1 = 1; // 0=Biplanar, 1=UV1, 2=UV2
 uniform vec2 g_vTexCoordScale1 = vec2(1.0);
-uniform float g_flTexCoordRotation1 = 0.0;
+uniform vec4 g_vNormalXform_1 = vec4(1.0, 0.0, 0.0, 1.0);
 
 // Material 2
 uniform sampler2D g_tColor2; // SrgbRead(true)
@@ -80,7 +81,7 @@ uniform sampler2D g_tNormal2;
     uniform int g_nDetailUVSet2 = -1;
     uniform vec2 g_vDetailTexCoordScale2 = vec2(1.0);
     uniform float g_fDetailTextureNormalContrast2 = 1.0;
-    uniform float g_flDetailTexCoordRotation2 = 0.0;
+    uniform vec4 g_vDetailNormalXform_2 = vec4(1.0, 0.0, 0.0, 1.0);
 #endif
 
 #if (F_SHARED_COLOR_OVERLAY == 1)
@@ -132,7 +133,7 @@ uniform vec3 g_vAmbientOcclusionLevels2 = vec3(0, 0.5, 1);
 
 uniform int g_nUVSet2 = 1;
 uniform vec2 g_vTexCoordScale2 = vec2(1.0);
-uniform float g_flTexCoordRotation2 = 0.0;
+uniform vec4 g_vNormalXform_2 = vec4(1.0, 0.0, 0.0, 1.0);
 
 uniform float g_flHeightMapScale2 = 1.0;
 uniform float g_flHeightMapZeroPoint2 = 0.5;
@@ -150,7 +151,7 @@ uniform mat4 g_mTextureAdjust2;
         uniform int g_nDetailUVSet3 = -1;
         uniform vec2 g_vDetailTexCoordScale3 = vec2(1.0);
         uniform float g_fDetailTextureNormalContrast3 = 1.0;
-        uniform float g_flDetailTexCoordRotation3 = 0.0;
+        uniform vec4 g_vDetailNormalXform_3 = vec4(1.0, 0.0, 0.0, 1.0);
     #endif
 
     uniform bool g_bMetalness3 = true;
@@ -166,7 +167,7 @@ uniform mat4 g_mTextureAdjust2;
 
     uniform int g_nUVSet3 = 1;
     uniform vec2 g_vTexCoordScale3 = vec2(1.0);
-    uniform float g_flTexCoordRotation3 = 0.0;
+    uniform vec4 g_vNormalXform_3 = vec4(1.0, 0.0, 0.0, 1.0);
 
     uniform float g_flHeightMapScale3 = 1.0;
     uniform float g_flHeightMapZeroPoint3 = 0.5;
@@ -221,6 +222,15 @@ uniform float g_flMetalnessReplace2 = 1.0;
 
 uniform float g_flBlendSoftnessDistanceModifierStrength = 1.0;
 
+uniform bool g_bSnowLayer1 = false;
+uniform bool g_bSnowLayer2 = false;
+uniform float g_flSnowGlintStrength1 = 1.0;
+uniform float g_flSnowGlintStrength2 = 1.0;
+#if (F_ENABLE_LAYER_3 == 1)
+    uniform bool g_bSnowLayer3 = false;
+    uniform float g_flSnowGlintStrength3 = 1.0;
+#endif
+
 uniform float g_flBlendSoftness2 = 0.01;
 uniform float g_flUnderlyingHeightMapInfluence2 = 1.0;
 uniform float g_flMaskWithHeight2 = 0.0;
@@ -246,6 +256,41 @@ uniform float g_vFacingDirectionMaskSoftness2 = 0.1;
 
 // The dielectric reflectance the specular color is built from. Wetness pulls it toward water.
 uniform float g_flReflectance = 0.04;
+
+/* Expressions
+uniform float g_flDetailTexCoordRotation1 = 0.0;
+uniform float g_fTextureColorContrast1 = 1.0;
+uniform float g_fTextureColorSaturation1 = 1.0;
+uniform float g_fTextureColorBrightness1 = 1.0;
+uniform vec3 g_vTextureColorTint1 = vec3(1.0);
+uniform float g_flTexCoordRotation1 = 0.0;
+uniform float g_flDetailTexCoordRotation2 = 0.0;
+uniform float g_flTexCoordRotation2 = 0.0;
+uniform float g_fTextureColorContrast2 = 1.0;
+uniform float g_fTextureColorSaturation2 = 1.0;
+uniform float g_fTextureColorBrightness2 = 1.0;
+uniform vec3 g_vTextureColorTint2 = vec3(1.0);
+uniform float g_flDetailTexCoordRotation3 = 0.0;
+uniform float g_flTexCoordRotation3 = 0.0;
+uniform float g_fTextureColorContrast3 = 1.0;
+uniform float g_fTextureColorSaturation3 = 1.0;
+uniform float g_fTextureColorBrightness3 = 1.0;
+uniform vec3 g_vTextureColorTint3 = vec3(1.0);
+
+g_mTextureColorAdjust1 = TextureColorAdjust(g_vTextureColorTint1, float3(g_fTextureColorContrast1, g_fTextureColorSaturation1, g_fTextureColorBrightness1), g_tColor1);
+g_mTextureAdjust1 = MatrixColorCorrect2(float3(g_fTextureColorContrast1, g_fTextureColorSaturation1, g_fTextureColorBrightness1), TextureAverageColor(g_tColor1));
+g_mTextureColorAdjust2 = TextureColorAdjust(g_vTextureColorTint2, float3(g_fTextureColorContrast2, g_fTextureColorSaturation2, g_fTextureColorBrightness2), g_tColor2);
+g_mTextureAdjust2 = MatrixColorCorrect2(float3(g_fTextureColorContrast2, g_fTextureColorSaturation2, g_fTextureColorBrightness2), TextureAverageColor(g_tColor2));
+g_mTextureColorAdjust3 = TextureColorAdjust(g_vTextureColorTint3, float3(g_fTextureColorContrast3, g_fTextureColorSaturation3, g_fTextureColorBrightness3), g_tColor3);
+g_mTextureAdjust3 = MatrixColorCorrect2(float3(g_fTextureColorContrast3, g_fTextureColorSaturation3, g_fTextureColorBrightness3), TextureAverageColor(g_tColor3));
+
+g_vDetailNormalXform_1 = RotationMatrix2D(g_flDetailTexCoordRotation1);
+g_vNormalXform_1 = RotationMatrix2D(g_flTexCoordRotation1);
+g_vDetailNormalXform_2 = RotationMatrix2D(g_flDetailTexCoordRotation2);
+g_vNormalXform_2 = RotationMatrix2D(g_flTexCoordRotation2);
+g_vDetailNormalXform_3 = RotationMatrix2D(g_flDetailTexCoordRotation3);
+g_vNormalXform_3 = RotationMatrix2D(g_flTexCoordRotation3);
+*/
 
 // The layers composited so far
 struct LayerStack_t
@@ -274,6 +319,12 @@ struct LayerCombine_t
     float MetalnessReplace;
 };
 
+// A snow layer fades in over its height texture
+float SnowLayerMask(bool isSnow, float height)
+{
+    return isSnow ? saturate((height + 2.5) * 0.4) : 1.0;
+}
+
 float CombineMetalness(float lower, float upper, float weight, float combine, float replace)
 {
     return mix(lower * mix(1.0, upper * 2.0, weight * combine), upper, weight * replace);
@@ -293,12 +344,12 @@ void CompositeLayerStack(inout LayerStack_t stack, float occlusion, vec3 color, 
     stack.Height.a = metalness;
 }
 
-// What both upper layers need to weigh themselves against the layers below
+// Blend inputs shared by layers 2 and 3
 struct BlendState_t
 {
     bool NewBlending;
     float BlendFactor2;
-    float Paint3;       // Layer 3's blend factor before its facing direction, which reads the normal layer 2 leaves
+    float Paint3;       // Layer 3's blend factor before the facing direction mask, which reads the normal that layer 2 leaves
     vec3 PaintShares;
     float RangeSoftness1;
     float RangeSoftness2;
@@ -333,7 +384,7 @@ HeightLayer_t SampleLayer3(BiplanarFrame_t biplanar)
 #endif
 }
 
-// A detail texture that inherits its layer's UV set also tiles with the layer's scale, on top of its own
+// A detail texture that inherits the UV set of the layer is also scaled by the layer's texcoord scale, on top of the detail scale
 vec2 DetailInheritedScale(int detailUvSet, vec2 layerScale)
 {
     return (detailUvSet == -1) ? layerScale : vec2(1.0);
@@ -342,14 +393,14 @@ vec2 DetailInheritedScale(int detailUvSet, vec2 layerScale)
 vec3 GetLayerNormal1(HeightLayer_t layer, BiplanarFrame_t biplanar, MaterialProperties_t mat)
 {
     vec3 normalTs = LayerNormal(layer.EncodedNormal, g_tNormal1, g_nUVSet1, g_vTexCoordScale1,
-        g_fTextureNormalContrast1, g_flTexCoordRotation1, biplanar, mat.GeometricNormal, mat.Tangent, mat.Bitangent);
+        g_fTextureNormalContrast1, g_vNormalXform_1, biplanar, mat.GeometricNormal, mat.Tangent, mat.Bitangent);
 
 #if (F_DETAIL_NORMAL == 1)
     vec2 inheritedScale1 = DetailInheritedScale(g_nDetailUVSet1, g_vTexCoordScale1);
 
     normalTs = ApplyDetailNormal(normalTs, g_tNormalDetail1, DetailUvSet(g_nDetailUVSet1, g_nUVSet1),
         vDetailTexCoords * inheritedScale1, g_vDetailTexCoordScale1 * inheritedScale1, g_fDetailTextureNormalContrast1,
-        g_flDetailTexCoordRotation1, biplanar,
+        g_vDetailNormalXform_1, biplanar,
         mat.GeometricNormal, mat.Tangent, mat.Bitangent);
 #endif
 
@@ -359,14 +410,14 @@ vec3 GetLayerNormal1(HeightLayer_t layer, BiplanarFrame_t biplanar, MaterialProp
 vec3 GetLayerNormal2(HeightLayer_t layer, BiplanarFrame_t biplanar, MaterialProperties_t mat)
 {
     vec3 normalTs = LayerNormal(layer.EncodedNormal, g_tNormal2, g_nUVSet2, g_vTexCoordScale2,
-        g_fTextureNormalContrast2, g_flTexCoordRotation2, biplanar, mat.GeometricNormal, mat.Tangent, mat.Bitangent);
+        g_fTextureNormalContrast2, g_vNormalXform_2, biplanar, mat.GeometricNormal, mat.Tangent, mat.Bitangent);
 
 #if (F_DETAIL_NORMAL == 1)
     vec2 inheritedScale2 = DetailInheritedScale(g_nDetailUVSet2, g_vTexCoordScale2);
 
     normalTs = ApplyDetailNormal(normalTs, g_tNormalDetail2, DetailUvSet(g_nDetailUVSet2, g_nUVSet2),
         vTexCoord2.zw * inheritedScale2, g_vDetailTexCoordScale2 * inheritedScale2, g_fDetailTextureNormalContrast2,
-        g_flDetailTexCoordRotation2, biplanar,
+        g_vDetailNormalXform_2, biplanar,
         mat.GeometricNormal, mat.Tangent, mat.Bitangent);
 #endif
 
@@ -377,14 +428,14 @@ vec3 GetLayerNormal2(HeightLayer_t layer, BiplanarFrame_t biplanar, MaterialProp
 vec3 GetLayerNormal3(HeightLayer_t layer, BiplanarFrame_t biplanar, MaterialProperties_t mat)
 {
     vec3 normalTs = LayerNormal(layer.EncodedNormal, g_tNormal3, g_nUVSet3, g_vTexCoordScale3,
-        g_fTextureNormalContrast3, g_flTexCoordRotation3, biplanar, mat.GeometricNormal, mat.Tangent, mat.Bitangent);
+        g_fTextureNormalContrast3, g_vNormalXform_3, biplanar, mat.GeometricNormal, mat.Tangent, mat.Bitangent);
 
 #if (F_DETAIL_NORMAL == 1)
     vec2 inheritedScale3 = DetailInheritedScale(g_nDetailUVSet3, g_vTexCoordScale3);
 
     normalTs = ApplyDetailNormal(normalTs, g_tNormalDetail3, DetailUvSet(g_nDetailUVSet3, g_nUVSet3),
         vTexCoord3.zw * inheritedScale3, g_vDetailTexCoordScale3 * inheritedScale3, g_fDetailTextureNormalContrast3,
-        g_flDetailTexCoordRotation3, biplanar,
+        g_vDetailNormalXform_3, biplanar,
         mat.GeometricNormal, mat.Tangent, mat.Bitangent);
 #endif
 
@@ -436,8 +487,8 @@ LayerStack_t StartLayerStack(HeightLayer_t layer1, vec3 normalTs)
     stack.Occlusion = LayerOcclusion(layer1.Occlusion, g_vAmbientOcclusionLevels1);
 #endif
 
-    // Wetness height and darkening blend up the layers the way colour does. Without the new blending, wetness
-    // judges the layers' own heights instead.
+    // Wetness height and darkening are blended up the layers with the same weights as the color.
+    // Without the new blending, wetness judges the raw height of each layer instead.
     stack.WetHeight = WetnessHeight(layer1.Height.r, g_flHeightMapZeroPoint1, g_flHeightMapScale1);
     stack.RawHeight = WetnessHeightOld(layer1.Height.r, g_flHeightMapZeroPoint1, g_flHeightMapScale1);
     return stack;
@@ -460,6 +511,7 @@ void BlendLayer2(inout LayerStack_t stack, BlendState_t blend, HeightLayer_t lay
     float compositeWeight2;
     float weightBase2;
     float normalReplaceGate2 = 1.0;
+    float snowMask2 = SnowLayerMask(g_bSnowLayer2, layer2.Height.r);
 
     if (blend.NewBlending)
     {
@@ -468,9 +520,9 @@ void BlendLayer2(inout LayerStack_t stack, BlendState_t blend, HeightLayer_t lay
             g_flHeightMapZeroPoint2, g_flHeightMapScale2, softness2,
             g_flUnderlyingHeightMapInfluence2, g_flMaskWithHeight2);
 
-        weight2 = carry2.weight;
-        compositeWeight2 = weight2;
-        weightBase2 = 1.0 - weight2;
+        weight2 = carry2.weight * snowMask2;
+        compositeWeight2 = (carry2.weight > 0.05) ? weight2 : 0.0;
+        weightBase2 = 1.0 - compositeWeight2;
     }
     else
     {
@@ -483,11 +535,11 @@ void BlendLayer2(inout LayerStack_t stack, BlendState_t blend, HeightLayer_t lay
             vec2(g_flHeightMapZeroPoint1, g_flHeightMapZeroPoint2),
             blend.BlendFactor2, softnessBelow2, softness2, zeroShift2, g_flMaskWithHeight2);
 
-        weight2 = oldBlend.Weight;
+        weight2 = oldBlend.Weight * snowMask2;
         normalReplaceGate2 = GetOldNormalReplaceGate(oldBlend);
 
         // Layer 2 stays out of the composite until it is more than a trace
-        compositeWeight2 = (weight2 > 0.05) ? weight2 : 0.0;
+        compositeWeight2 = (oldBlend.Weight > 0.05) ? weight2 : 0.0;
         weightBase2 = 1.0 - compositeWeight2;
     }
 
@@ -578,6 +630,7 @@ void BlendLayer3(inout LayerStack_t stack, BlendState_t blend, HeightLayer_t lay
     OldBlend_t oldBlend3;
     float compositeWeight3;
     float normalReplaceGate3 = 1.0;
+    float snowMask3 = SnowLayerMask(g_bSnowLayer3, layer3.Height.r);
 
     if (blend.NewBlending)
     {
@@ -585,8 +638,8 @@ void BlendLayer3(inout LayerStack_t stack, BlendState_t blend, HeightLayer_t lay
             g_flHeightMapZeroPoint3, g_flHeightMapScale3, softness3,
             g_flUnderlyingHeightMapInfluence3, g_flMaskWithHeight3);
 
-        weight3 = carry3.weight;
-        compositeWeight3 = weight3;
+        weight3 = carry3.weight * snowMask3;
+        compositeWeight3 = (carry3.weight > 0.05) ? weight3 : 0.0;
     }
     else
     {
@@ -595,11 +648,11 @@ void BlendLayer3(inout LayerStack_t stack, BlendState_t blend, HeightLayer_t lay
         oldBlend3 = GetOldBlend3(oldBlend2, layer3.Height.r, g_flHeightMapScale3, g_flHeightMapZeroPoint3,
             blendFactor3, softness3, zeroShift3, g_flMaskWithHeight3);
 
-        weight3 = oldBlend3.Weight;
+        weight3 = oldBlend3.Weight * snowMask3;
         normalReplaceGate3 = GetOldNormalReplaceGate(oldBlend3);
 
         // Layer 3 stays out of the composite until it is more than a trace
-        compositeWeight3 = (weight3 > 0.05) ? weight3 : 0.0;
+        compositeWeight3 = (oldBlend3.Weight > 0.05) ? weight3 : 0.0;
     }
 
     vec3 color3 = layer3.Albedo;
@@ -610,8 +663,8 @@ void BlendLayer3(inout LayerStack_t stack, BlendState_t blend, HeightLayer_t lay
             g_vBorderLayerAmount3, g_bBorderTintMask3, F_BORDER_BLEND_MODE_3,
             F_BORDER_ROUGHNESS_3 == 1, g_fBorderRoughness3);
 
-        // Layer 3 decorates its seam against the composite below it, so both its height
-        // scale and its tint mask come from layers 1 and 2 blended together.
+        // The seam of layer 3 is drawn against the composite below it, so the height scale
+        // and the tint mask come from layers 1 and 2 blended together.
         float tintMask3 = mix(tintMaskBelow, layer3.TintMask, weight3);
 
         SeamFrame seam3 = GetSeamFrame(carry3.difference, blendFactor3,
@@ -678,7 +731,7 @@ float GetWetDarkening(float share2, float weight3)
 }
 
 #if (F_SHARED_COLOR_OVERLAY == 1)
-// How much of the overlay a layer takes with the previous blending: the layers it applies to, and the ones whose tint mask gates it
+// Overlay amount of a layer with the previous blending, from the layers the overlay applies to and the layers whose tint mask gates it
 float OldOverlayLayerAmount(float tintMask, int layer, float share)
 {
     float layerEnabled = float(g_nColorOverlayMode == 0 || g_nColorOverlayMode == layer);
@@ -758,7 +811,6 @@ void ApplyAlphaTest(inout MaterialProperties_t mat, HeightLayer_t layer1, vec2 t
 #endif
 }
 
-// Get material properties from two or three layers
 MaterialProperties_t GetMaterial(vec2 texCoord, vec3 vertexNormals)
 {
     MaterialProperties_t mat;
@@ -804,7 +856,20 @@ MaterialProperties_t GetMaterial(vec2 texCoord, vec3 vertexNormals)
         ApplyWetnessOld(mat, stack.RawHeight, vColorBlendValues.z, vColorBlendValues.w, GetWetDarkening(share2, weight3), reflectance);
     }
 
+    float snow1 = float(g_bSnowLayer1);
+    float snow2 = float(g_bSnowLayer2);
+    float snow = mix(snow1, snow2, (weight2 > 0.05) ? weight2 : 0.0);
+    float snowGlintStrength = mix(snow1 * g_flSnowGlintStrength1, snow2 * g_flSnowGlintStrength2, share2);
+#if (F_ENABLE_LAYER_3 == 1)
+    float snow3 = float(g_bSnowLayer3);
+    snow = mix(snow, snow3, (weight3 > 0.05) ? weight3 : 0.0);
+    snowGlintStrength = mix(snowGlintStrength, snow3 * g_flSnowGlintStrength3, weight3);
+#endif
+    ApplySnowGlint(mat, snowGlintStrength, reflectance);
+
     FinishHeightMaterial(mat, reflectance);
+
+    mat.SnowAmount = snow;
 
     return mat;
 }

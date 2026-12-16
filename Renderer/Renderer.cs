@@ -21,7 +21,7 @@ public class Renderer : ISceneHost
 {
     /// <summary>Draws into one scene for <see cref="DrawOverScenes"/>.</summary>
     /// <param name="context">The render context with the view state the scene was culled with.</param>
-    /// <param name="state">What the draw works with.</param>
+    /// <param name="state">The state passed through to the draw.</param>
     public delegate void OverSceneDraw<TState>(Scene.RenderContext context, ref TState state);
 
     /// <summary>
@@ -198,6 +198,11 @@ public class Renderer : ISceneHost
     public Framebuffer? BarnLightShadowBuffer { get; private set; }
 
     /// <summary>
+    /// Depth-only framebuffer atlas used for the shadows of the lights of the volumetric fog. Maps stay in it between frames.
+    /// </summary>
+    public Framebuffer? FogShadowBuffer { get; private set; }
+
+    /// <summary>
     /// Resolved (non-MSAA) scene color in rgba16f format, used for refraction, bloom input, and luminance computation.
     /// Filled by <see cref="GrabFramebufferCopy"/>.
     /// </summary>
@@ -234,13 +239,19 @@ public class Renderer : ISceneHost
     private bool waterEffectsMapIsNeutral;
 
     /// <summary>
-    /// HDR target the effects bloom layer draws into at a reduced resolution, which the bloom post
-    /// process adds in rather than the scene.
+    /// HDR target at a reduced resolution that the effects bloom layer draws into.
+    /// The bloom post process adds it in separately from the scene.
     /// </summary>
     public Framebuffer? EffectsBloomBuffer { get; private set; }
 
     /// <summary>Scene pixels per effects bloom texel along each axis.</summary>
     private const int EffectsBloomDownsample = 2;
+
+    /// <summary>
+    /// 8-bit target at the scene resolution holding the bloom amount that materials write per pixel, and 0 elsewhere,
+    /// which the bloom threshold reads.
+    /// </summary>
+    public Framebuffer? BloomAmountBuffer { get; private set; }
 
     /// <summary>
     /// When set, forces <see cref="ResolvedSceneDepth"/> to be refreshed this frame even if no material
@@ -249,8 +260,8 @@ public class Renderer : ISceneHost
     /// </summary>
     public bool ForceResolveSceneDepth { get; set; }
 
-    private readonly Shader[] histogramShaders = new Shader[2];
-    private readonly StorageBuffer[] histogramBuffers = new StorageBuffer[2];
+    // Set by the main scene pass for PostprocessRender, which runs after it with no render context
+    private bool MeterSceneLuminance;
 
     // Injected
     /// <summary>
@@ -291,6 +302,10 @@ public class Renderer : ISceneHost
 
     private readonly DepthPyramid depthPyramid;
 
+    private readonly ScreenSpaceAo screenSpaceAo;
+    private readonly Action<Framebuffer> computeScreenSpaceAo;
+    private bool screenSpaceAoComputed;
+
     private readonly List<Scene> scenes = [];
     private readonly Dictionary<Scene, SceneViewState> mainViewStates = [];
     private readonly Dictionary<Scene, SceneViewState> skyViewStates = [];
@@ -314,6 +329,9 @@ public class Renderer : ISceneHost
     private readonly ShadowAtlasRegion[] barnLightFaceRegions = new ShadowAtlasRegion[BarnLightConstants.MAX_BARN_LIGHT_FACES];
     private int barnLightFaceViewCount;
 
+    private SceneViewState? fogShadowState;
+    private readonly Frustum fogShadowFrustum = new();
+
     private readonly Dictionary<DepthOnlyBucket, List<MeshBatchRenderer.Request>> shadowCasterDraws = SceneViewState.CreateDepthOnlyBuckets();
 
     private readonly WorldFogInfo skyFog = new();
@@ -324,7 +342,7 @@ public class Renderer : ISceneHost
 
     private RenderSettings settings = new();
 
-    /// <summary>Gets the rendering toggles for all scenes, which each scene reads a copy of that is refreshed once per frame in <see cref="Update"/>.</summary>
+    /// <summary>Gets the rendering toggles for all scenes. Each scene reads a copy that is refreshed once per frame in <see cref="Update"/>.</summary>
     public ref RenderSettings Settings => ref settings;
 
     /// <summary>
@@ -363,6 +381,8 @@ public class Renderer : ISceneHost
         EntitySystem = new EntitySystem(rendererContext);
         EntitySystem.SpawnGroupManager.Host = this;
         depthPyramid = new DepthPyramid(rendererContext);
+        screenSpaceAo = new ScreenSpaceAo(rendererContext);
+        computeScreenSpaceAo = ComputeScreenSpaceAo;
 
         Scene.PhysicsWorld = EntitySystem.PhysicsWorld;
         scenes.Add(Scene);
@@ -667,13 +687,8 @@ public class Renderer : ISceneHost
             // the sun redraws them into
             var lightmapHoldsStatics = sunShadowBaked && !(Settings.StaticSunShadows && cascade <= scene.LightingInfo.LastStaticSunCascade);
 
-            // Casters marked to cast only into the lightmap stay out wherever it holds the sun shadows, even
-            // while the other statics add their detail
-            var skipFlags = sunShadowBaked ? ObjectTypeFlags.NoShadows | ObjectTypeFlags.NoSunShadows : ObjectTypeFlags.NoShadows;
-
-            // Statics the lightmap already shadows only add detail, so they draw the faces the camera sees
-            var (min, max) = state.CollectShadowCasters(frustum, includeStatic: includeBakedStatic || !lightmapHoldsStatics, skipFlags,
-                from.States[i].VisibilityBoxes, depthFitAxis, cullAggregatesOnGpu: true, staticFrontFacesOnly: sunShadowBaked);
+            var (min, max) = state.CollectShadowCasters(frustum, includeStatic: includeBakedStatic || !lightmapHoldsStatics,
+                from.States[i].VisibilityBoxes, depthFitAxis, cullAggregatesOnGpu: true, from.Camera);
 
             depthMin = MathF.Min(depthMin, min);
             depthMax = MathF.Max(depthMax, max);
@@ -693,20 +708,7 @@ public class Renderer : ISceneHost
                 continue;
             }
 
-            if (barnLightFaceViewCount == barnLightFaceViews.Count)
-            {
-                var states = new List<SceneViewState>(1);
-                states.Add(new SceneViewState(Scene, shadowCasters: true));
-
-                barnLightFaceViews.Add(new SceneView
-                {
-                    States = states,
-                    Camera = new Camera(),
-                    Fog = Scene.FogInfo,
-                });
-            }
-
-            var view = barnLightFaceViews[barnLightFaceViewCount];
+            var view = NextBarnLightFaceView();
 
             // A face keeps only its combined matrix
             view.Camera.SetViewProjection(Matrix4x4.Identity, caster.WorldToFrustum);
@@ -714,11 +716,38 @@ public class Renderer : ISceneHost
             // Static shadows of stationary lights are baked
             view.States[0].CollectShadowCasters(view.Camera.ViewFrustum,
                 includeStatic: caster.Light.DirectLight != SceneLight.DirectLightType.Stationary,
-                ObjectTypeFlags.NoShadows, Scene.VisibilityBoxes.PrepareSecondaryView(caster.Light.Position), Vector3.Zero, cullAggregatesOnGpu: false,
-                staticFrontFacesOnly: false);
+                Scene.VisibilityBoxes.PrepareSecondaryView(caster.Light.Position), Vector3.Zero, cullAggregatesOnGpu: false, Camera);
 
             barnLightFaceRegions[barnLightFaceViewCount++] = caster.Region;
         }
+
+        // Lights out of view at load get no faces, so prewarm draws every caster into the atlas once
+        if (Prewarming && Settings.EnableBarnLights && Scene.LightingInfo.HasShadowedLights
+            && barnLightFaceViewCount < barnLightFaceRegions.Length)
+        {
+            var view = NextBarnLightFaceView();
+            view.Camera.SetViewProjection(Matrix4x4.Identity, Camera.ViewProjectionMatrix);
+            view.States[0].CollectShadowCasters(noCullFrustum, includeStatic: true,
+                Scene.VisibilityBoxes.PrepareSecondaryView(Camera.Location), Vector3.Zero, cullAggregatesOnGpu: false, Camera);
+
+            var atlasSize = Scene.LightingInfo.BarnLightShadowAtlasSize;
+            barnLightFaceRegions[barnLightFaceViewCount++] = new ShadowAtlasRegion(0, 0, atlasSize, atlasSize);
+        }
+    }
+
+    private SceneView NextBarnLightFaceView()
+    {
+        if (barnLightFaceViewCount == barnLightFaceViews.Count)
+        {
+            barnLightFaceViews.Add(new SceneView
+            {
+                States = [new SceneViewState(Scene, shadowCasters: true)],
+                Camera = new Camera(),
+                Fog = Scene.FogInfo,
+            });
+        }
+
+        return barnLightFaceViews[barnLightFaceViewCount];
     }
 
     /// <summary>The frustum a view's CPU cull runs against, or <see langword="null"/> for the camera's own.</summary>
@@ -815,7 +844,7 @@ public class Renderer : ISceneHost
         scene.LightingInfo.AddEnvironmentMap(environmentMap);
         scene.LightingInfo.UseSceneBoundsForSunLightFrustum = true;
 
-        var sunForward = EntityTransformHelper.EulerAnglesToForwardDirection(new Vector3(DefaultSunAngles.X, DefaultSunAngles.Y, 0f));
+        var sunForward = EntityTransformHelper.EulerAnglesToForwardDirection(DefaultSunAngles.AsVector3());
         scene.LightingInfo.LightingData.SunDirection = new Vector4(-sunForward, scene.LightingInfo.GetSunMinRoughness());
         scene.LightingInfo.LightingData.SunColor =
             new Vector4(DefaultSunColor.AsVector3() * DefaultSunColor.W, 1f);
@@ -857,12 +886,6 @@ public class Renderer : ISceneHost
         depthDownsampleShader = Scene.RendererContext.ShaderLoader.LoadShader("depth_downsample");
         orderIndependentCompositeShader = Scene.RendererContext.ShaderLoader.LoadShader("oit_composite");
 
-        histogramShaders[0] = Scene.RendererContext.ShaderLoader.LoadShader("histogram");
-        histogramShaders[1] = Scene.RendererContext.ShaderLoader.LoadShader("histogram", ("D_HISTOGRAM_MODE", 1));
-
-        histogramBuffers[0] = StorageBuffer.Allocate<uint>(ReservedBufferSlots.BufferSlot15, "Histogram", 256, BufferUsage.GpuOnly);
-        histogramBuffers[1] = StorageBuffer.Allocate<uint>(ReservedBufferSlots.BufferSlot11, "HistogramReadback", 4, BufferUsage.Readback);
-
         ResolvedSceneColor = RenderTexture.Create(4, 4, ImageFormat.RGBA16161616F, nameof(ResolvedSceneColor));
         ResolvedSceneColor.SetFiltering(TextureMinFilter.Linear, TextureMagFilter.Linear);
         ResolvedSceneColor.SetWrapMode(RsTextureAddressMode.Clamp);
@@ -871,6 +894,8 @@ public class Renderer : ISceneHost
 
         Textures.Add(new(ReservedTextureSlots.SceneColor, "g_tSceneColor", ResolvedSceneColor));
         Textures.Add(new(ReservedTextureSlots.SceneDepth, "g_tSceneDepth", ResolvedSceneDepth));
+
+        SetScreenSpaceAoTexture(null);
 
         TranslucentDepthBuffer = Framebuffer.Prepare(nameof(TranslucentDepthBuffer), 4, 4, 0, null, ImageFormat.D32);
         TranslucentDepthBuffer.Initialize();
@@ -883,7 +908,7 @@ public class Renderer : ISceneHost
         WaterEffectsBuffer.Initialize();
         WaterEffectsBuffer.ClearColor = WaterEffectsNeutral;
 
-        WaterEffectsBuffer.SetColorSamplerState(TextureMinFilter.Linear, TextureMagFilter.Linear, RsTextureAddressMode.Border);
+        WaterEffectsBuffer.SetColorSamplerState(TextureMinFilter.Linear, TextureMagFilter.Linear, RsTextureAddressMode.Clamp);
         SetupWaterEffectsTexture();
 
         EffectsBloomBuffer = Framebuffer.Prepare(nameof(EffectsBloomBuffer), 4, 4, 0,
@@ -892,6 +917,11 @@ public class Renderer : ISceneHost
         EffectsBloomBuffer.ClearColor = new Color4(0f, 0f, 0f, 0f);
         EffectsBloomBuffer.SetColorSamplerState(TextureMinFilter.Linear, TextureMagFilter.Linear, RsTextureAddressMode.Clamp);
 
+        BloomAmountBuffer = Framebuffer.Prepare(nameof(BloomAmountBuffer), 4, 4, 0, ImageFormat.R8_UNORM, ImageFormat.D32);
+        BloomAmountBuffer.Initialize();
+        BloomAmountBuffer.ClearColor = new Color4(0f, 0f, 0f, 0f);
+        BloomAmountBuffer.SetColorSamplerState(TextureMinFilter.Nearest, TextureMagFilter.Nearest, RsTextureAddressMode.Clamp);
+
         depthPyramid.LoadShaders();
         depthPyramid.EnsureSize(256, 256);
     }
@@ -899,6 +929,7 @@ public class Renderer : ISceneHost
     /// <summary>Slots out of <see cref="MaterialLoader.ShaderTextures"/> that have been resolved.</summary>
     private readonly HashSet<ReservedTextureSlots> loadedShaderTextures = [];
     private RenderTexture? morphAtlasTexture;
+    private RenderTexture? fogVolumeTexture;
 
     /// <summary>
     /// Loads any used texture from the <see cref="MaterialLoader.ShaderTextures"/> list.
@@ -947,7 +978,6 @@ public class Renderer : ISceneHost
         brdfLutTexture.SetWrapMode(RsTextureAddressMode.Clamp);
         Textures.Add(new(ReservedTextureSlots.BRDFLookup, "g_tBRDFLookup", brdfLutTexture));
 
-        // Load default cube fog texture.
         using var cubeFogStream = rendererAssembly.GetManifestResourceStream("Renderer.Resources.sky_furnace.vtex_c") ?? throw new InvalidOperationException("Failed to load embedded cube fog texture.");
         using var cubeFogResource = new Resource() { FileName = "default_cube.vtex_c" };
         cubeFogResource.Read(cubeFogStream);
@@ -993,13 +1023,29 @@ public class Renderer : ISceneHost
     private void DrawThrough(in SceneView view, SceneViewState state, ref Scene.RenderContext renderContext)
     {
         BindView(view, state);
+        SetFogVolumeTexture(view.Fog.Volumetric?.Volume);
         view.Fog.BindVolumetricFog();
+        view.Fog.BindGradientFogTexture();
         state.Scene.SetSceneBuffers();
         state.LightBinner.Bind();
 
         renderContext.Camera = view.Camera;
         renderContext.Scene = state.Scene;
         renderContext.View = state;
+    }
+
+    private void SetFogVolumeTexture(RenderTexture? volume)
+    {
+        var texture = volume ?? RendererContext.MaterialLoader.GetDefaultBlackVolume();
+
+        if (texture == fogVolumeTexture)
+        {
+            return;
+        }
+
+        fogVolumeTexture = texture;
+        Textures.RemoveAll(static t => t.Slot == ReservedTextureSlots.FogVolume);
+        Textures.Add(new(ReservedTextureSlots.FogVolume, "g_tFogVolume", texture));
     }
 
     private void BindView(in SceneView view, SceneViewState state)
@@ -1018,7 +1064,7 @@ public class Renderer : ISceneHost
         ViewBuffer.Data.WorldToProjectionPrev = state.DepthPyramidViewProjection;
 
         // The fog toggle and the weather of the main scene apply to every view
-        Scene.SetFogConstants(ViewBuffer.Data, view.Fog, view.FogSpace);
+        Scene.SetFogConstants(ViewBuffer.Data, view.Fog, view.FogSpace, view.Camera.Forward);
 
         ViewBuffer.Data.IsSkybox = view.Sky != null;
         ViewBuffer.Data.RenderMode = Settings.RenderMode;
@@ -1150,7 +1196,8 @@ public class Renderer : ISceneHost
             if (Settings.FogEnabled && Settings.VolumetricFogEnabled)
             {
                 using var _ = new GLDebugGroup("Volumetric Fog");
-                volumetricFog.Render(Scene, mainCamera.Location);
+                Debug.Assert(BarnLightShadowBuffer?.Depth != null);
+                volumetricFog.Render(Scene, mainCamera, BarnLightShadowBuffer.Depth, FogShadowBuffer?.Depth);
             }
             else
             {
@@ -1166,13 +1213,62 @@ public class Renderer : ISceneHost
         }
     }
 
-    private void RenderOpaqueLayer(in SceneView view, ref Scene.RenderContext renderContext, Shader? depthOnlyShader = null)
+    private void RenderOpaqueLayer(in SceneView view, ref Scene.RenderContext renderContext, Shader? depthOnlyShader = null, bool withScreenSpaceAo = false)
     {
         foreach (var state in view.States)
         {
             DrawThrough(view, state, ref renderContext);
-            state.RenderOpaqueLayer(renderContext, depthOnlyShader);
+
+            Action<Framebuffer>? afterDepthPrepass = null;
+
+            if (withScreenSpaceAo && state.WantsSsao && !screenSpaceAoComputed)
+            {
+                afterDepthPrepass = computeScreenSpaceAo;
+            }
+
+            state.RenderOpaqueLayer(renderContext, depthOnlyShader, afterDepthPrepass);
         }
+    }
+
+    private void RenderSkyOccluders(in SceneView view, ref Scene.RenderContext renderContext, bool restoreDepth)
+    {
+        foreach (var state in view.States)
+        {
+            if (!state.HasSkyOccluders)
+            {
+                continue;
+            }
+
+            DrawThrough(view, state, ref renderContext);
+
+            if (restoreDepth)
+            {
+                state.RenderSkyOccluderDepth(renderContext, depthOnlyShader);
+            }
+            else
+            {
+                state.RenderSkyOccluderMask(renderContext, depthOnlyShader);
+            }
+        }
+    }
+
+    /// <summary>Resolves the depth of the prepass that just drew and computes the occlusion from it. The opaque draws that follow sample the result.</summary>
+    private void ComputeScreenSpaceAo(Framebuffer framebuffer)
+    {
+        Debug.Assert(ResolvedSceneDepth != null);
+
+        screenSpaceAoComputed = true;
+
+        GrabFramebufferCopy(framebuffer, copyColor: false, copyDepth: true);
+        screenSpaceAo.Run(ResolvedSceneDepth);
+
+        SetScreenSpaceAoTexture(screenSpaceAo.Result);
+    }
+
+    private void SetScreenSpaceAoTexture(RenderTexture? texture)
+    {
+        Textures.RemoveAll(static t => t.Slot == ReservedTextureSlots.Ssao);
+        Textures.Add(new(ReservedTextureSlots.Ssao, "g_tSsao", texture ?? RendererContext.MaterialLoader.GetDefaultMask()));
     }
 
     // Translucents sort per scene, so a later scene draws over an earlier one
@@ -1222,11 +1318,10 @@ public class Renderer : ISceneHost
 
         GL.MemoryBarrier(MemoryBarrierFlags.ShaderImageAccessBarrierBit);
 
-        // The composite outputs the layers' color premultiplied, and what they let through of the scene as alpha
+        // The composite outputs the premultiplied color of the layers, and the fraction of the scene they let through as alpha
         using (GraphicsContext.RenderState.Scope(fillMode: RsFillMode.Solid, cullMode: RsCullMode.None, depthTest: false, srcBlend: RsBlendMode.One, dstBlend: RsBlendMode.SrcAlpha))
         {
             orderIndependentCompositeShader.Use();
-            orderIndependentCompositeShader.SetUniform("g_flLayerAlpha", ShapeSceneNode.OrderIndependentFillAlpha);
 
             GL.BindVertexArray(RendererContext.MeshBufferCache.EmptyVAO);
             GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
@@ -1255,8 +1350,8 @@ public class Renderer : ISceneHost
     }
 
     /// <summary>
-    /// Removes every entity, every spawn group and what they registered with the scene, leaving the loaded
-    /// world in place for its entities to spawn again as they did when it loaded.
+    /// Removes every entity, every spawn group, and the lighting volumes, post process info and projected decals
+    /// the entities registered with the scene. The loaded world stays in place for the entities to spawn again.
     /// </summary>
     public void RemoveEntities()
     {
@@ -1294,6 +1389,9 @@ public class Renderer : ISceneHost
 
         barnLightFaceViews.Clear();
         barnLightFaceViewCount = 0;
+
+        fogShadowState?.Delete();
+        fogShadowState = null;
 
         foreach (var states in allViewStates)
         {
@@ -1371,6 +1469,7 @@ public class Renderer : ISceneHost
 
         RenderSceneShadows(renderContext);
         RenderBarnLightShadows(renderContext);
+        RenderFogLightShadows(renderContext);
 
         RenderScenesWithView(renderContext);
     }
@@ -1408,7 +1507,7 @@ public class Renderer : ISceneHost
 
         var (w, h) = (renderContext.Framebuffer.Width, renderContext.Framebuffer.Height);
 
-        GL.Viewport(0, 0, w, h);
+        GraphicsContext.RenderState.SetViewport(0, 0, w, h);
         SetViewportConstants(w, h, Vector2.One);
 
         using var frameScope = GraphicsContext.RenderState.Scope(multisampleEnable: renderContext.Framebuffer.NumSamples > 1);
@@ -1424,7 +1523,7 @@ public class Renderer : ISceneHost
         }
 
         var isWireframe = IsWireframe && isStandardPass; // To avoid toggling it mid frame
-        var computeFramebufferLuminance = Postprocess.State.ExposureSettings.AutoExposureEnabled;
+        MeterSceneLuminance = isStandardPass && Postprocess.State.ExposureSettings.AutoExposureEnabled;
 
         // TODO: check if renderpass allows wireframe mode
         // TODO+: replace wireframe shaders with solid color
@@ -1439,24 +1538,25 @@ public class Renderer : ISceneHost
 
         UpdatePerViewGpuBuffers(views, DeltaTime);
 
-        using (new GLDebugGroup("Viewmodel Opaque"))
-        {
-            ViewmodelCamera.CopyFrom(mainView.Camera);
-            ViewmodelCamera.FieldOfView = ComputeViewmodelFov();
-            ViewmodelCamera.CreateProjectionMatrix();
-            ViewmodelCamera.RecalculateMatrices();
-
-            GraphicsContext.RenderState.SetDepthRange(DepthRange.Viewmodel);
-
-            DrawThrough(ViewmodelView(mainView), mainState, ref renderContext);
-            mainState.RenderViewmodelOpaqueLayer(renderContext, isMaterialPass ? depthOnlyShader : null);
-
-            GraphicsContext.RenderState.SetDepthRange(DepthRange.Scene);
-        }
+        ViewmodelCamera.CopyFrom(mainView.Camera);
+        ViewmodelCamera.FieldOfView = ComputeViewmodelFov();
+        ViewmodelCamera.CreateProjectionMatrix();
+        ViewmodelCamera.RecalculateMatrices();
 
         using (new GLDebugGroup("Main Scene Opaque Render"))
         {
-            RenderOpaqueLayer(mainView, ref renderContext, isMaterialPass ? depthOnlyShader : null);
+            screenSpaceAoComputed = false;
+            SetScreenSpaceAoTexture(null);
+
+            var withScreenSpaceAo = isMaterialPass && Settings.EnableScreenSpaceAo;
+            RenderOpaqueLayer(mainView, ref renderContext, isMaterialPass ? depthOnlyShader : null, withScreenSpaceAo);
+        }
+
+        var skyOccluders = isMaterialPass && !isWireframe && renderContext.Framebuffer.DepthFormat == ImageFormat.D32FS8;
+
+        if (skyOccluders)
+        {
+            RenderSkyOccluders(mainView, ref renderContext, restoreDepth: false);
         }
 
         //using (new GLDebugGroup("Sky Render"))
@@ -1495,7 +1595,33 @@ public class Renderer : ISceneHost
                 }
             }
 
-            copyColor |= computeFramebufferLuminance;
+            // The 2D sky only fills pixels no depth was written to, so it goes before the translucents that do not write any
+            if (skyView is { } skyTranslucent)
+            {
+                var skyWantsSceneTextures = false;
+
+                foreach (var state in skyTranslucent.States)
+                {
+                    skyWantsSceneTextures |= state.WantsSceneColor || state.WantsSceneDepth;
+                }
+
+                if (isMainFramebuffer && skyWantsSceneTextures)
+                {
+                    GrabFramebufferCopy(renderContext.Framebuffer, copyColor, copyDepth);
+                }
+
+                using (new GLDebugGroup("3D Sky Scene Translucent Render"))
+                {
+                    RenderTranslucentLayer(skyTranslucent, ref renderContext);
+                }
+            }
+
+            if (skyOccluders)
+            {
+                using var sceneRange = GraphicsContext.RenderState.ScopeDynamic(depthRange: DepthRange.Scene);
+
+                RenderSkyOccluders(mainView, ref renderContext, restoreDepth: true);
+            }
 
             if (isMainFramebuffer)
             {
@@ -1505,7 +1631,7 @@ public class Renderer : ISceneHost
                     && !Settings.DisableAllCulling
                     && Uptime >= OcclusionCullWarmupSeconds;
 
-                copyDepth |= generateDepthPyramid || NeedsWaterEffectsMap(mainView) || NeedsEffectsBloomMap(mainView);
+                copyDepth |= generateDepthPyramid || NeedsWaterEffectsMap(mainView) || NeedsLayerMap(mainView, RenderLayer.Bloom) || NeedsLayerMap(mainView, RenderLayer.BloomAmount);
 
                 var depthPyramidValid = !Settings.DisableAllCulling && (generateDepthPyramid || LockedCullFrustum != null);
 
@@ -1541,15 +1667,6 @@ public class Renderer : ISceneHost
                 // its own. The particles are scene geometry, not sky.
                 GraphicsContext.RenderState.SetDepthRange(DepthRange.Scene);
                 RenderWaterEffectsMap(mainView, renderContext);
-                GraphicsContext.RenderState.SetDepthRange(DepthRange.Sky);
-            }
-
-            if (skyView is { } skyTranslucent)
-            {
-                using (new GLDebugGroup("3D Sky Scene Translucent Render"))
-                {
-                    RenderTranslucentLayer(skyTranslucent, ref renderContext);
-                }
             }
 
             GraphicsContext.RenderState.SetDepthRange(DepthRange.Scene);
@@ -1576,11 +1693,12 @@ public class Renderer : ISceneHost
             }
         }
 
-        using (new GLDebugGroup("Viewmodel Translucent"))
+        using (new GLDebugGroup("Viewmodel"))
         {
             GraphicsContext.RenderState.SetDepthRange(DepthRange.Viewmodel);
 
             DrawThrough(ViewmodelView(mainView), mainState, ref renderContext);
+            mainState.RenderViewmodelOpaqueLayer(renderContext, isMaterialPass ? depthOnlyShader : null);
             mainState.RenderViewmodelTranslucentLayer(renderContext);
 
             GraphicsContext.RenderState.SetDepthRange(DepthRange.Scene);
@@ -1598,11 +1716,7 @@ public class Renderer : ISceneHost
         if (isStandardPass)
         {
             RenderEffectsBloomMap(mainView, renderContext);
-        }
-
-        if (isStandardPass && computeFramebufferLuminance)
-        {
-            ComputeAverageLuminance(renderContext);
+            RenderBloomAmountMap(mainView, renderContext);
         }
 
         if (isStandardPass)
@@ -1632,9 +1746,6 @@ public class Renderer : ISceneHost
         }
     }
 
-    /// <summary>
-    /// Computes the first-person viewmodel camera's FOV.
-    /// </summary>
     private float ComputeViewmodelFov()
     {
         var fovRatio = RendererContext.FieldOfView / 90f;
@@ -1657,7 +1768,7 @@ public class Renderer : ISceneHost
 
         using var shadowDepth = GraphicsContext.RenderState.ScopeDynamic(DepthRange.Full);
 
-        GL.Viewport(0, 0, ShadowDepthBuffer.Width, ShadowDepthBuffer.Height);
+        GraphicsContext.RenderState.SetViewport(0, 0, ShadowDepthBuffer.Width, ShadowDepthBuffer.Height);
         ShadowDepthBuffer.Bind(FramebufferTarget.Framebuffer);
 
         renderContext.Framebuffer = ShadowDepthBuffer;
@@ -1718,7 +1829,7 @@ public class Renderer : ISceneHost
     {
         Debug.Assert(ViewBuffer != null);
 
-        if (Scene.LightingInfo.ShadowMapper.ShadowCasters.Count == 0)
+        if (barnLightFaceViewCount == 0)
         {
             return;
         }
@@ -1742,8 +1853,8 @@ public class Renderer : ISceneHost
             Textures.Add(new(ReservedTextureSlots.BarnLightShadowDepth, "g_tBarnLightShadowDepth", BarnLightShadowBuffer.Depth!));
         }
 
-        GL.Viewport(0, 0, BarnLightShadowBuffer.Width, BarnLightShadowBuffer.Height);
-        GL.Scissor(0, 0, BarnLightShadowBuffer.Width, BarnLightShadowBuffer.Height);
+        GraphicsContext.RenderState.SetViewport(0, 0, BarnLightShadowBuffer.Width, BarnLightShadowBuffer.Height);
+        GraphicsContext.RenderState.SetScissor(0, 0, BarnLightShadowBuffer.Width, BarnLightShadowBuffer.Height);
         GL.Clear(ClearBufferMask.DepthBufferBit);
 
         // The sun pass leaves the buffers of whichever scene cast last bound
@@ -1757,8 +1868,8 @@ public class Renderer : ISceneHost
 
             PerfStats.Active.Count(Counter.BarnShadowMap);
 
-            GL.Viewport(region.X, region.Y, region.Width, region.Height);
-            GL.Scissor(region.X, region.Y, region.Width, region.Height);
+            GraphicsContext.RenderState.SetViewport(region.X, region.Y, region.Width, region.Height);
+            GraphicsContext.RenderState.SetScissor(region.X, region.Y, region.Width, region.Height);
 
             ViewBuffer.Data.WorldToProjection = view.Camera.ViewProjectionMatrix;
             ViewBuffer.Update();
@@ -1767,48 +1878,85 @@ public class Renderer : ISceneHost
         }
     }
 
-    private void ComputeAverageLuminance(Scene.RenderContext renderContext)
+    /// <summary>Renders the shadow maps of the lights the volumetric fog shadows into <see cref="FogShadowBuffer"/>.</summary>
+    private void RenderFogLightShadows(Scene.RenderContext renderContext)
     {
-        Debug.Assert(ResolvedSceneColor != null);
+        Debug.Assert(ViewBuffer != null);
 
-        using var _ = new GLDebugGroup("Compute Average Luminance");
-
-        var width = ResolvedSceneColor.Width;
-        var height = ResolvedSceneColor.Height;
-
-        static void Dispatch(Shader shader, RenderTexture texture, int x, int y)
+        if (!Settings.FogEnabled || !Settings.VolumetricFogEnabled || Scene.FogInfo.Volumetric is not { } volumetricFog)
         {
-            var logMin = -8f;
-            var logRange = 13f;
-
-            shader.Use();
-            shader.SetTexture(0, "inputImage", texture);
-            shader.SetUniform1("logMinLuminance", logMin);
-            shader.SetUniform1("logLuminanceRange", logRange);
-
-            GL.DispatchCompute(x, y, 1);
+            return;
         }
 
-        histogramBuffers[0].Clear();
-        histogramBuffers[0].BindBufferBase();
-        histogramBuffers[1].BindBufferBase();
+        // The maps stay in the atlas between frames, so a new atlas has none of them
+        if (FogShadowBuffer == null && volumetricFog.UsesShadowAtlas)
+        {
+            FogShadowBuffer = Framebuffer.Prepare(nameof(FogShadowBuffer), VolumetricFog.ShadowAtlasSize, VolumetricFog.ShadowAtlasSize, 0, null, ImageFormat.D16);
+            FogShadowBuffer.Initialize();
+            FogShadowBuffer.ClearMask = ClearBufferMask.DepthBufferBit;
+            FogShadowBuffer.SetShadowDepthSamplerState(true);
+            volumetricFog.InvalidateShadows();
+        }
 
-        var inputTex = ResolvedSceneColor;
+        volumetricFog.PrepareShadows(Scene, renderContext.Camera);
 
-        // Build histogram
-        var groupsX = Math.Max(1, MathUtils.DivideRoundUp(width, 16));
-        var groupsY = Math.Max(1, MathUtils.DivideRoundUp(height, 16));
-        Dispatch(histogramShaders[0], inputTex, groupsX, groupsY);
-        GL.MemoryBarrier(MemoryBarrierFlags.ShaderStorageBarrierBit);
+        var faces = volumetricFog.ShadowFaces;
 
-        // Reduce histogram
-        Dispatch(histogramShaders[1], inputTex, 1, 1); // local_size_x = 256
+        if ((faces.IsEmpty && !Prewarming) || FogShadowBuffer == null)
+        {
+            return;
+        }
 
-        GL.MemoryBarrier(MemoryBarrierFlags.ShaderStorageBarrierBit | MemoryBarrierFlags.BufferUpdateBarrierBit);
+        using var _ = new GLDebugGroup("Fog Light Shadows");
 
-        var output = Vector4.Zero;
-        histogramBuffers[1].Read(ref output);
-        Postprocess.AverageLuminance = output.X;
+        fogShadowState ??= new SceneViewState(Scene, shadowCasters: true);
+
+        using var forwardDepth = GraphicsContext.RenderState.Scope(depthFunc: RsComparison.FartherEqual,
+            slopeScaledDepthBias: 2f, multisampleEnable: false, cullMode: BarnLightShadowCullMode(Scene));
+
+        using var atlasDepth = GraphicsContext.RenderState.ScopeDynamic(DepthRange.Full, clearDepth: 1f, scissorTest: true);
+
+        FogShadowBuffer.Bind(FramebufferTarget.Framebuffer);
+
+        renderContext.Scene = Scene;
+        Scene.BindDrawBuffers();
+
+        foreach (var face in faces)
+        {
+            var region = face.Region;
+
+            GraphicsContext.RenderState.SetViewport(region.X, region.Y, region.Width, region.Height);
+            GraphicsContext.RenderState.SetScissor(region.X, region.Y, region.Width, region.Height);
+            GL.Clear(ClearBufferMask.DepthBufferBit);
+
+            fogShadowFrustum.Update(face.WorldToProjection);
+            fogShadowState.CollectShadowCasters(fogShadowFrustum, includeStatic: true,
+                Scene.VisibilityBoxes.PrepareSecondaryView(face.Eye), Vector3.Zero, cullAggregatesOnGpu: false, renderContext.Camera);
+
+            ViewBuffer.Data.WorldToProjection = face.WorldToProjection;
+            ViewBuffer.Update();
+
+            fogShadowState.RenderShadowCasters(renderContext, depthOnlyShader, shadowCasterDraws);
+        }
+
+        // Lights out of view at load get no maps, so prewarm draws every caster into the atlas once
+        if (Prewarming)
+        {
+            GraphicsContext.RenderState.SetViewport(0, 0, FogShadowBuffer.Width, FogShadowBuffer.Height);
+            GraphicsContext.RenderState.SetScissor(0, 0, FogShadowBuffer.Width, FogShadowBuffer.Height);
+            GL.Clear(ClearBufferMask.DepthBufferBit);
+
+            fogShadowState.CollectShadowCasters(noCullFrustum, includeStatic: true,
+                Scene.VisibilityBoxes.PrepareSecondaryView(renderContext.Camera.Location), Vector3.Zero, cullAggregatesOnGpu: false, renderContext.Camera);
+
+            ViewBuffer.Data.WorldToProjection = renderContext.Camera.ViewProjectionMatrix;
+            ViewBuffer.Update();
+
+            fogShadowState.RenderShadowCasters(renderContext, depthOnlyShader, shadowCasterDraws);
+
+            // The draw overwrote the maps kept in the atlas
+            volumetricFog.InvalidateShadows();
+        }
     }
 
     private void UpdateMorphAtlas()
@@ -1830,10 +1978,6 @@ public class Renderer : ISceneHost
     {
         Debug.Assert(WaterEffectsBuffer?.Color != null);
 
-        // Reprojections land off-screen at grazing angles; a neutral border reads as "no effect there".
-        GL.TextureParameter(WaterEffectsBuffer.Color.Handle, TextureParameterName.TextureBorderColor,
-            [WaterEffectsNeutral.R, WaterEffectsNeutral.G, WaterEffectsNeutral.B, WaterEffectsNeutral.A]);
-
         Textures.RemoveAll(static t => t.Slot == ReservedTextureSlots.WaterEffectsMap);
         Textures.Add(new(ReservedTextureSlots.WaterEffectsMap, "g_tWaterEffectsMap", WaterEffectsBuffer.Color));
     }
@@ -1852,11 +1996,11 @@ public class Renderer : ISceneHost
         return hasWater && hasWaterEffects;
     }
 
-    private static bool NeedsEffectsBloomMap(in SceneView view)
+    private static bool NeedsLayerMap(in SceneView view, RenderLayer layer)
     {
         foreach (var state in view.States)
         {
-            if (state.HasEffectsBloom)
+            if (HasLayerDraws(state, layer))
             {
                 return true;
             }
@@ -1873,7 +2017,7 @@ public class Renderer : ISceneHost
     {
         Debug.Assert(EffectsBloomBuffer != null);
 
-        if (!NeedsEffectsBloomMap(view))
+        if (!NeedsLayerMap(view, RenderLayer.Bloom))
         {
             Postprocess.EffectsBloom = null;
             return;
@@ -1888,6 +2032,29 @@ public class Renderer : ISceneHost
         RenderReducedResolutionLayer(view, renderContext, EffectsBloomBuffer, new Vector2(EffectsBloomDownsample), RenderLayer.Bloom);
 
         Postprocess.EffectsBloom = EffectsBloomBuffer.Color;
+    }
+
+    /// <summary>
+    /// Draws the bloom amounts of the materials that override them into <see cref="BloomAmountBuffer"/> and hands it
+    /// to the post process. A frame with no such material hands over nothing.
+    /// </summary>
+    private void RenderBloomAmountMap(in SceneView view, Scene.RenderContext renderContext)
+    {
+        Debug.Assert(BloomAmountBuffer != null);
+
+        if (!NeedsLayerMap(view, RenderLayer.BloomAmount))
+        {
+            Postprocess.BloomAmount = null;
+            return;
+        }
+
+        using var _ = new GLDebugGroup("Bloom Amount");
+
+        BloomAmountBuffer.Resize(renderContext.Framebuffer.Width, renderContext.Framebuffer.Height);
+
+        RenderReducedResolutionLayer(view, renderContext, BloomAmountBuffer, Vector2.One, RenderLayer.BloomAmount);
+
+        Postprocess.BloomAmount = BloomAmountBuffer.Color;
     }
 
     /// <summary>
@@ -1947,10 +2114,15 @@ public class Renderer : ISceneHost
     {
         Debug.Assert(WaterEffectsBuffer != null);
 
-        var hasDraws = NeedsWaterEffectsMap(view);
-
-        if (!hasDraws && waterEffectsMapIsNeutral)
+        if (!NeedsWaterEffectsMap(view))
         {
+            if (!waterEffectsMapIsNeutral)
+            {
+                ClearWaterEffectsMap();
+                GraphicsContext.RenderState.SetViewport(0, 0, renderContext.Framebuffer.Width, renderContext.Framebuffer.Height);
+                renderContext.Framebuffer.Bind(FramebufferTarget.Framebuffer);
+            }
+
             return;
         }
 
@@ -1965,19 +2137,24 @@ public class Renderer : ISceneHost
             SetupWaterEffectsTexture();
         }
 
-        if (hasDraws)
+        RenderReducedResolutionLayer(view, renderContext, WaterEffectsBuffer, new Vector2(downsampleX, downsampleY), RenderLayer.WaterEffects);
+        waterEffectsMapIsNeutral = false;
+    }
+
+    // Water samples the map in normalized coordinates with a neutral border, so with nothing drawn in it a
+    // single neutral pixel reads the same as a full map. Leaves the map bound.
+    private void ClearWaterEffectsMap()
+    {
+        Debug.Assert(WaterEffectsBuffer != null);
+
+        if (WaterEffectsBuffer.Resize(1, 1))
         {
-            RenderReducedResolutionLayer(view, renderContext, WaterEffectsBuffer, new Vector2(downsampleX, downsampleY), RenderLayer.WaterEffects);
-        }
-        else
-        {
-            GL.Viewport(0, 0, width, height);
-            WaterEffectsBuffer.BindAndClear();
-            GL.Viewport(0, 0, renderContext.Framebuffer.Width, renderContext.Framebuffer.Height);
-            renderContext.Framebuffer.Bind(FramebufferTarget.Framebuffer);
+            SetupWaterEffectsTexture();
         }
 
-        waterEffectsMapIsNeutral = !hasDraws;
+        GraphicsContext.RenderState.SetViewport(0, 0, 1, 1);
+        WaterEffectsBuffer.BindAndClear();
+        waterEffectsMapIsNeutral = true;
     }
 
     /// <summary>
@@ -1994,30 +2171,40 @@ public class Renderer : ISceneHost
         var viewRemap = GetPixelRemap(view);
         var targetRemap = new Vector4(viewRemap.X * downsample.X, viewRemap.Y * downsample.Y, viewRemap.Z, viewRemap.W);
 
-        GL.Viewport(0, 0, target.Width, target.Height);
+        GraphicsContext.RenderState.SetViewport(0, 0, target.Width, target.Height);
         target.BindAndClear();
 
         renderContext.Framebuffer = target;
 
         SetViewportConstants(target.Width, target.Height, downsample);
-
-        if (layer == RenderLayer.WaterEffects)
-        {
-            // Data rather than an image: fog would write its color into the ripple and foam channels.
-            Scene.FogInfo.SetFogUniforms(ViewBuffer.Data, viewerFogEnabled: false, FogSpace.World);
-        }
-
         ViewBuffer.Update();
 
         SeedDepthFromScene(downsample);
 
-        using (GraphicsContext.RenderState.Scope(depthTest: true, depthWrite: false, depthFunc: RsComparison.CloserEqual))
+        // The amount map is single sampled, so its alpha tested surfaces discard rather than lean on coverage, and
+        // the amounts replace each other
+        var isBloomAmount = layer == RenderLayer.BloomAmount;
+
+        using (GraphicsContext.RenderState.Scope(
+            multisampleEnable: isBloomAmount ? false : null,
+            depthTest: true,
+            depthWrite: false,
+            depthFunc: RsComparison.CloserEqual,
+            blend: isBloomAmount ? false : null))
         {
             foreach (var state in view.States)
             {
-                if (layer == RenderLayer.Bloom ? !state.HasEffectsBloom : !state.HasWaterEffects)
+                if (!HasLayerDraws(state, layer))
                 {
                     continue;
+                }
+
+                SetViewConstants(view, state);
+
+                if (layer == RenderLayer.WaterEffects)
+                {
+                    // disable fog here
+                    Scene.FogInfo.SetFogUniforms(ViewBuffer.Data, viewerFogEnabled: false, FogSpace.World);
                 }
 
                 state.Scene.SetSceneBuffers();
@@ -2026,21 +2213,28 @@ public class Renderer : ISceneHost
                 SetLightCullConstants(state, targetRemap);
                 ViewBuffer.Update();
 
+                renderContext.Camera = view.Camera;
                 renderContext.Scene = state.Scene;
                 renderContext.View = state;
 
-                if (layer == RenderLayer.Bloom)
+                switch (layer)
                 {
-                    state.RenderEffectsBloomLayer(renderContext);
-                }
-                else
-                {
-                    state.RenderWaterEffectsLayer(renderContext);
+                    case RenderLayer.Bloom:
+                        state.RenderEffectsBloomLayer(renderContext);
+                        break;
+
+                    case RenderLayer.BloomAmount:
+                        state.RenderBloomAmountLayer(renderContext);
+                        break;
+
+                    default:
+                        state.RenderWaterEffectsLayer(renderContext);
+                        break;
                 }
             }
         }
 
-        GL.Viewport(0, 0, sceneFramebuffer.Width, sceneFramebuffer.Height);
+        GraphicsContext.RenderState.SetViewport(0, 0, sceneFramebuffer.Width, sceneFramebuffer.Height);
         sceneFramebuffer.Bind(FramebufferTarget.Framebuffer);
 
         SetViewportConstants(sceneFramebuffer.Width, sceneFramebuffer.Height, Vector2.One);
@@ -2050,6 +2244,13 @@ public class Renderer : ISceneHost
         firstState.Scene.SetSceneBuffers();
         firstState.LightBinner.Bind();
     }
+
+    private static bool HasLayerDraws(SceneViewState state, RenderLayer layer) => layer switch
+    {
+        RenderLayer.Bloom => state.HasEffectsBloom,
+        RenderLayer.BloomAmount => state.HasBloomAmount,
+        _ => state.HasWaterEffects,
+    };
 
     // Returns whether there was any translucent surface to draw
     private bool RenderTranslucentSceneDepth(in SceneView view, ref Scene.RenderContext renderContext)
@@ -2107,7 +2308,7 @@ public class Renderer : ISceneHost
         using (GraphicsContext.RenderState.Scope(depthTest: true, depthWrite: true, depthFunc: RsComparison.Always, blend: false, colorWriteMask: RsColorWriteEnableBits.None))
         {
             depthDownsampleShader.Use();
-            depthDownsampleShader.SetTexture(0, "g_tSceneDepth", ResolvedSceneDepth);
+            depthDownsampleShader.SetTexture("g_tSceneDepth", ResolvedSceneDepth);
             depthDownsampleShader.SetUniform("g_vDownsampleFactor", downsample);
             GL.BindVertexArray(RendererContext.MeshBufferCache.EmptyVAO);
             GL.DrawArrays(PrimitiveType.Triangles, 0, 3);
@@ -2127,10 +2328,42 @@ public class Renderer : ISceneHost
             ResolvedSceneDepth!.Delete();
             ResolvedSceneDepth = RenderTexture.Create(width, height, ImageFormat.R32F, nameof(ResolvedSceneDepth));
 
-            Textures.RemoveAll(static t => t.Slot == ReservedTextureSlots.SceneColor || t.Slot == ReservedTextureSlots.SceneDepth);
+            Textures.RemoveAll(static t => t.Slot is ReservedTextureSlots.SceneColor or ReservedTextureSlots.SceneDepth);
             Textures.Add(new(ReservedTextureSlots.SceneColor, "g_tSceneColor", ResolvedSceneColor));
             Textures.Add(new(ReservedTextureSlots.SceneDepth, "g_tSceneDepth", ResolvedSceneDepth));
         }
+    }
+
+    /// <summary>Shrinks the render targets to their lowest memory footprint.</summary>
+    public void TrimRenderTargets()
+    {
+        EnsureResolvedTextureSize(1, 1);
+
+        if (TranslucentDepthBuffer?.Resize(1, 1) == true)
+        {
+            Textures.RemoveAll(static t => t.Slot == ReservedTextureSlots.TranslucentSceneDepth);
+            Textures.Add(new(ReservedTextureSlots.TranslucentSceneDepth, "g_tTranslucentSceneDepth", TranslucentDepthBuffer.Depth!));
+        }
+
+        if (WaterEffectsBuffer != null)
+        {
+            ClearWaterEffectsMap();
+        }
+
+        EffectsBloomBuffer?.Resize(1, 1);
+        BloomAmountBuffer?.Resize(1, 1);
+
+        if (BarnLightShadowBuffer?.Resize(4, 4) == true)
+        {
+            Textures.RemoveAll(static t => t.Slot == ReservedTextureSlots.BarnLightShadowDepth);
+            Textures.Add(new(ReservedTextureSlots.BarnLightShadowDepth, "g_tBarnLightShadowDepth", BarnLightShadowBuffer.Depth!));
+        }
+
+        orderIndependentLayers?.Delete();
+        orderIndependentLayers = null;
+
+        screenSpaceAo.Delete();
+        SetScreenSpaceAoTexture(null);
     }
 
     /// <summary>
@@ -2157,8 +2390,8 @@ public class Renderer : ISceneHost
     /// constants and buffers it was rendered with, for drawing in the world over a frame that has already been
     /// rendered. The scene textures stay bound. The caller binds the target and sets the render state.
     /// </summary>
-    /// <param name="framebuffer">What is drawn into, the size of the scene.</param>
-    /// <param name="state">What <paramref name="draw"/> works with, passed along so it does not need to capture it.</param>
+    /// <param name="framebuffer">Framebuffer drawn into, the size of the scene.</param>
+    /// <param name="state">State passed to <paramref name="draw"/>, so it does not need to capture it.</param>
     /// <param name="draw">Draws into one scene, given a render context with the view state it was culled with.</param>
     public void DrawOverScenes<TState>(Framebuffer framebuffer, ref TState state, OverSceneDraw<TState> draw)
     {
@@ -2173,7 +2406,7 @@ public class Renderer : ISceneHost
             Textures = Textures,
         };
 
-        GL.Viewport(0, 0, framebuffer.Width, framebuffer.Height);
+        GraphicsContext.RenderState.SetViewport(0, 0, framebuffer.Width, framebuffer.Height);
         SetViewportConstants(framebuffer.Width, framebuffer.Height, Vector2.One);
 
         var views = CollectViews(Camera);
@@ -2191,11 +2424,11 @@ public class Renderer : ISceneHost
     }
 
     /// <summary>
-    /// Draws some nodes of the last frame again over every scene they were drawn in, each all at once with a shader
-    /// that replaces their materials, which can test against the resolved scene depth. The caller binds and
-    /// clears the target and sets the render state.
+    /// Draws some nodes of the last frame again over every scene they were drawn in, each node all at once, with a
+    /// shader that replaces their materials. The draws can test against the resolved scene depth. The caller binds
+    /// and clears the target and sets the render state.
     /// </summary>
-    /// <param name="framebuffer">What is drawn into, the size of the scene.</param>
+    /// <param name="framebuffer">Framebuffer drawn into, the size of the scene.</param>
     /// <param name="shader">The shader every draw is made with.</param>
     /// <param name="nodes">The nodes to draw. Those the last frame did not draw are left out.</param>
     /// <returns>Whether anything was drawn.</returns>
@@ -2222,7 +2455,7 @@ public class Renderer : ISceneHost
     /// <summary>
     /// Multisampling resolve, postprocess the image, and convert to gamma.
     /// </summary>
-    public void PostprocessRender(Framebuffer inputFramebuffer, Framebuffer outputFramebuffer, bool flipY = false)
+    public void PostprocessRender(Framebuffer inputFramebuffer, Framebuffer outputFramebuffer)
     {
         using var _ = new GLDebugGroup("Post Processing");
 
@@ -2233,7 +2466,9 @@ public class Renderer : ISceneHost
 
         EnsureResolvedTextureSize(inputFramebuffer.Width, inputFramebuffer.Height);
 
-        Postprocess.Render(inputFramebuffer, outputFramebuffer, ResolvedSceneColor!, Camera, flipY);
+        var meterLuminance = MeterSceneLuminance && ReferenceEquals(inputFramebuffer, MainFramebuffer);
+
+        Postprocess.Render(inputFramebuffer, outputFramebuffer, ResolvedSceneColor!, Camera, meterLuminance);
     }
 
     /// <summary>
@@ -2255,6 +2490,7 @@ public class Renderer : ISceneHost
         DeleteViewStates();
         DeleteSkyOverrides();
         depthPyramid.Delete();
+        screenSpaceAo.Delete();
 
         EntitySystem.SpawnGroupManager.Clear();
 
@@ -2268,10 +2504,11 @@ public class Renderer : ISceneHost
         orderIndependentLayers?.Delete();
         ShadowDepthBuffer?.Delete();
         BarnLightShadowBuffer?.Delete();
-        histogramBuffers[0]?.Delete();
-        histogramBuffers[1]?.Delete();
+        FogShadowBuffer?.Delete();
+        Postprocess.Delete();
         WaterEffectsBuffer?.Delete();
         EffectsBloomBuffer?.Delete();
+        BloomAmountBuffer?.Delete();
         Skybox2D?.Delete();
 
         if (BaseBackground != Skybox2D && BaseBackground != null)
@@ -2303,6 +2540,7 @@ public class Renderer : ISceneHost
         Uptime += updateContext.Timestep;
         DeltaTime = updateContext.Timestep;
         ViewBuffer.Data.Time = Uptime;
+        Scene.RendererContext.Uptime = Uptime;
 
         updateContext = updateContext with { Uptime = Uptime };
 
@@ -2315,6 +2553,8 @@ public class Renderer : ISceneHost
 
         var boxEye = LockedCullPosition ?? updateContext.Camera.Location;
 
+        var cullsWithBoxes = EntitySystem.Enabled && Settings.EnableVisBoxCulling && !Settings.DisableAllCulling;
+
         scenesUpdated.Clear();
 
         foreach (var view in views)
@@ -2324,7 +2564,7 @@ public class Renderer : ISceneHost
                 if (scenesUpdated.Add(state.Scene))
                 {
                     state.Scene.Update(updateContext with { Camera = view.Camera });
-                    state.Scene.VisibilityBoxes.PrepareView(Settings.DisableAllCulling || !Settings.EnableVisBoxCulling ? null : view.Sky?.ToSky(boxEye) ?? boxEye);
+                    state.Scene.VisibilityBoxes.PrepareView(cullsWithBoxes ? view.Sky?.ToSky(boxEye) ?? boxEye : null);
                 }
             }
         }
@@ -2334,7 +2574,7 @@ public class Renderer : ISceneHost
         // Each view state splits the boxes for its own eye, as a sky view may see the same scene from elsewhere
         foreach (var view in views)
         {
-            Vector3? viewBoxEye = Settings.DisableAllCulling || !Settings.EnableVisBoxCulling ? null : view.Sky?.ToSky(boxEye) ?? boxEye;
+            Vector3? viewBoxEye = cullsWithBoxes ? view.Sky?.ToSky(boxEye) ?? boxEye : null;
 
             foreach (var state in view.States)
             {
@@ -2359,6 +2599,8 @@ public class Renderer : ISceneHost
 
         UpdateSunCascadeViews(views, updateContext.Camera);
 
+        Scene.LightingInfo.UpdateMixedShadows(updateContext.Camera.Location, updateContext.Timestep);
+
         if (Settings.EnableBarnLights)
         {
             Scene.LightingInfo.BinBarnLights(Camera, ShadowTextureSize);
@@ -2373,6 +2615,9 @@ public class Renderer : ISceneHost
         var pvsPosition = LockedCullPosition ?? updateContext.Camera.Location;
         var pvsEnabled = !Settings.DisableAllCulling && Settings.EnablePvsCulling;
 
+        var streaming = RendererContext.TextureStreaming;
+        var measureTextureDemand = !Prewarming && streaming.BeginDemandPass(updateContext.Timestep);
+
         foreach (var view in views)
         {
             // Sky views cull from the main eye mapped into sky space; an eye outside the sky visibility culls nothing
@@ -2386,7 +2631,7 @@ public class Renderer : ISceneHost
                     ? visibility.GetVisibilityRowForPoint(Vector3.Transform(viewPvsPosition, scene.WorldToVisibility))
                     : default;
 
-                state.CollectSceneDrawCalls(view.Camera, CullFrustumFor(view));
+                state.CollectSceneDrawCalls(view.Camera, CullFrustumFor(view), measureTextureDemand ? streaming : null);
             }
         }
 
@@ -2397,13 +2642,18 @@ public class Renderer : ISceneHost
 
         if (!Prewarming)
         {
-            if (RendererContext.TextureStreaming.Mode == TextureStreamingMode.Immediate)
+            if (measureTextureDemand)
             {
-                RendererContext.TextureStreaming.FinishAllStreaming(RendererContext.CancellationToken);
+                streaming.EndDemandPass();
+            }
+
+            if (streaming.Mode == TextureStreamingMode.Immediate)
+            {
+                streaming.FinishAllStreaming(RendererContext.CancellationToken);
             }
             else
             {
-                RendererContext.TextureStreaming.Timeslice(DeltaTime);
+                streaming.Timeslice(DeltaTime);
             }
         }
     }

@@ -108,7 +108,7 @@ partial class GraphView
 
         if (cached.HitPath == null)
         {
-            cached.HitPath = HitTestPaint.GetFillPath(cached.Path!);
+            cached.HitPath = HitTestPaint.GetFillPath(cached.Path);
             cached.HitBounds = cached.HitPath.Bounds;
         }
 
@@ -248,7 +248,7 @@ partial class GraphView
         }
     }
 
-    /// <summary>A box the drawn wire and its hit area stay inside, from its pivots and route without building its path.</summary>
+    /// <summary>Bounds containing the drawn wire and its hit area, computed from the pivots and route without building the path.</summary>
     private SKRect WireReach(GraphWire wire)
     {
         var from = Geometry.PivotOf(wire.From);
@@ -510,14 +510,20 @@ partial class GraphView
 
         if (wire.Label != null && zoom >= 0.4f)
         {
-            DrawWireLabel(canvas, wire.Label, from, to);
+            DrawWireLabel(canvas, wire.Label, path);
         }
     }
 
-    private void DrawWireLabel(SKCanvas canvas, string label, SKPoint from, SKPoint to)
+    /// <summary>
+    /// Draws the label a quarter of the way along the wire, where wires that share a socket have
+    /// spread apart and wires running both ways between two nodes have not crossed yet.
+    /// </summary>
+    private void DrawWireLabel(SKCanvas canvas, string label, SKPath path)
     {
-        var midX = (from.X + to.X) / 2f;
-        var midY = (from.Y + to.Y) / 2f;
+        using var measure = new SKPathMeasure(path);
+        measure.GetPosition(measure.Length / 4f, out var center);
+        var midX = center.X;
+        var midY = center.Y;
 
         var textWidth = GraphMetrics.WireLabelFont.MeasureText(label);
         var metrics = GraphMetrics.WireLabelFont.Metrics;

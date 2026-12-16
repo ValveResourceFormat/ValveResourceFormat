@@ -1,7 +1,6 @@
 #if DEBUG
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
@@ -31,6 +30,7 @@ internal sealed partial class McpTools
         Select,
         Add,
         Open,
+        Details,
         Clear,
     }
 
@@ -63,8 +63,8 @@ internal sealed partial class McpTools
     private sealed record EntityRow(int Id, EntityLump.Entity Data, SpawnGroup? Group, BaseEntity? Instance, Vector3 Position);
 
     /// <summary>
-    /// Every entity of the map and of the spawn groups it loaded, such as its 3D sky, indexed by id.
-    /// The map's come first, so their ids are their index in it. Call between frames.
+    /// Every entity of the map and of the spawn groups loaded with it, such as the 3D sky, indexed by id.
+    /// The entities of the map come first, so their ids are their index in the map. Call between frames.
     /// </summary>
     private EntityTable Entities(GLWorldViewer viewer)
     {
@@ -180,27 +180,27 @@ internal sealed partial class McpTools
             SpawnGroup = entity.Group?.MapName,
             Sky = Flag(entity.Group?.WorldGroup != null),
             entity.Position,
-            Fields = fields == null ? null : data.Children.Where(pair => fields.Contains(pair.Key)).ToDictionary(static pair => pair.Key, static pair => KeyValueText(pair.Value)),
+            Fields = fields == null ? null : data.Properties.Where(pair => fields.Contains(pair.Key, StringComparer.OrdinalIgnoreCase)).ToDictionary(static pair => pair.Key, static pair => KeyValueText(pair.Value)),
         };
     }
 
     /// <summary>A keyvalue as the entity properties show it.</summary>
     private static string KeyValueText(KVObject value) => EntityInfoControl.BareText(value) ?? EntityLump.StringifyValue(value);
 
-    [Tool("Search the entities of a map, its 3D sky and the other spawn groups it loaded. There is no free text search or 'query': 'classname', 'targetname', 'key' and 'value' are separate filters, and an entity must match all that are given. Text filters are case insensitive regular expressions, not wildcards, so use 'decal' or '.*decal.*' rather than '*decal*'. They match anywhere unless anchored with ^ and $. Positions are where each entity renders. Returns 'next_offset' when more entities match.")]
+    [Tool("Search the entities of a map and of the spawn groups it loaded, such as its 3D sky. There is no free text 'query', and an entity must match every filter given. 'classname', 'targetname' and 'value' are case insensitive regular expressions, not wildcards: 'decal' matches anywhere, anchor with ^ and $. Returns entity ids, and 'next_offset' when more match.")]
     private async Task<object> FindEntities(
         GLWorldViewer viewer,
-        [Description("Classname to match.")] string? classname = null,
-        [Description("Targetname to match.")] string? targetname = null,
-        [Description("Only entities with this exact key.")] string? key = null,
-        [Description("Value to match, of 'key' or of any keyvalue.")] string? value = null,
+        [Description("Classname regex.")] string? classname = null,
+        [Description("Targetname regex.")] string? targetname = null,
+        [Description("Exact key the entity must have.")] string? key = null,
+        [Description("Regex for the value of 'key', or of any key.")] string? value = null,
         [Description("True for only triggers, false for none.")] bool? trigger = null,
         [Description("True for only 3D sky entities, false for none.")] bool? sky = null,
-        [Description("Only entities within 'radius' of this world point.")] Vector3? near = null,
-        [Description("Distance from 'near', in world units.")][Range(0, double.MaxValue)] float radius = 512f,
-        [Description("Exact keys of keyvalues to include with each match.")] string[]? fields = null,
-        [Description("Matches to skip, from an earlier 'next_offset'.")][Range(0, int.MaxValue)] int offset = 0,
-        [Description("Maximum matches to return.")][Range(1, int.MaxValue)] int limit = 50,
+        [Description("Only entities within 'radius' of this point.")] Vector3? near = null,
+        [Description("World units from 'near'.")][Range(0, double.MaxValue)] float radius = 512f,
+        [Description("Exact keys to return with each match.")] string[]? fields = null,
+        [Description("An earlier 'next_offset'.")][Range(0, int.MaxValue)] int offset = 0,
+        [Description("Maximum matches.")][Range(1, int.MaxValue)] int limit = 50,
         CancellationToken cancellationToken = default)
     {
         var classnamePattern = Pattern(classname, nameof(classname));
@@ -286,9 +286,9 @@ internal sealed partial class McpTools
     /// <summary>Whether an entity has a keyvalue with this key, or any key when null, whose value matches.</summary>
     private static bool HasKeyValue(EntityLump.Entity data, string? key, Regex? valuePattern)
     {
-        foreach (var pair in data.Children)
+        foreach (var pair in data.Properties)
         {
-            if (key != null && pair.Key != key)
+            if (key != null && !pair.Key.Equals(key, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -305,21 +305,36 @@ internal sealed partial class McpTools
     private static bool IsTrigger(EntityLump.Entity data, BaseEntity? instance)
         => instance?.IsTrigger == true || data.GetStringProperty("classname")?.StartsWith("trigger_", StringComparison.OrdinalIgnoreCase) == true;
 
-    [Tool("Describe one entity: its keyvalues and outputs, where it renders, spawn group, the class it spawned as with its live transform, and its scene nodes.")]
-    private object GetEntity(GLWorldViewer viewer, [Description("Entity id from find_entities or pick.")] int id)
+    [Tool("Describe one entity: keyvalues, outputs, where it renders, the class it spawned as with its live state, and the ids of its scene nodes by node type.")]
+    private object GetEntity(
+        GLWorldViewer viewer,
+        [Description("Entity id.")] int id,
+        [Description("Describe each node (name, layers, materials, bounds, why it is hidden) instead of listing ids.")] bool nodes = false,
+        [Description("Case insensitive regex for the keys of the keyvalues to return. Omit for all.")] string? keys = null)
     {
+        var keysPattern = Pattern(keys, nameof(keys));
         var entities = Entities(viewer);
         var data = EntityById(entities, id).Data;
         var instance = Spawned(viewer, data);
+        var row = EntityRowOf(entities, id, instance);
+        var entityNodes = AllNodes(viewer).Where(node => ReferenceEquals(node.EntityData, data)).ToList();
+        object? describedNodes = null;
+
+        if (entityNodes.Count > 0)
+        {
+            // Without the entity table a node does not repeat the id of its entity
+            describedNodes = nodes ? entityNodes.Select(node => DescribeNode(viewer, null, node)).ToList() : NodeIdsByType(entityNodes);
+        }
 
         return new
         {
-            Entity = DescribeEntity(EntityRowOf(entities, id, instance)),
-            Keyvalues = data.Children.Where(static pair => pair.Key is not ("classname" or "targetname")).ToDictionary(static pair => pair.Key, static pair => KeyValueText(pair.Value)),
-
-            // The form Hammer writes them in: output target:input:parameter:delay:times
-            Outputs = data.Connections?.Select(static c => string.Create(CultureInfo.InvariantCulture,
-                $"{c.OutputName} {c.TargetName}:{c.InputName}:{c.OverrideParam}:{c.Delay}:{c.TimesToFire}")).ToList(),
+            Classname = data.GetStringProperty("classname"),
+            Targetname = data.TargetName,
+            SpawnGroup = row.Group?.MapName,
+            Sky = Flag(row.Group?.WorldGroup != null),
+            row.Position,
+            Keyvalues = data.Properties.Where(pair => !pair.Key.Equals("classname", StringComparison.OrdinalIgnoreCase) && !pair.Key.Equals("targetname", StringComparison.OrdinalIgnoreCase) && Matches(keysPattern, pair.Key)).ToDictionary(static pair => pair.Key, static pair => KeyValueText(pair.Value)),
+            Outputs = data.Connections?.Select(DescribeConnection).ToList(),
 
             Spawned = instance == null ? null : new
             {
@@ -330,9 +345,98 @@ internal sealed partial class McpTools
                 Trigger = Flag(instance.IsTrigger),
                 Removed = Flag(instance.IsRemoved),
             },
-            Nodes = AllNodes(viewer).Where(node => ReferenceEquals(node.EntityData, data)).Select(node => DescribeNode(viewer, entities, node)).ToList(),
+            Nodes = describedNodes,
         };
     }
+
+    private static string NodeType(SceneNode node) => node.GetType().Name.Replace("SceneNode", string.Empty, StringComparison.Ordinal);
+
+    /// <summary>The ids of nodes, grouped by the type of node.</summary>
+    private SortedDictionary<string, List<int>> NodeIdsByType(List<SceneNode> nodes)
+    {
+        var byType = new SortedDictionary<string, List<int>>(StringComparer.Ordinal);
+
+        foreach (var node in nodes)
+        {
+            var type = NodeType(node);
+
+            if (!byType.TryGetValue(type, out var ids))
+            {
+                ids = [];
+                byType[type] = ids;
+            }
+
+            ids.Add(NodeIds.IdOf(node));
+        }
+
+        return byType;
+    }
+
+    [Tool("Queue an input for one entity of a playing world, with the player as activator. It is delivered while time runs, so step next. get_log at level debug with include 'Entity Input|unhandled input' shows the deliveries.")]
+    private object FireInput(
+        GLWorldViewer viewer,
+        [Description("Entity id.")] int id,
+        [Description("Input name, such as Trigger.")] string input,
+        [Description("Input parameter.")] string? parameter = null,
+        [Description("Seconds before delivery.")][Range(0, double.MaxValue)] float delay = 0f)
+    {
+        var (_, instance) = LiveEntity(viewer, id);
+
+        var entitySystem = viewer.Renderer.EntitySystem;
+        entitySystem.QueueInput(instance, input, parameter, activator: entitySystem.Player, delay: delay);
+
+        return new { Fired = true };
+    }
+
+    [Tool("Fire an output of one entity of a playing world, with the player as activator. Use it for what the viewer does not simulate, such as a trigger touch or an NPC event. Step and read the log as for fire_input.")]
+    private object FireOutput(
+        GLWorldViewer viewer,
+        [Description("Entity id.")] int id,
+        [Description("Output name from get_entity, such as OnTrigger.")] string output,
+        [Description("Value for connections without their own parameter.")] string? value = null)
+    {
+        var (data, instance) = LiveEntity(viewer, id);
+
+        if (data.Connections?.Any(connection => connection.OutputName.Equals(output, StringComparison.OrdinalIgnoreCase)) != true)
+        {
+            throw new ToolException($"Entity {id} has no connections on {output}.");
+        }
+
+        var entitySystem = viewer.Renderer.EntitySystem;
+        entitySystem.TriggerOutput(instance, output, entitySystem.Player, value);
+
+        return new { Fired = true };
+    }
+
+    /// <summary>An entity by id with its spawned instance, in a world that plays. Call between frames.</summary>
+    private (EntityLump.Entity Data, BaseEntity Instance) LiveEntity(GLWorldViewer viewer, int id)
+    {
+        if (viewer.Simulation != GLWorldViewer.SimulationState.Playing)
+        {
+            throw new ToolException("The world is not playing. Set simulation to playing first.");
+        }
+
+        var data = EntityById(Entities(viewer), id).Data;
+        var instance = Spawned(viewer, data);
+
+        if (instance == null || instance.IsRemoved)
+        {
+            throw new ToolException($"Entity {id} has no live instance.");
+        }
+
+        return (data, instance);
+    }
+
+    // Defaults are left out to keep replies short: no parameter, no delay, and unlimited times to fire
+    private static object DescribeConnection(EntityLump.Connection connection) => new
+    {
+        Output = connection.OutputName,
+        Target = connection.TargetName,
+        Input = connection.InputName,
+        Parameter = string.IsNullOrEmpty(connection.OverrideParam) ? null : connection.OverrideParam,
+        Delay = connection.Delay == 0f ? (float?)null : connection.Delay,
+        TimesToFire = connection.TimesToFire < 0 ? (int?)null : connection.TimesToFire,
+    };
 
     /// <summary>A node of the viewer's scenes by an id from <see cref="NodeIds"/>. Call between frames.</summary>
     private SceneNode NodeById(GLSceneViewer viewer, int id)
@@ -360,7 +464,7 @@ internal sealed partial class McpTools
         return node;
     }
 
-    private static ToolException NoNode(int id) => new($"No node with id {id} in this tab. A node id is valid until the node leaves the scene.");
+    private static ToolException NoNode(int id) => new($"No node with id {id} in this tab. An id lasts until its node leaves the scene.");
 
     /// <summary>Why a node is not drawn, or null when it is.</summary>
     private static string? HiddenReason(SceneNode node)
@@ -395,10 +499,10 @@ internal sealed partial class McpTools
         return new
         {
             Id = NodeIds.IdOf(node),
-            Type = node.GetType().Name.Replace("SceneNode", string.Empty, StringComparison.Ordinal),
+            Type = NodeType(node),
             node.Name,
             Entity = EntityId(entities, node.EntityData),
-            Layer = node.LayerName,
+            Layers = node.Layers.Select(static layer => layer.Name).ToArray(),
             Collision = (node as PhysSceneNode)?.CollisionLabels,
             SpawnGroup = group?.MapName,
             Sky = Flag(group?.WorldGroup != null),
@@ -414,12 +518,12 @@ internal sealed partial class McpTools
         };
     }
 
-    [Tool("Identify what a 3D tab draws at a pixel: its node, the mesh and materials there, and its entity. It also returns the world position and distance from the depth buffer. Pixels start at the top left of the render area. get_info gives the size of that area.", Redraws = true)]
+    [Tool("Identify what a 3D tab draws at a pixel: the node, its entity id, the mesh and materials, and the world position and distance from the depth buffer. Pixels start at the top left of the render area, whose size camera returns as 'viewport'.", Redraws = true)]
     private async Task<object> Pick(
         GLSceneViewer viewer,
-        [Description("Pixel X in the render area. Defaults to the centre.")] int? x = null,
-        [Description("Pixel Y in the render area. Defaults to the centre.")] int? y = null,
-        [Description("select replaces the selection, as a click does. add toggles it in the selection, as Ctrl+click does. open opens it in its own tab, as Ctrl+double click does in a map, and returns that tab. clear removes the selection and reads no pixel. Until then, screenshots show the outline of a selected node, and the debug geometry of a selected light probe or envmap.")] PickAction action = PickAction.None,
+        [Description("Pixel X. Defaults to the centre.")] int? x = null,
+        [Description("Pixel Y. Defaults to the centre.")] int? y = null,
+        [Description("select replaces the selection. add toggles the node in it. open opens the node in its own tab and returns that tab. details opens its info window. clear removes the selection and reads no pixel. Screenshots outline selected nodes, and show the debug geometry of a selected light probe or envmap.")] PickAction action = PickAction.None,
         CancellationToken cancellationToken = default)
     {
         if (action == PickAction.Clear)
@@ -429,6 +533,10 @@ internal sealed partial class McpTools
         }
 
         var picker = viewer.Picker ?? throw new ToolException("This viewer has no picker.");
+
+        // A tab that was hidden has a shrunk picker until its first frame
+        await RenderFrames(viewer, 1, cancellationToken).ConfigureAwait(false);
+
         var width = picker.Texture.Width;
         var height = picker.Texture.Height;
         var pixelX = x ?? width / 2;
@@ -449,6 +557,7 @@ internal sealed partial class McpTools
         {
             PickAction.Select => new PickRequest(pixelX, pixelY, PickIntent.Select),
             PickAction.Add => new PickRequest(pixelX, pixelY, PickIntent.Select, PickModifiers.Control),
+            PickAction.Details => new PickRequest(pixelX, pixelY, PickIntent.Details),
             _ => new PickRequest(pixelX, pixelY, PickIntent.Query),
         };
 
@@ -490,8 +599,8 @@ internal sealed partial class McpTools
     }
 
     /// <summary>
-    /// Queues a pick on the viewer's own picker, which hands the result to the viewer as a click does,
-    /// and draws frames until it has. Pick redraws, so its tab is already shown.
+    /// Queues a pick on the picker of the viewer and draws frames until the pick completes. The picker hands
+    /// the result to the viewer as a click does. Pick redraws, so the tab is already shown.
     /// </summary>
     private static async Task<PickResult> RequestPick(GLSceneViewer viewer, ScenePicker picker, PickRequest request, CancellationToken cancellationToken)
     {
@@ -513,8 +622,8 @@ internal sealed partial class McpTools
     }
 
     /// <summary>
-    /// The world point a pixel's depth puts it at, where the main camera sees it. Each view draws into
-    /// its own slice of the reverse-Z depth range, so the slice says which camera to unproject through.
+    /// The world point at a pixel and depth, seen from the main camera. Each view draws into a separate
+    /// slice of the reverse-Z depth range, so the slice of the depth selects the camera to unproject through.
     /// </summary>
     private static Vector3? Unproject(ValveResourceFormat.Renderer.Renderer renderer, Scene scene, float u, float v, float depth)
     {
@@ -539,7 +648,7 @@ internal sealed partial class McpTools
         }
 
         var point = Vector4.Transform(new Vector4(u * 2f - 1f, 1f - v * 2f, (depth - range.Near) / (range.Far - range.Near), 1f), clipToWorld);
-        var position = new Vector3(point.X, point.Y, point.Z) / point.W;
+        var position = point.AsVector3() / point.W;
 
         return inSky ? Vector3.Transform(position, scene.ToViewerWorld) : position;
     }
@@ -562,15 +671,15 @@ internal sealed partial class McpTools
         _ => null,
     };
 
-    [Tool("Trace a ray, or sweep a 'hull' box, against what the player collides with in a 3D tab. That is the static world and solid entities such as doors. Returns the hit position, normal, distance and entity. A hit without an entity is the world.")]
+    [Tool("Trace a ray, or sweep a box, against what the player collides with in a 3D tab: the static world and solid entities such as doors. A hit without an entity is the world.")]
     private object Trace(
         GLSceneViewer viewer,
-        [Description("Start point. Defaults to the camera position.")] Vector3? from = null,
-        [Description("Direction to trace in. Defaults to the camera view direction.")] Vector3? direction = null,
-        [Description("End point. Pass it instead of 'direction'.")] Vector3? to = null,
-        [Description("Length of the trace along 'direction', in world units.")][Range(0, double.MaxValue, MinimumIsExclusive = true)] float maxDistance = 65536f,
-        [Description("Half extents of a box to sweep instead of a ray. The player box is [16, 16, 36].")] Vector3? hull = null,
-        [Description("Also stop at the enabled trigger volumes the viewer simulates.")] bool triggers = false)
+        [Description("Start point. Defaults to the camera position, which the reply then gives.")] Vector3? from = null,
+        [Description("Direction. Defaults to the camera view direction.")] Vector3? direction = null,
+        [Description("End point, instead of 'direction'.")] Vector3? to = null,
+        [Description("World units to trace along 'direction'.")][Range(0, double.MaxValue, MinimumIsExclusive = true)] float maxDistance = 65536f,
+        [Description("Half extents of a box to sweep. The player box is [16, 16, 36].")] Vector3? hull = null,
+        [Description("Also stop at enabled trigger volumes.")] bool triggers = false)
     {
         if (to != null && direction != null)
         {
@@ -625,8 +734,7 @@ internal sealed partial class McpTools
         return new
         {
             hit.Hit,
-            From = start,
-            To = end,
+            From = from == null ? start : (Vector3?)null,
             Position = hit.Hit ? hit.HitPosition : (Vector3?)null,
             Normal = hit.Hit ? hit.HitNormal : (Vector3?)null,
             Distance = hit.Hit ? hit.Distance : (float?)null,
@@ -647,156 +755,6 @@ internal sealed partial class McpTools
         }
 
         return DescribeEntity(EntityRowOf(entities, id.Value, entity));
-    }
-
-    /// <summary>The nodes that <see cref="HiddenNodes"/> hid. A layer switch may show them again.</summary>
-    private readonly ConditionalWeakTable<SceneNode, object?> NodesHiddenByTool = [];
-
-    /// <summary>Whether <see cref="HiddenNodes"/> hid the node and it is still hidden. A node that shows again is removed from the table.</summary>
-    private bool IsHiddenByTool(SceneNode node)
-    {
-        if (!NodesHiddenByTool.TryGetValue(node, out _))
-        {
-            return false;
-        }
-
-        if (node.LayerEnabled)
-        {
-            NodesHiddenByTool.Remove(node);
-            return false;
-        }
-
-        return true;
-    }
-
-    [Tool("List the scene nodes of a 3D tab that this tool hid and that are still hidden. With 'hidden', hide or show nodes instead. This works as select and Delete do, but it sets the state instead of toggling it. Like Delete, it disables the layer for that node only. The node then reports layer_off, and a sidebar layer switch can show it again. This tool does not list or show nodes hidden with Delete in the viewer. It does not change nodes that a layer, a physics group or their entity hides, and reports them.", Redraws = true)]
-    private object HiddenNodes(
-        GLSceneViewer viewer,
-        [Description("True to hide, false to show again. Omit to list the hidden nodes.")] bool? hidden = null,
-        [Description("Node ids from pick or get_entity.")] int[]? nodes = null,
-        [Description("Every node of this entity.")] int? entity = null,
-        [Description("With 'hidden' false, every node that this tool hid.")] bool all = false)
-    {
-        if (hidden == null)
-        {
-            if (nodes != null || entity != null || all)
-            {
-                throw new ArgumentException("Pass 'hidden' to hide or show nodes.");
-            }
-
-            var entities = MapEntities(viewer);
-            var listed = AllNodes(viewer).Where(IsHiddenByTool).Select(node => DescribeNode(viewer, entities, node)).ToList();
-
-            return new UnchangedReply(new { Nodes = listed });
-        }
-
-        if (nodes == null && entity == null && !all)
-        {
-            throw new ArgumentException("Pass 'nodes', 'entity' or 'all'.");
-        }
-
-        var hide = hidden.Value;
-        var data = EntityData(MapEntities(viewer), entity);
-        var sceneNodes = AllNodes(viewer).ToHashSet();
-        var targets = new HashSet<SceneNode>();
-
-        foreach (var node in sceneNodes)
-        {
-            var isHiddenTarget = all && IsHiddenByTool(node);
-            var isEntityTarget = data != null && ReferenceEquals(node.EntityData, data);
-
-            if (isHiddenTarget || isEntityTarget)
-            {
-                targets.Add(node);
-            }
-        }
-
-        foreach (var id in nodes ?? [])
-        {
-            targets.Add(NodeById(sceneNodes, id));
-        }
-
-        var changed = new List<int>();
-        var unchanged = new List<object>();
-
-        foreach (var node in targets)
-        {
-            var changes = hide ? HiddenReason(node) == null : IsHiddenByTool(node);
-
-            if (changes)
-            {
-                node.LayerEnabled = !hide;
-
-                if (hide)
-                {
-                    NodesHiddenByTool.AddOrUpdate(node, null);
-                }
-                else
-                {
-                    NodesHiddenByTool.Remove(node);
-                }
-
-                changed.Add(NodeIds.IdOf(node));
-            }
-            else
-            {
-                unchanged.Add(new { Id = NodeIds.IdOf(node), Hidden = HiddenReason(node) });
-            }
-        }
-
-        var result = new
-        {
-            Changed = changed,
-            Unchanged = unchanged,
-        };
-
-        if (changed.Count == 0)
-        {
-            return new UnchangedReply(result);
-        }
-
-        return result;
-    }
-
-    [Tool("Return model data that the sidebar does not show: skeleton, attachments, hitboxes, LODs, animations and referenced files. It also returns the groups and animation that its node shows. Reads a model tab, or any model node of a 3D tab, such as a map prop from pick.")]
-    private object GetModelInfo(GLSceneViewer viewer, [Description("Model node id from pick or get_entity. Defaults to the model of a model tab.")] int? node = null)
-    {
-        ModelSceneNode modelNode;
-
-        if (node != null)
-        {
-            modelNode = NodeById(viewer, node.Value) as ModelSceneNode ?? throw new ToolException($"Node {node} is not a model.");
-        }
-        else
-        {
-            modelNode = (viewer as GLModelViewer)?.modelSceneNode
-                ?? throw new ToolException("This tab shows no model of its own. Pass a model 'node'.");
-        }
-
-        var model = modelNode.Model;
-        var bounds = modelNode.LocalBoundingBox;
-
-        return new
-        {
-            model.Name,
-            Node = NodeIds.IdOf(modelNode),
-            Bounds = new { bounds.Min, bounds.Max },
-            Bones = model.Skeleton.Bones.Select(static bone => new { bone.Name, Parent = bone.Parent?.Name, Cloth = Flag(bone.IsProceduralCloth) }).ToList(),
-            Attachments = model.Attachments.Keys.Order(StringComparer.Ordinal).ToList(),
-            HitboxSets = model.HitboxSets.ToDictionary(static set => set.Key, static set => set.Value.Length),
-            Lods = model.LodInfo.HasDistinctLevels ? model.LodInfo.AvailableLevels.Count : 1,
-            Meshes = modelNode.RenderableMeshes.Count,
-            Animations = modelNode.Animations.Count,
-            FlexControllers = NonZero(model.FlexControllers.Length),
-            BoneConstraints = NonZero(model.BoneConstraints.Count),
-            Physics = model.GetReferencedPhysNames().ToList(),
-            EmbeddedPhysics = Flag(model.GetEmbeddedPhys() != null),
-            NmSkeletons = model.NmSkeletonRefs,
-            AnimationGraphs = model.AnimGraph2References.Select(static graph => new { graph.Identifier, graph.GraphPath }).ToList(),
-            MaterialGroup = modelNode.ActiveMaterialGroup,
-            MeshGroups = modelNode.GetActiveMeshGroups(),
-            Animation = modelNode.AnimationController.ActiveAnimation?.Name,
-        };
     }
 }
 #endif

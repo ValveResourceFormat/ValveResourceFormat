@@ -78,10 +78,7 @@ namespace ValveResourceFormat.Utils
         /// <returns><see langword="true"/> if the point is inside the box.</returns>
         public bool Contains(Vector3 point)
         {
-            return
-                Min.X <= point.X && point.X <= Max.X &&
-                Min.Y <= point.Y && point.Y <= Max.Y &&
-                Min.Z <= point.Z && point.Z <= Max.Z;
+            return Vector3.LessThanOrEqualAll(Min, point) && Vector3.LessThanOrEqualAll(point, Max);
         }
 
         /// <summary>Returns the squared distance from the point to this box, zero if contained. </summary>
@@ -99,10 +96,7 @@ namespace ValveResourceFormat.Utils
         /// <returns><see langword="true"/> if the boxes overlap.</returns>
         public bool Intersects(in AABB other)
         {
-            return
-                Min.X <= other.Max.X && other.Min.X <= Max.X &&
-                Min.Y <= other.Max.Y && other.Min.Y <= Max.Y &&
-                Min.Z <= other.Max.Z && other.Min.Z <= Max.Z;
+            return Vector3.LessThanOrEqualAll(Min, other.Max) && Vector3.LessThanOrEqualAll(other.Min, Max);
         }
 
         /// <summary>
@@ -112,10 +106,7 @@ namespace ValveResourceFormat.Utils
         /// <returns><see langword="true"/> if the other box is fully contained.</returns>
         public bool Contains(in AABB other)
         {
-            return
-                Min.X <= other.Min.X && other.Max.X <= Max.X &&
-                Min.Y <= other.Min.Y && other.Max.Y <= Max.Y &&
-                Min.Z <= other.Min.Z && other.Max.Z <= Max.Z;
+            return Vector3.LessThanOrEqualAll(Min, other.Min) && Vector3.LessThanOrEqualAll(other.Max, Max);
         }
 
         /// <summary>
@@ -163,9 +154,10 @@ namespace ValveResourceFormat.Utils
             var extents = Max - center;
             var newCenter = Vector3.Transform(center, transform);
 
-            var newExtents = Vector3.Abs(new Vector3(transform.M11, transform.M12, transform.M13)) * extents.X
-                + Vector3.Abs(new Vector3(transform.M21, transform.M22, transform.M23)) * extents.Y
-                + Vector3.Abs(new Vector3(transform.M31, transform.M32, transform.M33)) * extents.Z;
+            var newExtents =
+                (Vector3.Abs(transform.X.AsVector3()) * extents.X) +
+                (Vector3.Abs(transform.Y.AsVector3()) * extents.Y) +
+                (Vector3.Abs(transform.Z.AsVector3()) * extents.Z);
 
             return new AABB(newCenter - newExtents, newCenter + newExtents);
         }

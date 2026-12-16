@@ -1,6 +1,5 @@
 using ValveResourceFormat.IO.Fgd;
 using ValveResourceFormat.Renderer.Editor.ToolRender;
-using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.Renderer.Editor.Helpers;
 
@@ -43,14 +42,14 @@ internal sealed class FrustumHelper : EntityHelper
         // The fifth argument is not read
         if (GetArgument(0) is { } fovKey)
         {
-            FovKey = fovKey.ToLowerInvariant();
+            FovKey = fovKey;
             IsVerticalFov = fovKey.Equals("VerticalFOV", StringComparison.OrdinalIgnoreCase);
         }
 
-        NearPlaneKey = GetArgument(1)?.ToLowerInvariant() ?? NearPlaneKey;
-        FarPlaneKey = GetArgument(2)?.ToLowerInvariant() ?? FarPlaneKey;
-        ColorKey = GetArgument(3)?.ToLowerInvariant() ?? ColorKey;
-        AspectRatioKey = GetArgument(5)?.ToLowerInvariant() ?? AspectRatioKey;
+        NearPlaneKey = GetArgument(1) ?? NearPlaneKey;
+        FarPlaneKey = GetArgument(2) ?? FarPlaneKey;
+        ColorKey = GetArgument(3) ?? ColorKey;
+        AspectRatioKey = GetArgument(5) ?? AspectRatioKey;
     }
 
     internal override void Render(ToolRenderContext context, in HelperRenderState state)
@@ -64,7 +63,7 @@ internal sealed class FrustumHelper : EntityHelper
         }
 
         // Unlike the color of a camera path node, an empty one is the default rather than transparent
-        var color = GetStringKey(ColorKey) is { Length: > 0 } colorText ? ParseColor(colorText) : CameraFrustum.DefaultColor;
+        var color = ValueParsing.TryParseColor(GetStringKey(ColorKey), out var keyColor) ? keyColor : CameraFrustum.DefaultColor;
 
         CameraFrustum.DrawEntityView(context, Owner.RigidTransform, fov, GetFloatKey(NearPlaneKey, CameraFrustum.DefaultNearPlane),
             GetFloatKey(FarPlaneKey, CameraFrustum.DefaultFarPlane), aspectRatio, color);

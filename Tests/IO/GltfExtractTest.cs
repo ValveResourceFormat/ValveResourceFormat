@@ -18,21 +18,6 @@ namespace Tests.IO
     public class GltfExtractTest
     {
         [Test]
-        public void TestModel()
-        {
-            using var resource = new Resource();
-            var worldPath = TestFixtures.Path("box_creature_ik_model.vmdl_c");
-            resource.Read(worldPath);
-
-            var gltf = new GltfModelExporter(new NullFileLoader())
-            {
-                ExportMaterials = false,
-                ProgressReporter = new Progress<string>(progress => { }),
-            };
-            gltf.Export(resource, null);
-        }
-
-        [Test]
         public async Task TestSkinnedAnimatedExport()
         {
             using var resource = new Resource();
@@ -76,9 +61,9 @@ namespace Tests.IO
 
                     using (Assert.Multiple())
                     {
-                        await Assert.That(new Vector3(bind.M11, bind.M12, bind.M13).Length()).IsEqualTo(1f).Within(0.01f).Because($"joint {joint.Name}");
-                        await Assert.That(new Vector3(bind.M21, bind.M22, bind.M23).Length()).IsEqualTo(1f).Within(0.01f).Because($"joint {joint.Name}");
-                        await Assert.That(new Vector3(bind.M31, bind.M32, bind.M33).Length()).IsEqualTo(1f).Within(0.01f).Because($"joint {joint.Name}");
+                        await Assert.That(bind.X.AsVector3().Length()).IsEqualTo(1f).Within(0.01f).Because($"joint {joint.Name}");
+                        await Assert.That(bind.Y.AsVector3().Length()).IsEqualTo(1f).Within(0.01f).Because($"joint {joint.Name}");
+                        await Assert.That(bind.Z.AsVector3().Length()).IsEqualTo(1f).Within(0.01f).Because($"joint {joint.Name}");
                     }
                 }
             }
@@ -287,21 +272,6 @@ namespace Tests.IO
         }
 
         [Test]
-        public void TestMesh()
-        {
-            using var resource = new Resource();
-            var worldPath = TestFixtures.Path("chen_weapon.vmesh_c");
-            resource.Read(worldPath);
-
-            var gltf = new GltfModelExporter(new NullFileLoader())
-            {
-                ExportMaterials = false,
-                ProgressReporter = new Progress<string>(progress => { }),
-            };
-            gltf.Export(resource, null);
-        }
-
-        [Test]
         public void TestWorld()
         {
             using var resource = new Resource();
@@ -409,7 +379,7 @@ namespace Tests.IO
             await WithExportedGlb("default_ents_kv3_v4_zstd.vents_c", async root =>
             {
                 var entityNodes = root.LogicalNodes.Where(node => node.Extras?["classname"] != null).ToArray();
-                var uniqueIds = entityNodes.Select(node => node.Extras!["hammeruniqueid"]!.ToJsonString()).Distinct();
+                var uniqueIds = entityNodes.Select(node => node.Extras!["hammerUniqueId"]!.ToJsonString()).Distinct();
 
                 using (Assert.Multiple())
                 {

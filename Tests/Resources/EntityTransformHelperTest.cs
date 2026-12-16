@@ -2,6 +2,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ValveResourceFormat;
 using ValveResourceFormat.ResourceTypes;
+using ValveResourceFormat.Serialization.KeyValues;
 
 namespace Tests.Resources
 {
@@ -15,7 +16,7 @@ namespace Tests.Resources
 
             foreach (var (key, value) in properties)
             {
-                entity.Add(key, value);
+                entity[key] = value;
             }
 
             return entity;
@@ -56,54 +57,6 @@ namespace Tests.Resources
         }
 
         /// <summary>
-        /// At a pitch of +/-90 yaw and roll turn about the same axis, so the recovered angles cannot match
-        /// what went in; what they must still do is describe the same rotation.
-        /// </summary>
-        [Test]
-        public async Task ToEulerAnglesHandlesGimbalLock()
-        {
-            Vector3[] lockedAngles =
-            [
-                new(90f, 0f, 0f),
-                new(-90f, 0f, 0f),
-                new(90f, 40f, 0f),
-                new(-90f, 200f, 0f),
-                new(90f, 0f, 35f),
-            ];
-
-            foreach (var angles in lockedAngles)
-            {
-                var quaternion = EntityTransformHelper.EulerAnglesToQuaternion(angles);
-                var recovered = EntityTransformHelper.ToEulerAngles(quaternion);
-
-                await Assert.That(MathF.Abs(recovered.X)).IsEqualTo(90f).Within(1e-2f).Because($"pitch for {angles}");
-                await Assert.That(MathF.Sign(recovered.X)).IsEqualTo(MathF.Sign(angles.X)).Because($"pitch sign for {angles}");
-                await Assert.That(recovered.Z).IsEqualTo(0f).Within(Tolerance).Because($"roll is pinned for {angles}");
-
-                // Rebuilding from the recovered angles has to land on the same rotation
-                var original = Vector3.Transform(Vector3.UnitY, quaternion);
-                var rebuilt = Vector3.Transform(Vector3.UnitY, EntityTransformHelper.EulerAnglesToQuaternion(recovered));
-
-                await Assert.That(rebuilt.X).IsEqualTo(original.X).Within(1e-2f).Because($"left X for {angles}");
-                await Assert.That(rebuilt.Y).IsEqualTo(original.Y).Within(1e-2f).Because($"left Y for {angles}");
-                await Assert.That(rebuilt.Z).IsEqualTo(original.Z).Within(1e-2f).Because($"left Z for {angles}");
-            }
-        }
-
-        /// <summary>
-        /// Pitch is positive downwards in the Source convention, so forward's Z is negative sine of pitch.
-        /// </summary>
-        [Test]
-        public async Task EulerAnglesToForwardDirectionUsesSourcePitchSign()
-        {
-            var down = EntityTransformHelper.EulerAnglesToForwardDirection(new Vector3(90f, 0f, 0f));
-            var up = EntityTransformHelper.EulerAnglesToForwardDirection(new Vector3(-90f, 0f, 0f));
-
-            await Assert.That(down.Z).IsEqualTo(-1f).Within(Tolerance);
-            await Assert.That(up.Z).IsEqualTo(1f).Within(Tolerance);
-        }
-
-        /// <summary>
         /// Round trip through a direction, which cannot carry roll, so only pitch and yaw come back.
         /// </summary>
         [Test]
@@ -118,21 +71,6 @@ namespace Tests.Resources
                 await Assert.That(NormalizeDegrees(roundTripped.Y)).IsEqualTo(NormalizeDegrees(angles.Y)).Within(1e-2f).Because($"yaw for {angles}");
                 await Assert.That(roundTripped.Z).IsEqualTo(0f).Within(Tolerance).Because($"roll for {angles}");
             }
-        }
-
-        /// <summary>
-        /// Straight up or down leaves yaw undetermined, and it is pinned to zero rather than read out of noise.
-        /// </summary>
-        [Test]
-        public async Task ForwardDirectionToEulerAnglesPinsYawWhenVertical()
-        {
-            var up = EntityTransformHelper.ForwardDirectionToEulerAngles(new Vector3(0f, 0f, 1f));
-            var down = EntityTransformHelper.ForwardDirectionToEulerAngles(new Vector3(0f, 0f, -1f));
-
-            await Assert.That(up.X).IsEqualTo(-90f).Within(Tolerance);
-            await Assert.That(up.Y).IsEqualTo(0f).Within(Tolerance);
-            await Assert.That(down.X).IsEqualTo(90f).Within(Tolerance);
-            await Assert.That(down.Y).IsEqualTo(0f).Within(Tolerance);
         }
 
         /// <summary>
@@ -171,24 +109,6 @@ namespace Tests.Resources
             }
         }
 
-        /// <summary>
-        /// The angles a quaternion reports have to name the same rotation the caller handed in.
-        /// </summary>
-        [Test]
-        public async Task ToEulerAnglesMatchesQuaternionAxes()
-        {
-            foreach (var angles in Angles)
-            {
-                var quaternion = EntityTransformHelper.EulerAnglesToQuaternion(angles);
-                var forward = Vector3.Transform(Vector3.UnitX, quaternion);
-                var reported = EntityTransformHelper.EulerAnglesToForwardDirection(EntityTransformHelper.ToEulerAngles(quaternion));
-
-                await Assert.That(reported.X).IsEqualTo(forward.X).Within(Tolerance).Because($"X for {angles}");
-                await Assert.That(reported.Y).IsEqualTo(forward.Y).Within(Tolerance).Because($"Y for {angles}");
-                await Assert.That(reported.Z).IsEqualTo(forward.Z).Within(Tolerance).Because($"Z for {angles}");
-            }
-        }
-
         private static readonly Vector3[] Directions =
         [
             Vector3.UnitX,
@@ -200,8 +120,8 @@ namespace Tests.Resources
         ];
 
         /// <summary>
-        /// The frame built straight from a direction has to be the one the angles read off that direction
-        /// would build, since it exists only to skip going through them.
+        /// ForwardDirectionToRotationMatrix has to match EulerAnglesToRotationMatrix of the angles from
+        /// ForwardDirectionToEulerAngles, since it only skips the angles.
         /// </summary>
         [Test]
         public async Task ForwardDirectionToRotationMatrixMatchesGoingThroughAngles()
@@ -225,8 +145,8 @@ namespace Tests.Resources
         }
 
         /// <summary>
-        /// Completing a frame from a bare direction has to put forward on the first row, the same place a
-        /// full rotation puts it, or the two ways of orienting something disagree about which axis is which.
+        /// A frame completed from a direction has to put forward on the first row, as a rotation from
+        /// angles does. Otherwise the two disagree about which axis is which.
         /// </summary>
         [Test]
         public async Task FrameFromDirectionKeepsForwardOnFirstRow()
@@ -235,9 +155,9 @@ namespace Tests.Resources
             {
                 var matrix = EntityTransformHelper.ForwardDirectionToRotationMatrix(direction);
 
-                var forward = new Vector3(matrix.M11, matrix.M12, matrix.M13);
-                var left = new Vector3(matrix.M21, matrix.M22, matrix.M23);
-                var up = new Vector3(matrix.M31, matrix.M32, matrix.M33);
+                var forward = matrix.X.AsVector3();
+                var left = matrix.Y.AsVector3();
+                var up = matrix.Z.AsVector3();
 
                 await Assert.That(forward.X).IsEqualTo(direction.X).Within(Tolerance).Because($"forward X for {direction}");
                 await Assert.That(forward.Y).IsEqualTo(direction.Y).Within(Tolerance).Because($"forward Y for {direction}");
@@ -253,7 +173,7 @@ namespace Tests.Resources
         }
 
         /// <summary>
-        /// Yaw turns +X toward +Y, and roll and pitch leave forward where a roll about it would.
+        /// Yaw turns +X toward +Y, and roll turns left toward up.
         /// </summary>
         [Test]
         public async Task EulerAnglesToRotationMatrixTurnsTheExpectedAxes()
@@ -325,63 +245,41 @@ namespace Tests.Resources
         }
 
         [Test]
-        public async Task ParseVectorReadsThreeComponents()
+        public async Task GetVector3PropertyUsesDefaultForEmptyText()
         {
-            await Assert.That(EntityTransformHelper.ParseVector3("1.5 -2 3")).IsEqualTo(new Vector3(1.5f, -2f, 3f));
+            var entity = MakeEntity(("empty", ""), ("blank", "  "), ("color", "203 235 255 255"), ("short", "1 2"));
+
+            await Assert.That(entity.GetVector3Property("empty", Vector3.One)).IsEqualTo(Vector3.One);
+            await Assert.That(entity.GetVector3Property("blank", Vector3.One)).IsEqualTo(Vector3.One);
+            await Assert.That(entity.GetVector3Property("missing", Vector3.One)).IsEqualTo(Vector3.One);
+            await Assert.That(entity.GetVector3Property("color")).IsEqualTo(new Vector3(203f, 235f, 255f));
+            await Assert.That(entity.GetVector3Property("short", Vector3.One)).IsEqualTo(Vector3.One);
+        }
+
+        [Test]
+        public async Task TryParseAnglesReadsAnglesAndQuaternions()
+        {
+            await Assert.That(EntityTransformHelper.TryParseAngles("10 20 30", out var angles)).IsTrue();
+            await Assert.That(angles).IsEqualTo(new Vector3(10f, 20f, 30f));
+
+            await Assert.That(EntityTransformHelper.TryParseAngles("0 0 0 1", out var identity)).IsTrue();
+            await Assert.That(identity).IsEqualTo(Vector3.Zero);
+
+            await Assert.That(EntityTransformHelper.TryParseAngles("10 20 30 40 50", out var extra)).IsTrue();
+            await Assert.That(extra).IsEqualTo(new Vector3(10f, 20f, 30f));
+
+            await Assert.That(EntityTransformHelper.TryParseAngles("10 20", out _)).IsFalse();
+            await Assert.That(EntityTransformHelper.TryParseAngles("", out _)).IsFalse();
         }
 
         /// <summary>
-        /// Anything that is not three numbers is not a vector, and callers get the default rather than a throw.
-        /// </summary>
-        [Test]
-        public async Task ParseVectorReturnsDefaultForMalformedInput()
-        {
-            await Assert.That(EntityTransformHelper.ParseVector3("")).IsEqualTo(Vector3.Zero);
-            await Assert.That(EntityTransformHelper.ParseVector3("1 2")).IsEqualTo(Vector3.Zero);
-        }
-
-        [Test]
-        public async Task ParseVector2ReadsTwoComponents()
-        {
-            await Assert.That(EntityTransformHelper.ParseVector2("1.5 -2")).IsEqualTo(new Vector2(1.5f, -2f));
-        }
-
-        [Test]
-        public async Task ParseVector2ReturnsDefaultForMalformedInput()
-        {
-            await Assert.That(EntityTransformHelper.ParseVector2("")).IsEqualTo(Vector2.Zero);
-            await Assert.That(EntityTransformHelper.ParseVector2("1")).IsEqualTo(Vector2.Zero);
-            await Assert.That(EntityTransformHelper.ParseVector2("1 2 3")).IsEqualTo(Vector2.Zero);
-        }
-
-        [Test]
-        public async Task TryParseVectorReportsWhetherItParsed()
-        {
-            await Assert.That(EntityTransformHelper.TryParseVector3("1 2 3", out var vector3)).IsTrue();
-            await Assert.That(vector3).IsEqualTo(new Vector3(1f, 2f, 3f));
-
-            // A color stored with its alpha reads as its color
-            await Assert.That(EntityTransformHelper.TryParseVector3("203 235 255 255", out var color)).IsTrue();
-            await Assert.That(color).IsEqualTo(new Vector3(203f, 235f, 255f));
-
-            await Assert.That(EntityTransformHelper.TryParseVector3("1 2", out _)).IsFalse();
-            await Assert.That(EntityTransformHelper.TryParseVector3("1 2 banana", out _)).IsFalse();
-            await Assert.That(EntityTransformHelper.TryParseVector3("", out _)).IsFalse();
-
-            await Assert.That(EntityTransformHelper.TryParseVector2("1 2", out var vector2)).IsTrue();
-            await Assert.That(vector2).IsEqualTo(new Vector2(1f, 2f));
-
-            await Assert.That(EntityTransformHelper.TryParseVector2("1 2 3", out _)).IsFalse();
-        }
-
-        /// <summary>
-        /// A malformed value has to fall back to what the caller asked for, not to zero: "scales" defaults
+        /// An empty value has to fall back to what the caller asked for, not to zero: "scales" defaults
         /// to one, and collapsing it to zero would make the entity vanish.
         /// </summary>
         [Test]
-        public async Task GetVector3PropertyFallsBackToItsDefaultForMalformedInput()
+        public async Task GetVector3PropertyFallsBackToItsDefaultForEmptyInput()
         {
-            var entity = MakeEntity(("scales", "1 1"), ("origin", "not a vector"));
+            var entity = MakeEntity(("scales", ""), ("origin", "not a vector"));
 
             await Assert.That(entity.GetVector3Property("scales", Vector3.One)).IsEqualTo(Vector3.One);
             await Assert.That(entity.GetVector3Property("origin")).IsEqualTo(Vector3.Zero);

@@ -1,4 +1,5 @@
 using System.IO;
+using System.IO.Compression;
 using K4os.Compression.LZ4;
 using K4os.Compression.LZ4.Encoders;
 using ValveKeyValue;
@@ -12,27 +13,27 @@ namespace ValveResourceFormat.ResourceTypes
 
         private class SerializationContext : IDisposable
         {
-            public OrderedDictionary<string, int> StringMap = [];
+            public readonly OrderedDictionary<string, int> StringMap = [];
             public MemoryStream Bytes1 = new();
-            public MemoryStream Bytes2 = new();
-            public MemoryStream Bytes4 = new();
-            public MemoryStream Bytes8 = new();
-            public MemoryStream Types = new();
-            public MemoryStream ObjectLengths = new();
-            public MemoryStream BinaryBlobs = new();
-            public List<int> BinaryBlobLengths = [];
+            public readonly MemoryStream Bytes2 = new();
+            public readonly MemoryStream Bytes4 = new();
+            public readonly MemoryStream Bytes8 = new();
+            public readonly MemoryStream Types = new();
+            public readonly MemoryStream ObjectLengths = new();
+            public readonly MemoryStream BinaryBlobs = new();
+            public readonly List<int> BinaryBlobLengths = [];
             public int CountObjects;
             public int CountArrays;
             public int CountArrayElements;
             public int CountNodes;
 
-            public BinaryWriter Bytes1Writer;
-            public BinaryWriter Bytes2Writer;
-            public BinaryWriter Bytes4Writer;
-            public BinaryWriter Bytes8Writer;
-            public BinaryWriter TypesWriter;
-            public BinaryWriter ObjectLengthsWriter;
-            public BinaryWriter BinaryBlobsWriter;
+            public readonly BinaryWriter Bytes1Writer;
+            public readonly BinaryWriter Bytes2Writer;
+            public readonly BinaryWriter Bytes4Writer;
+            public readonly BinaryWriter Bytes8Writer;
+            public readonly BinaryWriter TypesWriter;
+            public readonly BinaryWriter ObjectLengthsWriter;
+            public readonly BinaryWriter BinaryBlobsWriter;
 
             public SerializationContext(int version)
             {
@@ -95,6 +96,11 @@ namespace ValveResourceFormat.ResourceTypes
             if (SerializationVersion is not (4 or 5))
             {
                 throw new NotSupportedException($"Unsupported binary KV3 version: {SerializationVersion}");
+            }
+
+            if (SerializationCompressionMethod == KV3BinaryCompressionMethod.Z3)
+            {
+                throw new NotSupportedException("Writing binary KV3 compressed with z3 is not supported.");
             }
 
             if (!Enum.IsDefined(SerializationCompressionMethod))
@@ -352,7 +358,7 @@ namespace ValveResourceFormat.ResourceTypes
                     }
 
                     blockCompressedSizes.Add((ushort)encoded);
-                    output.Write(target, 0, encoded);
+                    output.Write(target.AsSpan(0, encoded));
                 }
 
                 inputOffset += segmentLength;
@@ -376,9 +382,13 @@ namespace ValveResourceFormat.ResourceTypes
 
         private static ArraySegment<byte> CompressZstd(ReadOnlySpan<byte> input)
         {
-            using var compressor = new ZstdSharp.Compressor();
-            var output = new byte[ZstdSharp.Compressor.GetCompressBound(input.Length)];
-            var length = compressor.Wrap(input, output);
+            var output = new byte[ZstandardEncoder.GetMaxCompressedLength(input.Length)];
+
+            if (!ZstandardEncoder.TryCompress(input, output, out var length))
+            {
+                throw new InvalidOperationException("Failed to compress binary KV3 data with Zstandard.");
+            }
+
             return new ArraySegment<byte>(output, 0, length);
         }
 
@@ -596,10 +606,7 @@ namespace ValveResourceFormat.ResourceTypes
             Align(ref offset, alignment);
             var padding = offset - originalOffset;
 
-            for (var i = 0; i < padding; i++)
-            {
-                writer.Write((byte)0);
-            }
+            writer.Write(stackalloc byte[padding]);
         }
     }
 }

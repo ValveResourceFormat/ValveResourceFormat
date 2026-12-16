@@ -4,14 +4,15 @@ ValveResourceFormat (VRF) is a C# library and toolset for parsing Valve's Source
 
 - **ValveResourceFormat/**: Core parsing library published to NuGet
 - **GUI/**: WinForms viewer
-    - `Source2Viewer.exe --mcp` serves an HTTP MCP server at `http://127.0.0.1:13338/mcp`, letting an agent open files, drive the camera and sidebar controls, inspect entities, models and particle systems, pick, trace, pause and step simulation time, read the log and render stats, and screenshot the real viewer. `--mcp=<port>` serves on another port, to run several viewers at once. Debug builds only; the tools are `[Tool]` methods of `McpTools` in `GUI/Automation/`.
-- **CLI/**: Command-line decompiler and file viewer, usage in `docs/guides/command-line.md`
+    - `Source2Viewer.exe --mcp` serves an HTTP MCP server at `http://127.0.0.1:13338/mcp`, letting an agent open files, drive the camera and sidebar controls, inspect entities, models and particle systems, pick, trace, pause and step simulation time, read the log and render stats, run C# inside the viewer process, and screenshot the real viewer. `--mcp=<port>` serves on another port, to run several viewers at once. Debug builds only; the tools are `[Tool]` methods of `McpTools` in `GUI/Automation/`.
+- **CLI/**: Command-line decompiler and file viewer, read `CLI/AGENTS.md` before using it to inspect game files
 - **Renderer/**: OpenGL renderer
     - Shaders are GLSL in `.slang` files (`.frag.slang`, `.vert.slang`) and must be ASCII only.
     - After changing shaders, run `dotnet run --project Misc/ShaderValidator -- <name filter>` to compile all their combos on a real GL context. An unfiltered run takes several minutes, so run it only before committing.
     - `Renderer/Editor/` is the editor like layer on top of the renderer: selection, picking, tools visibility, and the Hammer stand-ins and lines drawn for entities. The rest of the renderer only draws what the game shows and leaves tool visuals to the `IEntityToolVisuals` hook.
 - **Tests/**: TUnit suite for the library, plus headless Renderer logic tests in `Tests/Renderer/`. GUI and CLI are not covered.
     - Run the full suite with `dotnet test` when changing `ValveResourceFormat/` or `Renderer/`. On `Zero tests ran` (exit code 5), do a full `dotnet build` and retry.
+    - Don't write tests to prove a change works. Add one only for a new format or version (see Adding Formats), or for self-contained logic with edge cases a later change could silently break (binary readers, decoders, math, packing). A test that hand-builds internal state to hit the branch it just added, or checks that a flag or parameter is passed through, only restates the code.
     - When a parsing change legitimately alters text output, `VRF_REGEN_FIXTURES=1` rewrites the mismatching `Tests/Files/ValidOutput` dumps.
     - Download workshop items and game files to test with, including old builds and single VPK entries, with [SteamFileDownloader](https://github.com/SteamTracking/SteamFileDownloader).
 - **Misc/**: Auxiliary tools (ShaderValidator, RenderTest, etc.) in their own solution `Misc/MiscVrfProjects.slnx`.
@@ -44,6 +45,7 @@ ValveResourceFormat (VRF) is a C# library and toolset for parsing Valve's Source
 - A shader declares only the combos it ships (an undeclared combo is 0 in `#if`), its uniforms (`// SrgbRead(true)` as the game shader converts them) and `GetMaterial()`. It sets the UPPER_CASE lighting knobs, includes `common/surface_base_ps.slang`, and ends with `RenderSurface()` built from the functions in `common/surface_*.slang` and `features/`.
 - Games or shaders that share code include a body file without a stage extension (`hlvr/vr_complex.slang`), or a stub includes the shared file. `GameVfx_{vfxName}` is 1 for the loaded name, for shaders of one game that differ in a couple of lines.
 - `// RepresentativeTexture` on a sampler marks the texture that holds the color of a material.
+- A `/* Expressions` comment after the uniforms computes uniforms per material on the CPU, as `name = expression;` statements in the game shader expression syntax, compiled by `VfxEvalCompiler` and used where game shader files do not provide them. Any other name assigned is a local for the statements after it, and inputs only expressions read are declared there as `uniform` with their defaults, outside the globals buffer. Functions with typed parameters, locals and one `return` are inlined where called, from any block of the shader; shared ones live in `common/utils.slang`. No `if`, loops, `out` parameters or recursion.
 
 ### Transforms and Angles
 
@@ -66,16 +68,22 @@ Standard Microsoft C# conventions, plus:
 - Expression bodies for properties, indexers, and accessors; block bodies for methods and constructors
 - No `this.` unless disambiguating
 - Prefer early returns
+- Plain control flow, one idea per statement: no nested ternaries, no conditionals inside arguments or collection expressions, and no LINQ or lambdas over a few fixed indices or cases; write the cases out or use a plain loop
+- No guards or fallbacks for cases that cannot happen
 - `MathF` over `(float)Math` casts; use `MathUtils` helpers instead of inline formulas, and add new general-purpose math there
+- Parse text values with `ValueParsing` and read KV values with the `KVObjectExtensions` getters; never add a parse, conversion or wrapper helper elsewhere
 - Format and parse numbers with `CultureInfo.InvariantCulture`, including interpolation (`string.Create(CultureInfo.InvariantCulture, $"...")`), concatenation and `string.Join`, which CA1305 does not catch
 - Usings: System first, then alphabetical, no unused ones. `System`, `System.Numerics` and `System.Collections.Generic` are global usings
 
 ### Comments and Documentation
 
-- `//` comments only for non-obvious logic, workarounds, and TODOs; explain "why", not "what"
+- `//` comments only for non-obvious logic, workarounds, TODOs and values the name does not explain; say "why", not "what"
+- Keep a comment to one clause of about a dozen words, using identifiers from the code and standard technical terms; only a workaround or a non-obvious reason gets more
+- A value gets a noun phrase with the unit, sentinel or index order; a statement gets an imperative phrase
+- No stand-in clauses ("what the X does"), comparisons to another code path, coined terms, clause chains, or pile-ups of "its" and "this"
 - Plain ASCII only: no em-dashes, curly quotes, ellipsis, or Unicode math symbols
 - Never mention where format knowledge came from (other codebases, tools, game internals) in comments or commit messages
-- A type that models a Source 2 schema class, enum or entity links it after its summary with `/// <seealso href="https://s2v.app/SchemaExplorer/<game>/<module>/<Name>"><Name></seealso>`. Prefer `cs2`; an entity class links the class its classname creates. This is the only way to name an engine type; check names and modules against `schemas/<game>.json` in the SchemaExplorer repo
+- A type that models a Source 2 schema class, enum or entity links it after its summary with `/// <seealso href="https://s2v.app/SchemaExplorer/<game>/<module>/<Name>"><Name></seealso>`. Prefer `cs2`; an entity class links the class its classname creates. This is the only way to name an engine class, enum or entity; check names and modules against `schemas/<game>.json` in the SchemaExplorer repo
 - Don't narrate the change, this conversation, or session codenames; no decorative dividers
 - Leave existing comments alone if they are clear and correct
 - Public APIs in ValveResourceFormat and Renderer require concise XML docs; use `<inheritdoc/>` on overrides that add nothing new

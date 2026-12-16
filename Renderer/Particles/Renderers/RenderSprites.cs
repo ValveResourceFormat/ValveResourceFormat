@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using ValveResourceFormat.IO;
 using ValveResourceFormat.Particles;
 using ValveResourceFormat.Particles.Utils;
 using ValveResourceFormat.ResourceTypes;
@@ -33,6 +34,8 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
 
         private readonly ParticleOrientation orientationType;
         private readonly bool useYawWithNormalAligned;
+        /// <summary>Whether ALIGN_TO_PARTICLE_NORMAL cards use the CS2 spritecard tangent frame.</summary>
+        private readonly bool csgoNormalFrame;
         private readonly INumberProvider sequenceOverride = new LiteralNumberProvider(-1f);
         private readonly bool sequenceNumbersAreRawIndices;
 
@@ -46,8 +49,8 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         {
             CreateVertexArray(InstanceLayout<CardInstance>(), instanceDivisor: 1);
 
-            // Older definitions play their sheets by age whatever their animation type asks, while the
-            // rate is still read by that type
+            // Older definitions measure the sheet age at a fixed rate whatever animation type they author.
+            // The animation rate still follows the authored animation type.
             if (parse.BehaviorVersion < 10)
             {
                 AgeAnimationType = ParticleAnimationType.ANIMATION_TYPE_FIXED_RATE;
@@ -56,6 +59,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             orientationType = (ParticleOrientation)Math.Clamp((int)parse.Enum("m_nOrientationType", orientationType),
                 (int)ParticleOrientation.PARTICLE_ORIENTATION_SCREEN_ALIGNED, (int)ParticleOrientation.PARTICLE_ORIENTATION_FULL_3AXIS_ROTATION);
             useYawWithNormalAligned = parse.Boolean("m_bUseYawWithNormalAligned", useYawWithNormalAligned);
+            csgoNormalFrame = scene.RendererContext.FileLoader.GameInfo.Game == Game.Csgo;
             sequenceOverride = parse.NumberProvider("m_nSequenceOverride", sequenceOverride);
             sequenceNumbersAreRawIndices = parse.Boolean("m_bSequenceNumbersAreRawSequenceIndices", sequenceNumbersAreRawIndices);
             minSize = parse.NumberProvider("m_flMinSize", minSize);
@@ -118,6 +122,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         // SCREEN_Z foreshortens as the camera tilts).
         private static (Vector3 Right, Vector3 Up) QuadBasis(Vector3 baseRight, Vector3 baseUp, float roll, float yaw)
         {
+            // Faster than MathF.SinCos
             var c = MathF.Cos(roll);
             var s = MathF.Sin(roll);
             var right = (baseRight * c) + (baseUp * s);
@@ -158,11 +163,20 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             => QuadBasis(new Vector3(0f, -1f, 0f), new Vector3(1f, 0f, 0f), roll, yaw);
 
         // ALIGN_TO_PARTICLE_NORMAL: quad plane perpendicular to the particle normal, with the shader's canonical
-        // tangent frame. The reference axis is world -Y once the normal tilts at all off horizontal, and world
-        // +Z only while it is nearly horizontal; either choice stays clear of the normal.
+        // tangent frame. The reference axis is world +X while the normal is nearly vertical, and world +Z otherwise.
         private static (Vector3 Right, Vector3 Up) ParticleNormalBasis(Vector3 normal, float roll, float yaw)
         {
-            var reference = MathF.Abs(normal.Z) > 0.1f ? new Vector3(0f, -1f, 0f) : new Vector3(0f, 0f, 1f);
+            var reference = MathF.Abs(normal.Z) > 0.9f ? Vector3.UnitX : Vector3.UnitZ;
+            var up = Vector3.Normalize(Vector3.Cross(normal, reference));
+            var right = Vector3.Cross(normal, up);
+            return QuadBasis(right, up, roll, yaw);
+        }
+
+        // ALIGN_TO_PARTICLE_NORMAL in CS2: the reference axis is world -Y once the normal tilts at all off
+        // horizontal, and the right axis is mirrored, so a card rolls the other way.
+        private static (Vector3 Right, Vector3 Up) CsgoParticleNormalBasis(Vector3 normal, float roll, float yaw)
+        {
+            var reference = MathF.Abs(normal.Z) > 0.1f ? -Vector3.UnitY : Vector3.UnitZ;
             var up = Vector3.Normalize(Vector3.Cross(normal, reference));
             var right = Vector3.Cross(up, normal);
             return QuadBasis(right, up, roll, yaw);
@@ -209,90 +223,89 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
 
             var sorted = SortsByDistance && particles.Count > 1;
 
-            using (var vertexBuffer = new RentedBuffer<CardInstance>(particles.Count))
-            using (var drawOrder = new RentedBuffer<ulong>(sorted ? particles.Count : 0))
+            using var vertexBuffer = new RentedBuffer<CardInstance>(particles.Count);
+            using var drawOrder = new RentedBuffer<ulong>(sorted ? particles.Count : 0);
+            var instances = vertexBuffer.Span;
+            var current = GetBlendedParticles(particles, systemState);
+            var i = 0;
+
+            var order = drawOrder.Span;
+
+            if (sorted)
             {
-                var instances = vertexBuffer.Span;
-                var current = GetBlendedParticles(particles, systemState);
-                var i = 0;
-
-                var order = drawOrder.Span;
-
-                if (sorted)
-                {
-                    SortBackToFront(current, camera.Location, order);
-                }
-
-                var positions = current.ReadVectors(ParticleField.Position);
-                var normals = current.ReadVectors(ParticleField.Normal);
-                var colors = current.ReadVectors(ParticleField.Color);
-                var radii = current.ReadFloats(ParticleField.Radius);
-                var alphas = current.ReadFloats(ParticleField.Alpha);
-                var alpha2s = ReadAlpha2(current);
-                var rolls = current.ReadFloats(ParticleField.Roll);
-                var yaws = current.ReadFloats(ParticleField.Yaw);
-                var pitches = current.ReadFloats(ParticleField.Pitch);
-                var extraData1 = current.ReadFloats(ParticleField.ShaderExtraData1);
-                var extraData2 = current.ReadFloats(ParticleField.ShaderExtraData2);
-                var sequenceNumbers = current.ReadFloats(ParticleField.SequenceNumber);
-                var secondSequenceNumbers = current.ReadFloats(ParticleField.SecondSequenceNumber);
-                var sheetAges = ReadSheetAges(current);
-                var randoms = ReadParticleRandoms(current, systemState);
-
-                for (var n = 0; n < current.Length; n++)
-                {
-                    var index = sorted ? (int)(uint)order[n] : current.Length - 1 - n;
-
-                    // Each tint channel is packed from the low byte of round(tint * 255) without a clamp, so a tint
-                    // past 1 or below 0 wraps; it is saturated here
-                    var color = BlendColor(colors[index], alphas[index], alpha2s[index], scales);
-
-                    // The fades only take alpha away, and the shader collapses a card left below 1/255
-                    if (color.W < 1f / 255f)
-                    {
-                        continue;
-                    }
-
-                    // Per-mode quad orientation, as in the spritecard vertex shader. Every mode folds in
-                    // roll and yaw and none of them read pitch; only FULL_3AXIS_ROTATION uses the full basis.
-                    var roll = rolls[index] * scales.Roll;
-                    var yaw = zeroYaw ? 0f : yaws[index];
-                    var (right, up) = orientationType switch
-                    {
-                        ParticleOrientation.PARTICLE_ORIENTATION_SCREEN_ALIGNED => ScreenAlignedBasis(billboardMatrix, roll, yaw),
-                        ParticleOrientation.PARTICLE_ORIENTATION_SCREEN_Z_ALIGNED => ScreenZAlignedBasis(billboardMatrix, roll, yaw),
-                        ParticleOrientation.PARTICLE_ORIENTATION_WORLD_Z_ALIGNED => WorldZAlignedBasis(roll, yaw),
-                        ParticleOrientation.PARTICLE_ORIENTATION_ALIGN_TO_PARTICLE_NORMAL => ParticleNormalBasis(normals[index], roll, yaw),
-                        ParticleOrientation.PARTICLE_ORIENTATION_SCREENALIGN_TO_PARTICLE_NORMAL => ScreenAlignToNormalBasis(billboardMatrix, normals[index], roll, yaw),
-                        _ => RotationBasis(EntityTransformHelper.EulerAnglesToRotationMatrixRadians(new Vector3(pitches[index], yaw, roll))),
-                    };
-
-                    var radius = radii[index] * scales.Radius;
-
-                    var sequences = overrideSequence >= 0
-                        ? new Vector2(overrideSequence)
-                        : new Vector2(
-                            SequenceLane(sequenceNumbers[index], sequenceNumbersAreRawIndices),
-                            SequenceLane(secondSequenceNumbers[index], sequenceNumbersAreRawIndices));
-
-                    // The per particle modes read the yaw as the card turns by it
-                    instances[i++] = new CardInstance
-                    {
-                        Position = BiasTowardCamera(positions[index], viewCamera.Location),
-                        AxisU = right * extentScale.X,
-                        AxisV = up * extentScale.Y,
-                        Color = color,
-                        SheetInputs = new Vector4(randoms[index], extraData1[index], sheetAges[index], extraData2[index]),
-                        Sequences = sequences,
-                        RotationRadius = new Vector4(roll, yaw, pitches[index], radius),
-                        FacingAxis = normals[index],
-                    };
-                }
-
-                UploadVertices(vertexBuffer.ByteArray, i);
-
-                return i;
+                SortBackToFront(current, camera.Location, order);
             }
+
+            var positions = current.ReadVectors(ParticleField.Position);
+            var normals = current.ReadVectors(ParticleField.Normal);
+            var colors = current.ReadVectors(ParticleField.Color);
+            var radii = current.ReadFloats(ParticleField.Radius);
+            var alphas = current.ReadFloats(ParticleField.Alpha);
+            var alpha2s = ReadAlpha2(current);
+            var rolls = current.ReadFloats(ParticleField.Roll);
+            var yaws = current.ReadFloats(ParticleField.Yaw);
+            var pitches = current.ReadFloats(ParticleField.Pitch);
+            var extraData1 = current.ReadFloats(ParticleField.ShaderExtraData1);
+            var extraData2 = current.ReadFloats(ParticleField.ShaderExtraData2);
+            var sequenceNumbers = current.ReadFloats(ParticleField.SequenceNumber);
+            var secondSequenceNumbers = current.ReadFloats(ParticleField.SecondSequenceNumber);
+            var sheetAges = ReadSheetAges(current);
+            var randoms = ReadParticleRandoms(current, systemState);
+
+            for (var n = 0; n < current.Length; n++)
+            {
+                var index = sorted ? (int)(uint)order[n] : current.Length - 1 - n;
+
+                // Each tint channel is packed from the low byte of round(tint * 255) without a clamp, so a tint
+                // past 1 or below 0 wraps; it is saturated here
+                var color = BlendColor(colors[index], alphas[index], alpha2s[index], scales);
+
+                // The fades only take alpha away, and the shader collapses a card left below 1/255
+                if (color.W < 1f / 255f)
+                {
+                    continue;
+                }
+
+                // Per-mode quad orientation, as in the spritecard vertex shader. Every mode folds in
+                // roll and yaw and none of them read pitch; only FULL_3AXIS_ROTATION uses the full basis.
+                var roll = rolls[index] * scales.Roll;
+                var yaw = zeroYaw ? 0f : yaws[index];
+                var (right, up) = orientationType switch
+                {
+                    ParticleOrientation.PARTICLE_ORIENTATION_SCREEN_ALIGNED => ScreenAlignedBasis(billboardMatrix, roll, yaw),
+                    ParticleOrientation.PARTICLE_ORIENTATION_SCREEN_Z_ALIGNED => ScreenZAlignedBasis(billboardMatrix, roll, yaw),
+                    ParticleOrientation.PARTICLE_ORIENTATION_WORLD_Z_ALIGNED => WorldZAlignedBasis(roll, yaw),
+                    ParticleOrientation.PARTICLE_ORIENTATION_ALIGN_TO_PARTICLE_NORMAL when csgoNormalFrame => CsgoParticleNormalBasis(normals[index], roll, yaw),
+                    ParticleOrientation.PARTICLE_ORIENTATION_ALIGN_TO_PARTICLE_NORMAL => ParticleNormalBasis(normals[index], roll, yaw),
+                    ParticleOrientation.PARTICLE_ORIENTATION_SCREENALIGN_TO_PARTICLE_NORMAL => ScreenAlignToNormalBasis(billboardMatrix, normals[index], roll, yaw),
+                    _ => RotationBasis(EntityTransformHelper.EulerAnglesToRotationMatrixRadians(new Vector3(pitches[index], yaw, roll))),
+                };
+
+                var radius = radii[index] * scales.Radius;
+
+                var sequences = overrideSequence >= 0
+                    ? new Vector2(overrideSequence)
+                    : new Vector2(
+                        SequenceLane(sequenceNumbers[index], sequenceNumbersAreRawIndices),
+                        SequenceLane(secondSequenceNumbers[index], sequenceNumbersAreRawIndices));
+
+                // The per particle modes read the yaw as the card turns by it
+                instances[i++] = new CardInstance
+                {
+                    Position = BiasTowardCamera(positions[index], viewCamera.Location),
+                    AxisU = right * extentScale.X,
+                    AxisV = up * extentScale.Y,
+                    Color = color,
+                    SheetInputs = new Vector4(randoms[index], extraData1[index], sheetAges[index], extraData2[index]),
+                    Sequences = sequences,
+                    RotationRadius = new Vector4(roll, yaw, pitches[index], radius),
+                    FacingAxis = normals[index],
+                };
+            }
+
+            UploadVertices(vertexBuffer.ByteArray, i);
+
+            return i;
         }
 
         /// <inheritdoc/>
@@ -311,19 +324,19 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             // Only the two normal-aligned modes fade by view angle
             SetViewAngleFadeUniforms(NormalAligned && FadesByViewAngle);
 
-            Shader.SetUniform2("uCenterOffset", new Vector2(
+            Shader.SetUniform("g_vCenterOffset", new Vector2(
                 CenterXOffset.NextNumber(systemState),
                 CenterYOffset.NextNumber(systemState)));
 
-            Shader.SetUniform1("uOutline", outline);
-            Shader.SetUniform4("uOutlineColor", outlineColor);
-            Shader.SetUniform4("uOutlineRanges", outlineRanges);
+            Shader.SetUniform("g_bOutline", outline);
+            Shader.SetUniform("g_vOutlineColor", outlineColor);
+            Shader.SetUniform("g_vOutlineRanges", outlineRanges);
 
             // Distance alpha with soft edges renders an SDF texture through a smoothstep over the edge softness pair
             var edgeSoftness = distanceAlpha && softEdges
                 ? new Vector2(edgeSoftnessEnd, edgeSoftnessStart)
                 : NoEdgeSoftness;
-            Shader.SetUniform2("uEdgeSoftness", edgeSoftness);
+            Shader.SetUniform("g_vEdgeSoftness", edgeSoftness);
         }
     }
 }

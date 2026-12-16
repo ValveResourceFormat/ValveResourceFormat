@@ -15,31 +15,22 @@ namespace GUI.Controls
         private static SolidBrush? AttentionBrush;
         private static TextStyle? AttentionStyle;
 
-        private static Font? MonospaceFont;
-
         /// <summary>
-        /// Returns a font shared by all callers for the configured size, so callers must not dispose it.
+        /// Returns a new font of the configured size for each caller, because a code text box disposes its font when it is zoomed.
         /// </summary>
         public static Font GetMonospaceFont()
         {
             var size = Settings.Config.TextViewerFontSize;
 
-            if (MonospaceFont != null && MonospaceFont.Size == size)
-            {
-                return MonospaceFont;
-            }
-
             try
             {
                 using var fontFamily = new FontFamily("Cascadia Mono");
-                MonospaceFont = new Font(fontFamily, size);
+                return new Font(fontFamily, size);
             }
             catch
             {
-                MonospaceFont = new Font(FontFamily.GenericMonospace, size);
+                return new Font(FontFamily.GenericMonospace, size);
             }
-
-            return MonospaceFont;
         }
 
         private const int MaxLengthForCodeBox = 50 * 1024 * 1024;
@@ -83,7 +74,7 @@ namespace GUI.Controls
             {
                 SyntaxHighlighter = new KvSourceMapHighlighter(this, text, sourceMap);
             }
-            else if (highlightSyntax == HighlightLanguage.KeyValues || highlightSyntax == HighlightLanguage.Default)
+            else if (highlightSyntax is HighlightLanguage.KeyValues or HighlightLanguage.Default)
             {
                 SyntaxHighlighter = new KvSyntaxHighlighter(this);
             }
@@ -183,7 +174,7 @@ namespace GUI.Controls
         }
 
         /// <summary>
-        /// Removes what <see cref="ShowException"/> set up, so that the next text is shown normally.
+        /// Removes the header lines and word wrap set by <see cref="ShowException"/>, so that the next text is shown normally.
         /// </summary>
         public void ClearException()
         {

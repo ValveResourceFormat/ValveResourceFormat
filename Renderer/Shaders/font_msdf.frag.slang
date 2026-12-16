@@ -11,7 +11,7 @@ in float vSceneDepth;
 
 out vec4 color;
 
-uniform sampler2D msdf;
+uniform sampler2D g_tMsdf;
 uniform sampler2D g_tSceneDepth; // reserved, resolved scene depth (reverse-Z window space)
 uniform float g_fRange; // distance field's pixel range
 
@@ -33,18 +33,16 @@ void main() {
         }
     }
 
-    vec3 tex = texture(msdf, vTexCoord).rgb;
+    vec3 tex = texture(g_tMsdf,vTexCoord).rgb;
     float distance = median(tex.r, tex.g, tex.b);
     float range = screenPxRange();
 
     // offset the SDF edge to make the font appear wider or slimmer
     float weight = (0.5 + (WEIGHT * -0.1));
     float characterDistance = range * (distance - weight);
-    float outlineDistance = range * (distance - (weight - OUTLINE_OFFSET));
 
     // calculate how much color is required
     float characterColorAmount = clamp(characterDistance + 0.5, 0.0, 1.0);
-    float outlineColorAmount = clamp(outlineDistance + 0.5, 0.0, 1.0);
 
     // mix between font color and outline color
     color.rgb = mix(OUTLINE_COLOR, vFragColor.rgb, characterColorAmount);

@@ -9,10 +9,10 @@ out vec2 vTexCoord;
 out vec4 vFragColor;
 out float vSceneDepth;
 
-uniform mat4 transform;
+uniform mat4 g_matTransform;
 
 void main(void) {
-    gl_Position = transform * vec4(vPOSITION, 0, 1);
+    gl_Position = g_matTransform * vec4(vPOSITION, 0, 1);
     vTexCoord = vTEXCOORD;
     vFragColor = vCOLOR;
     vSceneDepth = vDEPTH;

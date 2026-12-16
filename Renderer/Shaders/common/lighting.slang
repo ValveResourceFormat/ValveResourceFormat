@@ -47,6 +47,33 @@
 #include "utils.slang"
 #include "texturing.slang"
 
+// Accounts for the light that bounces between the surfaces of the occluder and the surface, which lightens
+// the occlusion of a bright surface
+vec3 GetMultiBounceOcclusion(vec3 albedo, float occlusion)
+{
+    vec3 a = albedo * 2.0404 - 0.3324;
+    vec3 b = albedo * -4.7951 + 0.6417;
+    vec3 c = albedo * 2.7552 + 0.6903;
+
+    return ((a * occlusion + b) * occlusion + c) * occlusion;
+}
+
+// Surfaces that accept the screen space ambient occlusion darken the indirect light and the light without shadows by the occlusion
+#ifndef SCREEN_SPACE_AO
+    #define SCREEN_SPACE_AO 0
+#endif
+
+#if (SCREEN_SPACE_AO == 1)
+    uniform sampler2D g_tSsao; // reserved
+
+    float GetScreenSpaceOcclusion()
+    {
+        ivec2 pixel = min(ivec2(gl_FragCoord.xy), textureSize(g_tSsao, 0) - 1);
+
+        return texelFetch(g_tSsao, pixel, 0).x;
+    }
+#endif
+
 #include "lighting_common.slang"
 #include "shadowmapping.slang"
 
@@ -54,6 +81,7 @@
 #include "envmap.slang"
 
 #include "lighting_barn.slang"
+#include "light_cookie.slang"
 
 #ifndef DYNAMIC_LIGHT_ROUGHNESS_SHAPED_DIFFUSE
     #define DYNAMIC_LIGHT_ROUGHNESS_SHAPED_DIFFUSE 0 // Lightmap version 1 shades the dynamic lights, not the baked ones, with GetRoughnessShapedDiffuse()
@@ -77,6 +105,22 @@ void CalculateShadingGated(inout LightingTerms_t lighting, vec3 lightVector, vec
     lighting.TransmissiveDirect = mix(previousTransmissive, lighting.TransmissiveDirect, vRenderGates.z);
 }
 
+#if (SNOW_GLINT)
+// What snow adds to the Lambert term of the sun. The light wraps past the terminator, where it turns blue,
+// and scatters forward to a viewer who faces the sun.
+vec3 GetSnowSunDiffuse(MaterialProperties_t mat, vec3 sunDirection)
+{
+    float NoL = dot(sunDirection, mat.Normal);
+    float lambert = saturate(NoL);
+    float wrap = saturate((NoL + 0.25) * 0.8) * 0.8;
+    vec3 wrapped = vec3(min(wrap, lambert)) + vec3(0.6, 1.0, 4.0) * max(wrap - lambert, 0.0);
+    float forwardScatter = 0.64 * pow(1.36 + 1.2 * dot(mat.ViewDir, sunDirection), -1.5);
+    float lambertShape = 1.3268 + lambert * (2.138 + lambert * (1.6777 - 0.3617 * lambert));
+
+    return wrapped * mix(1.0, forwardScatter * lambertShape, 0.3) - vec3(lambert);
+}
+#endif
+
 // The global sun, valid across all lightmap versions. bakedVisibility carries whatever shadowing
 // the lightmap already provides (the V2 shadow channel); the sun shadow map goes on top.
 void CalculateSunLighting(inout LightingTerms_t lighting, MaterialProperties_t mat, float bakedVisibility)
@@ -87,6 +131,13 @@ void CalculateSunLighting(inout LightingTerms_t lighting, MaterialProperties_t m
     {
         return;
     }
+
+#if (LIGHT_GEOMETRIC_NORMAL_GATE) && (!GLASS_BACKLIGHT)
+    if (dot(GetSunDirection(), mat.GeometricNormal) <= 0.0)
+    {
+        return;
+    }
+#endif
 
     float visibility = bakedVisibility;
 
@@ -107,29 +158,71 @@ void CalculateSunLighting(inout LightingTerms_t lighting, MaterialProperties_t m
         {
             lighting.SpecularDirect = previousSpecular;
         }
+
+#if (SNOW_GLINT)
+        if (mat.SnowAmount > 0.0)
+        {
+            lighting.DiffuseDirect += vSunColor * (visibility * mat.SnowAmount) * GetSnowSunDiffuse(mat, GetSunDirection());
+        }
+#endif
     }
 }
 
+// The shadow of a dynamic spot light, rendered into the barn light shadow atlas
+float CalculateDynamicLightShadow(uint nShadowSlot, vec3 vPositionWs)
+{
+    vec4 vClipPos = g_matLightWorldToShadow[nShadowSlot] * vec4(vPositionWs, 1.0);
+    vec3 vShadowCoords = vClipPos.xyz / vClipPos.w;
+
+    vec2 vTexelSize = 1.0 / vec2(textureSize(g_tBarnLightShadowDepth, 0));
+
+    float flShadowRef = saturate(vShadowCoords.z + SHADOW_RECEIVER_DEPTH_BIAS);
+
+    return ComputeBarnLightShadow_PCF_3x3_Gaussian(vShadowCoords.xy, flShadowRef, vTexelSize);
+}
+
+// The factor a stationary light's baked strength takes from its real-time shadow, 1 for lights without one
 float CalculateStationaryLightRealtimeShadow(uint nLightIndex, vec3 vPositionWs)
 {
+    float flShadow = 1.0;
+
     if (float(nLightIndex) == g_vSunLightBakedShadowMask.x)
     {
-        return CalculateSunShadowMapVisibility(vPositionWs);
+        flShadow = CalculateSunShadowMapVisibility(vPositionWs);
     }
+#if (S_VR_FAST_PATH_LIGHTING)
+    else
+    {
+        int nShadowSlot = int(g_vLightShadowParams[nLightIndex].x);
 
-    // TODO: one stationary light per view, the index in g_vBakedLightShadowIntParams.x, gets a realtime
-    // shadow map that scales its baked strength by lerp(1, shadow, g_vBakedLightShadowStrengthVignette.x).
-    // With g_vBakedLightCascadeThreshold[0].w set it reads two cascades through g_matWorldToBakedLightShadow[0..1],
-    // faded by smoothstep(1, vignette.y or .z, max(|dot(threshold[2c], pos)|, |dot(threshold[2c+1], pos)|));
-    // otherwise one projection through g_matWorldToBakedLightShadow[0], lit outside g_vBakedLightShadowBounds.
-    // Each read is a 3x3 PCF. The engine picks the light per view, by a rule not known here.
-    return 1.0;
+        if (nShadowSlot >= 0)
+        {
+            flShadow = CalculateDynamicLightShadow(uint(nShadowSlot), vPositionWs);
+        }
+    }
+#endif
+
+    return mix(1.0, flShadow, g_flMixedShadowStrength);
 }
 
 // Per-pixel dynamic light evaluation for legacy lights
 void CalculateDynamicLightV1(inout LightingTerms_t lighting, MaterialProperties_t mat, uint nLightIndex)
 {
     uint nLightType = GetLightType(nLightIndex);
+
+    bool bDiffuseOnly = false;
+
+    #if (S_VR_FAST_PATH_LIGHTING)
+        // The fast path lights a pixel with one full light and diffuse-only point lights, nothing else
+        float flFastPathMode = g_vLightShadowParams[nLightIndex].w;
+
+        if (flFastPathMode < 0.0)
+        {
+            return;
+        }
+
+        bDiffuseOnly = flFastPathMode > 0.0;
+    #endif
 
     vec4 vFalloffParams = g_vLightFallOff[nLightIndex];
     vec3 vLightVector;
@@ -169,17 +262,34 @@ void CalculateDynamicLightV1(inout LightingTerms_t lighting, MaterialProperties_
     float flClampedDistanceSquared = max(flDistanceSquared, 1.0);
     float flAttenuation = saturate(1.0 / dot(vec2(sqrt(flClampedDistanceSquared), flClampedDistanceSquared), vFalloffParams.xy) - vFalloffParams.w);
 
+    vec3 vCookie = vec3(1.0);
+
     if (nLightType == LIGHT_TYPE_SPOT)
     {
-        // todo: light cookie
+        float flCookieSlice = g_vLightShadowParams[nLightIndex].y;
 
-        vec2 vConeCosines = g_vLightSpotInnerOuterConeCosines[nLightIndex].xy;
-        vec3 vForward = g_vLightDirection_InvRange[nLightIndex].xyz;
-        float flCosAngle = dot(vForward, -vLightVector);
-        flAttenuation *= saturate((flCosAngle - vConeCosines.y) / max(vConeCosines.x - vConeCosines.y, 0.0001));
+        if (flCookieSlice >= 0.0)
+        {
+            // The cookie takes the place of the cone falloff
+            vCookie = CalculateDynamicLightCookie(nLightIndex, GetLightPositionWs(nLightIndex), mat.PositionWS, flCookieSlice);
+        }
+        else
+        {
+            vec2 vConeCosines = g_vLightSpotInnerOuterConeCosines[nLightIndex].xy;
+            vec3 vForward = g_vLightDirection_InvRange[nLightIndex].xyz;
+            float flCosAngle = dot(vForward, -vLightVector);
+            flAttenuation *= saturate((flCosAngle - vConeCosines.y) / max(vConeCosines.x - vConeCosines.y, 0.01));
+        }
+
+        int nShadowSlot = int(g_vLightShadowParams[nLightIndex].x);
+
+        if (nShadowSlot >= 0 && flAttenuation > 0.0)
+        {
+            flAttenuation *= CalculateDynamicLightShadow(uint(nShadowSlot), mat.PositionWS);
+        }
     }
 
-    if (flAttenuation <= MIN_LIGHT_ALPHA)
+    if (flAttenuation <= 0.0)
     {
         return;
     }
@@ -190,7 +300,19 @@ void CalculateDynamicLightV1(inout LightingTerms_t lighting, MaterialProperties_
         roughnessShapedDiffuse = true;
     #endif
 
-    CalculateShadingGated(lighting, vLightVector, GetLightColor(nLightIndex) * flAttenuation, mat, nLightIndex, roughnessShapedDiffuse);
+    if (bDiffuseOnly)
+    {
+        vec3 vPreviousSpecular = lighting.SpecularDirect;
+        vec3 vPreviousTransmissive = lighting.TransmissiveDirect;
+
+        CalculateShadingGated(lighting, vLightVector, GetLightColor(nLightIndex) * flAttenuation, mat, nLightIndex, false);
+
+        lighting.SpecularDirect = vPreviousSpecular;
+        lighting.TransmissiveDirect = vPreviousTransmissive;
+        return;
+    }
+
+    CalculateShadingGated(lighting, vLightVector, GetLightColor(nLightIndex) * flAttenuation * vCookie, mat, nLightIndex, roughnessShapedDiffuse);
 }
 
 #if (D_BAKED_LIGHTING_FROM_LIGHTMAP == 1) && (BAKED_LIGHT_SHADOW_MASK)
@@ -256,6 +378,10 @@ void CalculateDynamicLights(inout LightingTerms_t lighting, MaterialProperties_t
 // Shades the stationary lights that the lightmap or probe references by index, and the sun where it bakes none
 void CalculateBakedIndexedLights(inout LightingTerms_t lighting, MaterialProperties_t mat)
 {
+#if (SUBSURFACE_SKIN)
+    vec3 previousTransmissive = lighting.TransmissiveDirect;
+#endif
+
 #if (D_BAKED_LIGHTING_FROM_VERTEX_STREAM == 1)
     // Per-vertex baked geometry carries no direct light info.
 #elif (D_BAKED_LIGHTING_FROM_LIGHTMAP == 1) || (D_BAKED_LIGHTING_FROM_PROBE == 1)
@@ -290,6 +416,11 @@ void CalculateBakedIndexedLights(inout LightingTerms_t lighting, MaterialPropert
     }
 #else
     CalculateSunLighting(lighting, mat, 1.0);
+#endif
+
+#if (SUBSURFACE_SKIN)
+    // Skin passes the light of the dynamic lights only, which have a shadow map to measure the thickness from
+    lighting.TransmissiveDirect = previousTransmissive;
 #endif
 }
 
@@ -377,7 +508,7 @@ vec3 ComputeLightmapShading(vec3 irradianceColor, vec3 irradianceDirection, Mate
 uniform float g_flDirectionalLightmapStrength = 1.0;
 uniform float g_flDirectionalLightmapMinZ = 0.05;
 
-// The direction is used as baked, its z kept above a per material minimum where it is divided by
+// The direction is used as baked. Its z is kept above g_flDirectionalLightmapMinZ where it is the divisor
 vec3 ComputeLightmapShading(vec3 irradianceColor, vec3 irradianceDirection, MaterialProperties_t mat)
 {
     vec2 directionXY = UnpackFromColor(irradianceDirection.xy);
@@ -390,8 +521,8 @@ vec3 ComputeLightmapShading(vec3 irradianceColor, vec3 irradianceDirection, Mate
 
 #endif
 
-// Second order spherical harmonics, one set per color channel. The directional textures hold each
-// channel's L1 band relative to its L0 band, which the irradiance texture holds. A ZH3 band is
+// Second order spherical harmonics, one set per color channel. The directional textures hold the L1
+// band of each channel relative to its L0 band. The irradiance texture holds the L0 band. A ZH3 band is
 // rebuilt along the luminance weighted L1 direction.
 struct LightmapSH_t
 {
@@ -477,9 +608,26 @@ void CalculateLightmapIndirectLighting(inout LightingTerms_t lighting, MaterialP
 
 #endif
 
+#if (SUBSURFACE_SKIN) && (D_BAKED_LIGHTING_FROM_LIGHTMAP == 0) && (D_BAKED_LIGHTING_FROM_PROBE == 1)
+vec3 ComputeSkinLightProbeShading(MaterialProperties_t mat)
+{
+    vec3 irradiance;
+
+    for (int i = 0; i < 3; i++)
+    {
+        vec3 channelNormal = normalize(mix(mat.AmbientNormal, mat.AmbientGeometricNormal, g_vAmbientNormalSoftness[i]));
+        irradiance[i] = SampleLightProbeIrradiance(mat.PositionWS, channelNormal)[i];
+    }
+
+    return irradiance;
+}
+#endif
+
 void CalculateBakedIndirectLighting(inout LightingTerms_t lighting, MaterialProperties_t mat)
 {
-#if (D_BAKED_LIGHTING_FROM_LIGHTMAP == 1)
+#if (INDIRECT_LIGHT_TEXTURE)
+    lighting.DiffuseIndirect = mat.IndirectLightTexture;
+#elif (D_BAKED_LIGHTING_FROM_LIGHTMAP == 1)
     CalculateLightmapIndirectLighting(lighting, mat);
 #elif (D_BAKED_LIGHTING_FROM_PROBE == 1)
     if (g_iRenderMode == renderMode_LightmapCharts)
@@ -488,7 +636,11 @@ void CalculateBakedIndirectLighting(inout LightingTerms_t lighting, MaterialProp
         return;
     }
 
-    lighting.DiffuseIndirect = ComputeLightProbeShading(mat);
+    #if (SUBSURFACE_SKIN)
+        lighting.DiffuseIndirect = ComputeSkinLightProbeShading(mat);
+    #else
+        lighting.DiffuseIndirect = ComputeLightProbeShading(mat);
+    #endif
 #elif (D_BAKED_LIGHTING_FROM_VERTEX_STREAM == 1)
     if (g_iRenderMode == renderMode_LightmapCharts)
     {
@@ -536,7 +688,9 @@ vec3 GetEnvironmentReflectionScale(EnvBRDF_t envBrdf)
 // Without baked lighting the environment alone lights the diffuse
 void ApplyEnvironmentDiffuse(inout LightingTerms_t lighting, MaterialProperties_t mat)
 {
-#if (D_BAKED_LIGHTING_FROM_LIGHTMAP == 0 && D_BAKED_LIGHTING_FROM_PROBE == 0 && D_BAKED_LIGHTING_FROM_VERTEX_STREAM == 0)
+#if (INDIRECT_LIGHT_TEXTURE)
+    lighting.DiffuseIndirect = mat.IndirectLightTexture;
+#elif (D_BAKED_LIGHTING_FROM_LIGHTMAP == 0 && D_BAKED_LIGHTING_FROM_PROBE == 0 && D_BAKED_LIGHTING_FROM_VERTEX_STREAM == 0)
     #if (F_USE_NPR_LIGHTING == 1)
         // The bounce light already comes from the sky
         if (g_bNPRBounceDiffuse)
@@ -545,7 +699,15 @@ void ApplyEnvironmentDiffuse(inout LightingTerms_t lighting, MaterialProperties_
         }
     #endif
 
+    #if (S_VR_FAST_PATH_LIGHTING)
+        lighting.DiffuseIndirect = GetSkyAmbientLighting(mat.AmbientNormal);
+        return;
+    #endif
+
     mat.Roughness = vec2(1.0);
+    #if (ENV_SPECULAR_SIMPLE)
+        mat.IsometricRoughness = 1.0;
+    #endif
     mat.RetroReflectivity = 0.0;
     // Roughness is at 1 here, so the full correction lands the lookup on the normal.
     lighting.DiffuseIndirect = GetEnvironmentNoBRDF(mat, 1.0);
@@ -574,6 +736,28 @@ void ApplyMultiscatter(inout LightingTerms_t lighting, EnvBRDF_t envBrdf, Materi
 #endif
 }
 
+#if (ENV_SPECULAR_SCHLICK)
+// One minus the cosine of the angle to the eye, raised to FresnelExponent
+float GetSchlickGrazing(MaterialProperties_t mat)
+{
+    float turned = 1.0 - saturate(dot(mat.ViewDir, mat.AmbientNormal));
+
+    return pow(turned, mat.FresnelExponent);
+}
+
+// Schlick fresnel from Reflectance and the grazing term, tinted by the albedo for metals
+vec3 GetSchlickEnvironmentScale(MaterialProperties_t mat)
+{
+    float fresnel = mat.Reflectance + (1.0 - mat.Reflectance) * GetSchlickGrazing(mat);
+
+    return fresnel * mix(vec3(1.0), mat.Albedo, mat.Metalness);
+}
+
+void CalculateEnvironmentLighting(inout LightingTerms_t lighting, MaterialProperties_t mat)
+{
+    lighting.SpecularIndirect = GetProbeReflection(mat) * GetSchlickEnvironmentScale(mat);
+}
+#else
 void CalculateEnvironmentLighting(inout LightingTerms_t lighting, MaterialProperties_t mat)
 {
     EnvBRDF_t envBrdf = EnvBRDF(mat.SpecularColor, mat.IsometricRoughness, mat.AmbientNormal, mat.ViewDir, mat.ClothMask);
@@ -591,12 +775,36 @@ void CalculateEnvironmentLighting(inout LightingTerms_t lighting, MaterialProper
 
     BlendLightmapReflection(environment, environmentLuma, mat, lightmapReflection);
 
-    environment *= GetEnvMapNormalization(mat.IsometricRoughness, environmentLuma, lighting.DiffuseIndirect);
-    lighting.SpecularIndirect = environment * GetEnvironmentReflectionScale(envBrdf);
+    vec3 specular = environment * GetEnvironmentReflectionScale(envBrdf);
+    float normalizationRoughness = mat.IsometricRoughness;
+
+    #if (SECOND_SPECULAR_LOBE)
+        MaterialProperties_t secondLobe = mat;
+        float secondRoughness = max(mat.RoughnessTex.x * (1.0 - g_flSecondSpecularLobeGlossiness), mat.GeometricRoughness);
+        secondLobe.Roughness = vec2(secondRoughness);
+        secondLobe.IsometricRoughness = secondRoughness;
+
+        EnvBRDF_t secondBrdf = EnvBRDF(secondLobe.SpecularColor, secondRoughness, mat.AmbientNormal, mat.ViewDir, mat.ClothMask);
+        vec3 secondEnvironment = vec3(0.0);
+        float secondEnvironmentLuma = 0.0;
+
+        if (lightmapReflection < 1.0)
+        {
+            secondEnvironment = GetEnvironmentNoBRDF(secondLobe, 1.0);
+        }
+
+        BlendLightmapReflection(secondEnvironment, secondEnvironmentLuma, secondLobe, lightmapReflection);
+
+        specular = mix(specular, secondEnvironment * GetEnvironmentReflectionScale(secondBrdf), g_flSecondSpecularLobeRatio);
+        normalizationRoughness = (mat.IsometricRoughness + secondRoughness) * 0.5;
+    #endif
+
+    lighting.SpecularIndirect = specular * GetEnvMapNormalization(normalizationRoughness, environmentLuma, lighting.DiffuseIndirect);
 
     ApplyEnvironmentDiffuse(lighting, mat);
     ApplyMultiscatter(lighting, envBrdf, mat);
 }
+#endif
 
 #endif
 
@@ -706,6 +914,19 @@ void ApplyNprBounce(inout LightingTerms_t lighting, MaterialProperties_t mat)
 
 #endif
 
+#if (ENV_SPECULAR_SCHLICK)
+// DiffuseColor gives up a share of the reflectance for the direct light, and the baked light does not give it up.
+// This scale takes it back. Where an environment map is reflected, the fresnel gives up the part that the angle to the eye adds.
+float GetBakedDiffuseScale(MaterialProperties_t mat)
+{
+    #if (IBL == 1)
+        return 1.0 - GetSchlickGrazing(mat);
+    #else
+        return 1.0 / max(1.0 - mat.Reflectance, 0.05);
+    #endif
+}
+#endif
+
 void CalculateIndirectLighting(inout LightingTerms_t lighting, MaterialProperties_t mat)
 {
     lighting.DiffuseIndirect = vec3(0.3);
@@ -723,6 +944,10 @@ void CalculateIndirectLighting(inout LightingTerms_t lighting, MaterialPropertie
 
 #if (IBL == 1)
     CalculateEnvironmentLighting(lighting, mat);
+#endif
+
+#if (ENV_SPECULAR_SCHLICK)
+    lighting.DiffuseIndirect *= GetBakedDiffuseScale(mat);
 #endif
 
 #if (F_USE_NPR_LIGHTING == 1)
@@ -746,8 +971,26 @@ void ApplyAmbientOcclusion(inout LightingTerms_t o, MaterialProperties_t mat, fl
 
     o.DiffuseDirect *= DirectAODiffuse;
     o.DiffuseIndirect *= mat.DiffuseAO;
+
+    if (mat.SnowAmount > 0.0)
+    {
+        // Shift snow indirect light toward blue, mostly where occluded
+        vec3 snowIndirect = mix(pow(o.DiffuseIndirect, vec3(1.4, 0.6, 0.45)), o.DiffuseIndirect, saturate(mat.AmbientOcclusion * 0.75));
+        o.DiffuseIndirect = mix(o.DiffuseIndirect, snowIndirect, mat.SnowAmount);
+    }
+
     o.SpecularDirect *= DirectAOSpecular;
     o.SpecularIndirect *= mat.SpecularAO;
+
+#if (SCREEN_SPACE_AO == 1)
+    float screenSpaceOcclusion = GetScreenSpaceOcclusion();
+    float roughness = max(mat.IsometricRoughness, 0.05);
+    float specularExponent = roughness * roughness;
+    float specularOcclusion = pow(saturate(dot(mat.Normal, mat.ViewDir)) + screenSpaceOcclusion, specularExponent) - 1.0 + screenSpaceOcclusion;
+
+    o.DiffuseIndirect *= GetMultiBounceOcclusion(mat.Albedo, screenSpaceOcclusion);
+    o.SpecularIndirect *= saturate(specularOcclusion);
+#endif
 }
 
 LightingTerms_t CalculateLighting(inout MaterialProperties_t mat)
@@ -758,7 +1001,9 @@ LightingTerms_t CalculateLighting(inout MaterialProperties_t mat)
         mat.Roughness = max(mat.Roughness, vec2(0.05));
     #endif
 
-    #if ((F_ANISOTROPIC_GLOSS == 1) || (F_HIGH_QUALITY_GLOSS == 1))
+    #if (ENV_SPECULAR_SIMPLE)
+        mat.IsometricRoughness = dot(mat.Roughness, vec2(0.5)) * mat.EnvironmentBlur;
+    #elif ((F_ANISOTROPIC_GLOSS == 1) || (F_HIGH_QUALITY_GLOSS == 1))
         mat.IsometricRoughness = dot(mat.Roughness, vec2(0.5));
     #else
         mat.IsometricRoughness = max(mat.Roughness.x, mat.Roughness.y);

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Linq;
 using Microsoft.Extensions.Logging;
 using ValveResourceFormat.Renderer.World;
 using ValveResourceFormat.Serialization.KeyValues;
@@ -7,20 +6,20 @@ using ValveResourceFormat.Serialization.KeyValues;
 namespace ValveResourceFormat.Renderer.Entities;
 
 /// <summary>
-/// <c>point_template</c>. Spawns the entities compiled into its entity lump as a new instance each time it is
-/// told to, placed at itself or at another entity. Each instance loads a spawn group of its own, which the
-/// entities join or not as <see cref="SpawnGroupType"/> says.
+/// <c>point_template</c>. Spawns the entities compiled into the entity lump of the template as a new instance
+/// each time it is told to, placed at the template or at another entity. Each instance loads a spawn group.
+/// The entities join it or not, as <see cref="SpawnGroupType"/> says.
 /// </summary>
 /// <remarks>
 /// <para>
 /// The game spawns nothing of a template when the map loads. A world spawned while stopped, as an editor shows
 /// it, spawns each template's entities once where they were authored instead, on
-/// <see cref="WorldLoader.TemplateLayerName"/>.
+/// <see cref="WorldLayer.Templates"/>.
 /// </para>
 /// <para>
 /// The template only describes an instance's spawn group: the world and entity lump to spawn, the placement, the
-/// name fixups and the owner. The <see cref="SpawnGroupManager"/> loads it and spawns the lump from the loaded world of that name,
-/// within the call, or on the next tick for an asynchronous template, then tells the template what spawned.
+/// name fixups and the owner. The <see cref="SpawnGroupManager"/> loads the spawn group and spawns the lump from the loaded world of that name,
+/// within the call or, for an asynchronous template, on the next tick. It then tells the template which entities spawned.
 /// </para>
 /// <para>
 /// The <c>entityFilterName</c> filter is game code, so every entity of the lump spawns. Entities spawned after
@@ -29,7 +28,7 @@ namespace ValveResourceFormat.Renderer.Entities;
 /// </para>
 /// </remarks>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CPointTemplate">CPointTemplate</seealso>
-public sealed class PointTemplate : BaseEntity
+public sealed partial class PointTemplate : BaseEntity
 {
     /// <summary>Spawn flags for templates.</summary>
     [Flags]
@@ -49,7 +48,7 @@ public sealed class PointTemplate : BaseEntity
         /// <summary>The spawn group active when the instance spawns.</summary>
         InsertIntoCurrentlyActiveSpawnGroup = 1,
 
-        /// <summary>A spawn group of the instance's own, which <see cref="DeleteCreatedSpawnGroups"/> unloads with its entities.</summary>
+        /// <summary>A spawn group created for the instance. <see cref="DeleteCreatedSpawnGroups"/> unloads it with its entities.</summary>
         InsertIntoNewlyCreatedSpawnGroup = 2,
     }
 
@@ -66,14 +65,14 @@ public sealed class PointTemplate : BaseEntity
     public OwnerSpawnGroupType SpawnGroupType { get; private set; }
 
     /// <summary>
-    /// Gets what the instances spawned, gathered across them until <see cref="DeleteCreatedSpawnGroups"/>. An
+    /// Gets the entities the instances spawned, gathered across them until <see cref="DeleteCreatedSpawnGroups"/>. An
     /// entity removed since drops out at the next instance.
     /// </summary>
     public IReadOnlyList<BaseEntity> SpawnedEntities => spawnedEntities;
 
     private readonly List<BaseEntity> spawnedEntities = [];
 
-    // The spawn groups of the instances whose entities joined them, which unload with their entities
+    // Spawn groups created for instances. They unload together with the entities in them
     private readonly List<SpawnGroup> createdSpawnGroups = [];
 
     /// <summary>Initializes a <c>point_template</c> from its keyvalues.</summary>
@@ -97,8 +96,7 @@ public sealed class PointTemplate : BaseEntity
             "INSERT_INTO_NEWLY_CREATED_SPAWN_GROUP" => OwnerSpawnGroupType.InsertIntoNewlyCreatedSpawnGroup,
 
             // Stored as a number, or absent
-            null => (OwnerSpawnGroupType)KeyValues.GetInt32Property("spawngrouptype"),
-            _ => OwnerSpawnGroupType.InsertIntoPointTemplateSpawnGroup,
+            _ => (OwnerSpawnGroupType)KeyValues.GetInt32Property("spawngrouptype", (int)OwnerSpawnGroupType.InsertIntoPointTemplateSpawnGroup),
         };
     }
 
@@ -108,12 +106,12 @@ public sealed class PointTemplate : BaseEntity
     {
         if (!EntitySystem.Enabled)
         {
-            SpawnTemplateInstance(RigidTransform, onSpawned: null, isPreview: true);
+            SpawnTemplateInstance(RigidTransform, isPreview: true);
         }
     }
 
     /// <summary>Spawns an instance at the template, as the <c>ForceSpawn</c> input does.</summary>
-    public void ForceSpawn() => SpawnTemplateInstance(RigidTransform, onSpawned: null, isPreview: false);
+    public void ForceSpawn() => SpawnTemplateInstance(RigidTransform, isPreview: false);
 
     /// <summary>
     /// Unloads the spawn groups the instances created, with their entities. Unless the template is asynchronous,
@@ -136,7 +134,7 @@ public sealed class PointTemplate : BaseEntity
 
     // Every instance loads a spawn group, even a preview or an empty one, to spawn the lump found in the
     // template's world
-    private void SpawnTemplateInstance(Matrix4x4 placement, Action<IReadOnlyList<BaseEntity>>? onSpawned, bool isPreview)
+    private void SpawnTemplateInstance(Matrix4x4 placement, bool isPreview)
     {
         var spawnGroupManager = EntitySystem.SpawnGroupManager;
         var lump = spawnGroupManager.GetEntityLumpForTemplate(WorldName, EntityLumpName);
@@ -148,6 +146,7 @@ public sealed class PointTemplate : BaseEntity
 
         // The fixups of the spawn group the template is in, rather than of the one that spawned it
         var nameFixup = SpawnGroup?.NameFixup ?? NameFixup;
+        var templateLayers = Layers;
 
         var group = new SpawnGroup(WorldName, Scene, placement)
         {
@@ -166,17 +165,12 @@ public sealed class PointTemplate : BaseEntity
                 _ => null,
             },
 
-            // In game the instance spawns on the layer its lump would, as play hides the template layer with the
-            // other tool layers
-            LayerName = isPreview ? WorldLoader.TemplateLayerName : null,
+            // A preview is shown with the template and on the template layer. In game the instance is only on the
+            // entities layer, as play hides the template layer with the other tool layers.
+            Layers = isPreview ? [.. templateLayers, WorldLayer.Templates] : [WorldLayer.Entities],
         };
 
         spawnGroupManager.LoadSpawnGroup(group);
-
-        if (onSpawned != null)
-        {
-            spawnGroupManager.ListenForSpawnGroupToFinish(group, onSpawned);
-        }
 
         if (isPreview)
         {

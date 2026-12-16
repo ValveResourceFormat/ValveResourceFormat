@@ -4,8 +4,8 @@ using PrimitiveType = OpenTK.Graphics.OpenGL.PrimitiveType;
 
 namespace ValveResourceFormat.Renderer.SceneNodes
 {
-    /// <summary>A solid edge along the sides of a sprite, as wide on the screen whatever the size of the sprite.</summary>
-    /// <param name="Color">The color of the edge, which the sprite is cut out of like its texture.</param>
+    /// <summary>A solid edge along the sides of a sprite, with the same width on the screen whatever the size of the sprite.</summary>
+    /// <param name="Color">The color of the edge. Its alpha is alpha tested like the texture.</param>
     /// <param name="WidthPx">The width of the edge, in pixels.</param>
     internal readonly record struct SpriteBorder(Vector4 Color, float WidthPx);
 
@@ -30,8 +30,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             NewVertex(new(-1.0f, 1.0f, 0.0f), new(0.0f, 0.0f)),
         ];
 
-        // The color is white. If a material shader reads vCOLOR, it gets the default of the engine.
-        // GPUMeshBufferCache binds the same value for a mesh with no color stream.
+        // The color is white, so a material shader that reads vCOLOR draws the sprite untinted
         private static Vertex NewVertex(Vector3 position, Vector2 texCoord) => new()
         {
             Position = position,

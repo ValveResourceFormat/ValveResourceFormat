@@ -31,11 +31,12 @@ download.
 [s2v.app](https://s2v.app) and the update server are hosted by third parties, currently
 GitHub Pages and Cloudflare, whose standard server logs apply. See the
 [GitHub privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement)
-and the [Cloudflare privacy policy](https://www.cloudflare.com/privacypolicy/). The front
-page loads release and contributor information from GitHub in your browser.
+and the [Cloudflare privacy policy](https://www.cloudflare.com/privacypolicy/).
 
-We do not run analytics or set cookies ourselves, though Cloudflare may set cookies as part
-of its bot protection. The site remembers small things in your browser, such as your theme.
+The website uses Cloudflare Web Analytics to count page views, which works without cookies
+and does not follow you across sites. We set no cookies ourselves, though Cloudflare may set
+cookies as part of its bot protection. The site remembers small things in your browser, such
+as your theme.
 
 ## Local Data
 

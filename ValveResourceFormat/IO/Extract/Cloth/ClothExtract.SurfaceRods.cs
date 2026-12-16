@@ -1,5 +1,4 @@
 using System.Linq;
-using ValveResourceFormat.ResourceTypes.RubikonPhysics.Softbody;
 
 namespace ValveResourceFormat.IO;
 
@@ -148,7 +147,7 @@ internal sealed partial class ClothExtract
             }
         }
 
-        if (bendStiffness > 0f && bendStiffness <= ClothBendStiffnessAgreement / 2f)
+        if (bendStiffness is > 0f and <= (ClothBendStiffnessAgreement / 2f))
         {
             bendStiffness = 0f;
         }
@@ -193,7 +192,7 @@ internal sealed partial class ClothExtract
     private static IEnumerable<int[]> GlobalFaces(ProxyMesh proxy, IEnumerable<int[]> faces)
     {
         var nodeOf = proxy.NodeIndices;
-        return faces.Select(face => face.Select(local => nodeOf[local]).ToArray());
+        return faces.Select(face => Array.ConvertAll(face, local => nodeOf[local]));
     }
 
     /// <summary>

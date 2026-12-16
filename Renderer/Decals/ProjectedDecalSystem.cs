@@ -2,23 +2,14 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using OpenTK.Graphics.OpenGL;
-using ValveKeyValue;
-using ValveResourceFormat.IO;
-using ValveResourceFormat.Renderer.Buffers;
 using ValveResourceFormat.Renderer.Entities;
-using ValveResourceFormat.Renderer.Materials;
-using ValveResourceFormat.Renderer.Shaders;
-using ValveResourceFormat.Renderer.World;
-using ValveResourceFormat.ResourceTypes;
-using ValveResourceFormat.Serialization.KeyValues;
-using ValveResourceFormat.Utils;
 using PrimitiveType = OpenTK.Graphics.OpenGL.PrimitiveType;
 
 namespace ValveResourceFormat.Renderer.Decals
 {
     /// <summary>
-    /// Decals projected onto whatever the resolved scene depth holds inside their box, such as bullet
-    /// impacts. The boxes are binned with the tiled light culling, and one full screen pass walks the
+    /// Decals, such as bullet impacts, projected onto the geometry in the resolved scene depth that
+    /// lies inside their box. The boxes are binned with the tiled light culling, and one full screen pass walks the
     /// decals reaching each pixel, with every decal material and texture held on the GPU.
     /// </summary>
     public sealed class ProjectedDecalSystem
@@ -37,8 +28,8 @@ namespace ValveResourceFormat.Renderer.Decals
         private const uint FlagFlipU = 1 << 0;
         private const uint FlagHidden = 1 << 1;
 
-        // Matches the feature flags in projected_decals.frag.slang, which go by the material's own names
-        // for them. The low two bits are the blend mode.
+        // Matches the feature flags in projected_decals.frag.slang, which use the material's feature
+        // names. The low two bits are the blend mode.
         [Flags]
         private enum MaterialFlags : uint
         {
@@ -76,13 +67,13 @@ namespace ValveResourceFormat.Renderer.Decals
             public float PlaceTime;
         }
 
-        // Matches DecalTexture_t, 16 bytes. Where a decal finds one of its textures in the array of its kind.
+        // Matches DecalTexture_t, 16 bytes. Where a decal texture sits in the texture array for that kind of texture.
         [StructLayout(LayoutKind.Sequential)]
         private struct TextureGpu
         {
             // How much of the array layer the decal's part of the texture covers
             public Vector2 Scale;
-            // The layer in the low 16 bits, then the last mip level the texture has in four
+            // The layer in the low 16 bits, then the last mip level of the texture in the next four bits
             public uint Layer;
             // Where that part starts in the layer, in texels: x in the low 16 bits, y in the high
             public uint Offset;
@@ -170,7 +161,6 @@ namespace ValveResourceFormat.Renderer.Decals
         private bool tintsDirty;
         private float time;
         private bool materialsDirty;
-        private int parentedCount;
         private Shader? shader;
 
         /// <summary>Initializes a decal system for a scene.</summary>
@@ -374,7 +364,6 @@ namespace ValveResourceFormat.Renderer.Decals
                 if (Matrix4x4.Invert(parentFrame, out var worldToParent))
                 {
                     localTransform = boxTransform * worldToParent;
-                    parentedCount++;
                 }
                 else
                 {
@@ -459,7 +448,7 @@ namespace ValveResourceFormat.Renderer.Decals
 
             if (fadeTime > 0f && decal.Lifetime == DecalLifetime.Timed)
             {
-                tint.W *= 1f - Math.Clamp(fadeTime / MathF.Max(material.FadeDuration, 1e-4f), 0f, 1f);
+                tint.W *= 1f - MathUtils.Saturate(fadeTime / MathF.Max(material.FadeDuration, 1e-4f));
             }
 
             // Eight bits of linear color would band in the darks
@@ -559,11 +548,6 @@ namespace ValveResourceFormat.Renderer.Decals
 
         private void RemoveDecalAt(int index)
         {
-            if (decals[index].Parent != null)
-            {
-                parentedCount--;
-            }
-
             decals.RemoveAt(index);
             boxTransforms.RemoveAt(index);
             decalsDirty = true;
@@ -608,6 +592,19 @@ namespace ValveResourceFormat.Renderer.Decals
                 : RotateAround(normal, GetOrthogonal(normal), Random.Shared.NextSingle() * MathF.Tau);
 
             return SpawnFromGroup(groupName, position, normal, up, parent);
+        }
+
+        /// <summary>Registers every decal a bullet can leave on a surface, grazing or not.</summary>
+        /// <param name="surfacePropertyHash">The hash of the surface property, or zero for the default surface.</param>
+        public void RegisterImpactDecals(uint surfacePropertyHash)
+        {
+            foreach (var isGrazing in (ReadOnlySpan<bool>)[false, true])
+            {
+                foreach (var option in ImpactDecals.GetOptions(ImpactDecals.FindDecalGroup(surfacePropertyHash, isGrazing)))
+                {
+                    RegisterMaterial(option.Material, option.Sequence);
+                }
+            }
         }
 
         /// <summary>
@@ -725,7 +722,7 @@ namespace ValveResourceFormat.Renderer.Decals
         public static Matrix4x4 CreateBoxTransform(Vector3 center, Vector3 normal, Vector3 up, Vector3 size)
         {
             var axisZ = Vector3.Normalize(normal);
-            var axisY = up - axisZ * Vector3.Dot(up, axisZ);
+            var axisY = MathUtils.ProjectOntoPlane(up, axisZ);
 
             axisY = axisY.LengthSquared() > 1e-8f
                 ? Vector3.Normalize(axisY)
@@ -737,11 +734,10 @@ namespace ValveResourceFormat.Renderer.Decals
             axisY *= size.Y;
             axisZ *= size.Z;
 
-            return new Matrix4x4(
-                axisX.X, axisX.Y, axisX.Z, 0f,
-                axisY.X, axisY.Y, axisY.Z, 0f,
-                axisZ.X, axisZ.Y, axisZ.Z, 0f,
-                center.X, center.Y, center.Z, 1f);
+            var transform = MathUtils.CreateBasis(axisX, axisY, axisZ);
+            transform.Translation = center;
+
+            return transform;
         }
 
         private static Vector3 GetOrthogonal(Vector3 direction)
@@ -937,12 +933,11 @@ namespace ValveResourceFormat.Renderer.Decals
 
             scene.LightingInfo.BindLightmapTextures();
 
-            var textureUnit = RenderMaterial.TextureUnitStart;
-            passShader.SetTexture(textureUnit++, "g_tDecalColor", colorArray.ArrayTexture);
-            passShader.SetTexture(textureUnit++, "g_tDecalNormal", normalArray.ArrayTexture);
-            passShader.SetTexture(textureUnit++, "g_tDecalOcclusion", occlusionArray.ArrayTexture);
-            passShader.SetTexture(textureUnit++, "g_tDecalHeight", heightArray.ArrayTexture);
-            passShader.SetTexture(textureUnit, "g_tDecalSelfIllum", selfIllumArray.ArrayTexture);
+            passShader.SetTexture("g_tDecalColor", colorArray.ArrayTexture);
+            passShader.SetTexture("g_tDecalNormal", normalArray.ArrayTexture);
+            passShader.SetTexture("g_tDecalOcclusion", occlusionArray.ArrayTexture);
+            passShader.SetTexture("g_tDecalHeight", heightArray.ArrayTexture);
+            passShader.SetTexture("g_tDecalSelfIllum", selfIllumArray.ArrayTexture);
 
             decalBuffer?.BindBufferBase();
             materialBuffer?.BindBufferBase();
@@ -958,7 +953,7 @@ namespace ValveResourceFormat.Renderer.Decals
             passState.BlendEnable = true;
             passState.ColorWriteMask = RsColorWriteEnableBits.R | RsColorWriteEnableBits.G | RsColorWriteEnableBits.B;
 
-            // The shader writes what to add, and in its second output how much of the destination to keep.
+            // The shader writes the color to add, and in its second output the fraction of the destination to keep.
             // CS2 blends its liquid decals the same way.
             passState.SetBlend(RsBlendMode.One, RsBlendMode.Src1Color);
 
@@ -992,7 +987,6 @@ namespace ValveResourceFormat.Renderer.Decals
             decalsDirty = false;
             tintsDirty = false;
             materialsDirty = false;
-            parentedCount = 0;
             shader = null;
         }
 

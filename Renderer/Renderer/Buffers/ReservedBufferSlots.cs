@@ -21,6 +21,8 @@ public enum ReservedBufferSlots
     FrustumPlanes = 4,
     /// <summary>Shared constants for the tile and depth bin cull passes.</summary>
     CullParams = 5,
+    /// <summary>Texture layers of the spritecard renderer being drawn.</summary>
+    ParticleTextureLayers = 6,
     /// <summary>Packed material properties.</summary>
     Globals = 7,
 
@@ -31,8 +33,6 @@ public enum ReservedBufferSlots
     Instances = 0,
     /// <summary>Transform matrices SSBO slot.</summary>
     Transforms = 1,
-    /// <summary>Per scene node lighting data SSBO slot, read by the fragment stage.</summary>
-    Objects = 2,
     /// <summary>Barn light constants SSBO slot.</summary>
     BarnLights = 3,
     /// <summary>Tile and depth slice bit masks the cull passes produce.</summary>
@@ -78,6 +78,14 @@ public enum ReservedBufferSlots
     ProjectedDecals = BufferSlot6,
     /// <summary>Projected decal materials SSBO slot.</summary>
     ProjectedDecalMaterials = BufferSlot7,
+    /// <summary>Volumetric fog volumes SSBO slot.</summary>
+    FogVolumes = BufferSlot10,
+    /// <summary>Volumetric fog lights SSBO slot.</summary>
+    FogLights = BufferSlot11,
+    /// <summary>Volumetric fog volume grid cells and their volume lists SSBO slot.</summary>
+    FogVolumeCells = BufferSlot12,
+    /// <summary>Volumetric fog light shadow faces SSBO slot.</summary>
+    FogShadowFaces = BufferSlot15,
 
     /// <summary>Guaranteed minimum binding point count in OpenGL 4.6.</summary>
     Max = 8,

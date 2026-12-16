@@ -30,6 +30,7 @@ internal abstract class ThumbnailRenderer : IDisposable
     private TextRenderer? textRenderer;
     private RendererContext? RendererContext;
     private NativeWindow? NativeWindow;
+    private GraphicsContext? graphicsContext;
     private bool disposed;
 
     public bool Loaded { get; private set; }
@@ -59,7 +60,22 @@ internal abstract class ThumbnailRenderer : IDisposable
         NativeWindow = GLViewers.NativeWindowFactory.Create(nativeWindowSettings);
         RendererContext = new RendererContext(context, VrfGuiContext.Logger);
 
-        RendererContext.Device.CreateContext(new GLViewers.GLFWSurface(NativeWindow.Context)).Begin();
+        graphicsContext = RendererContext.Device.CreateContext(new GLViewers.GLFWSurface(NativeWindow.Context));
+        graphicsContext.Begin();
+
+        try
+        {
+            LoadRenderer();
+        }
+        finally
+        {
+            graphicsContext.End();
+        }
+    }
+
+    private void LoadRenderer()
+    {
+        Debug.Assert(RendererContext != null);
 
         GLEnvironment.Initialize(RendererContext.Logger);
         GLEnvironment.SetDefaultRenderState();
@@ -73,7 +89,7 @@ internal abstract class ThumbnailRenderer : IDisposable
 
         RendererContext.Logger.LogInformation("Loading scene...");
 
-        // Create TextRenderer (needed for Scene.Update)
+        // Needed for Scene.Update
         textRenderer = new TextRenderer(RendererContext, SceneRenderer.Camera);
         textRenderer.Load();
 
@@ -128,11 +144,6 @@ internal abstract class ThumbnailRenderer : IDisposable
         Framebuffer.GLDefaultFramebuffer.Bind(FramebufferTarget.ReadFramebuffer);
         GL.ReadPixels(0, 0, currentSize, currentSize, PixelFormat.Bgra, PixelType.UnsignedByte, pixels);
 
-        // Flip y
-        using var canvas = new SkiaSharp.SKCanvas(bitmap);
-        canvas.Scale(1, -1, 0, bitmap.Height / 2f);
-        canvas.DrawBitmap(bitmap, new SkiaSharp.SKPoint(), SkiaSharp.SKSamplingOptions.Default);
-
         return bitmap.ToBitmap();
     }
 
@@ -162,13 +173,27 @@ internal abstract class ThumbnailRenderer : IDisposable
             return null;
         }
 
+        Debug.Assert(graphicsContext != null, "GraphicsContext is not created.");
+
+        graphicsContext.Begin();
+
+        try
+        {
+            return RenderResource(resource, thumbnailSize);
+        }
+        finally
+        {
+            graphicsContext.End();
+        }
+    }
+
+    private Bitmap? RenderResource(Resource resource, ThumbnailSizes thumbnailSize)
+    {
         Debug.Assert(NativeWindow != null, "NativeWindow is not created.");
         Debug.Assert(RendererContext != null, "RendererContext is not created.");
         Debug.Assert(SceneRenderer != null, "SceneRenderer is not loaded.");
         Debug.Assert(framebuffer is not null, "Framebuffer is not created.");
         Debug.Assert(textRenderer != null, "TextRenderer is not created.");
-
-        NativeWindow.MakeCurrent();
 
         SceneRenderer.Clear();
 
@@ -180,21 +205,21 @@ internal abstract class ThumbnailRenderer : IDisposable
 
         SetResource(resource);
 
-        // Initialize scene (creates lighting buffers, octrees, etc.)
+        // Creates lighting buffers, spatial sets, etc.
         SceneRenderer.Scene.Initialize();
 
         RendererContext.MaxTextureSize = size;
         NativeWindow.ClientSize = new(size);
         NativeWindow.Size = new OpenTK.Mathematics.Vector2i(size, size);
-        GL.Viewport(0, 0, size, size);
+        GraphicsContext.RenderState.SetViewport(0, 0, size, size);
         framebuffer.Resize(size, size);
 
         NativeWindow.MakeCurrent();
 
         var updateContext = new Scene.UpdateContext
         {
-            Camera = SceneRenderer!.Camera,
-            TextRenderer = textRenderer!,
+            Camera = SceneRenderer.Camera,
+            TextRenderer = textRenderer,
             Timestep = 0,
         };
 
@@ -206,7 +231,7 @@ internal abstract class ThumbnailRenderer : IDisposable
         SceneRenderer.Render(framebuffer);
         framebuffer.Bind(FramebufferTarget.ReadFramebuffer);
         Framebuffer.GLDefaultFramebuffer.Bind(FramebufferTarget.DrawFramebuffer);
-        SceneRenderer.PostprocessRender(framebuffer, Framebuffer.GLDefaultFramebuffer, flipY: false);
+        SceneRenderer.PostprocessRender(framebuffer, Framebuffer.GLDefaultFramebuffer);
 
         textRenderer.Render(SceneRenderer.Camera);
 
@@ -233,9 +258,18 @@ internal abstract class ThumbnailRenderer : IDisposable
 
         if (disposing)
         {
-            NativeWindow?.MakeCurrent();
-            RendererContext?.Dispose();
-            SceneRenderer?.Dispose();
+            graphicsContext?.Begin();
+
+            try
+            {
+                SceneRenderer?.Dispose();
+                RendererContext?.Dispose();
+            }
+            finally
+            {
+                graphicsContext?.End();
+            }
+
             GLViewers.NativeWindowFactory.Destroy(NativeWindow);
         }
 

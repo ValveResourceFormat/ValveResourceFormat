@@ -30,7 +30,7 @@ public class PlayerMovement : IPlayerController
         }
     }
 
-    // Movement constants from Source engine (movevars_shared.cpp)
+    // Default values of the movement convars
     private const float GravityValue = 800f;              // sv_gravity
     private const float FrictionValue = 5.2f;             // sv_friction
     private const float StopSpeedValue = 80f;             // sv_stopspeed
@@ -47,7 +47,7 @@ public class PlayerMovement : IPlayerController
 
     // A hard landing lowers the max speed and the next jump, sv_bhop_time_window around it is a perfect hop
     private const float LandingPenaltyPerSpeed = 0.0005f;
-    private const float LandingSpeedRecoveryRate = 1.1111894f; // Valve pulled this out of their ass, literally
+    private const float LandingSpeedRecoveryRate = 1.1111894f;
     private const float LandingJumpRecoveryRate = 0.6f;
     private const double BhopWindowTicks = 0.25;
 
@@ -228,7 +228,7 @@ public class PlayerMovement : IPlayerController
     /// <inheritdoc/>
     public Vector3 ViewForward => Input.Camera.Forward;
 
-    // Buttons seen since the entity tick last collected them, and what it collected that time. Frames
+    // Buttons pressed since the last entity tick collected them, and the buttons that tick collected. Frames
     // are folded together rather than replaced so a tap between two ticks survives to be reported.
     private TrackedKeys PendingButtons;
     private TrackedKeys HeldButtons;
@@ -401,8 +401,8 @@ public class PlayerMovement : IPlayerController
             Velocity = Input.Velocity;
             Initialize = false;
 
-            // Nothing pressed while the camera was flying was pressed at anything in the world, and a key
-            // held across the switch is not a fresh press either, so start from what is down right now
+            // Presses made while the camera was flying do not count, and neither does a key held across
+            // the switch, so start from the keys that are down right now
             PendingButtons = Input.Keys;
             HeldButtons = Input.Keys;
             LastCollectedButtons = Input.Keys;
@@ -429,7 +429,7 @@ public class PlayerMovement : IPlayerController
         Effects.DecayViewPunch(deltaTime, ViewPunchDecay);
         DecayPushViewLag(deltaTime);
 
-        var horizontalSpeed = new Vector2(Velocity.X, Velocity.Y).Length();
+        var horizontalSpeed = Velocity.AsVector2().Length();
         Effects.Update(deltaTime, horizontalSpeed, StepSmoothingEnabled);
 
         var feet = Vector3.Lerp(PreviousFeet, Feet, Accumulator / TickInterval);
@@ -624,7 +624,7 @@ public class PlayerMovement : IPlayerController
             return;
         }
 
-        // CBasePlayer::UpdateStepSound
+        // Count down to the next step sound
         StepSoundTime = Math.Max(StepSoundTime - deltaTime, 0f);
         if (StepSoundTime > 0f)
         {
@@ -806,7 +806,7 @@ public class PlayerMovement : IPlayerController
 
         DuckSpeed = MathUtils.Approach(DuckSpeed, DuckSpeedIdeal, deltaTime * 3f);
 
-        var horizontalPosition = new Vector2(position.X, position.Y);
+        var horizontalPosition = position.AsVector2();
 
         if (DuckSpeed >= DuckSpeedIdeal)
         {
@@ -992,7 +992,6 @@ public class PlayerMovement : IPlayerController
 
             SnapToGround(ref position, trace, snapDownOnly: true);
 
-            // Feed downward stair snaps into the view smoothing
             SmoothStep(position.Z - preSnapZ);
         }
     }
@@ -1238,7 +1237,7 @@ public class PlayerMovement : IPlayerController
 
             // 2024-11-07 CS2 update
             if (!OnGround && Velocity.Z < 0f && result.HitNormal.Z >= WalkableSlope
-                && new Vector2(Velocity.X, Velocity.Y).LengthSquared() < 1f)
+                && Velocity.AsVector2().LengthSquared() < 1f)
             {
                 Velocity = Vector3.Zero;
                 return position;
@@ -1564,7 +1563,7 @@ public class PlayerMovement : IPlayerController
     /// </summary>
     private static float LateralProgress(Vector3 start, Vector3 position, Vector3 delta)
     {
-        var intended = new Vector2(delta.X, delta.Y);
+        var intended = delta.AsVector2();
         var intendedLength = intended.Length();
 
         if (intendedLength < 1e-4f)
@@ -1583,7 +1582,7 @@ public class PlayerMovement : IPlayerController
     /// </summary>
     private static float LateralFraction(Vector3 start, Vector3 position, Vector3 delta)
     {
-        var intended = new Vector2(delta.X, delta.Y).Length();
+        var intended = delta.AsVector2().Length();
 
         if (intended < 1e-4f)
         {
@@ -1765,7 +1764,7 @@ public class PlayerMovement : IPlayerController
     private void RecordLanding(double time, float fallSpeed)
     {
         LandedTime = time;
-        LandedVelocity = new Vector2(Velocity.X, Velocity.Y);
+        LandedVelocity = Velocity.AsVector2();
         LandedVelocityZ = -fallSpeed;
     }
 
@@ -1928,7 +1927,6 @@ public class PlayerMovement : IPlayerController
             }
 
             OnLadder = true;
-            LadderNormal = pm.HitNormal;
             Velocity = Vector3.Zero;
 
             // Snap back onto the ladder if there's room
@@ -2078,7 +2076,7 @@ public class PlayerMovement : IPlayerController
     /// <returns>How much more friction there was than speed left to take, which comes off the acceleration.</returns>
     private float Friction()
     {
-        var speed = new Vector2(Velocity.X, Velocity.Y).Length();
+        var speed = Velocity.AsVector2().Length();
 
         if (speed < 0.1f)
         {

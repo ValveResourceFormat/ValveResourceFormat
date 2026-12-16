@@ -6,7 +6,6 @@ using System.Globalization;
 using System.IO;
 using System.IO.Enumeration;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using GUI.Utils;
@@ -107,28 +106,32 @@ namespace GUI.Controls
             };
             treeView.Nodes.Add(scanningTreeNode);
 
-            string[] listedFiles = [.. Settings.Config.RecentFiles, .. Settings.Config.BookmarkedFiles];
+            string[] listedFiles = [.. Settings.Config.RecentFiles, .. Settings.Config.BookmarkedFiles.Select(path => SplitPackageLink(path).PathOnDisk)];
 
             // Scan for vpks
-            var scanTask = Task.Run(() => ScanForSteamGames(listedFiles));
-            scanTask.ContinueWith(async t =>
+            _ = ScanForSteamGamesAndUpdateTree(listedFiles, scanningTreeNode);
+        }
+
+        private async Task ScanForSteamGamesAndUpdateTree(string[] listedFiles, TreeNode scanningTreeNode)
+        {
+            try
             {
-                Log.Error(nameof(ExplorerControl), t.Exception!.ToString());
+                await Task.Run(() => ScanForSteamGames(listedFiles)).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                Log.Error(nameof(ExplorerControl), e.ToString());
 
                 await handleCreated.Task.ConfigureAwait(false);
                 await treeView.InvokeAsync(() =>
                 {
                     scanningTreeNode.Text = "Failed to scan game folders, see the console for details.";
                 }).ConfigureAwait(false);
-            }, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
-            scanTask.ContinueWith(async t =>
-            {
-                await handleCreated.Task.ConfigureAwait(false);
-                await treeView.InvokeAsync(() =>
-                {
-                    scanningTreeNode.Remove();
-                }).ConfigureAwait(false);
-            }, CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+                return;
+            }
+
+            await handleCreated.Task.ConfigureAwait(false);
+            await treeView.InvokeAsync(scanningTreeNode.Remove).ConfigureAwait(false);
         }
 
         private async Task ScanForSteamGames(string[] listedFiles)
@@ -179,7 +182,7 @@ namespace GUI.Controls
 
             try
             {
-                using var stream = File.OpenRead(Path.Join(libraryCachePath, "assetcache.vdf"));
+                using var stream = File.Open(Path.Join(libraryCachePath, "assetcache.vdf"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 libraryAssetsKv = KVSerializer.Create(KVSerializationFormat.KeyValues1Binary).Deserialize(stream);
             }
             catch (FileNotFoundException)
@@ -293,7 +296,7 @@ namespace GUI.Controls
 
                             try
                             {
-                                using var stream = File.OpenRead(publishDataPath);
+                                using var stream = File.Open(publishDataPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                                 var publishData = kvDeserializer.Deserialize(stream);
 
                                 if (publishData.Root.TryGetValue("title", out var addonTitle))
@@ -373,9 +376,8 @@ namespace GUI.Controls
                     }
                     else
                     {
-                        treeView.BeginUpdate();
+                        using var _ = treeView.SuspendPainting();
                         treeView.Nodes.Insert(dataIndex, treeNode);
-                        treeView.EndUpdate();
                     }
                 }, cancellationToken).ConfigureAwait(false);
             });
@@ -431,7 +433,11 @@ namespace GUI.Controls
             }
 #endif
 
-            if (File.Exists(path))
+            if (VpkLink.IsVpkLink(path))
+            {
+                Program.MainForm.OpenCommandLineArgFiles([path]);
+            }
+            else if (File.Exists(path))
             {
                 Program.MainForm.OpenFile(path);
             }
@@ -467,7 +473,7 @@ namespace GUI.Controls
 
         private void OnFilterTextBoxTextChanged(object? sender, EventArgs e)
         {
-            treeView.BeginUpdate();
+            using var _ = treeView.SuspendPainting();
             treeView.Nodes.Clear();
 
             var text = filterTextBox.Text.Replace(Path.DirectorySeparatorChar, '/');
@@ -516,30 +522,29 @@ namespace GUI.Controls
             }
 
             treeView.Nodes.AddRange([.. foundNodes]);
-            treeView.EndUpdate();
         }
 
         private void OnVisibleChanged(object sender, EventArgs e)
         {
-            // Refresh recent files list whenever explorer becomes visible
+            // Refresh bookmarks and recent files whenever explorer becomes visible
             if (!Visible)
             {
                 return;
             }
 
+            RedrawList(APPID_BOOKMARKS, GetBookmarkedFileNodes());
             RedrawList(APPID_RECENT_FILES, GetRecentFileNodes());
         }
 
         private void RedrawList(int appid, TreeNode[] list)
         {
-            treeView.BeginUpdate();
+            using var _ = treeView.SuspendPainting();
             var node = TreeData.Find(node => node.AppID == appid);
             Debug.Assert(node != null);
             node.ParentNode.Nodes.Clear();
             node.ParentNode.Nodes.AddRange(list);
             node.ParentNode.Expand();
             node.Children = list;
-            treeView.EndUpdate();
 
             if (filterTextBox.Text.Length > 0)
             {
@@ -558,11 +563,12 @@ namespace GUI.Controls
             for (var i = paths.Count - 1; i >= 0; i--)
             {
                 var path = paths[i];
-                var pathDisplay = path.Replace(Path.DirectorySeparatorChar, '/');
+                var (pathOnDisk, entryPath) = SplitPackageLink(path);
+                var pathDisplay = pathOnDisk.Replace(Path.DirectorySeparatorChar, '/');
                 var isVpk = false;
-                var imageIndexFile = -1;
                 var imageIndexGame = -1;
 
+                int imageIndexFile;
                 if (WorkshopAddons.TryGetValue(path, out var displayTitle))
                 {
                     imageIndexFile = AppIcons.Icons["FolderPlugin"];
@@ -570,8 +576,8 @@ namespace GUI.Controls
                 }
                 else
                 {
-                    var extension = Path.GetExtension(path).ToLowerInvariant().AsSpan();
-                    isVpk = MemoryExtensions.Equals(extension, ".vpk", StringComparison.Ordinal);
+                    var extension = Path.GetExtension(entryPath ?? path).ToLowerInvariant().AsSpan();
+                    isVpk = entryPath == null && MemoryExtensions.Equals(extension, ".vpk", StringComparison.Ordinal);
 
                     if (isVpk && Path.GetFileName(path.AsSpan()).StartsWith("shaders_", StringComparison.Ordinal))
                     {
@@ -592,7 +598,7 @@ namespace GUI.Controls
                     }
                 }
 
-                if (GameFolderLocator.FindSteamGameContainingPath(path, InstalledSteamGames.Games) is { } game)
+                if (GameFolderLocator.FindSteamGameContainingPath(pathOnDisk, InstalledSteamGames.Games) is { } game)
                 {
                     pathDisplay = $"[{game.AppName}] {pathDisplay.AsSpan(Math.Min(game.GamePath.Length, pathDisplay.Length))}";
 
@@ -600,6 +606,11 @@ namespace GUI.Controls
                     {
                         imageIndexGame = -1;
                     }
+                }
+
+                if (entryPath != null)
+                {
+                    pathDisplay = $"{pathDisplay}:{entryPath}";
                 }
 
                 var image = imageIndexGame > -1 ? imageIndexGame : imageIndexFile;
@@ -614,6 +625,33 @@ namespace GUI.Controls
             return treeNodes;
         }
 
+        /// <summary>
+        /// Splits a <c>vpk:</c> link into the path of its outermost package on disk and the path inside of it,
+        /// or returns the path itself and null when it is not a link.
+        /// </summary>
+        private static (string PathOnDisk, string? EntryPath) SplitPackageLink(string path)
+        {
+            if (!VpkLink.IsVpkLink(path))
+            {
+                return (path, null);
+            }
+
+            var (packagePaths, innerPath) = VpkLink.Parse(path);
+
+            if (packagePaths.Count == 0)
+            {
+                return (innerPath, null);
+            }
+
+            var pathOnDisk = Path.GetFullPath(packagePaths[0]);
+
+            // Nested packages stay in the path inside
+            packagePaths.RemoveAt(0);
+            packagePaths.Add(innerPath);
+
+            return (pathOnDisk, string.Join(':', packagePaths));
+        }
+
         private void OnClearRecentFilesClick(object sender, EventArgs e)
         {
             Settings.ClearRecentFiles();
@@ -626,14 +664,16 @@ namespace GUI.Controls
 
         private void OnRevealInFileExplorerClick(object sender, EventArgs e)
         {
-            if (sender is not ToolStripMenuItem { Owner: ContextMenuStrip { SourceControl: TreeView { SelectedNode.Tag: string path } } })
+            if (sender is not ToolStripMenuItem { Owner: ContextMenuStrip { SourceControl: TreeView { SelectedNode.Tag: string selectedPath } } })
             {
                 return;
             }
 
+            var path = SplitPackageLink(selectedPath).PathOnDisk;
+
             if (File.Exists(path))
             {
-                Process.Start(new ProcessStartInfo()
+                Process.StartAndForget(new ProcessStartInfo()
                 {
                     FileName = "explorer.exe",
                     Arguments = @$"/select, ""{path}"""
@@ -756,7 +796,8 @@ namespace GUI.Controls
 
         private static Bitmap GetAppResizedImage(string path)
         {
-            using var originalImage = Image.FromFile(path);
+            using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var originalImage = Image.FromStream(stream);
 
             var destRect = new Rectangle(0, 0, AppIcons.ImageList.ImageSize.Width, AppIcons.ImageList.ImageSize.Height);
             var destImage = new Bitmap(destRect.Width, destRect.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);

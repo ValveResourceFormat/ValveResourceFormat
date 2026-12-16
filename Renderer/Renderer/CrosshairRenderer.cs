@@ -70,7 +70,7 @@ namespace ValveResourceFormat.Renderer
             using var renderState = GraphicsContext.RenderState.Scope(depthTest: false, blend: true);
 
             shader.Use();
-            shader.SetUniform4x4("transform", Matrix4x4.CreateOrthographicOffCenter(0f, camera.WindowSize.X, camera.WindowSize.Y, 0f, -100f, 100f));
+            shader.SetUniform("g_matTransform", Matrix4x4.CreateOrthographicOffCenter(0f, camera.WindowSize.X, camera.WindowSize.Y, 0f, -100f, 100f));
 
             VertexArray.Bind(vao, shader);
             GL.DrawElements(PrimitiveType.Triangles, VertexCount / 4 * 6, DrawElementsType.UnsignedShort, 0);

@@ -27,7 +27,7 @@ namespace GUI.Forms
         private Color OldPickerColor;
 
         public Color PickedColor { get; private set; } = Color.White;
-        private readonly Color OldColor = Color.White;
+        private readonly Color OldColor;
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
@@ -329,12 +329,10 @@ namespace GUI.Forms
 
         internal static Point ClipPointToRect(Point point, Rectangle rectangle)
         {
-            if (point.X < 0) { point.X = 0; }
-            if (point.Y < 0) { point.Y = 0; }
-            if (point.X > rectangle.Width) { point.X = rectangle.Width; }
-            if (point.Y > rectangle.Height) { point.Y = rectangle.Height; }
+            var x = Math.Clamp(point.X, 0, rectangle.Width);
+            var y = Math.Clamp(point.Y, 0, rectangle.Height);
 
-            return point;
+            return new Point(x, y);
         }
 
         private void BetterColorPicker_Load(object sender, EventArgs e)
@@ -468,7 +466,6 @@ namespace GUI.Forms
                         pixelPtr[position + 3] = color.A;
                     }
                 }
-                ;
             }
 
             RenderImage.UnlockBits(bmpData);
@@ -550,7 +547,6 @@ namespace GUI.Forms
 
             var bmpData = RenderImage.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
             var ptr = bmpData.Scan0;
-            var bytes = Math.Abs(bmpData.Stride) * height;
 
             unsafe
             {
@@ -569,7 +565,6 @@ namespace GUI.Forms
                         pixelPtr[position + 3] = color.A;
                     }
                 }
-                ;
             }
 
             RenderImage.UnlockBits(bmpData);
@@ -659,7 +654,7 @@ namespace GUI.Forms
                     break;
             }
 
-            if (BetterColorPicker!.NonPaintRefresh)
+            if (BetterColorPicker.NonPaintRefresh)
             {
                 return;
             }
@@ -722,7 +717,6 @@ namespace GUI.Forms
 
                     }
                 }
-                ;
             }
 
             RenderImage.UnlockBits(bmpData);
@@ -744,14 +738,14 @@ namespace GUI.Forms
                 _ => 0
             };
 
-            float knobY = (height - knobSize) / 2;
+            float knobY = (height - knobSize) / 2f;
 
             KnobColor = BetterColorPicker.ColorFromHSV(h, s, v);
 
             using var knobBrush = new SolidBrush(KnobColor);
             using var knobPen = new Pen(Color.FromArgb(KnobColor.ToArgb() ^ 0xffffff), Themer.AdjustForDPI(this, 2));
 
-            var knobXTransformed = knobX * width - knobSize / 2;
+            var knobXTransformed = knobX * width - knobSize / 2f;
 
             e.Graphics.FillEllipse(knobBrush, knobXTransformed, knobY, knobSize, knobSize);
             e.Graphics.DrawEllipse(knobPen, knobXTransformed, knobY, knobSize, knobSize);

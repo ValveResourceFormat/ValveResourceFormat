@@ -48,9 +48,6 @@ namespace GUI.Forms
             }
         } = true;
 
-        /// <summary>
-        /// Time elapsed since the dialog was shown.
-        /// </summary>
         internal TimeSpan Elapsed => Stopwatch.GetElapsedTime(startTimestamp);
 
         /// <summary>
@@ -195,34 +192,60 @@ namespace GUI.Forms
                 {
                     if (!IsHandleCreated)
                     {
-                        return;
-                    }
-
-                    if (t.Exception != null)
-                    {
-                        foreach (var exception in t.Exception.Flatten().InnerExceptions)
+                        foreach (var error in GetErrors(t.Exception))
                         {
-                            if (exception is not OperationCanceledException)
-                            {
-                                ErrorReport.ShowError(exception);
-                            }
+                            Log.Error(nameof(GenericProgressForm), error.ToString());
                         }
+
+                        return;
                     }
 
                     try
                     {
-                        Invoke(OnWorkFinished);
+                        Invoke(() => OnWorkFinished(t.Exception));
                     }
                     catch (InvalidOperationException)
                     {
-                        // The dialog was destroyed before the worker stopped, nothing left to update
+                        // The dialog was destroyed before the worker stopped, there is nothing to show the errors over
+                        ShowErrors(t.Exception, owner: null);
                     }
                 });
         }
 
-        private void OnWorkFinished()
+        private static List<Exception> GetErrors(AggregateException? exception)
+        {
+            var errors = new List<Exception>();
+
+            if (exception == null)
+            {
+                return errors;
+            }
+
+            foreach (var innerException in exception.Flatten().InnerExceptions)
+            {
+                if (innerException is not OperationCanceledException)
+                {
+                    errors.Add(innerException);
+                }
+            }
+
+            return errors;
+        }
+
+        private static void ShowErrors(AggregateException? exception, IWin32Window? owner)
+        {
+            foreach (var error in GetErrors(exception))
+            {
+                ErrorReport.ShowError(error, owner: owner);
+            }
+        }
+
+        private void OnWorkFinished(AggregateException? exception)
         {
             workFinished = true;
+
+            // Owned by this dialog so it can not open behind it, and shown before closing so the owner still exists
+            ShowErrors(exception, Visible ? this : null);
 
             // Cancelling already closed the dialog, there is no completed state to show for work that did not finish
             if (cancellationTokenSource.IsCancellationRequested || !StayOpenOnCompletion)

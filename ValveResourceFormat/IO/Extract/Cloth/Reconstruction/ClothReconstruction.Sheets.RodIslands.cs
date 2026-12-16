@@ -1,5 +1,4 @@
 using System.Linq;
-using ValveResourceFormat.ResourceTypes.RubikonPhysics.Softbody;
 using static ValveResourceFormat.IO.FeModelIndex;
 
 namespace ValveResourceFormat.IO
@@ -22,7 +21,7 @@ namespace ValveResourceFormat.IO
             var isProxy = new bool[n];
             for (var node = 0; node < n && node < Index.InitPosePositions.Length; node++)
             {
-                isProxy[node] = Fe.CtrlName[node]?.StartsWith('$') == true
+                isProxy[node] = Fe.CtrlName[node]?.StartsWith('$', StringComparison.Ordinal) == true
                     && !Fe.CtrlName[node].StartsWith(FreeClothNodePrefix, StringComparison.Ordinal)
                     && !coveredNodes.Contains(node) && !IsHingeRegeneratedProxy(node);
             }
@@ -168,13 +167,7 @@ namespace ValveResourceFormat.IO
             axes.Sort((a, b) => extent[b].CompareTo(extent[a]));
             var (axisU, axisV) = (axes[0], axes[1]);
 
-            var projected = new Vector2[positions.Length];
-            for (var i = 0; i < positions.Length; i++)
-            {
-                projected[i] = new Vector2(positions[i][axisU], positions[i][axisV]);
-            }
-
-            return projected;
+            return Array.ConvertAll(positions, position => new Vector2(position[axisU], position[axisV]));
         }
 
         /// <summary>Adds a triangle to the two nearest non-collinear vertices for each vertex no face covers.</summary>
@@ -316,7 +309,7 @@ namespace ValveResourceFormat.IO
             var size = MathF.Max(max.X - min.X, max.Y - min.Y) * 10f + 1f;
 
             var allPoints = new Vector2[n + 3];
-            Array.Copy(points, allPoints, n);
+            points.CopyTo(allPoints, 0);
             allPoints[n] = center + new Vector2(0f, size * 2f);
             allPoints[n + 1] = center + new Vector2(-size * 2f, -size);
             allPoints[n + 2] = center + new Vector2(size * 2f, -size);

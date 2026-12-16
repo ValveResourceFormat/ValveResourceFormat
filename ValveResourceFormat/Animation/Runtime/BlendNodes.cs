@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using ValveResourceFormat.ResourceTypes.ModelAnimation;
 using Transform = ValveResourceFormat.ResourceTypes.ModelAnimation.FrameBone;
 
@@ -109,7 +108,7 @@ namespace ValveResourceFormat.Animation
             ctx.SetNodeFromIndex(InputParameterValueNodeIdx, ref InputParameterValueNode);
         }
 
-        // Matches Esoterica: only the input parameter is required, sources may be individually invalid.
+        // Only the input parameter is required, sources may be individually invalid.
         public override bool IsValid => SourceNodes is { Length: > 1 } && InputParameterValueNode != null;
 
         SyncTrack? blendedSyncTrack;
@@ -193,20 +192,7 @@ namespace ValveResourceFormat.Animation
 
             EvaluateBlendSpace(ctx);
 
-            // Calculate the actual update range: an externally supplied one, or this frame's time
-            // step converted to a range on the blended sync track.
-            SyncTrackTimeRange range;
-            if (updateRange != null)
-            {
-                range = updateRange.Value;
-            }
-            else
-            {
-                var deltaPercentage = Duration > 0f ? ctx.DeltaTime / Duration : 0f;
-                var fromTime = CurrentTime;
-                var toTime = AllowLooping ? CurrentTime + deltaPercentage : MathUtils.Saturate(CurrentTime + deltaPercentage);
-                range = new SyncTrackTimeRange(blendedSyncTrack!.GetTime(fromTime), blendedSyncTrack.GetTime(toTime));
-            }
+            var range = CalculateUpdateRange(ctx, updateRange, blendedSyncTrack!, AllowLooping);
 
             // Single source
             if (blendSource1 == null)
@@ -242,6 +228,23 @@ namespace ValveResourceFormat.Animation
     public partial class PoseNode
     {
         /// <summary>
+        /// The range an update covers: the one supplied from outside, or else this frame's time step
+        /// as a range on the sync track.
+        /// </summary>
+        private protected SyncTrackTimeRange CalculateUpdateRange(GraphContext ctx, SyncTrackTimeRange? updateRange, SyncTrack syncTrack, bool allowLooping)
+        {
+            if (updateRange is { } range)
+            {
+                return range;
+            }
+
+            var deltaPercentage = Duration > 0f ? ctx.DeltaTime / Duration : 0f;
+            var toTime = allowLooping ? CurrentTime + deltaPercentage : MathUtils.Saturate(CurrentTime + deltaPercentage);
+
+            return new SyncTrackTimeRange(syncTrack.GetTime(CurrentTime), syncTrack.GetTime(toTime));
+        }
+
+        /// <summary>
         /// Updates a blend source when it is valid; otherwise it contributes the default pose and no events.
         /// </summary>
         protected static GraphPoseNodeResult UpdateSourceOrDefault(GraphContext ctx, PoseNode source, SyncTrackTimeRange? range)
@@ -266,7 +269,7 @@ namespace ValveResourceFormat.Animation
         {
             base.Instantiate(ctx);
 
-            // Blend space is evaluated lazily on the first Update — the input parameter node may not be
+            // Blend space is evaluated lazily on the first Update, because the input parameter node may not be
             // initialized yet at this point (nodes initialize in array order).
             ActiveParameterization = Parameterization;
         }
@@ -357,7 +360,7 @@ namespace ValveResourceFormat.Animation
             // initialized yet at this point).
         }
 
-        // Esoterica Blend2D requires every source to be valid (unlike Blend1D)
+        // Every source must be valid, unlike Blend1D
         public override bool IsValid
         {
             get
@@ -441,20 +444,7 @@ namespace ValveResourceFormat.Animation
 
             EvaluateBlendSpace(ctx);
 
-            // Calculate the actual update range: an externally supplied one, or this frame's time
-            // step converted to a range on the blended sync track.
-            SyncTrackTimeRange range;
-            if (updateRange != null)
-            {
-                range = updateRange.Value;
-            }
-            else
-            {
-                var deltaPercentage = Duration > 0f ? ctx.DeltaTime / Duration : 0f;
-                var fromTime = CurrentTime;
-                var toTime = AllowLooping ? CurrentTime + deltaPercentage : MathUtils.Saturate(CurrentTime + deltaPercentage);
-                range = new SyncTrackTimeRange(blendedSyncTrack!.GetTime(fromTime), blendedSyncTrack.GetTime(toTime));
-            }
+            var range = CalculateUpdateRange(ctx, updateRange, blendedSyncTrack!, AllowLooping);
 
             // Single source
             if (bsr.Src1 == -1)
@@ -500,9 +490,9 @@ namespace ValveResourceFormat.Animation
         }
     }
 
-    // Layers additional pose sources over a base pose. Port of Esoterica's LayerBlendNode: each
-    // layer runs in a fresh layer context; state machine layers always update and contribute their
-    // state's authored weight and bone mask through the context.
+    // Layers additional pose sources over a base pose: each layer runs in a fresh layer context;
+    // state machine layers always update and contribute their state's authored weight and bone mask
+    // through the context.
     partial class LayerBlendNode
     {
         PoseNode BaseNode;

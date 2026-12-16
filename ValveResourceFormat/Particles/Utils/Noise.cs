@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace ValveResourceFormat.Particles.Utils
 {
     /// <summary>
@@ -95,6 +97,7 @@ namespace ValveResourceFormat.Particles.Utils
         /// Hashes one lattice corner to [0, 1]. The corner is packed by plain addition rather than
         /// into disjoint bit fields, so the field aliases: Hash(x + 1024, y, z) == Hash(x, y + 1, z).
         /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static float Hash(int x, int y, int z)
         {
             unchecked
@@ -157,7 +160,7 @@ namespace ValveResourceFormat.Particles.Utils
                 var h = HashSeeded(x + (y << 10) + (z << 20), 0u) & 15u;
 
                 var u = h < 8 ? dx : dy;
-                var v = h < 4 ? dy : h == 12 || h == 14 ? dx : dz;
+                var v = h < 4 ? dy : h is 12 or 14 ? dx : dz;
 
                 u = (h & 1) != 0 ? -u : u;
                 v = (h & 2) != 0 ? -v : v;
@@ -285,6 +288,7 @@ namespace ValveResourceFormat.Particles.Utils
             return MathUtils.Lerp(y0, y1, fz);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static Vector3 CurlVector(int cell)
         {
             var index = NoiseTables.PermZ[cell] * 3;

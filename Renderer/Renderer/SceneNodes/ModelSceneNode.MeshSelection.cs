@@ -41,18 +41,17 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         /// </summary>
         public void SetActiveMeshGroups(IEnumerable<string> setMeshGroups)
         {
-            activeMeshGroups = new HashSet<string>(meshGroups.Names.Intersect(setMeshGroups));
+            activeMeshGroups = [.. meshGroups.Names.Intersect(setMeshGroups)];
             RebuildRenderableMeshes();
         }
 
         /// <summary>
-        /// Returns the choices of every body group of the model, which it holds as mesh groups, in the order of
-        /// those mesh groups.
+        /// Returns the choices of every body group of the model, in the order of the mesh groups that hold them.
         /// </summary>
         public IEnumerable<BodyGroupChoice> GetBodyGroupChoices()
             => meshGroups.Names.Select(BodyGroupChoice.Parse).OfType<BodyGroupChoice>();
 
-        /// <summary>Makes a choice the one drawn of its body group, in place of the others of that group.</summary>
+        /// <summary>Selects a choice for its body group, replacing the other choices of that group.</summary>
         /// <param name="choice">One of <see cref="GetBodyGroupChoices"/>.</param>
         public void SetBodyGroupChoice(BodyGroupChoice choice)
         {
@@ -60,6 +59,21 @@ namespace ValveResourceFormat.Renderer.SceneNodes
                 .Where(meshGroup => BodyGroupChoice.Parse(meshGroup) is not { } active
                     || !active.BodyGroup.Equals(choice.BodyGroup, StringComparison.OrdinalIgnoreCase))
                 .Append(choice.MeshGroup)]);
+        }
+
+        /// <summary>Makes a choice the one drawn of its body group, when the model has that choice.</summary>
+        /// <param name="bodyGroup">The name of the body group, in any case.</param>
+        /// <param name="index">The number of the choice in its body group.</param>
+        public void SetBodyGroupChoice(string bodyGroup, int index)
+        {
+            foreach (var choice in GetBodyGroupChoices())
+            {
+                if (choice.Index == index && choice.BodyGroup.Equals(bodyGroup, StringComparison.OrdinalIgnoreCase))
+                {
+                    SetBodyGroupChoice(choice);
+                    return;
+                }
+            }
         }
 
         /// <summary>Gets the LoD level currently being rendered (auto-selected or forced).</summary>
@@ -80,7 +94,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
 
         private void UpdateAutoLod(Camera camera)
         {
-            if (lod.Update(ComputeLodMetric(camera)))
+            if (lod.SelectsByMetric && lod.Update(ComputeLodMetric(camera)))
             {
                 RebuildRenderableMeshes();
             }
@@ -92,7 +106,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         /// </summary>
         private float ComputeLodMetric(Camera camera)
         {
-            var distance = MathF.Sqrt(GetCameraDistance(camera));
+            var distance = Vector3.Distance(BoundingBox.Center, camera.Location);
             var scale = Transform.MaxAxisScale();
 
             // M22 is the projection's 1/tan(vFov/2) y-scale.
@@ -118,7 +132,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         }
     }
 
-    /// <summary>A choice of a body group of a model, which the model holds as one of its mesh groups.</summary>
+    /// <summary>A choice of a body group, stored as a mesh group of the model.</summary>
     /// <param name="MeshGroup">The mesh group of the choice.</param>
     /// <param name="BodyGroup">The body group the choice is of.</param>
     /// <param name="Index">The number of the choice in its body group.</param>

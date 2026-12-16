@@ -8,11 +8,13 @@ using System.Threading;
 using System.Windows.Forms;
 using GUI.Controls;
 using GUI.Utils;
+using ValveKeyValue;
 using ValveResourceFormat.IO;
 using ValveResourceFormat.Renderer;
 using ValveResourceFormat.Renderer.Editor;
 using ValveResourceFormat.Renderer.Editor.Collision;
 using ValveResourceFormat.Renderer.Editor.Picking;
+using ValveResourceFormat.Renderer.Editor.ToolRender;
 using ValveResourceFormat.Renderer.Input;
 using ValveResourceFormat.Renderer.SceneEnvironment;
 using ValveResourceFormat.Renderer.SceneNodes;
@@ -20,6 +22,7 @@ using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.ResourceTypes.ModelAnimation;
 using ValveResourceFormat.ResourceTypes.ModelAnimation2;
 using ValveResourceFormat.ResourceTypes.ModelData;
+using ValveResourceFormat.ResourceTypes.ModelFlex;
 
 namespace GUI.Types.GLViewers
 {
@@ -46,7 +49,8 @@ namespace GUI.Types.GLViewers
         private GLViewerSliderControl? animationTrackBar;
         private GLViewerSliderControl? slowmodeTrackBar;
         private GLViewerMultiSelectionControl? attachmentList;
-        public CheckedListBox? meshGroupListBox { get; private set; }
+        private CheckedListBox? meshGroupListBox;
+        private readonly List<(BodyGroup BodyGroup, ComboBox ComboBox)> bodyGroupSelections = [];
         public ComboBox? materialGroupListBox { get; private set; }
         private ComboBox? lodComboBox;
         private bool hasSelectableLods;
@@ -54,7 +58,7 @@ namespace GUI.Types.GLViewers
         private bool modelStatsPosted;
         private string modelStatsText = string.Empty;
         private int statsLod = -1;
-        internal ModelSceneNode? modelSceneNode;
+        private ModelSceneNode? modelSceneNode;
         protected AnimationController? animationController;
         private AnimationGraph? animGraph;
         private GraphSession[] graphSessions = [];
@@ -74,6 +78,20 @@ namespace GUI.Types.GLViewers
         private GLViewerTreeSelectionControl? collisionTree;
         private int animationComboBoxCurrentIndex = -1;
 
+        private const string NoModelConfig = "(none)";
+        private ComboBox? modelConfigComboBox;
+        private ThemedButton? rerollButton;
+        private readonly Dictionary<ModelConfigElement, ComboBox> pickSelections = [];
+        private string? modelConfigName;
+        private ModelConfigResult? modelConfigResult;
+        private readonly List<ModelSceneNode> modelConfigNodes = [];
+        private HashSet<string> defaultMeshGroups = [];
+        private bool updatingModelConfigControls;
+
+        // The config_state of the picks the user set, and the choices random picks drew while they were not set
+        private readonly Dictionary<string, KVObject> pickedChoices = [];
+        private readonly Dictionary<string, int> rolledChoices = [];
+
         public GLModelViewer(VrfGuiContext vrfGuiContext, RendererContext rendererContext) : base(vrfGuiContext, rendererContext)
         {
             //
@@ -92,10 +110,6 @@ namespace GUI.Types.GLViewers
 
         public override void Dispose()
         {
-            // Delete GL resources before the base disposes the GL context
-            graphGizmos?.Delete();
-            graphGizmos = null;
-
             base.Dispose();
 
             animationComboBox?.Dispose();
@@ -114,6 +128,14 @@ namespace GUI.Types.GLViewers
             showAttachmentsCheckbox?.Dispose();
             showParticlesCheckbox?.Dispose();
             hitboxComboBox?.Dispose();
+            modelConfigComboBox?.Dispose();
+            rerollButton?.Dispose();
+
+            foreach (var comboBox in pickSelections.Values)
+            {
+                comboBox.Dispose();
+            }
+
             graphControlsHost?.Dispose();
             graphPlaybackControls?.Dispose();
             graphPlayImage?.Dispose();
@@ -204,10 +226,7 @@ namespace GUI.Types.GLViewers
 
             animationPlayPause = UiControl.AddCheckBox("Autoplay", true, isChecked =>
             {
-                if (animationController != null)
-                {
-                    animationController.IsPaused = !isChecked;
-                }
+                animationController?.IsPaused = !isChecked;
             });
             animationTrackBar = UiControl.AddTrackBar("Animation Frame", frame =>
             {
@@ -253,6 +272,11 @@ namespace GUI.Types.GLViewers
             });
 
             additiveCheckBox.Enabled = false;
+
+            foreach (var parameter in animationController.PoseParameters)
+            {
+                AddPoseParameterControl(parameter);
+            }
 
             if (graphSessions.Length > 0)
             {
@@ -335,6 +359,13 @@ namespace GUI.Types.GLViewers
 
                 animationController = modelSceneNode.AnimationController;
                 Scene.Add(modelSceneNode, true);
+
+                if (model.Configs.Configs.Count > 0)
+                {
+                    defaultMeshGroups = [.. modelSceneNode.GetActiveMeshGroups()];
+                    modelConfigName = model.Configs.Find(ModelConfigList.SpawnConfigName)?.Name;
+                    ApplyModelConfig();
+                }
 
                 if (modelSceneNode.RenderableMeshes.Count == 1)
                 {
@@ -432,6 +463,377 @@ namespace GUI.Types.GLViewers
             Scene.PostProcessInfo.AddPostProcessVolume(post);
         }
 
+        private void AddBodyGroupSelection(BodyGroup bodyGroup)
+        {
+            Debug.Assert(UiControl != null);
+            Debug.Assert(modelSceneNode != null);
+
+            var comboBox = UiControl.AddSelection(bodyGroup.Name, (_, index) =>
+            {
+                if (index < 0)
+                {
+                    return;
+                }
+
+                using var lockedGl = MakeCurrent();
+                ApplyMeshGroups(GetCheckedMeshGroups());
+            });
+
+            for (var i = 0; i < bodyGroup.Choices.Count; i++)
+            {
+                var choiceName = bodyGroup.Choices[i].Name;
+                comboBox.Items.Add(string.IsNullOrEmpty(choiceName) ? string.Create(CultureInfo.InvariantCulture, $"Model {i}") : choiceName);
+            }
+
+            bodyGroupSelections.Add((bodyGroup, comboBox));
+            comboBox.SelectedIndex = FindActiveChoice(bodyGroup, modelSceneNode.GetActiveMeshGroups());
+        }
+
+        private void AddModelConfigControls(ModelConfigList configs)
+        {
+            Debug.Assert(UiControl != null);
+
+            using var _ = UiControl.BeginGroup("Model Config");
+
+            modelConfigComboBox = UiControl.AddSelection("Config", (name, index) =>
+            {
+                if (updatingModelConfigControls || index < 0)
+                {
+                    return;
+                }
+
+                modelConfigName = name == NoModelConfig ? null : name;
+                OnModelConfigChanged();
+            });
+
+            modelConfigComboBox.Items.AddRange([.. configs.Configs
+                .Where(static config => config.IsTopLevel)
+                .OrderBy(static config => config.Name != ModelConfigList.SpawnConfigName)
+                .Select(static config => config.Name)]);
+            modelConfigComboBox.Items.Add(NoModelConfig);
+
+            updatingModelConfigControls = true;
+            modelConfigComboBox.SelectedItem = modelConfigName ?? NoModelConfig;
+            updatingModelConfigControls = false;
+
+            rerollButton = new ThemedButton
+            {
+                Text = "Reroll",
+                AutoSize = true,
+            };
+            rerollButton.Click += (_, _) =>
+            {
+                rolledChoices.Clear();
+                OnModelConfigChanged();
+            };
+            UiControl.AddControl(rerollButton);
+
+            UpdatePickSelections();
+        }
+
+        private void OnModelConfigChanged()
+        {
+            Debug.Assert(modelSceneNode != null);
+
+            using (var lockedGl = MakeCurrent())
+            {
+                ApplyModelConfig();
+            }
+
+            if (materialGroupListBox != null && modelSceneNode.ActiveMaterialGroup is { } materialGroup)
+            {
+                materialGroupListBox.SelectedItem = materialGroup;
+            }
+
+            SetMeshGroupSelection([.. modelSceneNode.GetActiveMeshGroups()]);
+            UpdatePickSelections();
+        }
+
+        private void ApplyModelConfig()
+        {
+            Debug.Assert(model != null);
+            Debug.Assert(modelSceneNode != null);
+
+            foreach (var node in modelConfigNodes)
+            {
+                Scene.Remove(node, dynamic: true);
+                node.Delete();
+            }
+
+            modelConfigNodes.Clear();
+            modelSceneNode.Tint = Vector3.One;
+
+            // What the previous config set goes back to the model's own, while what the user set that it did not stays
+            if (modelConfigResult != null)
+            {
+                if (modelConfigResult.MaterialGroup != null && modelSceneNode.GetMaterialGroups().FirstOrDefault() is { } defaultMaterialGroup)
+                {
+                    modelSceneNode.SetMaterialGroup(defaultMaterialGroup);
+                }
+
+                foreach (var choice in modelSceneNode.GetBodyGroupChoices().ToList())
+                {
+                    if (defaultMeshGroups.Contains(choice.MeshGroup) && modelConfigResult.BodyGroups.Keys.Contains(choice.BodyGroup, StringComparer.OrdinalIgnoreCase))
+                    {
+                        modelSceneNode.SetBodyGroupChoice(choice);
+                    }
+                }
+            }
+
+            var state = new KVObject();
+
+            foreach (var (key, choice) in rolledChoices)
+            {
+                state[key] = choice;
+            }
+
+            foreach (var (key, choice) in pickedChoices)
+            {
+                state[key] = choice;
+            }
+
+            modelConfigResult = modelConfigName == null ? null : model.Configs.Evaluate(modelConfigName, state, Random.Shared);
+            modelStatsDirty = true;
+
+            if (modelConfigResult == null)
+            {
+                return;
+            }
+
+            foreach (var node in modelSceneNode.ApplyConfig(modelConfigResult, Vector3.One))
+            {
+                Scene.Add(node, dynamic: true);
+                modelConfigNodes.Add(node);
+            }
+
+            foreach (var (pick, choice) in modelConfigResult.Picks)
+            {
+                if (pick is ModelConfigRandomPick && !pickedChoices.ContainsKey(pick.StateKey))
+                {
+                    rolledChoices[pick.StateKey] = choice;
+                }
+            }
+        }
+
+        /// <summary>Shows a selection for each pick the config reaches, in the order it reaches them.</summary>
+        private void UpdatePickSelections()
+        {
+            Debug.Assert(UiControl != null);
+            Debug.Assert(rerollButton != null);
+
+            var picks = (modelConfigResult?.Picks ?? []).DistinctBy(static pick => pick.Pick.StateKey).ToList();
+
+            foreach (var (pick, comboBox) in pickSelections.ToList())
+            {
+                if (!picks.Exists(reached => reached.Pick == pick))
+                {
+                    pickSelections.Remove(pick);
+                    comboBox.Parent?.Dispose();
+                }
+            }
+
+            using var _ = UiControl.BeginGroup("Model Config");
+
+            updatingModelConfigControls = true;
+
+            foreach (var (pick, choice) in picks)
+            {
+                if (!pickSelections.TryGetValue(pick, out var comboBox))
+                {
+                    comboBox = AddPickSelection(pick);
+                    pickSelections[pick] = comboBox;
+                }
+
+                comboBox.Parent?.BringToFront();
+
+                if (pick is ModelConfigRandomPick randomPick)
+                {
+                    comboBox.Items[0] = $"Random ({randomPick.Choices[choice]})";
+                    comboBox.SelectedIndex = pickedChoices.ContainsKey(pick.StateKey) ? choice + 1 : 0;
+                }
+                else
+                {
+                    comboBox.SelectedIndex = choice;
+                }
+            }
+
+            updatingModelConfigControls = false;
+
+            rerollButton.Enabled = picks.Exists(reached => reached.Pick is ModelConfigRandomPick && !pickedChoices.ContainsKey(reached.Pick.StateKey));
+        }
+
+        private ComboBox AddPickSelection(ModelConfigElement pick)
+        {
+            Debug.Assert(UiControl != null);
+
+            var isRandom = pick is ModelConfigRandomPick;
+            var choices = pick switch
+            {
+                ModelConfigUserPick userPick => userPick.Choices,
+                ModelConfigRandomPick randomPick => randomPick.Choices,
+                _ => [],
+            };
+
+            var comboBox = UiControl.AddSelection(pick.StateKey, (_, index) =>
+            {
+                if (updatingModelConfigControls || index < 0)
+                {
+                    return;
+                }
+
+                if (!isRandom)
+                {
+                    pickedChoices[pick.StateKey] = choices[index];
+                }
+                else if (index > 0)
+                {
+                    pickedChoices[pick.StateKey] = index - 1;
+                }
+                else
+                {
+                    pickedChoices.Remove(pick.StateKey);
+                }
+
+                OnModelConfigChanged();
+            });
+
+            if (isRandom)
+            {
+                comboBox.Items.Add("Random");
+            }
+
+            comboBox.Items.AddRange([.. choices]);
+
+            return comboBox;
+        }
+
+        private void AddPoseParameterControl(PoseParameter parameter)
+        {
+            Debug.Assert(UiControl != null);
+            Debug.Assert(animationController != null);
+
+            var controller = animationController;
+            var (slider, field) = RendererControl.CreateRangedFloatEditor(controller.GetPoseParameter(parameter.Name), parameter.Min, parameter.Max, wholeNumbers: false,
+                value => controller.SetPoseParameter(parameter.Name, value));
+
+            UiControl.AddControl(RendererControl.CreatePropertyRow(parameter.Name, slider, field));
+        }
+
+        private void AddFlexControllerControls(ModelSceneNode sceneNode, FlexController[] controllers)
+        {
+            Debug.Assert(UiControl != null);
+
+            if (controllers.Length == 0)
+            {
+                return;
+            }
+
+            using var _ = UiControl.BeginGroup("Flex Controllers");
+
+            for (var i = 0; i < controllers.Length; i++)
+            {
+                var index = i;
+                var controller = controllers[i];
+
+                // The slider starts where the controller is zero, which is how a model with no animation shows
+                var (slider, field) = RendererControl.CreateRangedFloatEditor(Math.Clamp(0f, controller.Min, controller.Max), controller.Min, controller.Max, wholeNumbers: false, value =>
+                {
+                    using var lockedGl = MakeCurrent();
+                    sceneNode.SetFlexControllerOverride(index, value);
+                });
+
+                UiControl.AddControl(RendererControl.CreatePropertyRow(controller.Name, slider, field));
+            }
+        }
+
+        private void ApplyMeshGroups(IEnumerable<string> groups)
+        {
+            Debug.Assert(modelSceneNode != null);
+
+            modelSceneNode.SetActiveMeshGroups(groups.Concat(GetSelectedBodyGroupChoices()));
+            modelStatsDirty = true;
+        }
+
+        private IEnumerable<string> GetCheckedMeshGroups()
+        {
+            Debug.Assert(modelSceneNode != null);
+
+            if (meshGroupListBox != null)
+            {
+                return meshGroupListBox.CheckedItems.OfType<string>();
+            }
+
+            var choiceNames = bodyGroupSelections
+                .SelectMany(static selection => selection.BodyGroup.Choices)
+                .Select(static choice => choice.FullName)
+                .ToHashSet();
+
+            return modelSceneNode.GetActiveMeshGroups().Where(name => !choiceNames.Contains(name));
+        }
+
+        private static void CheckMeshGroups(CheckedListBox listBox, IEnumerable<string> groups)
+        {
+            foreach (var group in groups)
+            {
+                var item = listBox.FindStringExact(group);
+
+                if (item != ListBox.NoMatches)
+                {
+                    listBox.SetItemChecked(item, true);
+                }
+            }
+        }
+
+        private static int FindActiveChoice(BodyGroup bodyGroup, ICollection<string> activeGroups)
+        {
+            for (var i = 0; i < bodyGroup.Choices.Count; i++)
+            {
+                if (activeGroups.Contains(bodyGroup.Choices[i].FullName))
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+
+        private IEnumerable<string> GetSelectedBodyGroupChoices()
+        {
+            foreach (var (bodyGroup, comboBox) in bodyGroupSelections)
+            {
+                if (comboBox.SelectedIndex >= 0)
+                {
+                    yield return bodyGroup.Choices[comboBox.SelectedIndex].FullName;
+                }
+            }
+        }
+
+        /// <summary>Shows the given active mesh groups in the body group and mesh group controls.</summary>
+        public void SetMeshGroupSelection(ICollection<string> activeGroups)
+        {
+            foreach (var (bodyGroup, comboBox) in bodyGroupSelections)
+            {
+                var index = FindActiveChoice(bodyGroup, activeGroups);
+
+                if (index >= 0)
+                {
+                    comboBox.SelectedIndex = index;
+                }
+            }
+
+            if (meshGroupListBox == null)
+            {
+                return;
+            }
+
+            foreach (int checkedItemIndex in meshGroupListBox.CheckedIndices)
+            {
+                meshGroupListBox.SetItemChecked(checkedItemIndex, false);
+            }
+
+            CheckMeshGroups(meshGroupListBox, activeGroups);
+        }
+
         protected override void AddUiControls()
         {
             Debug.Assert(UiControl != null);
@@ -442,7 +844,10 @@ namespace GUI.Types.GLViewers
 
                 Input.OrbitTargetProvider = () => modelSceneNode.BoundingBox.Center;
 
-                var animations = modelSceneNode.Animations.Keys.ToArray();
+                var animations = modelSceneNode.Animations
+                    .Where(static pair => pair.Value is not SequenceAnimation { Hidden: true })
+                    .Select(static pair => pair.Key)
+                    .ToArray();
 
                 if (animations.Length > 0 || graphSessions.Length > 0)
                 {
@@ -475,7 +880,7 @@ namespace GUI.Types.GLViewers
                         skeletonSceneNode?.ShowAttachments = isChecked;
                     });
 
-                    attachmentList = UiControl.AddMultiSelectionControl("Attachments", listBox =>
+                    attachmentList = UiControl.AddMultiSelectionControl<string>("Attachments", listBox =>
                     {
                         listBox.Items.AddRange([.. model.Attachments.Keys]);
                         for (var i = 0; i < listBox.Items.Count; i++)
@@ -507,7 +912,7 @@ namespace GUI.Types.GLViewers
 
                         foreach (var particleNode in modelParticleNodes)
                         {
-                            particleNode.LayerEnabled = isChecked;
+                            particleNode.Visible = isChecked;
                         }
                     });
                 }
@@ -565,26 +970,37 @@ namespace GUI.Types.GLViewers
                     lodComboBox.SelectedIndex = 0;
                 }
 
-                var meshGroups = modelSceneNode.GetMeshGroups().ToArray<object>();
+                var bodyGroups = model.MeshGroups.BodyGroups.Where(static bodyGroup => bodyGroup.Choices.Count > 1).ToArray();
+                var bodyGroupChoiceNames = bodyGroups
+                    .SelectMany(static bodyGroup => bodyGroup.Choices)
+                    .Select(static choice => choice.FullName)
+                    .ToHashSet();
+                var meshGroups = modelSceneNode.GetMeshGroups()
+                    .Where(name => !bodyGroupChoiceNames.Contains(name))
+                    .ToArray<object>();
 
-                if (meshGroups.Length > 1)
+                if (bodyGroups.Length > 0 || meshGroups.Length > 1)
                 {
                     using var _ = UiControl.BeginGroup("Model");
 
-                    meshGroupListBox = UiControl.AddMultiSelection("Mesh Group", listBox =>
+                    foreach (var bodyGroup in bodyGroups)
                     {
-                        listBox.Items.AddRange(meshGroups);
+                        AddBodyGroupSelection(bodyGroup);
+                    }
 
-                        foreach (var group in modelSceneNode.GetActiveMeshGroups())
-                        {
-                            listBox.SetItemChecked(listBox.FindStringExact(group), true);
-                        }
-                    }, groups =>
+                    if (meshGroups.Length > 1)
                     {
-                        using var lockedGl = MakeCurrent();
-                        modelSceneNode.SetActiveMeshGroups(groups);
-                        modelStatsDirty = true;
-                    });
+                        meshGroupListBox = UiControl.AddMultiSelection<string>("Mesh Group", listBox =>
+                        {
+                            listBox.Items.AddRange(meshGroups);
+
+                            CheckMeshGroups(listBox, modelSceneNode.GetActiveMeshGroups());
+                        }, groups =>
+                        {
+                            using var lockedGl = MakeCurrent();
+                            ApplyMeshGroups(groups);
+                        });
+                    }
                 }
 
                 var materialGroupNames = model.GetMaterialGroups().Select(group => group.Name).ToArray<object>();
@@ -601,8 +1017,15 @@ namespace GUI.Types.GLViewers
                     });
 
                     materialGroupListBox.Items.AddRange(materialGroupNames);
-                    materialGroupListBox.SelectedIndex = 0;
+                    materialGroupListBox.SelectedIndex = Math.Max(0, materialGroupListBox.Items.IndexOf(modelSceneNode.ActiveMaterialGroup));
                 }
+
+                if (model.Configs.Configs.Count > 0)
+                {
+                    AddModelConfigControls(model.Configs);
+                }
+
+                AddFlexControllerControls(modelSceneNode, model.FlexControllers);
             }
 
             if (phys != null)
@@ -656,14 +1079,14 @@ namespace GUI.Types.GLViewers
         // The graph's last update followed by the model stats, rewritten every frame a graph plays
         private char[] graphDebugText = [];
 
-        protected override void RenderOverlayLines(Scene.RenderContext renderContext)
+        protected override void UpdateOverlayShapes(ToolRenderContext context)
         {
             if (animGraph == null || modelSceneNode == null || graphGizmoBindings.Count == 0)
             {
                 return;
             }
 
-            graphGizmos ??= new TransformGizmos(Scene.RendererContext);
+            graphGizmos ??= new TransformGizmos();
 
             if (shownGizmoBindings != graphGizmoBindings)
             {
@@ -673,7 +1096,7 @@ namespace GUI.Types.GLViewers
                 graphGizmos.Gizmos.AddRange(graphGizmoBindings.Select(static binding => binding.Gizmo));
             }
 
-            var camera = renderContext.Camera;
+            var camera = Renderer.Camera;
             var packedMouse = Interlocked.Read(ref gizmoMousePosition);
             var mouse = new Vector2((int)(packedMouse >> 32), (int)(packedMouse & 0xFFFFFFFF));
 
@@ -723,7 +1146,7 @@ namespace GUI.Types.GLViewers
                 }
             }
 
-            graphGizmos.Render(camera);
+            graphGizmos.Draw(context, camera);
         }
 
         protected void SetAnimationControllerUpdateHandler()
@@ -738,17 +1161,9 @@ namespace GUI.Types.GLViewers
             {
                 if (frame == -1)
                 {
-                    var maximum = animation == null ? 1 : animation.FrameCount - 1;
-                    if (maximum < 0)
-                    {
-                        maximum = 0;
-                    }
-
                     animationTrackBar.Enabled = animation != null;
                     animationPlayPause.Enabled = animation != null;
                     slowmodeTrackBar.Enabled = animation != null;
-
-                    frame = 0;
                 }
                 else if (animation is { CycleFrames: > 0 } && animationPlayPause.Checked
                     && (int)MathF.Round(animationTrackBar.Slider.Value * animation.CycleFrames) != frame)
@@ -770,9 +1185,8 @@ namespace GUI.Types.GLViewers
                 var time = animationController.Time - cycle * totalTime;
                 var frameNumber = animationController.Frame + 1;
 
-                animationTimeLabel.Text = $"Frame: {frameNumber,4} / {frameCount}\n" +
-                    $"Time: {time:F2} / {totalTime:F2}\n" +
-                    $"FPS: {fps:F2}\n";
+                animationTimeLabel.Text = string.Create(CultureInfo.InvariantCulture,
+                    $"Frame: {frameNumber,4} / {frameCount}\nTime: {time:F2} / {totalTime:F2}\nFPS: {fps:F2}\n");
             }
 
             void UpdateUiAnimationState(AnimationBase? animation, int frame)
@@ -872,7 +1286,7 @@ namespace GUI.Types.GLViewers
 
             foreach (var scene in Renderer.Scenes)
             {
-                scene.UpdateOctrees();
+                scene.UpdateSpatialSets();
             }
         }
 
@@ -966,7 +1380,7 @@ namespace GUI.Types.GLViewers
         }
 
         /// <summary>
-        /// Places the animated nodes at <paramref name="transform"/>, keeping the dynamic octree in step.
+        /// Places the animated nodes at <paramref name="transform"/> and updates them in the scene's DynamicSet.
         /// </summary>
         private void SetRootMotionTransform(Matrix4x4 transform)
         {
@@ -978,7 +1392,7 @@ namespace GUI.Types.GLViewers
                 }
 
                 node.Transform = transform;
-                node.Scene.DynamicOctree.Update(node);
+                node.Scene.DynamicSet.Update(node);
             }
 
             Move(modelSceneNode, transform);
@@ -1028,7 +1442,7 @@ namespace GUI.Types.GLViewers
             {
                 var selected = !Selection.IsEmpty;
 
-                // The graph only records what it did while that is on screen
+                // The graph only records update details while a node is selected
                 if (animGraph != null && animGraph.RecordUpdateDetails != selected)
                 {
                     animGraph.RecordUpdateDetails = selected;
@@ -1137,13 +1551,14 @@ namespace GUI.Types.GLViewers
 
             animationIndexMap.Clear();
 
-            animationComboBox.BeginUpdate();
+            using var _ = animationComboBox.SuspendPainting();
             animationComboBox.Items.Clear();
 
             if (animations.Length > 0 || graphSessions.Length > 0)
             {
                 animationComboBox.Enabled = true;
-                animationComboBox.Items.Add(animations.Length > 0 ? $"({animations.Length} animations available)" : "(bind pose)");
+                var animationSuffix = animations.Length == 1 ? "animation" : "animations";
+                animationComboBox.Items.Add(animations.Length > 0 ? $"({animations.Length} {animationSuffix} available)" : "(bind pose)");
                 animationIndexMap.Add(default);
 
                 if (graphSessions.Length > 0)
@@ -1171,10 +1586,7 @@ namespace GUI.Types.GLViewers
                 // Add ag2 folders
                 foreach (var anim in animations)
                 {
-                    if (!animationToFolder.ContainsKey(anim))
-                    {
-                        animationToFolder[anim] = (Path.GetDirectoryName(anim) ?? string.Empty).Replace('\\', '/');
-                    }
+                    animationToFolder.TryAdd(anim, (Path.GetDirectoryName(anim) ?? string.Empty).Replace('\\', '/'));
                 }
 
                 if (animationToFolder.Count > 0)
@@ -1190,7 +1602,7 @@ namespace GUI.Types.GLViewers
                     var ungroupedAnimations = folderGroups
                         .Where(g => string.IsNullOrEmpty(g.Key))
                         .SelectMany(g => g)
-                        .OrderBy(a => a)
+                        .Order()
                         .ToList();
 
                     foreach (var folderGroup in groupedFolders)
@@ -1202,7 +1614,7 @@ namespace GUI.Types.GLViewers
                         });
                         animationIndexMap.Add(default);
 
-                        foreach (var anim in folderGroup.OrderBy(a => a))
+                        foreach (var anim in folderGroup.Order())
                         {
                             var displayName = Path.GetFileNameWithoutExtension(anim);
                             animationComboBox.Items.Add(new ThemedComboBoxItem
@@ -1250,8 +1662,6 @@ namespace GUI.Types.GLViewers
                 animationComboBox.SelectedIndex = 0;
                 animationComboBox.Enabled = false;
             }
-
-            animationComboBox.EndUpdate();
         }
     }
 }

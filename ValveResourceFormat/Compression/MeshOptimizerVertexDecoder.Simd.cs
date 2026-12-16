@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -31,8 +30,7 @@ namespace ValveResourceFormat.Compression
         }
 
         // sent mask, replicating shuffle, and two multipliers (even/odd) for multishift emulation
-        private static ReadOnlySpan<byte> DecodeBytesGroupConfig =>
-        [
+        private static ReadOnlySpan<byte> DecodeBytesGroupConfig => [
             1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 0, 64, 0, 4, 0, 64, 0, 4, 0, 64, 0, 4, 0, 64, 0, 16, 0, 0, 1, 16, 0, 0, 1, 16, 0, 0, 1, 16, 0, 0, 1,
             15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 16, 0, 16, 0, 16, 0, 16, 0, 16, 0, 16, 0, 16, 0, 16, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1,
@@ -91,7 +89,7 @@ namespace ValveResourceFormat.Compression
             // each lane of mask is 0x00 or 0xff; sad yields 255*popcount(mask0) in low word => low byte is -popcount(mask0)
             var npops = Sse2.SumAbsoluteDifferences(mask, Vector128<byte>.Zero).AsByte();
             var sm1r = sm1 - Ssse3.Shuffle(npops, Vector128<byte>.Zero);
-            var shuf = Sse2.UnpackLow(sm0.AsInt64(), sm1r.AsInt64()).AsByte();
+            var shuf = Vector128.ZipLower(sm0.AsInt64(), sm1r.AsInt64()).AsByte();
 
             // expand rest via the shuffle mask; lanes it zeroes are filled from sel
             var result = Ssse3.Shuffle(rest, shuf) | Sse2.AndNot(mask, sel);
@@ -104,15 +102,15 @@ namespace ValveResourceFormat.Compression
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void Transpose8(ref Vector128<byte> x0, ref Vector128<byte> x1, ref Vector128<byte> x2, ref Vector128<byte> x3)
         {
-            var t0 = Sse2.UnpackLow(x0, x1);
-            var t1 = Sse2.UnpackHigh(x0, x1);
-            var t2 = Sse2.UnpackLow(x2, x3);
-            var t3 = Sse2.UnpackHigh(x2, x3);
+            var t0 = Vector128.ZipLower(x0, x1);
+            var t1 = Vector128.ZipUpper(x0, x1);
+            var t2 = Vector128.ZipLower(x2, x3);
+            var t3 = Vector128.ZipUpper(x2, x3);
 
-            x0 = Sse2.UnpackLow(t0.AsInt16(), t2.AsInt16()).AsByte();
-            x1 = Sse2.UnpackHigh(t0.AsInt16(), t2.AsInt16()).AsByte();
-            x2 = Sse2.UnpackLow(t1.AsInt16(), t3.AsInt16()).AsByte();
-            x3 = Sse2.UnpackHigh(t1.AsInt16(), t3.AsInt16()).AsByte();
+            x0 = Vector128.ZipLower(t0.AsInt16(), t2.AsInt16()).AsByte();
+            x1 = Vector128.ZipUpper(t0.AsInt16(), t2.AsInt16()).AsByte();
+            x2 = Vector128.ZipLower(t1.AsInt16(), t3.AsInt16()).AsByte();
+            x3 = Vector128.ZipUpper(t1.AsInt16(), t3.AsInt16()).AsByte();
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -139,6 +137,7 @@ namespace ValveResourceFormat.Compression
             return (v.AsUInt32() << r | v.AsUInt32() >>> (32 - r)).AsByte();
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private static ReadOnlySpan<byte> DecodeBytesSimd(ReadOnlySpan<byte> data, Span<byte> buffer, int hshift)
         {
             if (buffer.Length % ByteGroupSize != 0)
@@ -252,6 +251,7 @@ namespace ValveResourceFormat.Compression
             Save(ref savep, ref savepOffset, vertexSize, t3);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private static void DecodeDeltas4Simd<TChannel>(ReadOnlySpan<byte> buffer, Span<byte> transposed, int vertexCountAligned, int vertexSize, ReadOnlySpan<byte> lastVertex, int rot) where TChannel : struct, IChannel
         {
             var pi = Vector128.Create(MemoryMarshal.Read<uint>(lastVertex), 0, 0, 0).AsByte();
@@ -289,9 +289,10 @@ namespace ValveResourceFormat.Compression
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private static ReadOnlySpan<byte> DecodeVertexBlockSimd(ReadOnlySpan<byte> data, Span<byte> vertexData, int vertexCount, int vertexSize, Span<byte> lastVertex, ReadOnlySpan<byte> channels, int version)
         {
-            if (vertexCount <= 0 || vertexCount > VertexBlockMaxSize)
+            if (vertexCount is <= 0 or > VertexBlockMaxSize)
             {
                 throw new ArgumentException("Expected vertexCount to be between 0 and VertexMaxBlockSize");
             }
@@ -304,83 +305,75 @@ namespace ValveResourceFormat.Compression
                 throw new InvalidOperationException("Data buffer too small for control data.");
             }
 
-            var bufferPool = ArrayPool<byte>.Shared.Rent(VertexBlockMaxSize * 4);
-            var buffer = bufferPool.AsSpan(0, VertexBlockMaxSize * 4);
+            using var bufferPool = new RentedBuffer<byte>(VertexBlockMaxSize * 4);
+            var buffer = bufferPool.Span;
 
-            var transposedPool = ArrayPool<byte>.Shared.Rent(VertexBlockSizeBytes);
-            var transposed = transposedPool.AsSpan(0, VertexBlockSizeBytes);
+            using var transposedPool = new RentedBuffer<byte>(VertexBlockSizeBytes);
+            var transposed = transposedPool.Span;
 
             // we can decode directly into the output buffer if vertex count is aligned to 16 (delta decode works 16 vertices at a time)
             var target = vertexCount == vertexCountAligned ? vertexData : transposed;
 
-            try
+            var control = data[..controlSize];
+            data = data[controlSize..];
+
+            for (var k = 0; k < vertexSize; k += 4)
             {
-                var control = data[..controlSize];
-                data = data[controlSize..];
+                var ctrlByte = version == 0 ? (byte)0 : control[k / 4];
 
-                for (var k = 0; k < vertexSize; k += 4)
+                for (var j = 0; j < 4; ++j)
                 {
-                    var ctrlByte = version == 0 ? (byte)0 : control[k / 4];
+                    var ctrl = (ctrlByte >> (j * 2)) & 3;
 
-                    for (var j = 0; j < 4; ++j)
+                    if (ctrl == 3)
                     {
-                        var ctrl = (ctrlByte >> (j * 2)) & 3;
-
-                        if (ctrl == 3)
+                        // literal encoding; safe to over-copy due to tail
+                        if (data.Length < vertexCountAligned)
                         {
-                            // literal encoding; safe to over-copy due to tail
-                            if (data.Length < vertexCountAligned)
-                            {
-                                throw new InvalidOperationException("Data buffer too small for literal encoding.");
-                            }
+                            throw new InvalidOperationException("Data buffer too small for literal encoding.");
+                        }
 
-                            data[..vertexCountAligned].CopyTo(buffer.Slice(j * vertexCountAligned, vertexCountAligned));
-                            data = data[vertexCount..];
-                        }
-                        else if (ctrl == 2)
-                        {
-                            // zero encoding
-                            buffer.Slice(j * vertexCountAligned, vertexCountAligned).Clear();
-                        }
-                        else
-                        {
-                            // for v0, headers are mapped to 0..3; for v1, headers are mapped to 4..8
-                            var hshift = version == 0 ? 0 : 4 + ctrl;
-
-                            data = DecodeBytesSimd(data, buffer.Slice(j * vertexCountAligned, vertexCountAligned), hshift);
-                        }
+                        data[..vertexCountAligned].CopyTo(buffer.Slice(j * vertexCountAligned, vertexCountAligned));
+                        data = data[vertexCount..];
                     }
-
-                    var channel = version == 0 ? 0 : channels[k / 4];
-
-                    switch (channel & 3)
+                    else if (ctrl == 2)
                     {
-                        case 0:
-                            DecodeDeltas4Simd<Channel0>(buffer, target[k..], vertexCountAligned, vertexSize, lastVertex[k..], 0);
-                            break;
-                        case 1:
-                            DecodeDeltas4Simd<Channel1>(buffer, target[k..], vertexCountAligned, vertexSize, lastVertex[k..], 0);
-                            break;
-                        case 2:
-                            DecodeDeltas4Simd<Channel2>(buffer, target[k..], vertexCountAligned, vertexSize, lastVertex[k..], (32 - (channel >> 4)) & 31);
-                            break;
-                        default:
-                            throw new InvalidOperationException("Invalid channel type");
+                        // zero encoding
+                        buffer.Slice(j * vertexCountAligned, vertexCountAligned).Clear();
+                    }
+                    else
+                    {
+                        // for v0, headers are mapped to 0..3; for v1, headers are mapped to 4..8
+                        var hshift = version == 0 ? 0 : 4 + ctrl;
+
+                        data = DecodeBytesSimd(data, buffer.Slice(j * vertexCountAligned, vertexCountAligned), hshift);
                     }
                 }
 
-                if (target == transposed)
-                {
-                    transposed[..(vertexCount * vertexSize)].CopyTo(vertexData);
-                }
+                var channel = version == 0 ? 0 : channels[k / 4];
 
-                target.Slice(vertexSize * (vertexCount - 1), vertexSize).CopyTo(lastVertex);
+                switch (channel & 3)
+                {
+                    case 0:
+                        DecodeDeltas4Simd<Channel0>(buffer, target[k..], vertexCountAligned, vertexSize, lastVertex[k..], 0);
+                        break;
+                    case 1:
+                        DecodeDeltas4Simd<Channel1>(buffer, target[k..], vertexCountAligned, vertexSize, lastVertex[k..], 0);
+                        break;
+                    case 2:
+                        DecodeDeltas4Simd<Channel2>(buffer, target[k..], vertexCountAligned, vertexSize, lastVertex[k..], (32 - (channel >> 4)) & 31);
+                        break;
+                    default:
+                        throw new InvalidOperationException("Invalid channel type");
+                }
             }
-            finally
+
+            if (target == transposed)
             {
-                ArrayPool<byte>.Shared.Return(bufferPool);
-                ArrayPool<byte>.Shared.Return(transposedPool);
+                transposed[..(vertexCount * vertexSize)].CopyTo(vertexData);
             }
+
+            target.Slice(vertexSize * (vertexCount - 1), vertexSize).CopyTo(lastVertex);
 
             return data;
         }

@@ -3,6 +3,8 @@
 #ifndef VRF_SURFACE_SHADING_INCLUDE
 #define VRF_SURFACE_SHADING_INCLUDE
 
+#include "snow_glint.slang"
+
 // Lighting, output and render mode steps of main() that the lit surface shaders share, see surface_base_ps.slang.
 
 struct SurfaceOptions_t
@@ -11,10 +13,12 @@ struct SurfaceOptions_t
     bool DirectSpecular;
     bool OccludeDirectDiffuse;
     bool SpecularIgnoresOpacity;
+    bool PremultipliedOpacity;
     bool FogMod2x;
     bool FogFadesAlpha;
     bool KeepColorInFullBright;
     float SpecularIndirectScale;
+    vec3 IndirectLightScale;
     float DirectDiffuseAO;
     float DirectSpecularAO;
     vec3 BlendValues;
@@ -28,10 +32,12 @@ SurfaceOptions_t DefaultSurfaceOptions()
     options.DirectSpecular = true;
     options.OccludeDirectDiffuse = true;
     options.SpecularIgnoresOpacity = false;
+    options.PremultipliedOpacity = false;
     options.FogMod2x = false;
     options.FogFadesAlpha = false;
     options.KeepColorInFullBright = false;
     options.SpecularIndirectScale = 1.0;
+    options.IndirectLightScale = vec3(1.0);
     options.DirectDiffuseAO = 1.0;
     options.DirectSpecularAO = 1.0;
     options.BlendValues = vec3(0.0);
@@ -50,11 +56,17 @@ vec4 ShadeUnlit(MaterialProperties_t mat, out LightingTerms_t lighting)
 }
 
 // Lights the material into the diffuse and specular light that reach the eye.
-// Ambient occlusion also darkens the direct diffuse light when OccludeDirectDiffuse is set, the direct AO weights scale its effect on the direct light.
-// SpecularIndirectScale scales the indirect specular light after the occlusion.
+// Ambient occlusion also darkens the direct diffuse light when OccludeDirectDiffuse is set.
+// DirectDiffuseAO and DirectSpecularAO scale the effect of the occlusion on the direct light.
+// SpecularIndirectScale scales the indirect specular light after the occlusion, and IndirectLightScale both indirect lights.
 void LightSurface(inout MaterialProperties_t mat, out LightingTerms_t lighting, SurfaceOptions_t options, out vec3 diffuseLighting, out vec3 specularLighting)
 {
     lighting = CalculateLighting(mat);
+
+#if (SNOW_GLINT)
+    // Before the snow tints the indirect light
+    vec3 snowGlint = GetSnowGlintLighting(mat, lighting.DiffuseIndirect * mat.DiffuseAO);
+#endif
 
     if (!options.DirectSpecular)
     {
@@ -72,7 +84,10 @@ void LightSurface(inout MaterialProperties_t mat, out LightingTerms_t lighting, 
         lighting.DiffuseDirect = unoccludedDiffuseDirect;
     }
 
+    lighting.DiffuseDirect *= mat.DirectDiffuseScale;
     lighting.SpecularIndirect *= options.SpecularIndirectScale;
+    lighting.DiffuseIndirect *= options.IndirectLightScale;
+    lighting.SpecularIndirect *= options.IndirectLightScale;
 
     diffuseLighting = lighting.DiffuseDirect + lighting.DiffuseIndirect;
     specularLighting = lighting.SpecularDirect + lighting.SpecularIndirect;
@@ -81,23 +96,32 @@ void LightSurface(inout MaterialProperties_t mat, out LightingTerms_t lighting, 
     {
         specularLighting = (mat.Roughness == vec2(1.0)) ? vec3(0) : specularLighting;
     }
+
+#if (SNOW_GLINT)
+    specularLighting += snowGlint;
+#endif
 }
 
 // Lights the material and combines the light with its color.
 // Translucency fades the diffuse light only, and leaves the surface opaque, when SpecularIgnoresOpacity is set.
+// With PremultipliedOpacity the diffuse light is faded and the specular light is not, and the color is left premultiplied
+// by the opacity until FinishSurface() divides it out.
 vec4 ShadeSurface(inout MaterialProperties_t mat, out LightingTerms_t lighting, SurfaceOptions_t options)
 {
     vec3 diffuseLighting;
     vec3 specularLighting;
     LightSurface(mat, lighting, options, diffuseLighting, specularLighting);
 
-    if (options.SpecularIgnoresOpacity)
+    if (options.PremultipliedOpacity || options.SpecularIgnoresOpacity)
     {
         vec3 diffuseAndEmission = mat.DiffuseColor * diffuseLighting + lighting.TransmissiveDirect + mat.IllumColor;
-        return vec4(specularLighting + diffuseAndEmission * mat.Opacity, 1.0);
+        float alpha = options.PremultipliedOpacity ? mat.Opacity : 1.0;
+
+        return vec4(specularLighting + diffuseAndEmission * mat.Opacity, alpha);
     }
 
     vec3 combinedLighting = mat.DiffuseColor * diffuseLighting + specularLighting + lighting.TransmissiveDirect + mat.IllumColor;
+
     return vec4(combinedLighting, mat.Opacity);
 }
 
@@ -169,10 +193,12 @@ bool HandleSurfaceRenderModes(inout vec4 color, MaterialProperties_t mat, Lighti
 MaterialProperties_t GetMaterial(vec2 texCoord, vec3 vertexNormals);
 
 #if (S_MODE_DEPTH != 0)
-// The depth and overdraw passes, which only an alpha tested material writes a color in
+// The depth and overdraw passes, which only an alpha tested material writes a color in, and the bloom amount pass
 void RenderDepthPass()
 {
-    #if (F_ALPHA_TEST == 1) || (ALPHA_TEST_BY_BLEND_MODE == 1)
+    #if (S_MODE_DEPTH == 3)
+        outputColor = vec4(GetMaterial(vTexCoordOut, vNormalOut).BloomAmount, 0.0, 0.0, 1.0);
+    #elif (F_ALPHA_TEST == 1) || (ALPHA_TEST_BY_BLEND_MODE == 1)
         outputColor = vec4(0.0, 0.0, 0.0, GetMaterial(vTexCoordOut, vNormalOut).Opacity);
     #elif (S_MODE_DEPTH == 2)
         outputColor = vec4(0.0, 0.0, 0.0, 1.0);
@@ -224,6 +250,12 @@ bool FinishSurface(MaterialProperties_t mat, LightingTerms_t lighting, SurfaceOp
     }
 
     ApplyToneMappingOverride(outputColor);
+
+    if (options.PremultipliedOpacity)
+    {
+        outputColor.rgb /= max(outputColor.a, 0.0001);
+    }
+
     ApplyBlendModeOutput(outputColor, options.BlendMode);
 
     if (options.FogFadesAlpha)

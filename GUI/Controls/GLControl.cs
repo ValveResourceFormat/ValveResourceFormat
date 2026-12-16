@@ -1,8 +1,8 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
+using GUI.Types.GLViewers;
 using OpenTK.Mathematics;
 using OpenTK.Windowing.Common;
 using OpenTK.Windowing.Desktop;
@@ -33,6 +33,11 @@ public class GLControl : Control
     public IGLFWGraphicsContext? Context => _nativeWindow?.Context;
 
     private readonly Lock glLock;
+
+    /// <summary>
+    /// Occurs with the lock held, before the native window and its OpenGL context are destroyed.
+    /// </summary>
+    public event EventHandler? NativeWindowDestroying;
 
     /// <summary>
     /// Constructs a new instance using the specified lock to guard the native OpenGL window.
@@ -97,7 +102,7 @@ public class GLControl : Control
             const int CS_OWNDC = 0x20;
 
             var cp = base.CreateParams;
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            if (OperatingSystem.IsWindows())
             {
                 cp.ClassStyle |= CS_VREDRAW | CS_HREDRAW | CS_OWNDC;
             }
@@ -113,7 +118,7 @@ public class GLControl : Control
     /// <param name="nativeWindow">The NativeWindow that must become a child of this control.</param>
     private void NonportableReparent(NativeWindow nativeWindow)
     {
-        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+        if (!OperatingSystem.IsWindows())
         {
             throw new NotSupportedException("The current operating system is not supported by this control.");
         }
@@ -169,7 +174,9 @@ public class GLControl : Control
         {
             using var lockedGl = glLock.EnterScope();
 
-            _nativeWindow.Dispose();
+            NativeWindowDestroying?.Invoke(this, EventArgs.Empty);
+
+            NativeWindowFactory.Destroy(_nativeWindow);
             _nativeWindow = null;
         }
     }
@@ -229,7 +236,7 @@ public class GLControl : Control
             return;
         }
 
-        if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
+        if (OperatingSystem.IsMacOS())
         {
             BeginInvoke(new Action(ResizeNativeWindow)); // Need the native window to resize first otherwise our control will be in the wrong place.
         }
@@ -251,10 +258,7 @@ public class GLControl : Control
             return;
         }
 
-        if (_nativeWindow != null)
-        {
-            _nativeWindow.ClientRectangle = new Box2i(0, 0, Width, Height);
-        }
+        _nativeWindow?.ClientRectangle = new Box2i(0, 0, Width, Height);
     }
 
     /// <summary>

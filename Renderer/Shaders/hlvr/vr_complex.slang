@@ -5,8 +5,8 @@
 
 #define UNLIT (F_UNLIT == 1)
 
-// Rect lights shade as area lights
-#define BARN_LIGHT_AREA_LIGHTS 1
+// Rect lights shade as area lights only with specular, otherwise they light from their centre
+#define BARN_LIGHT_AREA_LIGHTS (F_SPECULAR == 1)
 #define LIGHTMAP_VR_SHADING 1
 #define DYNAMIC_LIGHT_ROUGHNESS_SHAPED_DIFFUSE 1
 #define IBL (F_SPECULAR == 1)
@@ -14,6 +14,8 @@
 #define DIFFUSE_WRAP (F_DIFFUSE_WRAP == 1)
 #define ANISO_CUBEMAP_WARP_OPTIONAL 1
 #define ANISO_CUBEMAP_WARP_VERTEX_FRAME 1
+#define ALPHA_TEST_COVERAGE_BY_UV_FOOTPRINT 1
+#define NORMAL_SELF_SHADOW (F_ENABLE_NORMAL_SELF_SHADOW == 1)
 
 #include "../common/surface_base_ps.slang"
 #include "../common/surface_material.slang"

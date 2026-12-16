@@ -4,7 +4,6 @@ using System.Linq;
 using System.Text;
 using ValveKeyValue;
 using ValveResourceFormat.Serialization.KeyValues;
-using ValveResourceFormat.Utils;
 using Token = ValveResourceFormat.IO.Fgd.FgdTokenizer.Token;
 
 namespace ValveResourceFormat.IO.Fgd;
@@ -64,6 +63,7 @@ public sealed partial class FgdFile
     private readonly Func<string, Stream?>? openFile;
 
     private readonly Dictionary<string, FgdClass> classesByName = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<FgdClass> extensions = [];
 
     /// <summary>Gets the classes, in the order they are declared.</summary>
     public List<FgdClass> Classes { get; } = [];
@@ -77,17 +77,29 @@ public sealed partial class FgdFile
     /// <summary>Gets the bounds of a map along each axis, where a file of an older game declares them.</summary>
     public (int Low, int High)? MapSize { get; private set; }
 
-    /// <summary>Gets the filters a file declares for what is shown of a map, as the keys they are declared with.</summary>
+    /// <summary>Gets the vis group filters a file declares, as the keys they are declared with.</summary>
     public List<KVObject> VisGroupFilters { get; } = [];
 
+    /// <summary>Gets the material folders the material browser leaves out, where a file of an older game declares them.</summary>
+    public List<string> MaterialExclusions { get; } = [];
+
+    /// <summary>Gets the groups that show or hide entities by their class, where a file of an older game declares them.</summary>
+    public List<FgdAutoVisGroup> AutoVisGroups { get; } = [];
+
+    /// <summary>Gets the help file of each class that names one, by the name of the class.</summary>
+    public Dictionary<string, string> HelpFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Gets the version a file declares for the editor to check it against, where one does.</summary>
+    public int? Version { get; private set; }
+
     /// <summary>
-    /// Gets what could not be read. Reading carries on past it at the next section, or the next key of a class
-    /// where only the key is wrong, so everything else of a file is still read.
+    /// Gets the errors found while reading. Reading continues at the next section, or at the next key of a class
+    /// when only the key is wrong, so the rest of a file is still read.
     /// </summary>
     public List<FgdError> Errors { get; } = [];
 
     /// <summary>
-    /// Initializes classes that find the files they read on disk: a file named without a folder is looked for
+    /// Initializes a new instance that reads files from disk. A file named without a folder is looked for
     /// next to the file that includes it, and then in the current folder.
     /// </summary>
     public FgdFile()
@@ -95,8 +107,8 @@ public sealed partial class FgdFile
     }
 
     /// <summary>
-    /// Initializes classes that open the files named without a folder through a file system first, such as
-    /// the one a game mounts, before they are looked for on disk.
+    /// Initializes a new instance that opens files named without a folder through a file system, such as
+    /// the one a game mounts, before looking for them on disk.
     /// </summary>
     /// <param name="openFile">Opens a file by its name, or gives <see langword="null"/> where there is none.</param>
     public FgdFile(Func<string, Stream?> openFile)
@@ -107,7 +119,7 @@ public sealed partial class FgdFile
     }
 
     /// <summary>
-    /// Gets or sets the classes <see cref="FindClass"/> looks in for a class none is declared under here.
+    /// Gets or sets the file <see cref="FindClass"/> searches for a class that is not declared in this one.
     /// Classes are still only based on the classes of their own FGD files.
     /// </summary>
     public FgdFile? Fallback { get; set; }
@@ -148,13 +160,24 @@ public sealed partial class FgdFile
     }
 
     /// <summary>
-    /// Gives every class what it takes from the classes it is based on: their variables, inputs and outputs,
+    /// Adds the <see cref="FgdClassType.ExtendClass"/> classes read so far to the classes they extend, then
+    /// gives every class what it takes from the classes it is based on: their variables, inputs and outputs,
     /// their tags and keys, and their size and color where it declares none. Helpers are not taken. It can be
-    /// called again after more files are read: what a class has by then counts as its own, so it keeps the
-    /// variables it already took over the ones its bases have since changed, and gains the ones they added.
+    /// called again after more files are read. The variables a class already has are applied again over those
+    /// of its bases, so they win over changes made to the bases since, and variables added to the bases are gained.
     /// </summary>
     public void ResolveBaseClasses()
     {
+        foreach (var extension in extensions)
+        {
+            if (classesByName.GetValueOrDefault(extension.Name) is { } existing)
+            {
+                Extend(existing, extension);
+            }
+        }
+
+        extensions.Clear();
+
         foreach (var gameClass in Classes)
         {
             var variables = gameClass.Variables;
@@ -214,12 +237,12 @@ public sealed partial class FgdFile
 
             foreach (var input in gameClass.Inputs)
             {
-                builder.AppendLine(CultureInfo.InvariantCulture, $"	input {input.Name}({(input.IsApi ? "api" : input.Type.ToString().ToLowerInvariant())})");
+                builder.AppendLine(CultureInfo.InvariantCulture, $"	input {input.Name}({(input.IsApi ? "api" : input.Type.ToString().ToLowerOrdinal())})");
             }
 
             foreach (var output in gameClass.Outputs)
             {
-                builder.AppendLine(CultureInfo.InvariantCulture, $"	output {output.Name}({(output.IsApi ? "api" : output.Type.ToString().ToLowerInvariant())})");
+                builder.AppendLine(CultureInfo.InvariantCulture, $"	output {output.Name}({(output.IsApi ? "api" : output.Type.ToString().ToLowerOrdinal())})");
             }
         }
 
@@ -230,7 +253,7 @@ public sealed partial class FgdFile
     {
         foreach (var inputOutput in own)
         {
-            if (all.Find(other => other.Name.Equals(inputOutput.Name, StringComparison.OrdinalIgnoreCase)) is { } inherited)
+            if (FindByName(all, inputOutput.Name) is { } inherited)
             {
                 inherited.CopyFrom(inputOutput);
             }
@@ -258,7 +281,7 @@ public sealed partial class FgdFile
             gameClass.HasSize = true;
         }
 
-        // The first class it is based on gives the color, even where that one never declared any
+        // The first base class gives the color, even where the base class never declared any
         if (!gameClass.HasColor)
         {
             gameClass.Color = baseClass.Color;
@@ -277,13 +300,26 @@ public sealed partial class FgdFile
     {
         foreach (var inputOutput in inherited)
         {
-            if (!all.Exists(other => other.Name.Equals(inputOutput.Name, StringComparison.OrdinalIgnoreCase)))
+            if (FindByName(all, inputOutput.Name) == null)
             {
                 var copy = new FgdInputOutput();
                 copy.CopyFrom(inputOutput);
                 all.Add(copy);
             }
         }
+    }
+
+    private static FgdInputOutput? FindByName(List<FgdInputOutput> all, string name)
+    {
+        foreach (var inputOutput in all)
+        {
+            if (inputOutput.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return inputOutput;
+            }
+        }
+
+        return null;
     }
 
     private static void AddMissingKeys(KVObject keys, KVObject other)
@@ -316,7 +352,7 @@ public sealed partial class FgdFile
             }
         }
 
-        return File.Exists(path) ? File.OpenRead(path) : null;
+        return File.Exists(path) ? File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete) : null;
     }
 
     private bool Exists(string fileName)
@@ -387,12 +423,16 @@ public sealed partial class FgdFile
             return ParseClassDeclaration(tokens, classType);
         }
 
-        return section.Text.ToLowerInvariant() switch
+        return section.Text.ToLowerOrdinal() switch
         {
             "exclude" => ParseExclude(tokens),
             "include" => ParseInclude(tokens, depth),
-            // Only the files of older games have this section
+            // Only the files of older games have these sections
             "mapsize" => ParseMapSize(tokens),
+            "materialexclusion" => ParseMaterialExclusion(tokens),
+            "autovisgroup" => ParseAutoVisGroup(tokens),
+            "helpinfo" => ParseHelpInfo(tokens),
+            "version" => ParseVersion(tokens),
             "gridnav" => ParseGridNav(tokens),
             "visgroupfilter" => ParseVisGroupFilter(tokens),
             "entitygroup" => ParseEntityGroup(tokens),
@@ -434,6 +474,12 @@ public sealed partial class FgdFile
         }
 
         gameClass.Type = type;
+
+        if (type == FgdClassType.ExtendClass)
+        {
+            extensions.Add(gameClass);
+            return true;
+        }
 
         switch (type)
         {
@@ -500,7 +546,7 @@ public sealed partial class FgdFile
     {
         foreach (var helper in overriding.Helpers)
         {
-            // A helper an override declares reads its block of keys, which is empty where it was given arguments
+            // A helper declared with arguments has no block of keys, so it gets an empty one
             helper.Metadata ??= new KVObject();
 
             if (existing.Helpers.Find(other => other.Name.Equals(helper.Name, StringComparison.OrdinalIgnoreCase)) is { } replaced)
@@ -515,24 +561,7 @@ public sealed partial class FgdFile
             }
         }
 
-        foreach (var variable in overriding.Variables)
-        {
-            var index = existing.Variables.FindIndex(other => other.Name.Equals(variable.Name, StringComparison.OrdinalIgnoreCase));
-
-            if (index < 0)
-            {
-                existing.AddVariable(variable);
-            }
-            else if (variable.DeclaredType == FgdVariableType.RemoveKey)
-            {
-                existing.Variables.RemoveAt(index);
-            }
-            else
-            {
-                existing.Variables[index] = variable;
-            }
-        }
-
+        ReplaceVariables(existing, overriding.Variables);
         AddOwn(existing.Inputs, overriding.Inputs);
         AddOwn(existing.Outputs, overriding.Outputs);
 
@@ -561,6 +590,47 @@ public sealed partial class FgdFile
         existing.Metadata = overriding.Metadata;
     }
 
+    // An extension adds every helper unless one of the same name has the same arguments, and replaces the
+    // variables it declares again
+    private static void Extend(FgdClass existing, FgdClass extension)
+    {
+        foreach (var helper in extension.Helpers)
+        {
+            var exists = existing.Helpers.Exists(other => other.Name.Equals(helper.Name, StringComparison.OrdinalIgnoreCase)
+                && other.Arguments.SequenceEqual(helper.Arguments, StringComparer.OrdinalIgnoreCase));
+
+            if (!exists)
+            {
+                existing.Helpers.Add(helper);
+            }
+        }
+
+        ReplaceVariables(existing, extension.Variables);
+    }
+
+    // The variables declared again replace the ones of the same name, or remove them where they are declared
+    // with remove_key
+    private static void ReplaceVariables(FgdClass existing, List<FgdVariable> variables)
+    {
+        foreach (var variable in variables)
+        {
+            var index = existing.IndexOfVariable(variable.Name);
+
+            if (index < 0)
+            {
+                existing.AddVariable(variable);
+            }
+            else if (variable.DeclaredType == FgdVariableType.RemoveKey)
+            {
+                existing.Variables.RemoveAt(index);
+            }
+            else
+            {
+                existing.Variables[index] = variable;
+            }
+        }
+    }
+
     private bool ParseExclude(FgdTokenizer tokens)
     {
         if (!tokens.TryReadIdentifier(out var name))
@@ -569,7 +639,7 @@ public sealed partial class FgdFile
             return false;
         }
 
-        // Unlike everywhere else, the name has to be written the way the class is declared
+        // Unlike everywhere else, the class name is matched case-sensitively
         var index = Classes.FindIndex(gameClass => gameClass.Name.Equals(name.Text, StringComparison.Ordinal));
 
         if (index < 0)
@@ -605,7 +675,7 @@ public sealed partial class FgdFile
             return false;
         }
 
-        GridNav = (LeadingNumber.ParseInteger(values[0].Span), LeadingNumber.ParseInteger(values[1].Span), LeadingNumber.ParseInteger(values[2].Span), LeadingNumber.ParseInteger(values[3].Span));
+        GridNav = (ValueParsing.ParseLeadingInt(values[0].Span), ValueParsing.ParseLeadingInt(values[1].Span), ValueParsing.ParseLeadingInt(values[2].Span), ValueParsing.ParseLeadingInt(values[3].Span));
         return true;
     }
 
@@ -618,7 +688,106 @@ public sealed partial class FgdFile
             return false;
         }
 
-        MapSize = (LeadingNumber.ParseInteger(low.Span), LeadingNumber.ParseInteger(high.Span));
+        MapSize = (ValueParsing.ParseLeadingInt(low.Span), ValueParsing.ParseLeadingInt(high.Span));
+        return true;
+    }
+
+    // ( "class", "help file" )
+    private bool ParseHelpInfo(FgdTokenizer tokens)
+    {
+        if (!tokens.Accept("(") || !tokens.TryReadString(out var className) || !tokens.Accept(",")
+            || !tokens.TryReadString(out var helpFile) || !tokens.Accept(")"))
+        {
+            Error(tokens, "Expecting '(' <class> ',' <help file> ')'");
+            return false;
+        }
+
+        HelpFiles[className.Unquote()] = helpFile.Unquote();
+        return true;
+    }
+
+    private bool ParseVersion(FgdTokenizer tokens)
+    {
+        if (!tokens.Accept("(") || !tokens.TryRead(out var version) || !version.IsInteger || !tokens.Accept(")"))
+        {
+            Error(tokens, "Expecting '(' <version> ')'");
+            return false;
+        }
+
+        Version = ValueParsing.ParseLeadingInt(version.Span);
+        return true;
+    }
+
+    // [ "string" "string" ... ]
+    private bool ParseStringList(FgdTokenizer tokens, out List<string> strings)
+    {
+        strings = [];
+
+        if (!tokens.Accept("["))
+        {
+            Error(tokens, "Expecting '['");
+            return false;
+        }
+
+        while (tokens.TryReadString(out var text))
+        {
+            strings.Add(text.Unquote());
+        }
+
+        if (!tokens.Accept("]"))
+        {
+            Error(tokens, "Expecting ']'");
+            return false;
+        }
+
+        return true;
+    }
+
+    private bool ParseMaterialExclusion(FgdTokenizer tokens)
+    {
+        if (!ParseStringList(tokens, out var folders))
+        {
+            return false;
+        }
+
+        foreach (var folder in folders)
+        {
+            if (!MaterialExclusions.Contains(folder, StringComparer.OrdinalIgnoreCase))
+            {
+                MaterialExclusions.Add(folder);
+            }
+        }
+
+        return true;
+    }
+
+    // = "parent" [ "name" [ "class" "class" ... ] "name" [ ... ] ]
+    private bool ParseAutoVisGroup(FgdTokenizer tokens)
+    {
+        if (!tokens.Accept("=") || !tokens.TryReadString(out var parent) || !tokens.Accept("["))
+        {
+            Error(tokens, "Expecting '=' <parent> '['");
+            return false;
+        }
+
+        var parentName = parent.Unquote();
+
+        while (tokens.TryReadString(out var name))
+        {
+            if (!ParseStringList(tokens, out var classes))
+            {
+                return false;
+            }
+
+            AutoVisGroups.Add(new FgdAutoVisGroup(parentName, name.Unquote(), classes));
+        }
+
+        if (!tokens.Accept("]"))
+        {
+            Error(tokens, "Expecting ']'");
+            return false;
+        }
+
         return true;
     }
 
@@ -629,7 +798,7 @@ public sealed partial class FgdFile
             return false;
         }
 
-        var filterType = filter.ContainsKey("filter_type") ? filter.GetStringProperty("filter_type") : null;
+        var filterType = filter.GetStringProperty("filter_type");
 
         if (string.IsNullOrEmpty(filterType))
         {
@@ -643,7 +812,7 @@ public sealed partial class FgdFile
             return false;
         }
 
-        if (!filter.ContainsKey("group") || string.IsNullOrEmpty(filter.GetStringProperty("group")))
+        if (string.IsNullOrEmpty(filter.GetStringProperty("group")))
         {
             Error(tokens, "Error: missing 'group' key in @VisGroupFilter specification");
             return false;
@@ -677,7 +846,7 @@ public sealed partial class FgdFile
                 return false;
             }
 
-            startExpanded = keys.ContainsKey("start_expanded") && keys.GetBooleanProperty("start_expanded");
+            startExpanded = keys.GetBooleanProperty("start_expanded");
         }
 
         EntityGroups.Add(new FgdEntityGroup(groupName, startExpanded));
@@ -704,7 +873,4 @@ public sealed partial class FgdFile
 
         return true;
     }
-
-    private static Color32 ParseColor(Token red, Token green, Token blue)
-        => new((byte)LeadingNumber.ParseInteger(red.Span), (byte)LeadingNumber.ParseInteger(green.Span), (byte)LeadingNumber.ParseInteger(blue.Span));
 }

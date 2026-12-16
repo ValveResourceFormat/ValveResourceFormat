@@ -109,15 +109,22 @@ partial class ModelExtract
             return;
         }
 
+        var clips = new List<(string Name, NmClipExtract Extract)>();
+
         foreach (var animation in model.GetAllAnimations(fileLoader))
         {
-            if (animation is not ClipAnimation { Clip: var clip })
+            if (animation is ClipAnimation { Clip: var clip })
             {
-                continue;
+                clips.Add((animation.Name, new NmClipExtract(clip.Resource, fileLoader)));
             }
+        }
 
-            var clipContent = new NmClipExtract(clip.Resource, fileLoader).ToContentFile();
-            clipContent.FileName = animation.Name;
+        NmClipExtract.ShareSourceAnimations(clips.Select(static clip => clip.Extract));
+
+        foreach (var (name, extract) in clips)
+        {
+            var clipContent = extract.ToContentFile();
+            clipContent.FileName = name;
             clipContent.KeepFullPath = true;
             vmdl.AdditionalFiles.Add(clipContent);
         }
@@ -175,16 +182,16 @@ partial class ModelExtract
 
     /// <summary>
     /// Converts an animation to DMX format. Generated cloth proxy bones are written as ordinary joints only when
-    /// <paramref name="keepClothProxyBones"/> is set.
+    /// <paramref name="keepClothProxyBones"/> is set. With <paramref name="composeAdditive"/>, the frames of an
+    /// additive are composed over the bind pose of the skeleton, as for an additive generated relative to that pose.
     /// </summary>
     internal static byte[] ToDmxAnim(Skeleton skeleton, FlexController[] flexControllers, AnimationBase anim,
-        IReadOnlyList<(Skeleton Skeleton, AnimationBase Animation)> secondaryAnimations, bool nmSkelAxisFixup, bool keepClothProxyBones)
+        IReadOnlyList<(Skeleton Skeleton, AnimationBase Animation)> secondaryAnimations, bool nmSkelAxisFixup, bool keepClothProxyBones,
+        bool composeAdditive = false)
     {
         using var dmx = new Datamodel.Datamodel("model", 22);
 
-        var rootMotionBone = skeleton["root_motion"];
-
-        // The frames below get the axis fixup, so the bind pose it is written against has to have it too
+        // The frames below get the axis fixup, so the bind pose must have it as well
         var dmeSkeleton = BuildDmeDagSkeleton(skeleton, out var transforms, nmSkelAxisFixup, keepClothProxyBones: keepClothProxyBones);
 
         var animationList = new DmeAnimationList();
@@ -199,31 +206,12 @@ partial class ModelExtract
         {
             clip.TimeFrame.Duration = TimeSpan.FromSeconds((double)(anim.FrameCount - 1) / fps);
 
-            var frames = new Frame[anim.FrameCount];
-            for (var i = 0; i < anim.FrameCount; i++)
-            {
-                var frame = new Frame(skeleton, flexControllers)
-                {
-                    FrameIndex = i
-                };
-                anim.DecodeFrame(frame);
-                frames[i] = frame;
-
-                if (nmSkelAxisFixup && rootMotionBone != null)
-                {
-                    frame.Bones[rootMotionBone.Index].Angle = NmAxisFixupRootMotion(frame.Bones[rootMotionBone.Index].Angle);
-
-                    foreach (var root in rootMotionBone.Children)
-                    {
-                        (frame.Bones[root.Index].Position, frame.Bones[root.Index].Angle)
-                            = NmAxisFixupChild(frame.Bones[root.Index].Position, frame.Bones[root.Index].Angle);
-                    }
-                }
-            }
+            var tracks = DecodeTracks(skeleton, flexControllers, anim, nmSkelAxisFixup, keepClothProxyBones, composeAdditive);
+            var times = GetFrameTimes(anim);
 
             ProcessRootMotionChannel(anim, dmeSkeleton, clip);
-            ProcessBoneChannels(skeleton, anim, transforms, clip, frames, keepClothProxyBones);
-            ProcessFlexChannels(flexControllers, anim, clip, frames);
+            ProcessBoneChannels(skeleton, transforms, clip, tracks, times);
+            ProcessFlexChannels(flexControllers, clip, tracks, times);
         }
 
         foreach (var (secondarySkeleton, secondaryAnimation) in secondaryAnimations)
@@ -234,19 +222,9 @@ partial class ModelExtract
             }
 
             var secondaryTransforms = AppendDmeSkeletonJoints(dmeSkeleton, secondarySkeleton, keepClothProxyBones: keepClothProxyBones);
+            var secondaryTracks = DecodeTracks(secondarySkeleton, [], secondaryAnimation, nmSkelAxisFixup: false, keepClothProxyBones, composeAdditive);
 
-            var secondaryFrames = new Frame[secondaryAnimation.FrameCount];
-            for (var i = 0; i < secondaryAnimation.FrameCount; i++)
-            {
-                var frame = new Frame(secondarySkeleton, [])
-                {
-                    FrameIndex = i
-                };
-                secondaryAnimation.DecodeFrame(frame);
-                secondaryFrames[i] = frame;
-            }
-
-            ProcessBoneChannels(secondarySkeleton, secondaryAnimation, secondaryTransforms, clip, secondaryFrames, keepClothProxyBones);
+            ProcessBoneChannels(secondarySkeleton, secondaryTransforms, clip, secondaryTracks, GetFrameTimes(secondaryAnimation));
         }
 
         animationList.Animations.Add(clip);
@@ -283,30 +261,116 @@ partial class ModelExtract
         };
     }
 
-    private static void ProcessBoneFrameForDmeChannel(Bone bone, Frame frame, TimeSpan time, DmeVector3LogLayer positionLayer, DmeQuaternionLogLayer orientationLayer, bool dropVertical)
-    {
-        var frameBone = frame.Bones[bone.Index];
+    /// <summary>
+    /// Every frame of an animation, laid out as the log layer values of each bone and flex controller.
+    /// Bones that are not exported have no values, and no bone has scales when bone scale is not written.
+    /// </summary>
+    private readonly record struct DecodedTracks(Vector3[]?[] Positions, Quaternion[]?[] Orientations, float[]?[] Scales, float[][] FlexValues);
 
-        var position = frameBone.Position;
-        if (dropVertical)
+    private static DecodedTracks DecodeTracks(Skeleton skeleton, FlexController[] flexControllers, AnimationBase anim, bool nmSkelAxisFixup, bool keepClothProxyBones,
+        bool composeAdditive)
+    {
+        var composeOverBindPose = composeAdditive && anim.IsAdditive;
+        var scaleIsOffset = anim.IsAdditive && !composeAdditive;
+        var writeBoneScale = WritesBoneScale(anim);
+        var frameCount = anim.FrameCount;
+        var bones = skeleton.Bones;
+        var rootMotionBone = skeleton["root_motion"];
+
+        var positions = new Vector3[]?[bones.Length];
+        var orientations = new Quaternion[]?[bones.Length];
+        var scales = new float[]?[bones.Length];
+        var flexValues = new float[flexControllers.Length][];
+
+        foreach (var bone in bones)
         {
-            // vertical root motion is not applied to the visible body. baking it floats the model up.
-            position.Z = 0f;
+            if (keepClothProxyBones || !ClothBones.IsGeneratedProxyBone(bone))
+            {
+                positions[bone.Index] = new Vector3[frameCount];
+                orientations[bone.Index] = new Quaternion[frameCount];
+
+                if (writeBoneScale)
+                {
+                    scales[bone.Index] = new float[frameCount];
+                }
+            }
         }
 
-        positionLayer.Times.Add(time);
-        positionLayer.LayerValues[frame.FrameIndex] = position;
+        for (var flexId = 0; flexId < flexValues.Length; flexId++)
+        {
+            flexValues[flexId] = new float[frameCount];
+        }
 
-        orientationLayer.Times.Add(time);
-        orientationLayer.LayerValues[frame.FrameIndex] = frameBone.Angle;
+        var frame = new Frame(skeleton, flexControllers);
+
+        for (var i = 0; i < frameCount; i++)
+        {
+            frame.Clear(skeleton);
+            frame.FrameIndex = i;
+            anim.DecodeFrame(frame);
+
+            if (composeOverBindPose)
+            {
+                anim.ComposeAdditiveOverBindPose(frame.Bones, skeleton);
+            }
+
+            if (nmSkelAxisFixup && rootMotionBone != null)
+            {
+                frame.Bones[rootMotionBone.Index].Angle = NmAxisFixupRootMotion(frame.Bones[rootMotionBone.Index].Angle);
+
+                foreach (var root in rootMotionBone.Children)
+                {
+                    (frame.Bones[root.Index].Position, frame.Bones[root.Index].Angle)
+                        = NmAxisFixupChild(frame.Bones[root.Index].Position, frame.Bones[root.Index].Angle);
+                }
+            }
+
+            foreach (var bone in bones)
+            {
+                var bonePositions = positions[bone.Index];
+                var boneOrientations = orientations[bone.Index];
+                var boneScales = scales[bone.Index];
+
+                if (bonePositions == null || boneOrientations == null)
+                {
+                    continue;
+                }
+
+                var frameBone = frame.Bones[bone.Index];
+
+                var position = frameBone.Position;
+                if (bone == rootMotionBone)
+                {
+                    // vertical root motion is not applied to the visible body. baking it floats the model up.
+                    position.Z = 0f;
+                }
+
+                bonePositions[i] = position;
+                boneOrientations[i] = frameBone.Angle;
+
+                // An additive written as is gets generated as the difference to its base frame, which holds scale one.
+                boneScales?[i] = scaleIsOffset ? 1f + frameBone.Scale : frameBone.Scale;
+            }
+
+            for (var flexId = 0; flexId < flexValues.Length; flexId++)
+            {
+                flexValues[flexId][i] = frame.Datas[flexId];
+            }
+        }
+
+        return new DecodedTracks(positions, orientations, scales, flexValues);
     }
 
-    private static void ProcessFlexFrameForDmeChannel(int flexId, Frame frame, TimeSpan time, DmeFloatLogLayer flexLayer)
+    private static TimeSpan[] GetFrameTimes(AnimationBase anim)
     {
-        var flexValue = frame.Datas[flexId];
+        var times = new TimeSpan[anim.FrameCount];
 
-        flexLayer.Times.Add(time);
-        flexLayer.LayerValues[frame.FrameIndex] = flexValue;
+        for (var i = 0; i < times.Length; i++)
+        {
+            times[i] = TimeSpan.FromSeconds((double)i / EffectiveFps(anim.Fps));
+        }
+
+        return times;
     }
 
     /// <summary>
@@ -324,35 +388,37 @@ partial class ModelExtract
             return;
         }
 
-        var rootPositionLayer = new DmeVector3LogLayer { LayerValues = new Vector3[anim.FrameCount] };
-        var rootPositionChannel = BuildDmeChannel("_p", skeleton.Transform, "position", new DmeVector3Log(), rootPositionLayer);
-
-        var rootOrientationLayer = new DmeQuaternionLogLayer { LayerValues = new Quaternion[anim.FrameCount] };
-        var rootOrientationChannel = BuildDmeChannel("_o", skeleton.Transform, "orientation", new DmeQuaternionLog(), rootOrientationLayer);
+        var positions = new Vector3[anim.FrameCount];
+        var orientations = new Quaternion[anim.FrameCount];
+        var times = new TimeSpan[anim.FrameCount];
 
         for (var i = 0; i < anim.FrameCount; i++)
         {
             var time = i / EffectiveFps(anim.Fps);
-            var timespan = TimeSpan.FromSeconds(time);
+            times[i] = TimeSpan.FromSeconds(time);
 
             var movement = anim.GetMovementOffsetData(time);
 
             // vertical root motion is not applied to the visible body, so don't bake it.
-            rootPositionLayer.LayerValues[i] = new Vector3(movement.Position.X, movement.Position.Y, 0f);
-            rootPositionLayer.Times.Add(timespan);
+            positions[i] = new Vector3(movement.Position.X, movement.Position.Y, 0f);
 
             var radians = float.DegreesToRadians(movement.Angle);
-            rootOrientationLayer.LayerValues[i] = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, radians);
-            rootOrientationLayer.Times.Add(timespan);
+            orientations[i] = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, radians);
         }
 
-        ApplyModelDocHack(rootPositionLayer);
+        var rootPositionLayer = new DmeVector3LogLayer();
+        FillPositionLayer(rootPositionLayer, positions, times);
+        var rootPositionChannel = BuildDmeChannel("_p", skeleton.Transform, "position", new DmeVector3Log(), rootPositionLayer);
+
+        var rootOrientationLayer = new DmeQuaternionLogLayer { LayerValues = orientations };
+        rootOrientationLayer.Times.AddRange(times);
+        var rootOrientationChannel = BuildDmeChannel("_o", skeleton.Transform, "orientation", new DmeQuaternionLog(), rootOrientationLayer);
 
         clip.Channels.Add(rootPositionChannel);
         clip.Channels.Add(rootOrientationChannel);
     }
 
-    private static void ProcessFlexChannels(FlexController[] flexControllers, AnimationBase anim, DmeChannelsClip clip, Frame[] frames)
+    private static void ProcessFlexChannels(FlexController[] flexControllers, DmeChannelsClip clip, DecodedTracks tracks, TimeSpan[] times)
     {
         for (var flexId = 0; flexId < flexControllers.Length; flexId++)
         {
@@ -364,27 +430,29 @@ partial class ModelExtract
             };
             flexElement.Add("flexWeight", 0f);
 
-            var flexLogLayer = new DmeFloatLogLayer { LayerValues = new float[anim.FrameCount] };
-            var flexChannel = BuildDmeChannel($"{flexController.Name}_flex_channel", flexElement, "flexWeight", new DmeFloatLog(), flexLogLayer);
+            var flexLogLayer = new DmeFloatLogLayer { LayerValues = tracks.FlexValues[flexId] };
+            flexLogLayer.Times.AddRange(times);
 
-            for (var i = 0; i < anim.FrameCount; i++)
-            {
-                var frame = frames[i];
-                var time = TimeSpan.FromSeconds((double)i / EffectiveFps(anim.Fps));
-                ProcessFlexFrameForDmeChannel(flexId, frame, time, flexLogLayer);
-            }
+            var flexChannel = BuildDmeChannel($"{flexController.Name}_flex_channel", flexElement, "flexWeight", new DmeFloatLog(), flexLogLayer);
             clip.Channels.Add(flexChannel);
         }
     }
 
-    private static void ProcessBoneChannels(Skeleton skeleton, AnimationBase anim, DmeTransform[] transforms, DmeChannelsClip clip, Frame[] frames,
-        bool keepClothProxyBones)
-    {
-        var rootMotionBone = skeleton["root_motion"];
+    /// <summary>
+    /// Whether bone scale goes into the DMX. A sequence's bone scale is written as
+    /// AnimForceBoneScale markup in the model doc instead.
+    /// </summary>
+    private static bool WritesBoneScale(AnimationBase anim) => anim is not SequenceAnimation;
 
+    private static void ProcessBoneChannels(Skeleton skeleton, DmeTransform[] transforms, DmeChannelsClip clip, DecodedTracks tracks, TimeSpan[] times)
+    {
         foreach (var bone in skeleton.Bones)
         {
-            if (!keepClothProxyBones && ClothBones.IsGeneratedProxyBone(bone))
+            var positions = tracks.Positions[bone.Index];
+            var orientations = tracks.Orientations[bone.Index];
+            var scales = tracks.Scales[bone.Index];
+
+            if (positions == null || orientations == null)
             {
                 continue;
             }
@@ -392,75 +460,84 @@ partial class ModelExtract
             var transform = transforms[bone.Index];
             var boneName = GetExportBoneName(bone);
 
-            var positionLogLayer = new DmeVector3LogLayer { LayerValues = new Vector3[anim.FrameCount] };
-            var orientationLogLayer = new DmeQuaternionLogLayer { LayerValues = new Quaternion[anim.FrameCount] };
+            var positionLogLayer = new DmeVector3LogLayer();
+            FillPositionLayer(positionLogLayer, positions, times);
+
+            var orientationLogLayer = new DmeQuaternionLogLayer { LayerValues = orientations };
+            orientationLogLayer.Times.AddRange(times);
 
             var positionChannel = BuildDmeChannel($"{boneName}_p", transform, "position", new DmeVector3Log(), positionLogLayer);
             var orientationChannel = BuildDmeChannel($"{boneName}_o", transform, "orientation", new DmeQuaternionLog(), orientationLogLayer);
 
-            for (var i = 0; i < anim.FrameCount; i++)
-            {
-                var frame = frames[i];
-
-                var time = TimeSpan.FromSeconds((double)i / EffectiveFps(anim.Fps));
-
-                ProcessBoneFrameForDmeChannel(bone, frame, time, positionLogLayer, orientationLogLayer, bone == rootMotionBone);
-            }
-
-            ApplyModelDocHack(positionLogLayer);
-
             clip.Channels.Add(positionChannel);
             clip.Channels.Add(orientationChannel);
+
+            // The compiler rejects any scale on a root bone.
+            if (scales != null && bone.Parent != null && IsScaled(scales))
+            {
+                transform.Add("scale", 1f);
+
+                var scaleLogLayer = new DmeFloatLogLayer { LayerValues = scales };
+                scaleLogLayer.Times.AddRange(times);
+
+                var scaleChannel = BuildDmeChannel($"{boneName}_s", transform, "scale", new DmeFloatLog(), scaleLogLayer);
+                clip.Channels.Add(scaleChannel);
+            }
         }
+    }
+
+    // Quantization leaves an unresized bone a hair off one.
+    private const float RestScaleTolerance = 1e-3f;
+
+    private static bool IsScaled(float[] scales)
+    {
+        foreach (var scale in scales)
+        {
+            if (MathF.Abs(scale - 1f) > RestScaleTolerance)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
-    /// Workaround for ModelDoc ignoring animation data on bone when bone doesn't have any motion
+    /// Fills a position layer with one key per frame. ModelDoc ignores the animation of a bone whose
+    /// position does not move, so a still layer gets two keys before the first frame: a nudge up and
+    /// back, which makes it count as moving without changing any frame.
     /// </summary>
-    private static void ApplyModelDocHack(DmeVector3LogLayer logLayer)
+    private static void FillPositionLayer(DmeVector3LogLayer logLayer, Vector3[] values, TimeSpan[] frameTimes)
     {
-        // I guess this means there is actually no animation data?
-        if (logLayer.LayerValues.Length == 0)
+        if (values.Length == 0 || DoesLayerHaveMotion(values))
         {
+            logLayer.LayerValues = values;
+            logLayer.Times.AddRange(frameTimes);
             return;
         }
 
-        if (DoesLayerHaveMotion(logLayer))
-        {
-            return;
-        }
+        var layerValues = new Vector3[2 + values.Length];
+        layerValues[0] = values[0] + new Vector3(0, 0, 0.0001f);
+        layerValues[1] = values[0];
+        values.CopyTo(layerValues, 2);
 
-        var newLayerValues = new Vector3[logLayer.LayerValues.Length + 2];
-        var newTimes = new TimeSpanArray(newLayerValues.Length);
-
-        var baseValue = logLayer.LayerValues[0];
-
-        newLayerValues[0] = baseValue + new Vector3(0, 0, 0.0001f);
-        newLayerValues[1] = baseValue;
-        newTimes.Add(TimeSpan.FromSeconds(-0.1f));
-        newTimes.Add(TimeSpan.FromSeconds(-0.05f));
-        for (var i = 0; i < logLayer.LayerValues.Length; i++)
-        {
-            newLayerValues[i + 2] = logLayer.LayerValues[i];
-            newTimes.Add(logLayer.Times[i]);
-        }
-
-        logLayer.LayerValues = newLayerValues;
-        logLayer.Times.Clear();
-        logLayer.Times.AddRange(newTimes);
+        logLayer.LayerValues = layerValues;
+        logLayer.Times.Add(TimeSpan.FromSeconds(-0.1f));
+        logLayer.Times.Add(TimeSpan.FromSeconds(-0.05f));
+        logLayer.Times.AddRange(frameTimes);
     }
 
-    private static bool DoesLayerHaveMotion(DmeVector3LogLayer logLayer)
+    private static bool DoesLayerHaveMotion(Vector3[] values)
     {
-        if (logLayer.LayerValues.Length == 1)
+        if (values.Length == 1)
         {
             return false;
         }
 
-        var lastVal = logLayer.LayerValues[0];
-        for (var i = 1; i < logLayer.LayerValues.Length; i++)
+        var lastVal = values[0];
+        for (var i = 1; i < values.Length; i++)
         {
-            var currentVal = logLayer.LayerValues[i];
+            var currentVal = values[i];
 
             if (Vector3.Distance(lastVal, currentVal) >= 0.01f)
             {

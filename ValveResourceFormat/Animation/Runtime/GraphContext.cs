@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Linq;
+using Microsoft.Extensions.Logging;
 using ValveKeyValue;
 using ValveResourceFormat.ResourceTypes.ModelAnimation2;
 using ValveResourceFormat.Serialization.KeyValues;
@@ -72,19 +73,21 @@ namespace ValveResourceFormat.Animation
         /// <summary>The inverse of <see cref="WorldTransform"/>.</summary>
         public Transform WorldTransformInverse { get; internal set; } = Transform.Identity;
 
-        private GraphDefinition graphDefinition;
+        private readonly GraphDefinition graphDefinition;
 
         // Control and virtual parameter node indices by parameter name
         private readonly Dictionary<string, short> parameterLookup = [];
 
-        internal GraphContext(KVObject graph, AnimationGraph owner)
+        private readonly ILogger logger;
+
+        internal GraphContext(KVObject graph, AnimationGraph owner, ILogger logger)
         {
+            this.logger = logger;
             graphDefinition = new GraphDefinition(graph);
             Graph = owner;
             LayerContext = ownLayerContext;
             Pose = new Pose(owner.GraphSkeleton);
 
-            // Create nodes
             var nodeArray = graph.GetArray("m_nodes");
             Nodes = new GraphNode[nodeArray.Count];
 
@@ -173,8 +176,8 @@ namespace ValveResourceFormat.Animation
         internal ValueNode? GetParameterNode(string name)
             => parameterLookup.TryGetValue(name, out var nodeIdx) ? (ValueNode)Nodes[nodeIdx] : null;
 
-        // Layer context. Transitions temporarily swap in a scratch context for their target state
-        // (Esoterica swaps the m_pLayerContext pointer), so the reference is settable.
+        // Layer context. Transitions temporarily swap in a scratch context for their target state,
+        // so LayerContext is settable.
         public bool IsInLayer { get; set; }
         public LayerContext LayerContext { get; set; }
 
@@ -197,7 +200,7 @@ namespace ValveResourceFormat.Animation
         }
 
         // A referenced graph evaluates within its parent's layer, branch and world
-        /// <summary>What the update records, shared with referenced graphs, or null when not recording.</summary>
+        /// <summary>Sampled clips and graph timings of the update, shared with referenced graphs, or null when not recording.</summary>
         internal GraphUpdateDetails? UpdateDetails { get; set; }
 
         /// <summary>How deeply this graph is referenced in the current evaluation.</summary>
@@ -334,14 +337,13 @@ namespace ValveResourceFormat.Animation
 
         public int CreateCachedPose()
         {
-            for (var i = 0; i < cachedPoseBuffers.Count; i++)
+            var freeIndex = cachedPoseBufferInUse.IndexOf(false);
+
+            if (freeIndex >= 0)
             {
-                if (!cachedPoseBufferInUse[i])
-                {
-                    cachedPoseBufferInUse[i] = true;
-                    Graph.ParentSpaceReferencePose.CopyTo(cachedPoseBuffers[i], 0);
-                    return i;
-                }
+                cachedPoseBufferInUse[freeIndex] = true;
+                Graph.ParentSpaceReferencePose.CopyTo(cachedPoseBuffers[freeIndex], 0);
+                return freeIndex;
             }
 
             var buffer = new Transform[Graph.ParentSpaceReferencePose.Length];
@@ -365,16 +367,10 @@ namespace ValveResourceFormat.Animation
             cachedPoseBufferInUse[id] = false;
         }
 
-        /// <summary>Resolves a referenced graph slot index to the instantiated child graph, if any.</summary>
-        public AnimationGraph? GetReferencedGraph(short referencedGraphIdx)
+        /// <summary>Resolves a referenced graph node index to the instantiated child graph, if any.</summary>
+        public AnimationGraph? GetReferencedGraph(short nodeIdx)
         {
-            var slots = graphDefinition.ReferencedGraphSlots;
-            if (referencedGraphIdx < 0 || referencedGraphIdx >= slots.Length)
-            {
-                return null;
-            }
-
-            var dataSlotIdx = slots[referencedGraphIdx].DataSlotIdx;
+            var dataSlotIdx = graphDefinition.GetInternalGraphDataSlotIdx(nodeIdx);
             if (dataSlotIdx < 0 || dataSlotIdx >= Graph.ChildGraphs.Length)
             {
                 return null;
@@ -417,7 +413,7 @@ namespace ValveResourceFormat.Animation
         {
             if (loggedWarnings.Add((nodeIdx, message)))
             {
-                Console.WriteLine($"[AnimGraph][Node {nodeIdx}] Warning: {message} ('{detail}')");
+                logger.LogWarning("[AnimGraph][Node {NodeIndex}] Warning: {Message} ('{Detail}')", nodeIdx, message, detail);
             }
         }
 
@@ -428,7 +424,7 @@ namespace ValveResourceFormat.Animation
             // entry; log each distinct warning once per node.
             if (loggedWarnings.Add((nodeIdx, message)))
             {
-                Console.WriteLine($"[AnimGraph][Node {nodeIdx}] Warning: {message}");
+                logger.LogWarning("[AnimGraph][Node {NodeIndex}] Warning: {Message}", nodeIdx, message);
             }
         }
 
@@ -442,7 +438,7 @@ namespace ValveResourceFormat.Animation
         {
             if (warnedNotImplemented.Add(typeName))
             {
-                Console.WriteLine($"[AnimGraph][Node {nodeIdx}] {typeName} is not implemented yet; returning a default value.");
+                logger.LogWarning("[AnimGraph][Node {NodeIndex}] {TypeName} is not implemented yet; returning a default value", nodeIdx, typeName);
             }
         }
 

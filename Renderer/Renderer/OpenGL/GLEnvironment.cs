@@ -34,6 +34,18 @@ public static class GLEnvironment
     private static ParallelShaderCompileType ParallelShaderCompileSupport = ParallelShaderCompileType.None;
     private static int parallelShaderCompileConfigured;
 
+    private enum VideoMemoryQueryType : byte
+    {
+        None,
+        Nvx,
+        Ati,
+    }
+
+    private const GetPName GpuMemoryInfoCurrentAvailableVidmemNvx = (GetPName)0x9049;
+    private const GetPName TextureFreeMemoryAti = (GetPName)0x87FC;
+
+    private static VideoMemoryQueryType VideoMemoryQuerySupport = VideoMemoryQueryType.None;
+
     /// <summary>
     /// Indicates whether indirect count draw calls are supported by the current driver.
     /// </summary>
@@ -58,6 +70,9 @@ public static class GLEnvironment
     /// <exception cref="NotSupportedException">Thrown if the OpenGL version is too old.</exception>
     public static void Initialize(ILogger logger)
     {
+        // Pixel store state belongs to the context, and uploads pack rows tightly
+        GL.PixelStore(PixelStoreParameter.UnpackAlignment, 1);
+
         if (GpuRendererAndDriver != null)
         {
             return;
@@ -108,9 +123,41 @@ public static class GLEnvironment
             logger.LogWarning("Parallel shader compilation is not supported");
         }
 
+        if (extensions.Contains("GL_NVX_gpu_memory_info"))
+        {
+            VideoMemoryQuerySupport = VideoMemoryQueryType.Nvx;
+        }
+        else if (extensions.Contains("GL_ATI_meminfo"))
+        {
+            VideoMemoryQuerySupport = VideoMemoryQueryType.Ati;
+        }
+
 #if DEBUG
         MaxLabelLength = GL.GetInteger(GetPName.MaxLabelLength) - 1;
 #endif
+    }
+
+    /// <summary>
+    /// Gets the free and total video memory in megabytes, or 0 for a value the driver does not report.
+    /// The figures cover the whole adapter and come from vendor extensions.
+    /// </summary>
+    /// <returns>The currently available and the total video memory.</returns>
+    internal static (int Free, int Total) GetGpuMemoryMegabytes()
+    {
+        if (VideoMemoryQuerySupport == VideoMemoryQueryType.None)
+        {
+            return (0, 0);
+        }
+
+        var free = (int)(GetAvailableVideoMemory() / (1024 * 1024));
+        var total = 0;
+
+        if (VideoMemoryQuerySupport == VideoMemoryQueryType.Nvx)
+        {
+            total = GL.GetInteger((GetPName)All.GpuMemoryInfoTotalAvailableMemoryNvx) / 1024;
+        }
+
+        return (free, total);
     }
 
     /// <summary>
@@ -119,11 +166,12 @@ public static class GLEnvironment
     public static void SetDefaultRenderState()
     {
         GL.Enable(EnableCap.TextureCubeMapSeamless);
-        GL.ClipControl(ClipOrigin.LowerLeft, ClipDepthMode.ZeroToOne); // reverse-Z clip range
+        GL.ClipControl(ClipOrigin.UpperLeft, ClipDepthMode.ZeroToOne); // top-down framebuffer rows, reverse-Z clip range
 
         GraphicsContext.RenderState.SetPassBaseline(RenderState.Default);
         GraphicsContext.RenderState.ApplyDynamic(DynamicState.Default);
 
+        VertexAttributeLocations.SetMissingAttributesToZero();
         EnableParallelShaderCompile();
     }
 
@@ -147,11 +195,26 @@ public static class GLEnvironment
     }
 
     /// <summary>
-    /// Converts a <see cref="Matrix4x4"/> to an OpenTK Matrix4.
+    /// Queries the free dedicated video memory in bytes, or <see cref="long.MaxValue"/> when the driver has no query for it.
     /// </summary>
-    public static OpenTK.Mathematics.Matrix4 ToOpenTK(this Matrix4x4 m)
+    public static unsafe long GetAvailableVideoMemory()
     {
-        return new OpenTK.Mathematics.Matrix4(m.M11, m.M12, m.M13, m.M14, m.M21, m.M22, m.M23, m.M24, m.M31, m.M32, m.M33, m.M34, m.M41, m.M42, m.M43, m.M44);
+        switch (VideoMemoryQuerySupport)
+        {
+            case VideoMemoryQueryType.Nvx:
+                return GL.GetInteger(GpuMemoryInfoCurrentAvailableVidmemNvx) * 1024L;
+
+            case VideoMemoryQueryType.Ati:
+            {
+                // Free total, largest free block, free auxiliary, largest auxiliary block, all in kilobytes
+                var memory = stackalloc int[4];
+                GL.GetInteger(TextureFreeMemoryAti, memory);
+                return memory[0] * 1024L;
+            }
+
+            default:
+                return long.MaxValue;
+        }
     }
 
     /// <summary>

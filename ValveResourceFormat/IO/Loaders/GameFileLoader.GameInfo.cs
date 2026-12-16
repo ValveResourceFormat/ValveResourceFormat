@@ -30,8 +30,8 @@ namespace ValveResourceFormat.IO
         public GameInfo GameInfo => FoundGameInfo ?? GameInfoFallback?.GameInfo ?? GameInfo.Empty;
 
         /// <summary>
-        /// Gets a loader whose game gives the settings read from <c>gameinfo.gi</c> while this one has found no game of
-        /// its own, such as the loader of the file this one's file was opened from.
+        /// Gets a loader that supplies the settings read from <c>gameinfo.gi</c> while this loader has found no game,
+        /// such as the loader of the file this loader's file was opened from.
         /// </summary>
         protected virtual GameFileLoader? GameInfoFallback => null;
 
@@ -78,9 +78,17 @@ namespace ValveResourceFormat.IO
                 }
             }
 
+            var gameRootFullPath = Path.GetFullPath(gameInfo.GameRoot);
+
             foreach (var (key, searchPath) in gameInfo.SearchPaths)
             {
                 var path = Path.Combine(gameInfo.GameRoot, searchPath);
+
+                if (!GameFolderLocator.IsInsideFolder(Path.GetFullPath(path), gameRootFullPath))
+                {
+                    Logger.LogWarning("Ignoring search path \"{SearchPath}\" outside of \"{GameRoot}\"", searchPath, gameInfo.GameRoot);
+                    continue;
+                }
 
                 if (key.Equals("Game", StringComparison.OrdinalIgnoreCase)
                     || (MountLowViolence && key.Equals("Game_LowViolence", StringComparison.OrdinalIgnoreCase)))
@@ -197,7 +205,7 @@ namespace ValveResourceFormat.IO
             var isLastWorkshop = false;
 
             // Check for slash here to support paths on linux under wine
-            if (!Path.IsPathFullyQualified(directory) && !directory.StartsWith('/'))
+            if (!Path.IsPathFullyQualified(directory) && !directory.StartsWith('/', StringComparison.Ordinal))
             {
 #if DEBUG_FILE_LOAD
                 Logger.LogDebug("Not a fully qualified path \"{Directory}\", not checking for mod", directory);
@@ -274,7 +282,7 @@ namespace ValveResourceFormat.IO
         {
             var childDirectory = GameSearchFileName!;
 
-            if (!Path.IsPathFullyQualified(childDirectory) && !childDirectory.StartsWith('/'))
+            if (!Path.IsPathFullyQualified(childDirectory) && !childDirectory.StartsWith('/', StringComparison.Ordinal))
             {
                 return null;
             }
@@ -325,29 +333,13 @@ namespace ValveResourceFormat.IO
                 return false;
             }
 
-            foreach (var (_, searchPath) in gameInfo.SearchPaths)
-            {
-                if (string.Equals(searchPath, folderName, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-
-            return false;
+            return gameInfo.SearchPaths.Exists(searchPath => string.Equals(searchPath.Value, folderName, StringComparison.OrdinalIgnoreCase));
         }
 
         private static bool IsGameSearchPath(GameInfo gameInfo, string folder)
         {
-            foreach (var (key, searchPath) in gameInfo.SearchPaths)
-            {
-                if (key.Equals("Game", StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(Path.Combine(gameInfo.GameRoot, searchPath), folder, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-            }
-
-            return false;
+            return gameInfo.SearchPaths.Exists(searchPath => searchPath.Key.Equals("Game", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(Path.Combine(gameInfo.GameRoot, searchPath.Value), folder, StringComparison.OrdinalIgnoreCase));
         }
 
         private void FindGameFoldersForWorkshopFile(HashSet<string> folders)
@@ -364,7 +356,7 @@ namespace ValveResourceFormat.IO
 
             // Extract the appid from path
             var contentIndexEnd = contentIndex + STEAMAPPS_WORKSHOP_CONTENT.Length + 1;
-            var slashAfterAppId = filePath.IndexOf('/', contentIndexEnd);
+            var slashAfterAppId = filePath.IndexOf('/', contentIndexEnd, StringComparison.Ordinal);
 
             if (slashAfterAppId == -1)
             {
@@ -400,8 +392,8 @@ namespace ValveResourceFormat.IO
         /// <c>csgo_addons/example</c>, when no game was found otherwise.
         /// </summary>
         /// <remarks>
-        /// Call it for each opened file before loading its dependencies. It is passed on to <see cref="GameInfoFallback"/>,
-        /// so the package the file was opened from is still searched before the game.
+        /// Call it for each opened file before loading the dependencies of the file. The call is passed on to
+        /// <see cref="GameInfoFallback"/>, so the package the file was opened from is still searched before the game.
         /// </remarks>
         /// <param name="resource">The opened resource.</param>
         public void FindGameFromResource(Resource resource)

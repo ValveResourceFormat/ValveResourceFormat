@@ -8,13 +8,7 @@ namespace ValveResourceFormat.Particles
         {
             component = Math.Clamp(component, 0, 2);
 
-            return component switch
-            {
-                0 => vector.X,
-                1 => vector.Y,
-                2 => vector.Z,
-                _ => vector.Z,
-            };
+            return vector[component];
         }
 
         /// <summary>Whether <paramref name="setMethod"/> combines the value with the particle's initial value.</summary>
@@ -124,9 +118,6 @@ namespace ValveResourceFormat.Particles
             => field is ParticleField.Color or ParticleField.Alpha or ParticleField.AlphaAlternate
                 or ParticleField.GlowRgb or ParticleField.GlowAlpha;
 
-        /// <summary>
-        /// Whether the field is <see cref="ParticleField.Alpha"/> or <see cref="ParticleField.AlphaAlternate"/>.
-        /// </summary>
         public static bool IsAlpha(this ParticleField field)
             => field is ParticleField.Alpha or ParticleField.AlphaAlternate;
     }

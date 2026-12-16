@@ -55,6 +55,16 @@ public partial class ContactEvent : Event
 }
 
 [KV3Transfer]
+public partial class DestructiblePartDestroyEvent : Event
+{
+    public EventTargetEntity Target { get; }
+    public string HitGroup { get; }
+    public int DamageLevel { get; }
+    public float Force { get; }
+    public float ForceRadius { get; } = 24f;
+}
+
+[KV3Transfer]
 public partial class EntityAttributeEventBase : Event
 {
     public EventTargetEntity Target { get; }
@@ -138,7 +148,7 @@ public partial class ParticleEvent : Event
     public ParticleEvent.ParticleEventType Type { get; }
     public EventTargetEntity Target { get; }
     [KVProperty("m_hParticleSystem")]
-    public string ParticleSystem { get; } // InfoForResourceTypeIParticleSystemDefinition
+    public string ParticleSystem { get; }
     public string Tags { get; }
     public bool StopImmediately { get; }
     public bool DetachFromOwner { get; }
@@ -157,6 +167,24 @@ public partial class ParticleEvent
     {
         Create = 0,
         Create_CFG = 1,
+    }
+}
+
+[KV3Transfer]
+public partial class PlayResponseEvent : Event
+{
+    public EventTargetEntity Target { get; }
+    public string Concept { get; }
+    public PlayResponseEvent.ResponseCriteria[] VecCriteria { get; } = [];
+}
+
+public partial class PlayResponseEvent
+{
+    [KV3Transfer]
+    public partial class ResponseCriteria
+    {
+        public string Criteria { get; }
+        public string Value { get; }
     }
 }
 
@@ -188,6 +216,15 @@ public partial class SoundEvent
         EntityEyePos = 3,
         EntityAttachment = 4,
     }
+}
+
+/// <summary>
+/// A sound event whose <see cref="SoundEvent.Name"/> is a tag that the model's tagged sound settings map to a sound event name.
+/// </summary>
+/// <seealso href="https://s2v.app/SchemaExplorer/deadlock/animlib/CNmTaggedSoundEvent">CNmTaggedSoundEvent</seealso>
+[KV3Transfer]
+public partial class TaggedSoundEvent : SoundEvent
+{
 }
 
 [KV3Transfer]

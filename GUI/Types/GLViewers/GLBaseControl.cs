@@ -45,6 +45,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
     protected bool MouseReleased;
 
     private readonly Lock inputStateLock = new();
+    private bool registeredWithRenderLoop;
     private Point pendingMouseDelta;
     private int pendingMouseWheelDelta;
     private bool cursorHiddenForDrag;
@@ -87,6 +88,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
     protected readonly Lock glLock = new();
 
     private int MaxSamples;
+    // At least 1 on purpose: render targets are always multisample textures, so shaders read them through one sampler2DMS path.
     protected int NumSamples => Math.Max(1, Math.Min(Settings.Config.AntiAliasingSamples, MaxSamples));
 
     private bool FirstPaint = true;
@@ -95,7 +97,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
     public bool Paused = true;
 
     /// <summary>
-    /// Pauses this control.
+    /// Pauses this control and gives back the texture memory and read buffers it no longer draws with.
     /// </summary>
     public virtual void OnDetachedFromRenderLoop()
     {
@@ -106,14 +108,59 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
             PrewarmPending = false;
             prewarmed.Set();
         }
+
+        if (RendererContext.CancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+
+        var streaming = RendererContext.TextureStreaming;
+        streaming.Suspend();
+
+        // A control that never drew has no targets to give back, and may be detached while the loading
+        // thread still holds its context for the prewarm.
+        var releasesTargets = !FirstPaint && Backbuffer?.Width > 1;
+
+        if (!streaming.HasStorageToTrim() && !releasesTargets)
+        {
+            return;
+        }
+
+        // Holding the lock keeps the window from being destroyed after the check. Making the context
+        // current is not nestable, so callers must not have it current already.
+        using var glScope = glLock.EnterScope();
+
+        if (GraphicsContext is null || GLNativeWindow is not { Exists: true })
+        {
+            return;
+        }
+
+        using var lockedGl = MakeCurrent();
+        streaming.TrimStorage();
+
+        if (releasesTargets)
+        {
+            TrimRenderTargets();
+            ShouldResize = true;
+        }
     }
+
+    /// <summary>Shrinks the render targets to their lowest memory footprint.</summary>
+    protected virtual void TrimRenderTargets()
+    {
+        Backbuffer?.Resize(1, 1);
+    }
+
     protected long lastFpsUpdate;
 
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "RendererContext is disposed in Dispose method")]
-    protected internal RendererContext RendererContext;
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "RendererContext is disposed in ReleaseGraphics")]
+    protected internal readonly RendererContext RendererContext;
 
     protected Framebuffer? GLDefaultFramebuffer;
-    protected Framebuffer? MainFramebuffer;
+
+    /// <summary>The image of the window, with the top row first. Copied to the window before the buffer swap.</summary>
+    protected Framebuffer? Backbuffer;
+    private FlippedPresenter? flippedPresenter;
 
     public GLBaseControl(RendererContext rendererContext)
     {
@@ -157,6 +204,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
             Tag = this,
         };
 
+        GLControl.NativeWindowDestroying += OnNativeWindowDestroying;
         GLControl.Paint += OnGlControlPaint;
         GLControl.SizeChanged += OnSizeChanged;
         GLControl.MouseEnter += OnMouseEnter;
@@ -253,15 +301,15 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
         switch (m.Msg)
         {
             case WM_MOUSEMOVE:
-                OnMouseMove((short)m.LParam, (short)((nint)m.LParam >> 16));
+                OnMouseMove((short)m.LParam, (short)(m.LParam >> 16));
 
                 // Let the first move of each hover reach the control, so WinForms fires MouseEnter
                 // and re-arms its WM_MOUSELEAVE tracking; swallow the rest of the flood.
                 return MouseOverRenderArea;
 
             case WM_MOUSEWHEEL:
-                var screenPosition = new Point((short)m.LParam, (short)((nint)m.LParam >> 16));
-                OnMouseWheel((short)((nint)m.WParam >> 16), GLControl.PointToClient(screenPosition));
+                var screenPosition = new Point((short)m.LParam, (short)(m.LParam >> 16));
+                OnMouseWheel((short)(m.WParam >> 16), GLControl.PointToClient(screenPosition));
                 return true;
 
             case WM_KEYDOWN or WM_SYSKEYDOWN:
@@ -351,22 +399,22 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
             return;
         }
 
-        if (GLDefaultFramebuffer is null || MainFramebuffer is null)
+        if (GLDefaultFramebuffer is null || Backbuffer is null)
         {
             return;
         }
 
         GLDefaultFramebuffer.Resize(w, h);
-
-        if (MainFramebuffer != GLDefaultFramebuffer)
-        {
-            MainFramebuffer.Resize(w, h, NumSamples);
-        }
+        Backbuffer.Resize(w, h);
     }
 
     public void OnLostFocus(object? sender, EventArgs e)
     {
-        CurrentlyPressedKeys = TrackedKeys.None;
+        using (inputStateLock.EnterScope())
+        {
+            CurrentlyPressedKeys = TrackedKeys.None;
+        }
+
         MouseDelta = Point.Empty;
         currentDragIsTouch = false;
         mouseLookNeedsRebase = true;
@@ -422,12 +470,19 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
 
         RestoreCursorAfterDrag();
 
-        RenderLoopThread.UnregisterInstance();
+        if (registeredWithRenderLoop)
+        {
+            registeredWithRenderLoop = false;
+            RenderLoopThread.UnregisterInstance();
+        }
+
+        ReleaseGraphics();
 
         if (GLControl is not null)
         {
             RenderLoopThread.UnsetCurrentGLControl(this);
 
+            GLControl.NativeWindowDestroying -= OnNativeWindowDestroying;
             GLControl.Paint -= OnGlControlPaint;
             GLControl.SizeChanged -= OnSizeChanged;
             GLControl.MouseEnter -= OnMouseEnter;
@@ -448,14 +503,57 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
         prewarmed.Dispose();
         FullScreenForm?.Dispose();
 
-        if (GLNativeWindow is not null)
-        {
-            GLNativeWindow.MouseMove -= OnNativeMouseMove;
-        }
+        GLNativeWindow?.MouseMove -= OnNativeMouseMove;
 
         NativeWindowFactory.Destroy(GLNativeWindow);
+    }
+
+    private void OnNativeWindowDestroying(object? sender, EventArgs e) => ReleaseGraphics();
+
+    /// <summary>Deletes the GL objects with the viewer's context current, before its window is destroyed.</summary>
+    private void ReleaseGraphics()
+    {
+        RendererContext.CancelLoading();
+
+        using var lockedGl = glLock.EnterScope();
+
+        if (GraphicsContext is null)
+        {
+            RendererContext.Dispose();
+            return;
+        }
+
+        try
+        {
+            GraphicsContext.Begin();
+        }
+        catch (OpenTK.Windowing.GraphicsLibraryFramework.GLFWException e)
+        {
+            // 'The handle is invalid.' when closing a tab, the context dies with the window anyway
+            Log.Debug(nameof(GLBaseControl), $"Releasing graphics without a current context: {e.Message}");
+            RendererContext.Dispose();
+            GraphicsContext = null;
+            return;
+        }
+
+        try
+        {
+            DisposeGraphics();
+            RendererContext.Dispose();
+        }
+        finally
+        {
+            GraphicsContext.End();
+        }
+
         GraphicsContext = null;
-        RendererContext.Dispose();
+    }
+
+    /// <summary>Deletes the GL objects of the viewer, with its context current and its lock held.</summary>
+    protected virtual void DisposeGraphics()
+    {
+        Backbuffer?.Delete();
+        Backbuffer = null;
     }
 
     private void OnMouseLeave(object? sender, EventArgs e)
@@ -470,7 +568,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
 
     protected virtual void OnMouseDown(object? sender, MouseEventArgs e)
     {
-        if (e.Button != MouseButtons.Left && e.Button != MouseButtons.Right)
+        if (e.Button is not MouseButtons.Left and not MouseButtons.Right)
         {
             return;
         }
@@ -487,6 +585,8 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
             GLControl.Focus();
             MousePreviousPosition = GLControl.PointToScreen(InitialMousePosition);
         }
+
+        using var _ = inputStateLock.EnterScope();
 
         if (e.Button == MouseButtons.Left)
         {
@@ -955,6 +1055,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
         Debug.Assert(GLNativeWindow is not null);
 
         RenderLoopThread.RegisterInstance();
+        registeredWithRenderLoop = true;
 
         GraphicsContext = RendererContext.Device.CreateContext(new GLFWSurface(GLNativeWindow.Context));
 
@@ -970,6 +1071,8 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
 
             // The warm-up runs on the render loop thread, rethrow its failure to whoever is loading this viewer
             PrewarmFailure?.Throw();
+
+            RendererContext.CancellationToken.ThrowIfCancellationRequested();
         }
     }
 
@@ -1010,15 +1113,11 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
         MaxSamples = GL.GetInteger(GetPName.MaxSamples);
         GLDefaultFramebuffer = Framebuffer.GLDefaultFramebuffer;
 
-        // Framebuffer used to draw geometry
-        MainFramebuffer = Framebuffer.Prepare(nameof(MainFramebuffer),
-            4, 4,
-            NumSamples,
-            ImageFormat.RGBA16161616F,
-            ImageFormat.D32
-        );
+        Backbuffer = Framebuffer.Prepare(nameof(Backbuffer), 4, 4, 0, ImageFormat.RGBA8888, null);
+        Backbuffer.Initialize();
+        Backbuffer.ClearColor = OpenTK.Mathematics.Color4.White;
 
-        MainFramebuffer.Initialize();
+        flippedPresenter = new FlippedPresenter(RendererContext);
 
         OnGLLoad();
 
@@ -1047,7 +1146,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
     private ExceptionDispatchInfo? PrewarmFailure;
 
     /// <summary>Runs the warm-up loading is waiting on, if any, and reports whether it did. Called by the
-    /// render loop thread, which is the one the driver has to see the draws come from.</summary>
+    /// render loop thread, because the driver has to see the draws come from that thread.</summary>
     public bool TryPrewarm()
     {
         if (!PrewarmPending)
@@ -1149,9 +1248,19 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
         // Clamp frametime so it does not cause issues in things like particle rendering
         var frameTime = MathF.Min(1f, (float)elapsed.TotalSeconds);
         LastUpdate = currentTime;
-        OnUpdate(frameTime);
 
-        OnPaint(frameTime);
+        try
+        {
+            OnUpdate(frameTime);
+            OnPaint(frameTime);
+        }
+        catch (OperationCanceledException) when (RendererContext.CancellationToken.IsCancellationRequested)
+        {
+            // The tab was closed while the scene was loading on this thread
+            GraphicsContext.End();
+            RenderLoopThread.UnsetCurrentGLControl(this);
+            return false;
+        }
 
 #if DEBUG
         PaintedFrames++;
@@ -1163,6 +1272,9 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
             GraphicsContext.End();
             return false;
         }
+
+        Debug.Assert(Backbuffer != null && flippedPresenter != null);
+        flippedPresenter.Present(Backbuffer);
 
         var swapStart = Stopwatch.GetTimestamp();
         GLNativeWindow.Context.SwapBuffers();
@@ -1186,7 +1298,8 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
         return true;
     }
 
-    protected virtual void BlitFramebufferToScreen()
+    /// <summary>Draws the last rendered frame into <see cref="Backbuffer"/>, without the text drawn over it.</summary>
+    protected virtual void PresentFrame()
     {
         //
     }
@@ -1200,7 +1313,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
         GL.LoadBindings(provider);
     }
 
-    /// <summary>Captures what the viewer exports as an image, which by default is the frame the window shows.</summary>
+    /// <summary>Captures the image the viewer exports. By default that is the frame the window shows.</summary>
     protected virtual SkiaSharp.SKBitmap? ReadPixelsToBitmap() => ReadWindowPixels();
 
     internal SkiaSharp.SKBitmap? CaptureFrame() => ReadPixelsToBitmap();
@@ -1208,26 +1321,35 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
     /// <summary>Reads back the frame as the window shows it.</summary>
     internal SkiaSharp.SKBitmap? ReadWindowPixels()
     {
-        if (GLDefaultFramebuffer is null)
+        if (Backbuffer is null)
         {
             return null;
         }
 
-        var bitmap = new SkiaSharp.SKBitmap(GLDefaultFramebuffer.Width, GLDefaultFramebuffer.Height, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Opaque);
-        var pixels = bitmap.GetPixels(out var length);
+        var bitmap = new SkiaSharp.SKBitmap(Backbuffer.Width, Backbuffer.Height, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Opaque);
 
-        using var lockedGl = MakeCurrent();
-
-        BlitFramebufferToScreen();
-
-        GLDefaultFramebuffer.Bind(FramebufferTarget.ReadFramebuffer);
-        GL.ReadPixels(0, 0, GLDefaultFramebuffer.Width, GLDefaultFramebuffer.Height, PixelFormat.Bgra, PixelType.UnsignedByte, pixels);
-
-        // Flip y
-        using var canvas = new SkiaSharp.SKCanvas(bitmap);
-        canvas.Scale(1, -1, 0, bitmap.Height / 2f);
-        canvas.DrawBitmap(bitmap, new SkiaSharp.SKPoint(), SkiaSharp.SKSamplingOptions.Default);
+        using (MakeCurrent())
+        {
+            ReadWindowPixels(bitmap.GetPixels());
+        }
 
         return bitmap;
+    }
+
+    /// <summary>The size of the frame <see cref="ReadWindowPixels(nint)"/> reads, or null when there is nothing to read.</summary>
+    internal (int Width, int Height)? WindowPixelsSize => Backbuffer is { } framebuffer ? (framebuffer.Width, framebuffer.Height) : null;
+
+    /// <summary>
+    /// Reads back the frame as the window shows it as BGRA rows from the top down, to <paramref name="pixels"/>,
+    /// which is an offset into the bound pixel pack buffer when there is one. Call with the context current.
+    /// </summary>
+    internal void ReadWindowPixels(nint pixels)
+    {
+        Debug.Assert(Backbuffer != null);
+
+        PresentFrame();
+
+        Backbuffer.Bind(FramebufferTarget.ReadFramebuffer);
+        GL.ReadPixels(0, 0, Backbuffer.Width, Backbuffer.Height, PixelFormat.Bgra, PixelType.UnsignedByte, pixels);
     }
 }

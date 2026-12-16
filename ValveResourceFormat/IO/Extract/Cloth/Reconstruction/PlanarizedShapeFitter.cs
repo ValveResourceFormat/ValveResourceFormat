@@ -221,7 +221,7 @@ namespace ValveResourceFormat.IO
             foreach (var sample in samples)
             {
                 var (normal, offset) = PlanarizedBoxPlaneAt(sample, min, max);
-                if ((normal - sample.Normal).Length() >= PlanarizeNormalTolerance
+                if (Vector3.Distance(normal, sample.Normal) >= PlanarizeNormalTolerance
                     || MathF.Abs(offset - sample.Offset) >= PlanarizeOffsetTolerance)
                 {
                     return null;
@@ -353,11 +353,7 @@ namespace ValveResourceFormat.IO
                     }
 
                     var third = Vector3.Cross(first, second);
-                    var basis = new Matrix4x4(
-                        first.X, first.Y, first.Z, 0f,
-                        second.X, second.Y, second.Z, 0f,
-                        third.X, third.Y, third.Z, 0f,
-                        0f, 0f, 0f, 1f);
+                    var basis = MathUtils.CreateBasis(first, second, third);
                     yield return Quaternion.Normalize(Quaternion.CreateFromRotationMatrix(basis));
                 }
             }
@@ -384,7 +380,7 @@ namespace ValveResourceFormat.IO
         internal static (Vector3 Point0, Vector3 Point1) PlanarizedAxis(CapsuleFit fit,
             List<PlanarizeSample> samples, List<int> members)
         {
-            if ((fit.C1 - fit.C0).Length() > PlanarizeCapAxisMinimum)
+            if (Vector3.Distance(fit.C1, fit.C0) > PlanarizeCapAxisMinimum)
             {
                 return (fit.C0, fit.C1);
             }
@@ -574,13 +570,13 @@ namespace ValveResourceFormat.IO
                     continue;
                 }
 
-                // A node closer to the surface than its radius gets a plane through itself.
+                // A node closer to the surface than the node radius gets a plane through the node.
                 if (Vector3.Dot(normal, sample.Local) - offset < sample.Radius)
                 {
                     offset = Vector3.Dot(normal, sample.Local);
                 }
 
-                if ((normal - sample.Normal).Length() < PlanarizeNormalTolerance
+                if (Vector3.Distance(normal, sample.Normal) < PlanarizeNormalTolerance
                     && MathF.Abs(offset - sample.Offset) < PlanarizeOffsetTolerance)
                 {
                     members.Add(i);
@@ -745,7 +741,7 @@ namespace ValveResourceFormat.IO
             var determinant = (a * ((d * f) - (e * e))) - (b * ((b * f) - (e * c)))
                 + (c * ((b * e) - (d * c)));
             var phi = Math.Acos(Math.Clamp(determinant / 2, -1.0, 1.0)) / 3;
-            var smallest = q + (2 * p * Math.Cos(phi + (2 * Math.PI / 3)));
+            var smallest = q + (2 * p * Math.Cos(phi + (Math.Tau / 3)));
 
             Span<Vector3> rows =
             [
@@ -960,8 +956,8 @@ namespace ValveResourceFormat.IO
         }
 
         /// <summary>
-        /// Adds the sphere centred at the point closest to every ray the normals of <paramref name="subset"/> run back
-        /// along.
+        /// Adds the sphere centred at the point closest to the rays that start at each node of
+        /// <paramref name="subset"/> and run back along its plane normal.
         /// </summary>
         private static void AddCapSpheres(CandidateSet candidates, List<PlanarizeSample> samples, List<int> subset)
         {
@@ -1713,13 +1709,13 @@ namespace ValveResourceFormat.IO
                 for (var j = i + 1; j < pool.Count; j++)
                 {
                     var b = samples[pool[j]];
-                    var span = (a.Normal - b.Normal).Length();
+                    var span = Vector3.Distance(a.Normal, b.Normal);
                     if (span < 1e-3f)
                     {
                         continue;
                     }
 
-                    var radius = (a.Tangent - b.Tangent).Length() / span;
+                    var radius = Vector3.Distance(a.Tangent, b.Tangent) / span;
                     var centre = a.Tangent - (radius * a.Normal);
                     var inliers = new HashSet<int>();
                     foreach (var k in pool)

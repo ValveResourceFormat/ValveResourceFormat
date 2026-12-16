@@ -117,7 +117,7 @@ public class Framebuffer
     {
         Bind(targetState);
         GL.ClearColor(ClearColor);
-        GL.Clear(ClearMask);
+        GL.Clear(DepthFormat == ImageFormat.D32FS8 ? ClearMask | ClearBufferMask.StencilBufferBit : ClearMask);
     }
 
     /// <summary>
@@ -154,7 +154,7 @@ public class Framebuffer
     public override bool Equals(object? obj) => obj is Framebuffer other && other.FboHandle == FboHandle;
 
     /// <inheritdoc/>
-    public override int GetHashCode() => FboHandle.GetHashCode();
+    public override int GetHashCode() => FboHandle;
 
     /// <summary>
     /// Returns <see langword="true"/> if both framebuffers wrap the same OpenGL handle.
@@ -312,7 +312,7 @@ public class Framebuffer
             else
             {
                 Depth = CreateAttachment(depthFormat, width, height, $"{Name}Depth");
-                Depth.AttachToFramebuffer(this, FramebufferAttachment.DepthAttachment, 0);
+                Depth.AttachToFramebuffer(this, depthFormat == ImageFormat.D32FS8 ? FramebufferAttachment.DepthStencilAttachment : FramebufferAttachment.DepthAttachment, 0);
             }
 
             ApplyShadowDepthSamplerState();
@@ -386,6 +386,12 @@ public class Framebuffer
         Debug.Assert(layer >= 0 && layer < DepthLayers, "Depth layer out of range");
 
         GL.NamedFramebufferTextureLayer(FboHandle, FramebufferAttachment.DepthAttachment, Depth.Handle, 0, layer);
+    }
+
+    /// <summary>Removes the texture from the depth attachment point, such as the depth of another framebuffer.</summary>
+    public void DetachDepth()
+    {
+        GL.NamedFramebufferTexture(FboHandle, FramebufferAttachment.DepthAttachment, 0, 0);
     }
 
     /// <summary>

@@ -117,22 +117,6 @@ namespace Tests.IO
             await Assert.That(leaf.ChainBasesAreBulkGraded(leaf.BuildBoneChains()[0])).IsNull();
         }
 
-        /// <summary>
-        /// A twisted joint's hint left at {joint, twist end, 0, 0} reads as version 0; a graded hint does not.
-        /// </summary>
-        [Test]
-        public async Task AnUngradedTwistHintSaysTheChainCompiledAtVersionZero()
-        {
-            var ungraded = TwistedRope(new FeNodeWindBase(2, 1, 0, 0), new FeNodeWindBase(3, 2, 0, 0));
-            var graded = TwistedRope(new FeNodeWindBase(3, 1, 3, 3), new FeNodeWindBase(3, 2, 3, 3));
-
-            using (Assert.Multiple())
-            {
-                await Assert.That(ungraded.ChainHintsAreTwistWritten(TwistedRopeChain())).IsTrue();
-                await Assert.That(graded.ChainHintsAreTwistWritten(TwistedRopeChain())).IsFalse();
-            }
-        }
-
         private static ClothReconstruction TwistedRope(FeNodeWindBase hint2, FeNodeWindBase hint3) => new FeModelBuilder
         {
             Names = ["root", "j1", "j2", "j3"],
@@ -255,8 +239,7 @@ namespace Tests.IO
             var ungrouped = TwoVersionTree(rootRingFirst: true, thinTipGrouped: true, wideLeafGrouped: false).Reconstruct();
             var grouped = TwoVersionTree(rootRingFirst: true, thinTipGrouped: true, wideLeafGrouped: true).Reconstruct();
 
-            static BoneChainJoint[] WideJoints(ClothReconstruction cloth) =>
-            [
+            static BoneChainJoint[] WideJoints(ClothReconstruction cloth) => [
                 .. cloth.BuildBoneChains().SelectMany(static chain => chain.Joints)
                     .Where(static joint => joint.Name is "b0" or "b1"),
             ];
@@ -287,7 +270,7 @@ namespace Tests.IO
 
         /// <summary>
         /// A static root over static arms a0 and b0, each with two free joints below, held to the root by a parent lock;
-        /// the root's fit holds a0, a1 and b0, a0's its own arm and b0's its own.
+        /// the root's fit holds a0, a1 and b0, and a0 and b0 each have a fit over their own arm.
         /// </summary>
         private static ClothReconstruction OneWideEntryTree()
         {

@@ -2,7 +2,6 @@ using System.Buffers;
 using System.Linq;
 using ValveResourceFormat.IO.ContentFormats.DmxModel;
 using ValveResourceFormat.ResourceTypes.ModelAnimation;
-using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.IO;
 
@@ -30,7 +29,7 @@ internal sealed class ClothRenderBinding
         this.surface = surface;
     }
 
-    /// <summary>Gets where each skeleton bone lands in the emitted joint list, see <see cref="ClothBones.Compaction"/>.</summary>
+    /// <summary>Gets the index of each skeleton bone in the emitted joint list, negative for a generated proxy bone, see <see cref="ClothBones.Compaction"/>.</summary>
     internal int[] Compaction { get; }
 
     /// <summary>Gets whether painted vertices are bound to a proxy surface, which needs their positions.</summary>
@@ -54,7 +53,7 @@ internal sealed class ClothRenderBinding
             return null;
         }
 
-        var boneNames = surface is not null ? skeleton.Bones.Select(static bone => bone.Name).ToArray() : null;
+        var boneNames = surface is not null ? Array.ConvertAll(skeleton.Bones, static bone => bone.Name) : null;
         return new ClothRenderBinding(ClothBones.Compaction(skeleton), boneNames, surface);
     }
 
@@ -90,7 +89,7 @@ internal sealed class ClothRenderBinding
 
     /// <summary>
     /// Zeroes the influences a vertex holds on the cloth proxy bones the compiler regenerates and renormalises the rest, in
-    /// place in the blend weight stream.
+    /// place in the given blend weights.
     /// </summary>
     private void DropProxyInfluences(int boneWeightCount, int[]? blendIndices, float[]? blendWeights)
     {
@@ -314,7 +313,7 @@ internal sealed class ClothRenderBinding
 
 /// <summary>
 /// The faces of a model's cloth proxies, for predicting how the compiler binds a painted render vertex: the nearest face
-/// binds all its corners from its interior, or the two ends of its nearest edge from outside it. Every rotation-free
+/// binds all of its corners from inside the face, or the two ends of the nearest edge from outside. Every rotation-free
 /// generated node a binding reaches is given a <c>$cloth</c> bone.
 /// </summary>
 internal sealed class ClothProxySurface

@@ -42,64 +42,64 @@ in the Dump column.
 
 ### Resource Formats
 
-| Ext      | Name                       | View                          | Dump    | Decompiles / exports to                                                                                      |
-| -------- | -------------------------- | ----------------------------- | ------- | ------------------------------------------------------------------------------------------------------------ |
-| vagrp    | Animation Group            | text                          | generic | - (legacy, animation data now lives inside vmdl)                                                             |
-| valst    | Action List                | text                          | generic | -                                                                                                            |
-| vanim    | Animation                  | text                          | generic | - (legacy, animation data now lives inside vmdl)                                                             |
-| vanmgrph | Animation Graph            | graph                         | yes     | editable graph document                                                                                      |
-| vcd      | Choreo Scene               | text                          | generic | KV3 text (no dedicated parsing; vcdlist scenes are separate)                                                 |
-| vcdlist  | Choreo Scene File Data     | scene list, text              | yes     | per-scene `.vcd` as KV3 text (see [Choreo](#choreo-captions-and-ui))                                         |
-| vcompmat | Composite Material         | text                          | generic | KV3 text (no compositing preview)                                                                            |
-| vcss     | Panorama Style             | text                          | yes     | `.css` (prettified minified text)                                                                            |
-| vdata    | Data                       | text (3D for CS2 bomb damage) | generic | KV3 text                                                                                                     |
-| vdpn     | Dota Patch Notes           | text                          | generic | KV3 text                                                                                                     |
-| vdsp     | DSP Presets                | text                          | generic | KV3 text                                                                                                     |
-| vdvn     | Dota Visual Novels         | text                          | generic | KV3 text                                                                                                     |
-| vents    | Entity Lump                | list, graph, text, FGD        | yes     | entity dump; glTF/GLB; included in map exports                                                               |
-| vjs      | Panorama Script            | text                          | yes     | `.js` (byte-exact; see [Panorama](#choreo-captions-and-ui))                                                  |
-| vmap     | Map                        | 3D                            | yes     | `.vmap` (Hammer); glTF/GLB                                                                                   |
-| vmat     | Material                   | 3D                            | yes     | `.vmat` + unpacked texture inputs                                                                            |
-| vmdl     | Model                      | 3D                            | yes     | `.vmdl` + DMX; glTF/GLB                                                                                      |
-| vmesh    | Mesh                       | 3D                            | yes     | glTF/GLB; also handled via vmdl                                                                              |
-| vmix     | VMix (DSP graph)           | text                          | generic | KV3 text (graph is not interpreted)                                                                          |
-| vmks     | Sheet                      | text                          | generic | -                                                                                                            |
-| vmorf    | Morph Set                  | via model                     | yes     | used by vmdl/glTF export                                                                                     |
-| vnmclip  | NmClip (Animgraph 2 clip)  | 3D playback                   | yes     | clip document + DMX; glTF/GLB                                                                                |
-| vnmgraph | NmGraph (Animgraph 2)      | graph                         | generic | editable graph document                                                                                      |
-| vnmikrig | NmIKRig                    | text                          | generic | -                                                                                                            |
-| vnmskel  | NmSkeleton                 | 3D                            | generic | skeleton document + DMX; glTF/GLB                                                                            |
-| vnmvar   | NmGraph Variation          | text                          | generic | - (variations are carried by the base graph's document)                                                      |
-| vpcf     | Particle System            | 3D                            | yes     | `.vpcf` (exact round-trip for KV3-era files)                                                                 |
-| vpdi     | Panorama Dynamic Images    | text                          | yes     | - (manifest of referenced vtex/vsvg images; holds no pixel data)                                             |
-| vphys    | Physics Collision          | 3D                            | yes     | geometry into vmdl/vmap; glTF                                                                                |
-| vpost    | Postprocessing Settings    | LUT image; applied in 3D      | yes     | `.vpost` + LUT `.raw`                                                                                        |
-| vpram    | Processing Graph Instance  | text                          | generic | -                                                                                                            |
-| vpsf     | Particle Snapshot (legacy) | text                          | generic | -                                                                                                            |
-| vpulse   | Pulse Graph                | graph                         | generic | - (graph view only)                                                                                          |
-| vrman    | Resource Manifest          | text                          | yes     | KV3 text                                                                                                     |
-| vrmap    | Resource Remap Table       | text                          | generic | -                                                                                                            |
-| vrr      | Response Rules             | text                          | yes     | original rules script (byte-exact)                                                                           |
-| vseq     | Sequence Group             | text                          | generic | -                                                                                                            |
-| vsmart   | Smart Prop                 | 3D (partial)                  | yes     | KV3 text                                                                                                     |
-| vsnap    | Particle Snapshot          | 3D                            | yes     | `.vsnap`                                                                                                     |
-| vsnd     | Sound                      | audio                         | yes     | `.wav` / `.mp3` + phonemes `.txt` + `.vsnd` KV3 for newer sounds; sounds with no audio as `.vsnd` only       |
-| vsndevts | Sound Event Script         | text                          | generic | KV3 text (lossless)                                                                                          |
-| vsndstck | Sound Stack Script         | text                          | yes     | script text                                                                                                  |
-| vsurf    | Surface Properties         | text                          | generic | -                                                                                                            |
-| vsvg     | Panorama Vector Graphic    | image                         | yes     | `.svg` (byte-exact)                                                                                          |
-| vtex     | Texture                    | image                         | yes     | `.png` / `.exr` (stored JPEG/PNG/WebP passes through as-is); `.mks` for sprite sheets; `.vtex` config for 2D |
-| vts      | Panorama TypeScript        | text                          | yes     | `.js` (compiled JS, byte-exact)                                                                              |
-| vvis     | World Visibility           | 3D                            | yes     | -                                                                                                            |
-| vwenvmap | World Environment Maps     | text                          | generic | - (legacy, only in older map compiles)                                                                       |
-| vwnod    | World Node                 | 3D                            | yes     | handled via vmap/glTF export                                                                                 |
-| vwrld    | World                      | 3D                            | yes     | `.vmap` (Hammer); glTF/GLB                                                                                   |
-| vwrlt    | World Lighting             | text                          | generic | - (legacy, only in older map compiles)                                                                       |
-| vxml     | Panorama Layout            | text                          | yes     | `.xml` (structural decompile)                                                                                |
-| econitem | Economy Item               | text                          | generic | KV3 text                                                                                                     |
-| herolist | Dota Hero List             | text                          | yes     | plaintext KV1 (verbatim)                                                                                     |
-| item     | Artifact Item              | text                          | yes     | plaintext KV1 (verbatim)                                                                                     |
-| vdacdefs | DAC Game Defs Data         | text                          | generic | KV3 text (no ResourceType; unknown-file fallback)                                                            |
+| Ext      | Name                       | View                          | Dump    | Decompiles / exports to                                                                                |
+| -------- | -------------------------- | ----------------------------- | ------- | ------------------------------------------------------------------------------------------------------ |
+| vagrp    | Animation Group            | text                          | generic | - (legacy, animation data now lives inside vmdl)                                                       |
+| valst    | Action List                | text                          | generic | -                                                                                                      |
+| vanim    | Animation                  | text                          | generic | - (legacy, animation data now lives inside vmdl)                                                       |
+| vanmgrph | Animation Graph            | graph                         | yes     | editable graph document                                                                                |
+| vcd      | Choreo Scene               | text                          | generic | KV3 text (no dedicated parsing; vcdlist scenes are separate)                                           |
+| vcdlist  | Choreo Scene File Data     | scene list, text              | yes     | per-scene `.vcd` as KV3 text (see [Choreo](#choreo-captions-and-ui))                                   |
+| vcompmat | Composite Material         | text                          | generic | KV3 text (no compositing preview)                                                                      |
+| vcss     | Panorama Style             | text                          | yes     | `.css` (prettified minified text)                                                                      |
+| vdata    | Data                       | text (3D for CS2 bomb damage) | generic | KV3 text                                                                                               |
+| vdpn     | Dota Patch Notes           | text                          | generic | KV3 text                                                                                               |
+| vdsp     | DSP Presets                | text                          | generic | KV3 text                                                                                               |
+| vdvn     | Dota Visual Novels         | text                          | generic | KV3 text                                                                                               |
+| vents    | Entity Lump                | list, graph, text, FGD        | yes     | entity dump; glTF/GLB; included in map exports                                                         |
+| vjs      | Panorama Script            | text                          | yes     | `.js` (byte-exact; see [Panorama](#choreo-captions-and-ui))                                            |
+| vmap     | Map                        | 3D                            | yes     | `.vmap` (Hammer); glTF/GLB                                                                             |
+| vmat     | Material                   | 3D                            | yes     | `.vmat` + unpacked texture inputs                                                                      |
+| vmdl     | Model                      | 3D                            | yes     | `.vmdl` + DMX; glTF/GLB                                                                                |
+| vmesh    | Mesh                       | 3D                            | yes     | glTF/GLB; also handled via vmdl                                                                        |
+| vmix     | VMix (Mix Graph)           | text                          | yes     | `.vmix` mix graph (see [Audio](#audio-vsnd))                                                           |
+| vmks     | Sheet                      | text                          | generic | -                                                                                                      |
+| vmorf    | Morph Set                  | via model                     | yes     | used by vmdl/glTF export                                                                               |
+| vnmclip  | NmClip (Animgraph 2 clip)  | 3D playback                   | yes     | clip document + DMX; glTF/GLB                                                                          |
+| vnmgraph | NmGraph (Animgraph 2)      | graph                         | generic | editable graph document                                                                                |
+| vnmikrig | NmIKRig                    | text                          | generic | -                                                                                                      |
+| vnmskel  | NmSkeleton                 | 3D                            | generic | skeleton document + DMX; glTF/GLB                                                                      |
+| vnmvar   | NmGraph Variation          | text                          | generic | - (variations are carried by the base graph's document)                                                |
+| vpcf     | Particle System            | 3D                            | yes     | `.vpcf` (exact round-trip for KV3-era files)                                                           |
+| vpdi     | Panorama Dynamic Images    | text                          | yes     | - (manifest of referenced vtex/vsvg images; holds no pixel data)                                       |
+| vphys    | Physics Collision          | 3D                            | yes     | geometry into vmdl/vmap; glTF                                                                          |
+| vpost    | Postprocessing Settings    | LUT image; applied in 3D      | yes     | `.vpost` + LUT `.raw`                                                                                  |
+| vpram    | Processing Graph Instance  | text                          | generic | -                                                                                                      |
+| vpsf     | Particle Snapshot (legacy) | text                          | generic | -                                                                                                      |
+| vpulse   | Pulse Graph                | graph                         | yes     | `.vpulse` graph document (see [Pulse](#pulse-graphs-vpulse))                                           |
+| vrman    | Resource Manifest          | text                          | yes     | KV3 text                                                                                               |
+| vrmap    | Resource Remap Table       | text                          | generic | -                                                                                                      |
+| vrr      | Response Rules             | text                          | yes     | original rules script (byte-exact)                                                                     |
+| vseq     | Sequence Group             | text                          | generic | -                                                                                                      |
+| vsmart   | Smart Prop                 | 3D (partial)                  | yes     | KV3 text                                                                                               |
+| vsnap    | Particle Snapshot          | 3D                            | yes     | `.vsnap`                                                                                               |
+| vsnd     | Sound                      | audio                         | yes     | `.wav` / `.mp3` + phonemes `.txt` + `.vsnd` KV3 for newer sounds; sounds with no audio as `.vsnd` only |
+| vsndevts | Sound Event Script         | text                          | generic | KV3 text (lossless)                                                                                    |
+| vsndstck | Sound Stack Script         | text                          | yes     | script text                                                                                            |
+| vsurf    | Surface Properties         | text                          | generic | -                                                                                                      |
+| vsvg     | Panorama Vector Graphic    | image                         | yes     | `.svg` (byte-exact)                                                                                    |
+| vtex     | Texture                    | image                         | yes     | `.png` / `.exr` (stored JPEG/PNG/WebP passes through as-is); `.mks` for sprite sheets; `.vtex` config  |
+| vts      | Panorama TypeScript        | text                          | yes     | `.js` (compiled JS, byte-exact)                                                                        |
+| vvis     | World Visibility           | 3D                            | yes     | -                                                                                                      |
+| vwenvmap | World Environment Maps     | text                          | generic | - (legacy, only in older map compiles)                                                                 |
+| vwnod    | World Node                 | 3D                            | yes     | handled via vmap/glTF export                                                                           |
+| vwrld    | World                      | 3D                            | yes     | `.vmap` (Hammer); glTF/GLB                                                                             |
+| vwrlt    | World Lighting             | text                          | generic | - (legacy, only in older map compiles)                                                                 |
+| vxml     | Panorama Layout            | text                          | yes     | `.xml` (structural decompile)                                                                          |
+| econitem | Economy Item               | text                          | generic | KV3 text                                                                                               |
+| herolist | Dota Hero List             | text                          | yes     | plaintext KV1 (verbatim)                                                                               |
+| item     | Artifact Item              | text                          | yes     | plaintext KV1 (verbatim)                                                                               |
+| vdacdefs | DAC Game Defs Data         | text                          | generic | KV3 text (no ResourceType; unknown-file fallback)                                                      |
 
 ### Other Formats
 
@@ -131,11 +131,14 @@ See the [exporting models guide](./exporting-models.md) for the workflow.
 Decompiling produces a `.vmdl` plus DMX files for meshes, physics shapes, and animations,
 loadable in ModelDoc. Reconstructed: render meshes with all vertex streams, skeleton,
 attachments with their camera previews, bodygroups, LOD groups, hitbox sets, material groups
-(skins), static collision shapes, physics joints and body properties, bone constraints, IK
-chains and control rigs, face flexes, breakable pieces, cloth (chains, sheets, springs,
-collision shapes and effects rebuilt from the compiled `FeModel`), embedded sequences with
-events/layers/root motion, Animgraph 2 clips and references, and a wide range of game data
-blocks (prop_data, particle attachments, and many more) passed through verbatim.
+(skins), hull and view bounds, the model archetype and primary entity, static collision shapes,
+physics joints and body properties, bone constraints, IK chains and control rigs, face flexes,
+breakable pieces and break commands, weapon sticker and keychain markup, model configs (spawn
+and dynamic configs with their picks, attached models, colors, material groups and bodygroups),
+cloth (chains, sheets, springs, collision shapes and effects rebuilt from the compiled
+`FeModel`), embedded sequences with events/layers/root motion, Animgraph 2 clips and references,
+and a wide range of game data blocks (prop_data, particle attachments, and many more) passed
+through verbatim.
 
 Cloth decompiling is experimental. Most cloth recompiles to the same simulation, but not all of
 it does, so please report models whose cloth comes back wrong. A model whose cloth cannot be
@@ -143,12 +146,17 @@ rebuilt fails to decompile; `--skip_softbody_reconstruction` decompiles it witho
 
 What a recompiled model will be missing:
 
-| What                           | Why                   | Details                                                                                                                                                                                                               |
-| ------------------------------ | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Stereo flex controls           | Not in compiled files | The compiler splits a stereo slider into independent left and right controllers, so it comes back as two sliders.                                                                                                     |
-| Animations from include-models | Not implemented       | Their sequences are not written, but their `AnimIncludeModel` references are kept, so they come back if those models are decompiled too.                                                                              |
-| Vertical root motion           | Intentional           | The Z component of root motion is zeroed on export, matching how the engine applies movement to the visible body.                                                                                                     |
-| Attachment camera preview look | Not in compiled files | The `preview_scale` and `background_color` of an `Attachment Camera Preview` only affect the editor, so they come back at their defaults. A camera on an attachment that the compiled model does not have is dropped. |
+| What                               | Why                   | Details                                                                                                                                                                                                                                                                                                                                 |
+| ---------------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Stereo flex controls               | Not in compiled files | The compiler splits a stereo slider into independent left and right controllers, so it comes back as two sliders.                                                                                                                                                                                                                       |
+| Animations from include-models     | Not implemented       | Their sequences are not written, but their `AnimIncludeModel` references are kept, so they come back if those models are decompiled too.                                                                                                                                                                                                |
+| Shared clip sources                | Not in compiled files | A compiled Animgraph 2 clip holds only the frames it was cut from its source. Decompiling the model writes each source once from its longest clip, and the other clips select their frame range of it; a clip that is not such a range, or an additive, gets a DMX of its own. A clip decompiled on its own writes only its own frames. |
+| Additive clip base                 | Not in compiled files | An additive Animgraph 2 clip keeps only its offsets. One that holds an unchanged frame comes back relative to that frame; any other, such as one generated against another animation, comes back relative to the skeleton's reference pose, which recompiles to the same offsets.                                                       |
+| Vertical root motion               | Intentional           | The Z component of root motion is zeroed on export, matching how the engine applies movement to the visible body.                                                                                                                                                                                                                       |
+| Attachment camera preview look     | Not in compiled files | The `preview_scale` and `background_color` of an `Attachment Camera Preview` only affect the editor, so they come back at their defaults. A camera on an attachment that the compiled model does not have is dropped.                                                                                                                   |
+| Break piece fade distances         | Not authorable        | `fademindist` and `fademaxdist` on break pieces are dropped. The current break piece node has no key for them. A legacy `inherit_owner_joints` comes back as `physics_joint_modification_type`.                                                                                                                                         |
+| Sticker, keychain and chicken data | Compiler limitation   | Sticker markup, keychain markup and `chicken_metadata` are written as disabled nodes.                                                                                                                                                                                                                                                   |
+| Distance fields                    | Compiler limitation   | Deadlock distance fields (`DSTF`) are not decompiled. Their ModelDoc nodes only load in a game whose ModelDoc enables them. The CS2 compiler is the only public one that compiles Deadlock models. It fails any model that has them.                                                                                                    |
 
 ### glTF Export
 
@@ -186,19 +194,20 @@ into editable per-material Hammer meshes (near-coplanar triangle pairs merged ba
 quads) with real
 per-face texture projection, static props with their original properties, material overrides and vertex
 paint/vertex lighting buffers, aggregate props
-split back into individual entities, world layers, overlays, and per-surface-property
+split back into individual entities, clutter (such as compiled detail props) as clutter instance static props,
+world layers, and per-surface-property
 physics geometry for collision that has no matching render mesh.
 
 Data that was already destroyed by the map compiler, and therefore cannot come back:
 
-| What                          | Details                                                                                                                                                              |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Prefab instances              | The compiler flattens prefabs into the world; nothing marks their boundaries.                                                                                        |
-| Groups and selection sets     | Only a numeric `hammeruniqueid` lineage survives; VRF rebuilds nesting from it, but the original names and folder structure are gone.                                |
-| Overlay projection parameters | Compiled maps store only the final projected triangles. VRF reconstructs overlays by geometric back-projection, which is an approximation of the original placement. |
-| Per-face lightmap scale       | Not stored; all faces come back with default luxel density.                                                                                                          |
-| Mesh subdivision levels       | Only the final tessellated mesh is stored; subdivided surfaces come back flat (non-subdivided).                                                                      |
-| Per-light "No Shadow" flag    | Not preserved in compiled CS2 maps.                                                                                                                                  |
+| What                          | Details                                                                                                                               |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Prefab instances              | The compiler flattens prefabs into the world; nothing marks their boundaries.                                                         |
+| Groups and selection sets     | Only a numeric `hammeruniqueid` lineage survives; VRF rebuilds nesting from it, but the original names and folder structure are gone. |
+| Overlay projection parameters | Compiled maps store only the final projected triangles, which come back as plain Hammer meshes.                                       |
+| Per-face lightmap scale       | Not stored; all faces come back with default luxel density.                                                                           |
+| Mesh subdivision levels       | Only the final tessellated mesh is stored; subdivided surfaces come back flat (non-subdivided).                                       |
+| Per-light "No Shadow" flag    | Not preserved in compiled CS2 maps.                                                                                                   |
 
 On cubemap and light probe entities, VRF also intentionally renames the baked
 `cubemaptexture`, `lightprobetexture` and `array_index` keys with a `vrf_stripped_` prefix:
@@ -207,12 +216,9 @@ branches, and it is regenerated on recompile anyway.
 
 Not implemented yet:
 
-| What                         | Details                                                                                                                                                                                                                       |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| External reference meshes    | Models welded into Hammer geometry (world meshes and aggregates) use only their embedded meshes, so render meshes living in a separate `.vmesh_c` are dropped from that geometry. Props that reference models are unaffected. |
-| Clutter                      | Procedural scatter objects such as compiled detail props are not decompiled; the viewer thins them per instance by screen size on the GPU, and instances pop instead of fading.                                               |
-| Physics spheres and capsules | Only physics hulls and meshes are turned into Hammer geometry.                                                                                                                                                                |
-| 3D skybox bundling           | `skybox_reference` keeps its properties, but the referenced skybox map is not decompiled and bundled automatically (same for glTF export, [#967](https://github.com/ValveResourceFormat/ValveResourceFormat/issues/967)).     |
+| What               | Details                                                                                                                                                                                                                   |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 3D skybox bundling | `skybox_reference` keeps its properties, but the referenced skybox map is not decompiled and bundled automatically (same for glTF export, [#967](https://github.com/ValveResourceFormat/ValveResourceFormat/issues/967)). |
 
 For glTF map exports, additionally: only `light_environment` is exported as a light (point
 and spot lights are not), entities carrying no model at all (logic, cameras, point
@@ -229,6 +235,8 @@ Visibility data it leaves unused:
 | Older region box tree layout | Found only in some Dota 2 scene maps, whose engine ignores it too; it is not parsed and those maps render without visibility culling. |
 | Two cluster octrees          | Visibility with two clusters or fewer culls nothing, as in the game.                                                                  |
 
+The viewer thins clutter per instance by screen size on the GPU, and instances pop instead of fading.
+
 In the viewer, maps that a map places into itself load as spawn groups, each with its own
 lighting and visibility: the 3D sky a `skybox_reference` names, prefabs left for the game to
 load (`point_prefab` and classes flagged `ispointprefab`, such as the CS2 team intros), and the
@@ -244,14 +252,18 @@ stages an `info_spawngroup_load_unload` loads and unloads when its entity I/O fi
 
 `.vmat` reconstruction recovers the shader name, all int/float/vector parameters (including
 `F_` feature choices), attributes, the `SubrectDefinition` tool attribute, and dynamic expressions decompiled from
-bytecode back to readable expression text.
+bytecode back to readable expression text. Float parameters are written with a decimal point.
 
 Compiled textures are unpacked back into the original input maps (color, normal, roughness,
 masks, ...) using the channel processor metadata in the compiled shader when it is
-available. Without the shader file, a built-in table covers the most common shaders; for
-anything else the textures are extracted as raw RGBA dumps under guessed names. Unpacking is
-skipped for cubemaps, texture arrays, volume textures, and HDR textures; those are written
-out as complete decoded images (per face or slice) instead of channel maps.
+available. Without the shader file, a built-in table covers the most common shaders. Each
+image is named after its compiled texture with the input key, without its `Texture` prefix, appended, such as
+`bar_color_psd_9e877263_Color.png` and `bar_normal_psd_d730f98f_Roughness.png`. Textures in `materials/default/` are written
+like any other. A texture the compiler generated from a constant is written as that
+constant. HDR textures are not unpacked and are written whole as EXR. A cubemap is written
+as one six-face strip, or as an equirectangular map when HDR. Texture arrays and volume
+textures are written as numbered `_z000` slices, and the material references the first
+slice. Cubemap arrays are written per face, not under the name the material references.
 
 ## Shaders (vcs)
 
@@ -275,18 +287,24 @@ See the [exporting textures guide](./exporting-textures.md) for the workflow.
 
 All commonly shipped pixel formats decode.
 Compile-time transforms (YCoCg, hemi-octahedral normals, DXT5nm, normal Z-reconstruction)
-are reversed on export. LDR textures export as PNG and HDR as EXR, except textures that
+are reversed on export, except that DXT5nm and two-channel normals keep their stored
+channels next to a `.vtex`. LDR textures export as PNG and HDR as EXR, except textures that
 store a whole JPEG/PNG/WebP file, which are copied out byte-exact instead. Sprite sheets
-reconstruct a compilable `.mks` plus per-frame images; LDR cubemaps export one image per
-face, HDR cubemaps combine into a single equirectangular map, or one image per face with
-`ForceLDR`; arrays and volumes export per slice.
+reconstruct a compilable `.mks` plus per-frame images; cubemaps export one six-face strip
+next to a `.vtex`; without a `.vtex`, HDR cubemaps combine into a single equirectangular map
+and other cubemaps export one image per face; arrays and volumes export per slice, and a
+single slice as one plain image. Every texture shape gets a
+reconstructed `.vtex` compile config, except stored JPEG/PNG/WebP files. The config runs
+again only the image processors the decode undid (YCoCg, power-of-two fill) and dilation;
+it limits a Box mip chain to the mips the texture has; it reads the roughness of hemi-octahedral
+normal maps from a second `_roughness` image; and it keeps the alpha of RGBA HDR formats.
 
-| What                                       | Why                   | Details                                                                                                                                                                                                                                                                                                                                             |
-| ------------------------------------------ | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Original source images                     | Not in compiled files | Block compression (BC1-7, ETC2) is lossy at compile time; exports faithfully reflect the compiled data, not the artist's source.                                                                                                                                                                                                                    |
-| Mip chain                                  | Format limitation     | File extraction always uses the largest mip only; the texture viewer can save the mip, face, or slice it is currently showing, and per-mip access exists in the library API. HL:Alyx's per-mip roughness packing therefore has no single-file preserving export path. [#936](https://github.com/ValveResourceFormat/ValveResourceFormat/issues/936) |
-| `.vtex` config for cubemaps/arrays/volumes | Not implemented       | Only flat 2D textures get a reconstructed `.vtex` compile config; other shapes extract images only. [#856](https://github.com/ValveResourceFormat/ValveResourceFormat/issues/856)                                                                                                                                                                   |
-| Transform detection without edit info      | Not implemented       | Which compile-time transform to reverse is detected from the resource's edit info block; files stripped of it export still-encoded pixels without warning.                                                                                                                                                                                          |
+| What                                  | Why                   | Details                                                                                                                                                                                                                                                                                                                                             |
+| ------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Original source images                | Not in compiled files | Block compression (BC1-7, ETC2) is lossy at compile time; exports faithfully reflect the compiled data, not the artist's source.                                                                                                                                                                                                                    |
+| Mip chain                             | Format limitation     | File extraction always uses the largest mip only; the texture viewer can save the mip, face, or slice it is currently showing, and per-mip access exists in the library API. HL:Alyx's per-mip roughness packing therefore has no single-file preserving export path. [#936](https://github.com/ValveResourceFormat/ValveResourceFormat/issues/936) |
+| Transform detection without edit info | Not implemented       | Which compile-time transform to reverse is detected from the resource's edit info block; files stripped of it export still-encoded pixels without warning.                                                                                                                                                                                          |
+| Clamp flags                           | Compiler              | CS2's and Dota 2's compilers never set the clamp flags, so a recompiled texture loses them; HL:Alyx's compiler sets them from the `.vtex`.                                                                                                                                                                                                          |
 
 ## Animation
 
@@ -320,7 +338,8 @@ Animgraph 2 system is taken from the [Esoterica](https://www.esotericaengine.com
 
 All four collision shape types (sphere, capsule, hull, mesh) parse, render, and export to
 glTF as visualization geometry. Decompiled `.vmdl` files carry all four; `.vmap` decompiles
-carry only hulls and meshes. Hitboxes fully round-trip into decompiled models.
+rebuild spheres and capsules as convex hull meshes. Hitboxes fully round-trip into decompiled
+models.
 
 Joints (`m_joints`) with their friction motors, and their bodies' mass, inertia, damping, drag,
 center of mass and tags export into decompiled models. The `FeModel` cloth/softbody block is
@@ -358,8 +377,23 @@ gets its RIFF header synthesized from stored data, MP3 bytes are copied raw. New
 also get their voice-container definition written alongside as a `.vsnd` KV3 file. Lip-sync
 phoneme data extracts to a companion `.txt` that the compiler picks back up. Sound event
 scripts dump losslessly as KV3 text; stack scripts dump each stack's stored text, though
-duplicate stack names collapse to the last one. VMix DSP graphs are dumped but not
-interpreted.
+duplicate stack names collapse to the last one.
+
+Mix graphs (`vmix`) decompile to a `.vmix` that vmixtool opens and resourcecompiler
+recompiles to the same commands, for every layout from Half-Life: Alyx to the current one,
+where each graph is its own file and CS2 compiles graphs into `.vsnd` sounds
+(`CVoiceContainerVMixSnd`, which extract as `.vmix` too). Nodes are rebuilt from each
+graph's compiled commands and named from the debug names and meters the compiler keeps.
+Subgraphs that the compiler inlined are folded back into subgraph nodes, found among the
+other graphs of the file or, for one graph per file, the graphs of the folder.
+
+| Data                                     | Status                | Notes                                                           |
+| ---------------------------------------- | --------------------- | --------------------------------------------------------------- |
+| Node positions, comments, editor state   | Not in compiled files | nodes are laid out in columns by their distance from a source   |
+| Names of nodes without a debug name      | Not in compiled files | named by their type, as vmixtool names new nodes                |
+| Node generation counters                 | Not in compiled files | recovered from the debug ids of current graphs when they can be |
+| Older graphs compiled with CS2 tools     | Not implemented       | one graph per file only; older track send settings are ignored  |
+| Inlined subgraphs of graphs in no folder | Not implemented       | without the other graphs, inlined nodes stay as they compiled   |
 
 ## Choreo, Captions, and UI
 
@@ -376,8 +410,21 @@ interpreted.
   compiler's JavaScript output, so the original TypeScript source is gone. Dynamic image
   manifests (`vpdi`) dump their listing; the pixels live in the separate `vtex`/`vsvg`
   resources they reference.
-- **Pulse graphs** (`vpulse`): reconstructed from bytecode into a readable node graph in the
-  GUI, including control flow; there is no textual source export.
+
+## Pulse Graphs (vpulse)
+
+Every compiled instruction records the editor node it came from, so the viewer and the
+decompiler rebuild the same editor nodes: entry points, steps, branches, loops, switches,
+expressions, method calls, variables and public outputs, and generic nodes for game
+bindings. For the graphs CS2, Deadlock and Dota 2 ship, resourcecompiler builds the
+decompiled `.vpulse` document back into the same bytecode except for the limitations below.
+
+| Feature                                  | Category              | Details                                                                                                                                                                            |
+| ---------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Skipped nodes                            | Not in compiled files | A skipped node compiles to nothing. A skipped entity fire is rebuilt from the output connection it lists, without its parameter value. Nodes after a skipped entry point are lost. |
+| Text expression debug ids                | Not in compiled files | Parts of a text expression get new node ids, so a recompiled graph differs in those debug ids only.                                                                                |
+| Node positions                           | Not in compiled files | Nodes are placed by an automatic layout.                                                                                                                                           |
+| Chunks without debug info                | Not in compiled files | Decompiling fails. The viewer draws such a graph by its cells and instructions instead of its editor nodes.                                                                        |
 
 ## Per-Game Notes
 

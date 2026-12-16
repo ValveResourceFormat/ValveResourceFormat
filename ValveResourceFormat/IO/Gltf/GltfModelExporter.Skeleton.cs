@@ -1,6 +1,9 @@
 using System.Linq;
+using System.Runtime.CompilerServices;
 using SharpGLTF.Schema2;
 using ValveResourceFormat.ResourceTypes.ModelAnimation;
+using VMesh = ValveResourceFormat.ResourceTypes.Mesh;
+using VModel = ValveResourceFormat.ResourceTypes.Model;
 
 namespace ValveResourceFormat.IO;
 
@@ -9,15 +12,14 @@ namespace ValveResourceFormat.IO;
 /// </summary>
 public partial class GltfModelExporter
 {
-    private static (Node? skeletonNode, Node[]? joints) CreateGltfSkeleton(Scene scene, Skeleton skeleton, string modelName)
+    private static (Node? skeletonNode, Node[]? joints) CreateGltfSkeleton(IVisualNodeContainer parent, Skeleton skeleton, string modelName)
     {
         if (skeleton.Bones.Length == 0)
         {
             return (null, null);
         }
 
-        var skeletonNode = scene.CreateNode(modelName);
-        var boneNodes = new Dictionary<string, Node>();
+        var skeletonNode = parent.CreateNode(modelName);
         var joints = new Node[skeleton.Bones.Length];
         foreach (var root in skeleton.Roots)
         {
@@ -40,6 +42,69 @@ public partial class GltfModelExporter
         }
     }
 
+    /// <summary>
+    /// The inverse bind pose of every model bone, for skinning the mesh. It is the model inverse bind pose,
+    /// with the bones in the mesh remap table replaced by the mesh inverse bind pose.
+    /// </summary>
+    private static Matrix4x4[] GetSkinInverseBindPose(VModel model, VMesh mesh, int meshIndex, Matrix4x4[] modelInverseBindPose)
+    {
+        var inverseBindPose = (Matrix4x4[])modelInverseBindPose.Clone();
+        var remapTable = model.GetRemapTable(meshIndex);
+
+        if (remapTable == null)
+        {
+            return inverseBindPose;
+        }
+
+        var meshInverseBindPose = model.GetSkinningInverseBindPose(mesh, meshIndex, modelInverseBindPose);
+
+        for (var i = 0; i < remapTable.Length; i++)
+        {
+            var modelBone = remapTable[i];
+
+            if (modelBone >= 0 && modelBone < inverseBindPose.Length)
+            {
+                inverseBindPose[modelBone] = meshInverseBindPose[i];
+            }
+        }
+
+        return inverseBindPose;
+    }
+
+    private sealed class SkinKeyComparer : IEqualityComparer<(Node[] Joints, Matrix4x4[] InverseBindPose)>
+    {
+        public static readonly SkinKeyComparer Instance = new();
+
+        public bool Equals((Node[] Joints, Matrix4x4[] InverseBindPose) x, (Node[] Joints, Matrix4x4[] InverseBindPose) y)
+            => x.Joints == y.Joints && x.InverseBindPose.AsSpan().SequenceEqual(y.InverseBindPose);
+
+        public int GetHashCode((Node[] Joints, Matrix4x4[] InverseBindPose) key)
+        {
+            var hash = new HashCode();
+            hash.Add(RuntimeHelpers.GetHashCode(key.Joints));
+
+            foreach (var matrix in key.InverseBindPose)
+            {
+                hash.Add(matrix);
+            }
+
+            return hash.ToHashCode();
+        }
+    }
+
+    private static (Node Joint, Matrix4x4 InverseBindMatrix)[] ToGltfInverseBindMatrices(Node[] joints, Matrix4x4[] inverseBindPose)
+    {
+        var scale = Matrix4x4.CreateScale(SourceToGltfScale);
+        var inverseBindMatrices = new (Node, Matrix4x4)[joints.Length];
+
+        for (var i = 0; i < joints.Length; i++)
+        {
+            inverseBindMatrices[i] = (joints[i], TransformGltfToSource * inverseBindPose[i] * scale);
+        }
+
+        return inverseBindMatrices;
+    }
+
     private static void CreateSkeletonVisualizationMesh(ModelRoot exportedModel, Scene scene, Skeleton skeleton, Node[] joints, string skeletonName)
     {
         var positions = new List<Vector3>();
@@ -47,7 +112,6 @@ public partial class GltfModelExporter
         var boneIndicesShort = new List<ushort>();
         var boneWeights = new List<Vector4>();
 
-        // Create a single vertex at each bone position
         foreach (var bone in skeleton.Bones)
         {
             var joint = joints[bone.Index];
@@ -80,7 +144,6 @@ public partial class GltfModelExporter
 
         SetIndices(primitive, PrimitiveType.POINTS, indices);
 
-        // Reuse skeleton material if it already exists
         var material = exportedModel.LogicalMaterials.FirstOrDefault(m => m.Name == "skeleton_material");
         if (material == null)
         {

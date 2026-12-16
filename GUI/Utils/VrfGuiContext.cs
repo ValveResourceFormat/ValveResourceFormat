@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using GUI.Types.GLViewers;
 using Microsoft.Extensions.Logging;
@@ -103,11 +104,29 @@ namespace GUI.Utils
         public string GetVpkLink() => VpkLink.Create(GetPackageChain());
 
         /// <summary>
+        /// Builds the <c>vpk:</c> link to a file inside of the package of this context, starting from the absolute path on disk,
+        /// or returns null when the package is not on disk.
+        /// </summary>
+        public string? GetLocalEntryLink(string entryPath)
+        {
+            var chain = GetPackageChain(portable: false);
+
+            if (!Path.IsPathRooted(chain[0]))
+            {
+                return null;
+            }
+
+            chain.Add(entryPath);
+
+            return VpkLink.Create(chain);
+        }
+
+        /// <summary>
         /// File names from the file on disk down to this file, where each one is inside of the package before it.
         /// Contexts above the file on disk only opened it, so they are not part of its path.
-        /// The file on disk is relative to its Steam app when it is inside of one, so links work on other computers.
+        /// When <paramref name="portable"/> is set, the file on disk is relative to its Steam app when it is inside of one, so links work on other computers.
         /// </summary>
-        private List<string> GetPackageChain()
+        private List<string> GetPackageChain(bool portable = true)
         {
             var chain = new List<string>();
 
@@ -115,7 +134,7 @@ namespace GUI.Utils
             {
                 if (Path.IsPathRooted(context.FileName))
                 {
-                    chain.Add(GetDisplayPath(context.FileName));
+                    chain.Add(portable ? GetDisplayPath(context.FileName) : context.FileName);
                     break;
                 }
 
@@ -138,9 +157,10 @@ namespace GUI.Utils
         // This is a hack to set camera and properties when clicking a mesh from a model or map
         internal Action<GLBaseControl>? GLPostLoadAction { get; set; }
 
-        // Loading panel listening for the phase this file is being loaded through, if one is up
+        // Receives the current loading phase for the loading panel, if one is shown
         internal IProgress<string>? LoadingProgress { get; set; }
 
+        private readonly Lock ChildrenLock = new();
         private int Children;
         private bool WantsToBeDisposed;
         private bool Disposed;
@@ -185,7 +205,7 @@ namespace GUI.Utils
         {
             try
             {
-                var paths = Settings.Config.GameSearchPaths.ToList(); // Make a copy
+                var paths = Settings.Config.GameSearchPaths.ToList();
 
                 // Find any gameinfo files specified by the user in settings
                 foreach (var searchPath in paths.Where(searchPath => searchPath.EndsWith("gameinfo.gi", StringComparison.InvariantCulture)).ToList())
@@ -218,18 +238,29 @@ namespace GUI.Utils
 
         private void AddChild()
         {
-            Children++;
+            lock (ChildrenLock)
+            {
+                Children++;
 
 #if DEBUG
-            TotalChildren++;
+                TotalChildren++;
 #endif
+            }
         }
 
         private void RemoveChild(VrfGuiContext child)
         {
             DisposeAfter(child.DisposalCompleted);
 
-            if (--Children == 0 && WantsToBeDisposed)
+            bool disposeNow;
+
+            lock (ChildrenLock)
+            {
+                Children--;
+                disposeNow = Children == 0 && WantsToBeDisposed;
+            }
+
+            if (disposeNow)
             {
                 Dispose();
             }
@@ -285,25 +316,44 @@ namespace GUI.Utils
         protected override void Dispose(bool disposing)
         {
             // A package tab's context is disposed by both its tree view and its tab
-            if (!disposing || Disposed)
+            if (!disposing)
             {
                 return;
             }
 
-            if (Children != 0)
+            var deferred = false;
+
+            lock (ChildrenLock)
             {
+                if (Disposed)
+                {
+                    return;
+                }
+
+                if (Children != 0)
+                {
 #if DEBUG
-                Log.Debug(nameof(VrfGuiContext), $"#{ContextId} Dispose ignored (children: {Children}, has parent: {ParentGuiContext != null})");
+                    Log.Debug(nameof(VrfGuiContext), $"#{ContextId} Dispose ignored (children: {Children}, has parent: {ParentGuiContext != null})");
 #endif
 
-                WantsToBeDisposed = true;
+                    WantsToBeDisposed = true;
+                    deferred = true;
+                }
+                else
+                {
+#if DEBUG
+                    Log.Debug(nameof(VrfGuiContext), $"#{ContextId} Dispose (total children: {TotalChildren}, has parent: {ParentGuiContext != null}, prev: {WantsToBeDisposed})");
+#endif
+                    Disposed = true;
+                }
+            }
+
+            if (deferred)
+            {
+                CancelLoading();
                 return;
             }
 
-#if DEBUG
-            Log.Debug(nameof(VrfGuiContext), $"#{ContextId} Dispose (total children: {TotalChildren}, has parent: {ParentGuiContext != null}, prev: {WantsToBeDisposed})");
-#endif
-            Disposed = true;
             ParentGuiContext?.RemoveChild(this);
 
             StopLoadingAndDispose(disposing);
@@ -334,14 +384,19 @@ namespace GUI.Utils
             return context;
         }
 
-        // Disposal has to wait for readers itself: callers would need the order right on every path,
-        // and they do not.
-        private void StopLoadingAndDispose(bool disposing)
+        private void CancelLoading()
         {
             foreach (var context in rendererContexts)
             {
                 context.CancelLoading();
             }
+        }
+
+        // Disposal has to wait for readers itself: callers would need the order right on every path,
+        // and they do not.
+        private void StopLoadingAndDispose(bool disposing)
+        {
+            CancelLoading();
 
             // The wait cannot happen on the thread that closed the tab, so the teardown follows it here
             Task.Run(async () =>
@@ -487,6 +542,9 @@ namespace GUI.Utils
         // A file opened from another one, such as an entry of a package, finds no game of its own
         protected override GameFileLoader? GameInfoFallback => ParentGuiContext;
 
+        public override IEnumerable<string> FindFilesByName(string fileName)
+            => base.FindFilesByName(fileName).Concat(ParentGuiContext?.FindFilesByName(fileName) ?? []).Distinct();
+
         // Override to add support for parent file loaders
         protected override ShaderCollection LoadShaderFromDisk(string shaderName)
         {
@@ -510,6 +568,8 @@ namespace GUI.Utils
             public ShaderCollection? LoadShader(string shaderName) => context.LoadShader(shaderName);
             public Stream? GetFileStream(string file) => context.GetFileStream(file);
             public GameInfo GameInfo => context.GameInfo;
+            public IEnumerable<string> FindFilesByName(string fileName) => context.FindFilesByName(fileName);
+            public IReadOnlyDictionary<uint, string> GetSurfacePropertyNames() => context.GetSurfacePropertyNames();
         }
 
         private Resource? LoadFileUncached(string file) => base.LoadFile(file);

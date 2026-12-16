@@ -1,7 +1,3 @@
-using System.Diagnostics;
-using ValveKeyValue;
-using ValveResourceFormat.ResourceTypes.ModelAnimation2;
-using ValveResourceFormat.Serialization.KeyValues;
 using Transform = ValveResourceFormat.ResourceTypes.ModelAnimation.FrameBone;
 
 namespace ValveResourceFormat.Animation
@@ -85,14 +81,17 @@ namespace ValveResourceFormat.Animation
     partial class FollowBoneNode
     {
         BoolValueNode? EnabledNode;
+        FloatValueNode? BlendTimeNode;
         int boneIdx = -1;
         int targetIdx = -1;
+        BlendWeight blendWeight = new();
         Pose solvePose;
 
         public override void Instantiate(GraphContext ctx)
         {
             base.Instantiate(ctx);
             ctx.SetOptionalNodeFromIndex(EnabledNodeIdx, ref EnabledNode);
+            ctx.SetOptionalNodeFromIndex(BlendTimeNodeIdx, ref BlendTimeNode);
             solvePose = new Pose(ctx.Skeleton);
         }
 
@@ -102,13 +101,16 @@ namespace ValveResourceFormat.Animation
         {
             base.InitializeInternal(ctx, initialTime);
             EnabledNode?.Initialize(ctx);
+            BlendTimeNode?.Initialize(ctx);
 
             boneIdx = ctx.Skeleton.GetBoneIndex(Bone);
             targetIdx = ctx.Skeleton.GetBoneIndex(FollowTargetBone);
+            blendWeight.Reset(0f, false);
         }
 
         protected override void ShutdownInternal(GraphContext ctx)
         {
+            BlendTimeNode?.Shutdown(ctx);
             EnabledNode?.Shutdown(ctx);
             boneIdx = targetIdx = -1;
             base.ShutdownInternal(ctx);
@@ -118,28 +120,56 @@ namespace ValveResourceFormat.Animation
         {
             var result = base.Update(ctx, updateRange);
 
-            if (!IsValid || (EnabledNode != null && !EnabledNode.GetValue(ctx)))
+            if (!IsValid)
+            {
+                return result;
+            }
+
+            var isOn = EnabledNode?.GetValue(ctx) ?? true;
+
+            // Read the blend time when the weight starts to turn on or off
+            var isTurningOn = blendWeight.State == BlendWeight.BlendWeightState.Off && isOn;
+            var isTurningOff = blendWeight.State == BlendWeight.BlendWeightState.On && !isOn;
+            if (isTurningOn || isTurningOff)
+            {
+                var blendTime = BlendTimeSeconds;
+
+                if (BlendTimeNode != null)
+                {
+                    blendTime = MathF.Max(BlendTimeNode.GetValue(ctx), 0f);
+                }
+
+                blendWeight.DesiredBlendTime = blendTime;
+            }
+
+            var weight = blendWeight.Update(ctx.DeltaTime, isOn);
+            if (weight <= 0f)
             {
                 return result;
             }
 
             solvePose.SetParentSpaceTransforms(result.Pose);
 
+            var current = solvePose.GetModelSpaceTransform(boneIdx);
             var followed = solvePose.GetModelSpaceTransform(targetIdx);
 
-            // The partial modes take the bone's local value as a model space one, which is only
-            // right under an identity parent
             if (Mode == FollowBoneMode.RotationOnly)
             {
-                followed.Position = solvePose.GetTransform(boneIdx).Position;
+                followed.Position = current.Position;
             }
             else if (Mode == FollowBoneMode.TranslationOnly)
             {
-                followed.Angle = solvePose.GetTransform(boneIdx).Angle;
+                followed.Angle = current.Angle;
+            }
+
+            if (weight < 1f)
+            {
+                followed = TransformMath.Lerp(current, followed, weight);
             }
 
             var parentIdx = ctx.Skeleton.GetParentBoneIndex(boneIdx);
-            solvePose.SetTransform(boneIdx, parentIdx == -1 ? followed : followed * solvePose.GetModelSpaceTransform(parentIdx).Inverse());
+            var solved = parentIdx == -1 ? followed : followed * solvePose.GetModelSpaceTransform(parentIdx).Inverse();
+            solvePose.SetTransform(boneIdx, solved);
 
             solvePose.CopyParentSpaceTransformsTo(PoseTransforms);
             result.Pose = PoseTransforms;

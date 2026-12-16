@@ -175,7 +175,7 @@ public static class BlendSpace2D
 
         // The pairwise blend weights derived from these have to stay within 0 and 1
         bary = Vector3.Max(bary, Vector3.Zero);
-        bary /= bary.X + bary.Y + bary.Z;
+        bary /= Vector3.Sum(bary);
         return true;
     }
 
@@ -183,7 +183,7 @@ public static class BlendSpace2D
     {
         var ab = b - a;
         var lengthSq = Vector2.Dot(ab, ab);
-        t = lengthSq <= 1e-10f ? 0f : Math.Clamp(Vector2.Dot(p - a, ab) / lengthSq, 0f, 1f);
+        t = lengthSq <= 1e-10f ? 0f : MathUtils.Saturate(Vector2.Dot(p - a, ab) / lengthSq);
         return a + ab * t;
     }
 }

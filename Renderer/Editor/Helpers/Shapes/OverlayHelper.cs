@@ -1,13 +1,12 @@
 using ValveResourceFormat.IO.Fgd;
 using ValveResourceFormat.Renderer.Editor.ToolRender;
-using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.Renderer.Editor.Helpers;
 
 /// <summary>
-/// The material an overlay projects onto what is behind it, through a box as wide and high as its keys say,
-/// centered on the entity by its center keys, and as deep as its depth key on both sides of it. The box is
-/// drawn while the entity is selected.
+/// The material an overlay projects onto the geometry behind the entity, through a box sized by the width,
+/// height and depth keys of the entity. The center keys place the box on the entity, and the depth is split
+/// over both sides of the entity. The box is drawn while the entity is selected.
 /// </summary>
 internal sealed class OverlayHelper(IHelperOwner owner, HelperDeclaration declaration) : EntityHelper(owner, declaration)
 {
@@ -34,7 +33,7 @@ internal sealed class OverlayHelper(IHelperOwner owner, HelperDeclaration declar
         var center = new Vector3((0.5f - GetFloatKey("centeru")) * size.X, (0.5f - GetFloatKey("centerv")) * size.Y, 0f);
         var box = Matrix4x4.CreateScale(size) * Matrix4x4.CreateTranslation(center) * Owner.RigidTransform;
 
-        var color = Owner.KeyValues.ContainsKey("rendercolor") ? GetVector3Key("rendercolor") / byte.MaxValue : Vector3.One;
+        var color = Owner.KeyValues.GetColor32Property("rendercolor");
 
         decals.Add(decal, box, new Vector4(ColorSpace.SrgbGammaToLinear(color), 1f), permanent: true);
     }
@@ -84,5 +83,5 @@ internal sealed class OverlayHelper(IHelperOwner owner, HelperDeclaration declar
         context.PopTransform();
     }
 
-    private float GetSize(string key) => Owner.KeyValues.ContainsKey(key) ? GetFloatKey(key) : DefaultSize;
+    private float GetSize(string key) => GetFloatKey(key, DefaultSize);
 }

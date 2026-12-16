@@ -43,7 +43,9 @@ public class UIFontFilePackage
     /// <param name="filename">The file to open and read.</param>
     public void Read(string filename)
     {
-        var data = File.ReadAllBytes(filename);
+        using var fs = new FileStream(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var data = new byte[fs.Length];
+        fs.ReadExactly(data);
         Read(data);
     }
 
@@ -67,7 +69,6 @@ public class UIFontFilePackage
             pos += bytesRead;
 
             var fieldNumber = tag >> 3;
-            var wireType = tag & 0x7;
 
             switch (fieldNumber)
             {
@@ -84,12 +85,7 @@ public class UIFontFilePackage
                     pos += bytesRead;
 
                     var encryptedFile = ParseEncryptedFontFile(data.Slice(pos, length));
-                    if (encryptedFile != null)
-                    {
-                        var decryptedData = DecryptFontFile(encryptedFile);
-                        var fontFile = ParseFontFile(decryptedData);
-                        FontFiles.Add(fontFile);
-                    }
+                    FontFiles.Add(DecryptFontFile(encryptedFile));
                     pos += length;
                     break;
 
@@ -111,7 +107,6 @@ public class UIFontFilePackage
             pos += bytesRead;
 
             var fieldNumber = tag >> 3;
-            var wireType = tag & 0x7;
 
             switch (fieldNumber)
             {
@@ -146,10 +141,10 @@ public class UIFontFilePackage
         return result;
     }
 
-    private static byte[] ParseEncryptedFontFile(ReadOnlySpan<byte> data)
+    private static ReadOnlySpan<byte> ParseEncryptedFontFile(ReadOnlySpan<byte> data)
     {
         var pos = 0;
-        byte[]? encryptedContents = null;
+        Range? encryptedContents = null;
 
         while (pos < data.Length)
         {
@@ -157,14 +152,13 @@ public class UIFontFilePackage
             pos += bytesRead;
 
             var fieldNumber = tag >> 3;
-            var wireType = tag & 0x7;
 
             if (fieldNumber == 1) // encrypted_contents
             {
                 var length = (int)ReadVarint(data[pos..], out bytesRead);
                 pos += bytesRead;
 
-                encryptedContents = data.Slice(pos, length).ToArray();
+                encryptedContents = new Range(pos, pos + length);
                 pos += length;
             }
             else
@@ -173,9 +167,12 @@ public class UIFontFilePackage
             }
         }
 
-        ArgumentNullException.ThrowIfNull(encryptedContents);
+        if (encryptedContents is not { } contents)
+        {
+            throw new InvalidDataException("Encrypted font file has no contents");
+        }
 
-        return encryptedContents;
+        return data[contents];
     }
 
     private static ulong ReadVarint(ReadOnlySpan<byte> data, out int bytesRead)
@@ -200,7 +197,7 @@ public class UIFontFilePackage
     }
 
     // https://github.com/SteamRE/SteamKit/blob/8ba50d18ba7cc9c47dc1138c0ef25f517bb153c4/SteamKit2/SteamKit2/Util/CryptoHelper.cs
-    private static byte[] DecryptFontFile(ReadOnlySpan<byte> input)
+    private static FontFile DecryptFontFile(ReadOnlySpan<byte> input)
     {
         using var aes = Aes.Create();
         aes.BlockSize = 128;
@@ -211,6 +208,10 @@ public class UIFontFilePackage
         Span<byte> iv = stackalloc byte[16];
         aes.DecryptEcb(input[..iv.Length], iv, PaddingMode.None);
 
-        return aes.DecryptCbc(input[iv.Length..], iv, PaddingMode.PKCS7);
+        var ciphertext = input[iv.Length..];
+        using var decrypted = new RentedBuffer<byte>(ciphertext.Length);
+
+        var length = aes.DecryptCbc(ciphertext, iv, decrypted.Span, PaddingMode.PKCS7);
+        return ParseFontFile(decrypted.Span[..length]);
     }
 }

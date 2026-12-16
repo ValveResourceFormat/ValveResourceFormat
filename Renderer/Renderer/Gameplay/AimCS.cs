@@ -62,9 +62,6 @@ sealed partial class AimCSNode : PassthroughNode
     {
         base.InitializeInternal(ctx, initialTime);
 
-        weaponCategory = default;
-        weaponType = default;
-
         HorizontalAngleNode?.Initialize(ctx);
         VerticalAngleNode?.Initialize(ctx);
         WeaponCategoryNode?.Initialize(ctx);
@@ -154,7 +151,7 @@ sealed partial class AimCSNode : PassthroughNode
         {
             Yaw = Math.Clamp(ValveMath.AngleNormalize((HorizontalAngleNode?.GetValue(ctx) ?? 0f) * plantWeight), -89f, 89f),
             Pitch = Math.Clamp(ValveMath.AngleNormalize((VerticalAngleNode?.GetValue(ctx) ?? 0f) * plantWeight), -89f, 89f),
-            Crouch = Math.Clamp(CrouchWeightNode?.GetValue(ctx) ?? 0f, 0f, 1f),
+            Crouch = MathUtils.Saturate(CrouchWeightNode?.GetValue(ctx) ?? 0f),
             ActionWeight = actionBlend.GetWeight(),
             Drop = Math.Clamp(WeaponDropNode?.GetValue(ctx) ?? 0f, -10f, 10f),
             HandIKWeight = handIKBlend.GetWeight(),
@@ -286,7 +283,7 @@ sealed class AimCSSolver
         }
     }
 
-    // How the weapons of each category are aimed
+    // Aim Category and Weapon per weapon category name
     static readonly Dictionary<StringToken, (Category Category, Weapon Weapon)> WeaponCategories = new()
     {
         ["weapon_category_knife"] = (Category.Knife, Weapon.Other),
@@ -448,7 +445,7 @@ sealed class AimCSSolver
         };
 
         // Hands onto the weapon
-        var handIKWeight = Math.Clamp(p.HandIKWeight, 0f, 1f);
+        var handIKWeight = MathUtils.Saturate(p.HandIKWeight);
         if (handIKWeight > 0.001f)
         {
             if (s.LeftHandIK)
@@ -465,7 +462,7 @@ sealed class AimCSSolver
 
     void ApplyWeaponDrop(Parameters p, float pitch)
     {
-        var drop = p.Drop * (1f - MathUtils.Saturate(MathF.Abs(pitch) / 70f)) * Math.Clamp(1f - p.ActionWeight, 0f, 1f);
+        var drop = p.Drop * (1f - MathUtils.Saturate(MathF.Abs(pitch) / 70f)) * MathUtils.Saturate(1f - p.ActionWeight);
         if (MathF.Abs(drop) <= 0.001f)
         {
             return;
@@ -646,7 +643,7 @@ sealed class AimCSSolver
     // Offsets the weapon in its own axes when looking far up or down
     static Transform OffsetByPitch(Settings s, Transform pivot, Transform weaponModel, float pitch)
     {
-        static bool IsZero(Vector3 v) => MathF.Abs(v.X) <= 0.01f && MathF.Abs(v.Y) <= 0.01f && MathF.Abs(v.Z) <= 0.01f;
+        static bool IsZero(Vector3 v) => Vector3.LessThanOrEqualAll(Vector3.Abs(v), new Vector3(0.01f));
 
         if ((IsZero(s.OffsetLow) && IsZero(s.OffsetHigh)) || (s.OffsetPitchRange.X <= -90f && s.OffsetPitchRange.Y >= 90f))
         {

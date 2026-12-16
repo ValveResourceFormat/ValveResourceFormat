@@ -12,12 +12,12 @@ namespace ValveResourceFormat.Renderer.Entities;
 
 /// <summary>
 /// <c>info_particle_system</c>, and Dota's <c>dota_world_particle_system</c>: plays <c>effect_name</c> at
-/// the entity, with its control points bound to the entities the <c>cpointN</c> keys name and carrying
-/// their models.
+/// the entity, with the control points of the effect bound to the entities the <c>cpointN</c> keys name and
+/// given the models of those entities.
 /// </summary>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CParticleSystem">CParticleSystem</seealso>
 /// <seealso href="https://s2v.app/SchemaExplorer/dota2/client/C_DOTAWorldParticleSystem">C_DOTAWorldParticleSystem</seealso>
-public class InfoParticleSystem : BaseEntity
+public partial class InfoParticleSystem : BaseEntity
 {
     // At most this many cpointN_value keys are applied
     private const int MaxLiteralControlPointValues = 4;
@@ -131,7 +131,7 @@ public class InfoParticleSystem : BaseEntity
         {
             var value = KeyValues.GetStringProperty(ControlPointValueKeys[index]);
 
-            if (!string.IsNullOrEmpty(value) && EntityTransformHelper.TryParseVector3(value, out var position))
+            if (ValueParsing.TryParseVector3(value, out var position))
             {
                 effect.GetControlPoint(index).Position = position;
                 applied++;

@@ -45,7 +45,7 @@ namespace ValveResourceFormat.Renderer
             return delta;
         }
 
-        // Root motion is measured between the times the pose was sampled at, so whatever moves the pose moves it.
+        // Root motion is measured between consecutive pose sample times, so seeking contributes as well as playback.
         private float sampledTime;
         private bool hasSampledTime;
 
@@ -146,6 +146,7 @@ namespace ValveResourceFormat.Renderer
             Pose = pose;
             FrameCache = new(skeleton, flexControllers);
             BlendedFrame = new(skeleton, flexControllers);
+            LocalLayerFrame = new(skeleton, flexControllers);
             AdditiveFrame = new(skeleton, flexControllers);
         }
 
@@ -173,6 +174,10 @@ namespace ValveResourceFormat.Renderer
             if (!IsPaused && activeClip != null)
             {
                 UpdateClips(timeStep);
+            }
+            else if (activeClip != null)
+            {
+                UpdateDrivenClips();
             }
 
             AnimationFrame = GetFrame();

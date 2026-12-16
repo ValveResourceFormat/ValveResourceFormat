@@ -3,10 +3,10 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using ValveKeyValue;
 using ValveResourceFormat.Blocks;
 using ValveResourceFormat.IO.ContentFormats.DmxModel;
-using ValveResourceFormat.IO.ContentFormats.HalfEdgeMesh;
 using ValveResourceFormat.IO.ContentFormats.ValveMap;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
@@ -41,34 +41,15 @@ public sealed partial class MapExtract
 
     private readonly Dictionary<string, Vector2?> MaterialTextureSizes = [];
 
-    /// <summary>
-    /// Grouping key for projected overlay geometry: material, render order, tint and flags, everything a rebuilt
-    /// overlay carries besides its shape.
-    /// </summary>
-    private readonly record struct OverlayGroup(string Material, int RenderOrder, Vector4 Tint, ObjectTypeFlags Flags);
-
-    private const ObjectTypeFlags OverlayFlags = ObjectTypeFlags.DisabledInLowQuality | ObjectTypeFlags.RenderToCubemaps | ObjectTypeFlags.RenderWithDynamic | ObjectTypeFlags.NoShadows | ObjectTypeFlags.NeedsDynamicShadows;
-
-    // the projected geometry of every overlay of the map, one piece per compiled overlay mesh, welded together and
-    // split into the overlays at the end
-    private readonly Dictionary<OverlayGroup, List<(Vector3[] Positions, Vector2[] TexCoords, int[] Triangles)>> WorldOverlayGeometry = [];
-
-    // the overlays rebuilt linked to the geometry they were projected onto, used to find the meshes they were projected on
-    private readonly List<(CMapStaticOverlay Overlay, PolygonMesh Geometry)> OverlayReceivers = [];
-
-    // aggregate models whose fragments are instanced with transforms of their own; the fragments of every other
-    // aggregate keep the aggregate's world space geometry, recentred on their prop
-    private readonly HashSet<string> InstancedAggregateModels = [];
-
-    // units the generated physics surface materials span, declared in their vmat so Hammer projects them the same:
-    // their 128 texel texture at the density of the tool textures (64 texels over 8 units)
+    // units the generated physics surface materials span, declared in the vmat so Hammer projects their
+    // 64 texel texture at the density of the tool textures (64 texels over 16 units)
     private const int AutoPhysicsMaterialWorldMapping = 16;
 
     /// <summary>
     /// The texture size Hammer projects a material with, for faces that have no texture coordinates, in texels at
-    /// <see cref="TextureScale"/>: the units its WorldMappingWidth / WorldMappingHeight attributes
-    /// say the texture spans, else the size of its representative texture. Null when the material declares neither,
-    /// projecting it at the builder's default size.
+    /// <see cref="TextureScale"/>. It is the units the WorldMappingWidth / WorldMappingHeight attributes of the
+    /// material say the texture spans, else the size of the representative texture. Null when the material declares
+    /// neither, which projects it at the builder's default size.
     /// </summary>
     private Vector2? GetMaterialTextureSize(string materialName)
     {
@@ -117,7 +98,7 @@ public sealed partial class MapExtract
     }
 
     /// <summary>
-    /// What one Hammer mesh builder collects: the draw calls of one material with one tint and shadow mode. Geometry
+    /// Key of a Hammer mesh builder: the draw calls of one material with one tint and shadow mode. Geometry
     /// only welds within a material, and a Hammer mesh has a single tint and shadow mode.
     /// </summary>
     private readonly record struct HammerMeshGroup(string Material, Vector4 Tint, int DisableShadows);
@@ -147,11 +128,11 @@ public sealed partial class MapExtract
     private CMapSelectionSet? EntitiesSelectionSet;
 
     private List<CMapWorldLayer> WorldLayers { get; set; } = [];
-    private Dictionary<int, MapNode> UniqueNodeIds { get; set; } = [];
     private CMapRootElement MapDocument { get; set; } = [];
     private List<CMapRootElement> AdditionalMapDocuments { get; set; } = [];
 
     private readonly IFileLoader FileLoader;
+    private readonly IReadOnlyDictionary<uint, string> SurfacePropertyNames;
 
     // Units one texel spans on a face Hammer projects a texture onto, the game's Hammer default
     private readonly float TextureScale;
@@ -165,7 +146,12 @@ public sealed partial class MapExtract
     /// <summary>Gets the physics vertex matcher used for physics mesh processing.</summary>
     public PhysicsTriangleMatcher? PhysTriangleMatcher { get; private set; }
 
-    //these all seem to be roughly hammer meshes in cs2
+    /// <summary>
+    /// World node model of a map mesh cluster, named <c>n{node}_lr{layer}_c{cluster}_s_</c> or with <c>_d_</c> when dynamic.
+    /// </summary>
+    [GeneratedRegex(@"(?:^|/)(?:n|node)[0-9]+_lr[0-9]+_c[0-9]+_[sd]_")]
+    private static partial Regex WorldNodeMeshClusterRegex();
+
     private static bool SceneObjectShouldConvertToHammerMesh(string? modelName)
     {
         if (string.IsNullOrEmpty(modelName))
@@ -175,7 +161,8 @@ public sealed partial class MapExtract
 
         return modelName.Contains("_mesh_blocklight", StringComparison.Ordinal)
             || modelName.Contains("_mesh_overlay", StringComparison.Ordinal)
-            || modelName.Contains("_c0_", StringComparison.Ordinal);
+            || modelName.Contains("_mesh_base", StringComparison.Ordinal)
+            || WorldNodeMeshClusterRegex().IsMatch(modelName);
     }
 
     /// <summary>
@@ -184,18 +171,83 @@ public sealed partial class MapExtract
     private static readonly string[] FoliageAnimationStreams = ["PivotPaint", "FoliageAnimation"];
 
     /// <summary>
-    /// The draw calls of every mesh embedded in a model, each paired with the mesh it belongs to.
+    /// The referenced meshes loaded during the export by name, owned until <see cref="ToValveMap"/> finishes.
     /// </summary>
-    private static IEnumerable<(Mesh Mesh, KVObject DrawCall)> EnumerateDrawCalls(Model model)
+    private readonly Dictionary<string, Resource?> ReferenceMeshResources = [];
+
+    private readonly Dictionary<string, Material.VsInputSignature> MaterialInputSignatures = [];
+
+    /// <summary>
+    /// The render meshes of a model's most detailed LOD, embedded and referenced, in mesh index order.
+    /// </summary>
+    private List<(Mesh Mesh, int MeshIndex)> GetRenderMeshes(Model model)
     {
-        foreach (var embedded in model.GetEmbeddedMeshes())
+        var lod = model.LodInfo.LowestLevel;
+        var meshes = model.GetEmbeddedMeshesForLod(lod).Select(static embedded => (embedded.Mesh, embedded.MeshIndex)).ToList();
+
+        foreach (var reference in model.GetReferenceMeshNamesForLod(lod))
         {
-            foreach (var meshSceneObject in embedded.Mesh.Data.GetArray("m_sceneObjects"))
+            if (!ReferenceMeshResources.TryGetValue(reference.MeshName, out var meshResource))
             {
-                foreach (var drawCall in meshSceneObject.GetArray("m_drawCalls"))
-                {
-                    yield return (embedded.Mesh, drawCall);
-                }
+                meshResource = FileLoader.LoadFileCompiled(reference.MeshName);
+                ReferenceMeshResources.Add(reference.MeshName, meshResource);
+            }
+
+            if (meshResource?.DataBlock is Mesh mesh)
+            {
+                meshes.Add((mesh, reference.MeshIndex));
+            }
+        }
+
+        meshes.Sort(static (a, b) => a.MeshIndex.CompareTo(b.MeshIndex));
+        return meshes;
+    }
+
+    private Material.VsInputSignature GetMaterialInputSignature(string materialName)
+    {
+        if (!MaterialInputSignatures.TryGetValue(materialName, out var inputSignature))
+        {
+            inputSignature = Material.LoadInputSignature(FileLoader, materialName);
+            MaterialInputSignatures.Add(materialName, inputSignature);
+        }
+
+        return inputSignature;
+    }
+
+    /// <summary>
+    /// Converts a render mesh to a datamodel mesh with one submesh per draw call.
+    /// </summary>
+    private Datamodel.Datamodel ConvertRenderMesh(Mesh mesh, string name, List<(DmeDag Dag, KVObject DrawCall)> submeshDrawCalls)
+    {
+        foreach (var drawCall in EnumerateDrawCalls(mesh))
+        {
+            if (Mesh.GetMaterialName(drawCall) is { } materialName)
+            {
+                GetMaterialInputSignature(materialName);
+            }
+        }
+
+        return ModelExtract.ConvertMeshToDatamodelMesh(mesh, name, new ModelExtract.DatamodelRenderMeshExtractOptions
+        {
+            MaterialInputSignatures = MaterialInputSignatures,
+            SplitDrawCallsIntoSeparateSubmeshes = true,
+            SubmeshDrawCalls = submeshDrawCalls,
+        });
+    }
+
+    private static IEnumerable<KVObject> EnumerateDrawCalls(Mesh mesh)
+        => mesh.Data.GetArray("m_sceneObjects").SelectMany(static meshSceneObject => meshSceneObject.GetArray("m_drawCalls"));
+
+    /// <summary>
+    /// The draw calls of every render mesh of a model, each paired with the mesh it belongs to.
+    /// </summary>
+    private IEnumerable<(Mesh Mesh, KVObject DrawCall)> EnumerateDrawCalls(Model model)
+    {
+        foreach (var (mesh, _) in GetRenderMeshes(model))
+        {
+            foreach (var drawCall in EnumerateDrawCalls(mesh))
+            {
+                yield return (mesh, drawCall);
             }
         }
     }
@@ -205,8 +257,6 @@ public sealed partial class MapExtract
     /// </summary>
     private bool HasFoliageAnimationStreams(Model model)
     {
-        var inputSignatures = new Dictionary<string, Material.VsInputSignature>();
-
         foreach (var (mesh, drawCall) in EnumerateDrawCalls(model))
         {
             var materialName = Mesh.GetMaterialName(drawCall);
@@ -216,11 +266,7 @@ public sealed partial class MapExtract
                 continue;
             }
 
-            if (!inputSignatures.TryGetValue(materialName, out var inputSignature))
-            {
-                inputSignature = Material.LoadInputSignature(FileLoader, materialName);
-                inputSignatures.Add(materialName, inputSignature);
-            }
+            var inputSignature = GetMaterialInputSignature(materialName);
 
             foreach (var vertexBuffer in drawCall.GetArray("m_vertexBuffers"))
             {
@@ -240,7 +286,7 @@ public sealed partial class MapExtract
     }
 
     /// <summary>
-    /// Builds the Hammer vertex paint of one placed model from the vertex streams its world node binds to it,
+    /// Builds the Hammer vertex paint of one placed model from the vertex streams the world node binds to the model,
     /// or <see langword="null"/> when none of them can be carried over.
     /// </summary>
     private CDmExtraVertexData? GetExtraVertexData(string modelName, WorldNode.ExtraVertexStreamOverride[] streamOverrides, VBIB streams)
@@ -261,13 +307,13 @@ public sealed partial class MapExtract
 
         foreach (var streamOverride in streamOverrides)
         {
-            if (streamOverride.DrawCallIndex > int.MaxValue)
+            if (streamOverride.DrawCallIndex > int.MaxValue || streamOverride.IsVertexLighting)
             {
                 continue;
             }
 
             var stream = streams.VertexBuffers[streamOverride.BufferIndex];
-            var drawCall = FindEmbeddedDrawCall(model, streamOverride);
+            var drawCall = FindDrawCall(model, streamOverride);
 
             // Streams painted on an older version of the model no longer match its vertex count
             if (drawCall is null || drawCall.GetInt32Property("m_nVertexCount") != stream.ElementCount
@@ -276,11 +322,7 @@ public sealed partial class MapExtract
                 continue;
             }
 
-            if (!ExtraVertexStreamInputSignatures.TryGetValue(materialName, out var inputSignature))
-            {
-                inputSignature = Material.LoadInputSignature(FileLoader, materialName);
-                ExtraVertexStreamInputSignatures.Add(materialName, inputSignature);
-            }
+            var inputSignature = GetMaterialInputSignature(materialName);
 
             var extraStream = new CDmExtraVertexStream
             {
@@ -292,7 +334,7 @@ public sealed partial class MapExtract
 
             foreach (var attribute in stream.InputLayoutFields)
             {
-                // The material names what it reads from the slot the stream fills
+                // The input signature of the material names the semantic it reads from the slot the stream fills
                 var streamName = Material.FindD3DInputSignatureElement(inputSignature, attribute.SemanticName, attribute.SemanticIndex).Semantic;
 
                 if (string.IsNullOrEmpty(streamName))
@@ -312,18 +354,18 @@ public sealed partial class MapExtract
         return extraVertexData.ExtraStreams.Count > 0 ? extraVertexData : null;
     }
 
-    private static KVObject? FindEmbeddedDrawCall(Model model, WorldNode.ExtraVertexStreamOverride streamOverride)
+    private KVObject? FindDrawCall(Model model, WorldNode.ExtraVertexStreamOverride streamOverride)
     {
         var remaining = (int)streamOverride.DrawCallIndex;
 
-        foreach (var embeddedMesh in model.GetEmbeddedMeshes())
+        foreach (var (mesh, meshIndex) in GetRenderMeshes(model))
         {
-            if (embeddedMesh.MeshIndex != streamOverride.SubSceneObject)
+            if (meshIndex != streamOverride.SubSceneObject)
             {
                 continue;
             }
 
-            foreach (var meshSceneObject in embeddedMesh.Mesh.Data.GetArray("m_sceneObjects"))
+            foreach (var meshSceneObject in mesh.Data.GetArray("m_sceneObjects"))
             {
                 foreach (var drawCall in meshSceneObject.GetArray("m_drawCalls"))
                 {
@@ -340,11 +382,9 @@ public sealed partial class MapExtract
         return null;
     }
 
-    private readonly Dictionary<string, Material.VsInputSignature> ExtraVertexStreamInputSignatures = [];
-
     /// <summary>
-    /// The material that replaces every draw call of one placed model, which is all a prop can express in Hammer,
-    /// or <see langword="null"/> when its overrides differ or leave some draw calls alone.
+    /// The material that replaces every draw call of one placed model. A prop can express only this in Hammer.
+    /// <see langword="null"/> when the overrides differ or leave some draw calls alone.
     /// </summary>
     private string? GetWholeModelMaterialOverride(string modelName, WorldNode.MaterialOverride[] materialOverrides)
     {
@@ -389,7 +429,7 @@ public sealed partial class MapExtract
     {
         FileLoader = fileLoader ?? throw new ArgumentNullException(nameof(fileLoader), "A file loader must be provided to load the map's lumps");
         TextureScale = FileLoader.GameInfo.HammerTextureScale;
-        FileExtract.EnsurePopulatedStringToken(fileLoader);
+        SurfacePropertyNames = fileLoader.GetSurfacePropertyNames();
 
         switch (resource.ResourceType)
         {
@@ -544,6 +584,28 @@ public sealed partial class MapExtract
             FileName = GetMapOutputName(),
         };
 
+        AddAdditionalMapSubFiles(vmap);
+        AddSceneObjectFiles(vmap);
+        // Export all gathered vsnap files
+        AddSnapshotFiles(vmap);
+
+        foreach (var generatedMaterial in ProceduralPhysMaterialsToExtract)
+        {
+            var vmat = GeneratePhysicsTagMaterial(generatedMaterial.Name, generatedMaterial.SurfaceProperty);
+            vmap.AdditionalFiles.Add(vmat);
+        }
+
+        vmap.AdditionalFiles.AddRange(PreExportedFragments);
+        vmap.AdditionalFiles.AddRange(EntityModels);
+
+        // Add these files so they can be filtered out in folder extract
+        vmap.AdditionalFiles.AddRange(FolderExtractFilter.Select(r => new ContentFile { FileName = r }));
+
+        return vmap;
+    }
+
+    private void AddAdditionalMapSubFiles(ContentFile vmap)
+    {
         var part = 2;
         foreach (var additionalMap in AdditionalMapDocuments)
         {
@@ -561,7 +623,10 @@ public sealed partial class MapExtract
                 FileName = GetMapOutputName(part++),
             });
         }
+    }
 
+    private void AddSceneObjectFiles(ContentFile vmap)
+    {
         foreach (var sceneObjectResourceName in SceneObjectsToExtract)
         {
             var sceneObjectNameCompiled = sceneObjectResourceName + GameFileLoader.CompiledFileSuffix;
@@ -583,8 +648,10 @@ public sealed partial class MapExtract
             vmap.AdditionalFiles.Add(vmdl);
             FolderExtractFilter.Add(sceneObjectNameCompiled);
         }
+    }
 
-        // Export all gathered vsnap files
+    private void AddSnapshotFiles(ContentFile vmap)
+    {
         foreach (var snapshotName in SnapshotsToExtract)
         {
             using var snapshot = FileLoader.LoadFileCompiled(snapshotName);
@@ -596,20 +663,6 @@ public sealed partial class MapExtract
                 vmap.AdditionalFiles.Add(vsnap);
             }
         }
-
-        foreach (var generatedMaterial in ProceduralPhysMaterialsToExtract)
-        {
-            var vmat = GeneratePhysicsTagMaterial(generatedMaterial.Name, generatedMaterial.SurfaceProperty);
-            vmap.AdditionalFiles.Add(vmat);
-        }
-
-        vmap.AdditionalFiles.AddRange(PreExportedFragments);
-        vmap.AdditionalFiles.AddRange(EntityModels);
-
-        // Add these files so they can be filtered out in folder extract
-        vmap.AdditionalFiles.AddRange(FolderExtractFilter.Select(r => new ContentFile { FileName = r }));
-
-        return vmap;
     }
 
     private string GetMapOutputName(int part = 1)
@@ -627,6 +680,23 @@ public sealed partial class MapExtract
     /// </summary>
     public byte[] ToValveMap()
     {
+        try
+        {
+            return BuildValveMap();
+        }
+        finally
+        {
+            foreach (var meshResource in ReferenceMeshResources.Values)
+            {
+                meshResource?.Dispose();
+            }
+
+            ReferenceMeshResources.Clear();
+        }
+    }
+
+    private byte[] BuildValveMap()
+    {
         using var datamodel = new Datamodel.Datamodel("vmap", 29);
 
         datamodel.PrefixAttributes.Add("map_asset_references", AssetReferences);
@@ -641,9 +711,7 @@ public sealed partial class MapExtract
             var collisionAttributes = phys.CollisionAttributes;
             var worldPhysMeshes = phys.Parts[0].Shape.GetAllMeshes().Where(m => collisionAttributes[m.CollisionAttributeIndex].GetStringProperty("m_CollisionGroupString") == "Default");
 
-            PhysTriangleMatcher = new PhysicsTriangleMatcher(worldPhysMeshes.ToArray());
-
-            // TODO: physics spheres and capsules are ignored
+            PhysTriangleMatcher = new PhysicsTriangleMatcher([.. worldPhysMeshes]);
         }
 
         foreach (var worldNodeName in WorldNodeNames)
@@ -657,8 +725,6 @@ public sealed partial class MapExtract
                 HandleWorldNode((WorldNode)worldNode.DataBlock);
             }
         }
-
-        GenerateOverlays();
 
         // the hammer geometry of all world nodes is welded together here, then split back into objects
         var worldHammerMeshes = GenerateHammerMeshes(WorldHammerMeshBuilders);
@@ -707,8 +773,6 @@ public sealed partial class MapExtract
                 MapDocument.World.Children.Add(hammermesh);
             }
         }
-
-        ResolveOverlayProjectionTargets();
 
         using var stream = new MemoryStream();
 
@@ -856,54 +920,31 @@ public sealed partial class MapExtract
     /// <summary>
     /// Adds the render meshes of a model to builders, one per material and tint.
     /// </summary>
-    /// <param name="model">Model whose embedded meshes are added.</param>
+    /// <param name="model">Model whose render meshes are added.</param>
     /// <param name="resource">Resource the model came from.</param>
     /// <param name="transform">Transform applied to the geometry.</param>
-    /// <param name="drawCallTint">Tint (gamma space, 0-255, alpha in W) per draw call index, defaults to the draw call's own tint and alpha.</param>
-    /// <param name="drawCallShadows">Hammer <c>disableShadows</c> mode per draw call index, defaults to 0.</param>
+    /// <param name="drawCallTint">Tint (gamma space, 0-255, alpha in W) per draw call index over all render meshes of the model, in <see cref="EnumerateDrawCalls(Model)"/> order, defaults to the draw call's own tint and alpha.</param>
+    /// <param name="drawCallShadows">Hammer <c>disableShadows</c> mode per draw call index, indexed like <paramref name="drawCallTint"/>, defaults to 0.</param>
     /// <param name="builders">Builders to add to, created per material, tint and shadow mode as needed.</param>
     /// <returns>Number of draw calls added.</returns>
     private int AddRenderMeshToBuilders(Model model, Resource resource, Matrix4x4 transform, Func<int, Vector4>? drawCallTint, Func<int, int>? drawCallShadows, Dictionary<HammerMeshGroup, HammerMeshBuilder> builders)
     {
-        var modelExtract = new ModelExtract(resource, FileLoader);
-        modelExtract.GrabMaterialInputSignatures(resource);
-
         var drawCallCount = 0;
 
-        // TODO: reference meshes
-        foreach (var embedded in model.GetEmbeddedMeshes())
+        foreach (var (mesh, _) in GetRenderMeshes(model))
         {
             var submeshDrawCalls = new List<(DmeDag Dag, KVObject DrawCall)>();
-            var dmxOptions = new ModelExtract.DatamodelRenderMeshExtractOptions
-            {
-                MaterialInputSignatures = modelExtract.MaterialInputSignatures,
-                SplitDrawCallsIntoSeparateSubmeshes = true,
-                SubmeshDrawCalls = submeshDrawCalls,
-            };
+            using var dmxMesh = ConvertRenderMesh(mesh, Path.GetFileNameWithoutExtension(resource.FileName ?? "mesh"), submeshDrawCalls);
 
-            using var dmxMesh = ModelExtract.ConvertMeshToDatamodelMesh(embedded.Mesh, Path.GetFileNameWithoutExtension(resource.FileName ?? "mesh"), dmxOptions);
-
-            for (var drawCallIndex = 0; drawCallIndex < submeshDrawCalls.Count; drawCallIndex++)
+            foreach (var (dag, drawCall) in submeshDrawCalls)
             {
-                var (dag, drawCall) = submeshDrawCalls[drawCallIndex];
-                drawCallCount++;
+                var drawCallIndex = drawCallCount++;
 
                 var tint = drawCallTint?.Invoke(drawCallIndex) ?? GetDrawCallTint(drawCall);
                 var material = Mesh.GetMaterialName(drawCall) ?? string.Empty;
                 var group = new HammerMeshGroup(material, tint, drawCallShadows?.Invoke(drawCallIndex) ?? 0);
 
-                if (!builders.TryGetValue(group, out var builder))
-                {
-                    builder = new HammerMeshBuilder()
-                    {
-                        PhysicsTriangleMatcher = PhysTriangleMatcher,
-                        ProgressReporter = ProgressReporter,
-                        Untriangulate = true,
-                        TextureSizeProvider = GetMaterialTextureSize,
-                        DefaultTextureScale = TextureScale,
-                    };
-                    builders.Add(group, builder);
-                }
+                var builder = GetOrCreateHammerMeshBuilder(builders, group);
 
                 if (dag.Shape is DmeMesh meshShape)
                 {
@@ -913,6 +954,24 @@ public sealed partial class MapExtract
         }
 
         return drawCallCount;
+    }
+
+    private HammerMeshBuilder GetOrCreateHammerMeshBuilder(Dictionary<HammerMeshGroup, HammerMeshBuilder> builders, HammerMeshGroup group)
+    {
+        if (!builders.TryGetValue(group, out var builder))
+        {
+            builder = new HammerMeshBuilder()
+            {
+                PhysicsTriangleMatcher = PhysTriangleMatcher,
+                ProgressReporter = ProgressReporter,
+                Untriangulate = true,
+                TextureSizeProvider = GetMaterialTextureSize,
+                DefaultTextureScale = TextureScale,
+            };
+            builders.Add(group, builder);
+        }
+
+        return builder;
     }
 
     /// <summary>
@@ -951,7 +1010,7 @@ public sealed partial class MapExtract
     /// <summary>
     /// Converts the render meshes of one model into Hammer meshes, welded within the model and split into islands.
     /// </summary>
-    /// <param name="model">Model whose embedded meshes are converted.</param>
+    /// <param name="model">Model whose render meshes are converted.</param>
     /// <param name="resource">Resource the model came from.</param>
     /// <param name="entityClassname">Class of the entity the meshes belong to, null for world geometry.</param>
     /// <param name="transform">Transform applied to the geometry.</param>
@@ -1000,675 +1059,6 @@ public sealed partial class MapExtract
         return hammerMeshesToReturn;
     }
 
-    internal void AddOverlayGeometry(Model model, Resource resource, Matrix4x4 transform, KVObject sceneObject, ObjectTypeFlags objectFlags)
-    {
-        var modelExtract = new ModelExtract(resource, FileLoader);
-        modelExtract.GrabMaterialInputSignatures(resource);
-
-        foreach (var embedded in model.GetEmbeddedMeshes())
-        {
-            var submeshDrawCalls = new List<(DmeDag Dag, KVObject DrawCall)>();
-            var dmxOptions = new ModelExtract.DatamodelRenderMeshExtractOptions
-            {
-                MaterialInputSignatures = modelExtract.MaterialInputSignatures,
-                SplitDrawCallsIntoSeparateSubmeshes = true,
-                SubmeshDrawCalls = submeshDrawCalls,
-            };
-
-            using var dmxMesh = ModelExtract.ConvertMeshToDatamodelMesh(embedded.Mesh, Path.GetFileNameWithoutExtension(resource.FileName ?? "overlay"), dmxOptions);
-
-            foreach (var (dag, drawCall) in submeshDrawCalls)
-            {
-                if (dag.Shape is not DmeMesh shape)
-                {
-                    continue;
-                }
-
-                var material = Mesh.GetMaterialName(drawCall) ?? string.Empty;
-
-                var vertexData = (DmeVertexData)shape.BaseStates[0];
-                var positions = HammerMeshBuilder.GetElementArraySafe<Vector3>(vertexData, "position$0");
-                var texCoords = HammerMeshBuilder.GetElementArraySafe<Vector2>(vertexData, "texcoord$0");
-
-                if (positions is null || texCoords is null || positions.Count == 0 || texCoords.Count != positions.Count)
-                {
-                    continue;
-                }
-
-                var worldPositions = new Vector3[positions.Count];
-                for (var i = 0; i < worldPositions.Length; i++)
-                {
-                    worldPositions[i] = transform.IsIdentity ? positions[i] : Vector3.Transform(positions[i], transform);
-                }
-
-                // the triangles of every face set, faces fanned
-                var triangles = new List<int>();
-                var faceIndices = new List<int>(4);
-
-                foreach (var faceSet in shape.FaceSets.Cast<DmeFaceSet>())
-                {
-                    foreach (var index in faceSet.Faces)
-                    {
-                        if (index != -1)
-                        {
-                            faceIndices.Add(index);
-                            continue;
-                        }
-
-                        for (var i = 1; i + 1 < faceIndices.Count; i++)
-                        {
-                            triangles.Add(faceIndices[0]);
-                            triangles.Add(faceIndices[i]);
-                            triangles.Add(faceIndices[i + 1]);
-                        }
-
-                        faceIndices.Clear();
-                    }
-                }
-
-                var tintColor = sceneObject.GetSubCollection("m_vTintColor").ToVector4();
-                var renderOrder = sceneObject.GetInt32Property("m_nOverlayRenderOrder");
-                var group = new OverlayGroup(material, renderOrder, tintColor, objectFlags & OverlayFlags);
-
-                if (!WorldOverlayGeometry.TryGetValue(group, out var pieces))
-                {
-                    pieces = [];
-                    WorldOverlayGeometry.Add(group, pieces);
-                }
-
-                // the projected triangles with the decal's texture coordinates on their corners,
-                // one piece per compiled mesh: within one, whatever touches belongs together
-                pieces.Add((worldPositions, [.. texCoords], [.. triangles]));
-            }
-        }
-    }
-
-    /// <summary>
-    /// Rebuilds the map's overlays from the projected geometry collected by <see cref="AddOverlayGeometry"/>.
-    /// </summary>
-    private void GenerateOverlays()
-    {
-        var indices = new int[3];
-        var corners = new HammerMeshBuilder.Corner[3];
-
-        foreach (var (group, pieces) in WorldOverlayGeometry)
-        {
-            // stacked surfaces get their own decal copy, in another compiled mesh when they fall into different cells:
-            // drop hidden copies over the whole group at once, else they return as duplicate faces on the rebuilt overlays
-            var vertexCount = 0;
-            var indexCount = 0;
-
-            foreach (var piece in pieces)
-            {
-                vertexCount += piece.Positions.Length;
-                indexCount += piece.Triangles.Length;
-            }
-
-            var positions = new Vector3[vertexCount];
-            var texCoords = new Vector2[vertexCount];
-            var triangles = new int[indexCount];
-            var vertexOffset = 0;
-            var indexOffset = 0;
-
-            foreach (var piece in pieces)
-            {
-                piece.Positions.CopyTo(positions, vertexOffset);
-                piece.TexCoords.CopyTo(texCoords, vertexOffset);
-
-                for (var i = 0; i < piece.Triangles.Length; i++)
-                {
-                    triangles[indexOffset + i] = vertexOffset + piece.Triangles[i];
-                }
-
-                vertexOffset += piece.Positions.Length;
-                indexOffset += piece.Triangles.Length;
-            }
-
-            var dropped = HammerOverlayBuilder.RemoveStackedDuplicates(positions, texCoords, triangles);
-
-            // within one compiled mesh whatever touches belongs together, a multi face overlay included; across the
-            // compiled meshes only seams where the texture mapping continues join, that is where one overlay was cut
-            // by the compiler, while separate overlays of the same material that abut, or touch at a point, stay apart
-            var combined = new PolygonMesh();
-            var triangleOrdinal = 0;
-
-            foreach (var piece in pieces)
-            {
-                var builder = new HammerMeshBuilder { ProgressReporter = ProgressReporter, DefaultTextureScale = TextureScale };
-                var baseVertex = builder.AddVertices(piece.Positions);
-
-                for (var t = 0; t + 2 < piece.Triangles.Length; t += 3, triangleOrdinal++)
-                {
-                    if (dropped[triangleOrdinal])
-                    {
-                        continue;
-                    }
-
-                    for (var i = 0; i < 3; i++)
-                    {
-                        indices[i] = baseVertex + piece.Triangles[t + i];
-                        corners[i] = new HammerMeshBuilder.Corner(TexCoord: piece.TexCoords[piece.Triangles[t + i]]);
-                    }
-
-                    builder.AddFace(indices, group.Material, corners);
-                }
-
-                foreach (var welded in builder.Mesh.RemergeDrawCalls(HammerMeshWeldDistance))
-                {
-                    combined.MergeMesh(welded, out _, out _, out _);
-                }
-            }
-
-            foreach (var geometry in combined.RemergeDrawCalls(HammerMeshWeldDistance, (hEdge, hPartner) => combined.TextureCoordinatesContinueAcross(hEdge, hPartner), mergeVertices: false))
-            {
-                var overlay = HammerOverlayBuilder.FromProjectedMesh(geometry, group.Material, GetMaterialTextureSize);
-                if (overlay is null)
-                {
-                    continue;
-                }
-
-                // the geometry tells which meshes the overlay projects onto, once those exist
-                OverlayReceivers.Add((overlay, geometry));
-
-                overlay.RenderOrder = group.RenderOrder;
-
-                if (group.Tint != Vector4.Zero)
-                {
-                    overlay.TintColor = ConvertToColor32(group.Tint * 255f);
-                }
-
-                overlay.DisabledInLowQuality = group.Flags.HasFlag(ObjectTypeFlags.DisabledInLowQuality);
-                overlay.RenderToCubemaps = group.Flags.HasFlag(ObjectTypeFlags.RenderToCubemaps);
-                overlay.RenderWithDynamic = group.Flags.HasFlag(ObjectTypeFlags.RenderWithDynamic);
-                overlay.DisableShadows = DisableShadowsFromFlags(group.Flags);
-
-                MapDocument.World.Children.Add(overlay);
-                OverlaysSelectionSet?.ObjectSelection.SelectedObjects.Add(overlay);
-            }
-        }
-    }
-
-    /// <summary>
-    /// Points each rebuilt overlay at the meshes it was compiled onto, in practice we need to mathc overlapping triangles similarly to
-    /// PhysicsTriangleMatcher.
-    /// </summary>
-    private void ResolveOverlayProjectionTargets()
-    {
-        if (OverlayReceivers.Count == 0)
-        {
-            return;
-        }
-
-        // what an overlay can land on: rendered geometry and props, not physics and not other overlays
-        var candidates = new List<CMapMesh>();
-        var props = new List<CMapEntity>();
-        var maxNodeId = 0;
-
-        void Collect(MapNode node)
-        {
-            maxNodeId = Math.Max(maxNodeId, node.NodeID);
-
-            if (node is CMapMesh mesh && node is not CMapStaticOverlay && !IsPhysicsMesh(mesh))
-            {
-                candidates.Add(mesh);
-            }
-            else if (node is CMapEntity entity
-                && entity.EntityProperties.ContainsKey("classname") && entity.EntityProperties["classname"] as string == "prop_static"
-                && entity.EntityProperties.ContainsKey("model"))
-            {
-                props.Add(entity);
-            }
-
-            foreach (var child in node.Children.OfType<MapNode>())
-            {
-                Collect(child);
-            }
-        }
-
-        Collect(MapDocument.World);
-
-        foreach (var mesh in candidates)
-        {
-            if (mesh.NodeID == 0)
-            {
-                mesh.NodeID = ++maxNodeId;
-            }
-        }
-
-        foreach (var prop in props)
-        {
-            if (prop.NodeID == 0)
-            {
-                prop.NodeID = ++maxNodeId;
-            }
-        }
-
-        // every candidate face in world space, in a grid for lookup by position
-        const float PlaneDistance = 0.25f;
-        const float CellSize = 64f;
-
-        // what a matched face targets: a mesh targets itself, a face of an aggregate targets every fragment prop of
-        // the aggregate instance, a face cannot tell which fragment it belongs to
-        var targetSets = new List<int[]>();
-
-        var faces = new List<(int TargetSet, Vector3[] Corners, Vector3 Normal, float Offset)>();
-        var grid = new Dictionary<(int X, int Y, int Z), List<int>>();
-
-        // A face spanning many cells, such as a skybox backdrop, would need a list in each of them and can run out of
-        // memory, so those few faces are checked against every overlay triangle instead
-        const long MaxCellsPerFace = 4096;
-        var largeFaces = new List<int>();
-
-        static (int X, int Y, int Z) Cell(Vector3 position)
-            => ((int)MathF.Floor(position.X / CellSize), (int)MathF.Floor(position.Y / CellSize), (int)MathF.Floor(position.Z / CellSize));
-
-        void InsertFace(int targetSet, Vector3[] corners)
-        {
-            // Newell normal and bounds
-            var normal = Vector3.Zero;
-            var min = new Vector3(float.MaxValue);
-            var max = new Vector3(float.MinValue);
-
-            for (var i = 0; i < corners.Length; i++)
-            {
-                var current = corners[i];
-                var next = corners[(i + 1) % corners.Length];
-                normal += new Vector3((current.Y - next.Y) * (current.Z + next.Z), (current.Z - next.Z) * (current.X + next.X), (current.X - next.X) * (current.Y + next.Y));
-                min = Vector3.Min(min, current);
-                max = Vector3.Max(max, current);
-            }
-
-            if (normal.LengthSquared() < 1e-10f)
-            {
-                return;
-            }
-
-            normal = Vector3.Normalize(normal);
-            var faceIndex = faces.Count;
-            faces.Add((targetSet, corners, normal, Vector3.Dot(normal, corners[0])));
-
-            var (minX, minY, minZ) = Cell(min - new Vector3(PlaneDistance));
-            var (maxX, maxY, maxZ) = Cell(max + new Vector3(PlaneDistance));
-
-            var cellCount = ((long)maxX - minX + 1) * ((long)maxY - minY + 1) * ((long)maxZ - minZ + 1);
-
-            if (cellCount > MaxCellsPerFace)
-            {
-                largeFaces.Add(faceIndex);
-                return;
-            }
-
-            for (var x = minX; x <= maxX; x++)
-            {
-                for (var y = minY; y <= maxY; y++)
-                {
-                    for (var z = minZ; z <= maxZ; z++)
-                    {
-                        if (!grid.TryGetValue((x, y, z), out var cellFaces))
-                        {
-                            cellFaces = [];
-                            grid.Add((x, y, z), cellFaces);
-                        }
-
-                        cellFaces.Add(faceIndex);
-                    }
-                }
-            }
-        }
-
-        foreach (var mesh in candidates)
-        {
-            var positions = mesh.MeshData.VertexData.Streams.OfType<CDmePolygonMeshDataStream>().FirstOrDefault(s => s.Name == "position:0")?.Data as Datamodel.Array<Vector3>;
-            if (positions is null)
-            {
-                continue;
-            }
-
-            var meshTargetSet = targetSets.Count;
-            targetSets.Add([mesh.NodeID]);
-
-            var angles = mesh.Angles;
-            var transform = Matrix4x4.CreateScale(mesh.Scales)
-                * Matrix4x4.CreateFromQuaternion(EntityTransformHelper.EulerAnglesToQuaternion(new Vector3(angles.Pitch, angles.Yaw, angles.Roll)))
-                * Matrix4x4.CreateTranslation(mesh.Origin);
-
-            var meshData = mesh.MeshData;
-            var corners = new List<Vector3>();
-
-            for (var faceIndex = 0; faceIndex < meshData.FaceEdgeIndices.Count; faceIndex++)
-            {
-                corners.Clear();
-
-                var firstEdge = meshData.FaceEdgeIndices[faceIndex];
-                var edge = firstEdge;
-                do
-                {
-                    corners.Add(Vector3.Transform(positions[meshData.VertexDataIndices[meshData.EdgeVertexIndices[edge]]], transform));
-                    edge = meshData.EdgeNextIndices[edge];
-                }
-                while (edge != firstEdge && corners.Count < 1024);
-
-                if (corners.Count < 3)
-                {
-                    continue;
-                }
-
-                InsertFace(meshTargetSet, [.. corners]);
-            }
-        }
-
-        // only the props near some overlay's receivers are worth loading and matching
-        const float CoarseCellSize = 1024f;
-
-        static (int X, int Y, int Z) CoarseCell(Vector3 position)
-            => ((int)MathF.Floor(position.X / CoarseCellSize), (int)MathF.Floor(position.Y / CoarseCellSize), (int)MathF.Floor(position.Z / CoarseCellSize));
-
-        var coarse = new HashSet<(int X, int Y, int Z)>();
-
-        foreach (var (_, geometry) in OverlayReceivers)
-        {
-            foreach (var hVertex in geometry.VertexHandles)
-            {
-                coarse.Add(CoarseCell(geometry.Positions[hVertex]));
-            }
-        }
-
-        bool NearOverlays(Vector3 position)
-        {
-            var (cx, cy, cz) = CoarseCell(position);
-
-            for (var x = cx - 1; x <= cx + 1; x++)
-            {
-                for (var y = cy - 1; y <= cy + 1; y++)
-                {
-                    for (var z = cz - 1; z <= cz + 1; z++)
-                    {
-                        if (coarse.Contains((x, y, z)))
-                        {
-                            return true;
-                        }
-                    }
-                }
-            }
-
-            return false;
-        }
-
-        // the fragment props of one aggregate reference the per draw call models this extract generates, which don't
-        // exist in the compiled map: their geometry is one draw call of the aggregate's own model, its name is theirs
-        // without the draw suffix and the suffix is the draw call's index. Every fragment carries a transform of its
-        // own, so each prop places just its draw call's triangles; an ordinary prop places its whole model
-        static string StripDrawSuffix(string modelName, out int drawCall)
-        {
-            drawCall = -1;
-
-            if (!modelName.Contains("_agg_", StringComparison.Ordinal))
-            {
-                return modelName;
-            }
-
-            var suffix = modelName.LastIndexOf("_draw", StringComparison.Ordinal);
-
-            if (suffix < 0 || !modelName.EndsWith(".vmdl", StringComparison.Ordinal)
-                || !int.TryParse(modelName.AsSpan(suffix + "_draw".Length, modelName.Length - suffix - "_draw".Length - ".vmdl".Length), out drawCall))
-            {
-                drawCall = -1;
-                return modelName;
-            }
-
-            return string.Concat(modelName.AsSpan(0, suffix), ".vmdl");
-        }
-
-        // the render triangles of each prop model, in model space with the range of each draw call, loaded once per model
-        var modelTriangles = new Dictionary<string, (Vector3[] Positions, int[] Triangles, List<(int Start, int Length)> DrawCalls)?>();
-
-        foreach (var prop in props)
-        {
-            if (!NearOverlays(prop.Origin))
-            {
-                continue;
-            }
-
-            var loadName = StripDrawSuffix((string)prop.EntityProperties["model"]!, out var drawCall);
-
-            if (!modelTriangles.TryGetValue(loadName, out var data))
-            {
-                data = LoadModelTriangles(loadName);
-                modelTriangles[loadName] = data;
-            }
-
-            if (data is not { } propModel)
-            {
-                continue;
-            }
-
-            var (start, length) = drawCall >= 0 && drawCall < propModel.DrawCalls.Count
-                ? propModel.DrawCalls[drawCall]
-                : (0, propModel.Triangles.Length);
-
-            var propAngles = prop.Angles;
-            var propTransform = Matrix4x4.CreateScale(prop.Scales)
-                * Matrix4x4.CreateFromQuaternion(EntityTransformHelper.EulerAnglesToQuaternion(new Vector3(propAngles.Pitch, propAngles.Yaw, propAngles.Roll)))
-                * Matrix4x4.CreateTranslation(prop.Origin);
-
-            // a recentred fragment's geometry is already in world space in the aggregate, its origin is only the
-            // recentring, while an instanced fragment's geometry is local to its transform
-            if (drawCall >= 0 && !InstancedAggregateModels.Contains(loadName))
-            {
-                propTransform = Matrix4x4.Identity;
-            }
-
-            var propTargetSet = targetSets.Count;
-            targetSets.Add([prop.NodeID]);
-
-            for (var t = start; t + 2 < start + length; t += 3)
-            {
-                var a = Vector3.Transform(propModel.Positions[propModel.Triangles[t]], propTransform);
-
-                if (!NearOverlays(a))
-                {
-                    continue;
-                }
-
-                var b = Vector3.Transform(propModel.Positions[propModel.Triangles[t + 1]], propTransform);
-                var c = Vector3.Transform(propModel.Positions[propModel.Triangles[t + 2]], propTransform);
-                InsertFace(propTargetSet, [a, b, c]);
-            }
-        }
-
-        void MatchFace(int faceIndex, Vector3 centre, Vector3 triangleNormal, SortedSet<int> targets)
-        {
-            var (targetSet, corners, normal, offset) = faces[faceIndex];
-
-            if (targets.Contains(targetSets[targetSet][0])
-             || Vector3.Dot(normal, triangleNormal) < 0.9f
-             || MathF.Abs(Vector3.Dot(normal, centre) - offset) > PlaneDistance
-             || !PointInFace(centre, corners, normal, PlaneDistance))
-            {
-                return;
-            }
-
-            foreach (var nodeId in targetSets[targetSet])
-            {
-                targets.Add(nodeId);
-            }
-        }
-
-        foreach (var (overlay, geometry) in OverlayReceivers)
-        {
-            var targets = new SortedSet<int>();
-
-            foreach (var hFace in geometry.FaceHandles)
-            {
-                // the projected faces are triangles
-                var hEdge = hFace.Edge;
-                var a = geometry.Positions[hEdge.Vertex];
-                hEdge = hEdge.NextEdge;
-                var b = geometry.Positions[hEdge.Vertex];
-                hEdge = hEdge.NextEdge;
-                var c = geometry.Positions[hEdge.Vertex];
-                var centre = (a + b + c) / 3f;
-                var triangleNormal = MathUtils.TriangleCross(a, b, c);
-
-                if (triangleNormal.LengthSquared() < 1e-10f)
-                {
-                    continue;
-                }
-
-                triangleNormal = Vector3.Normalize(triangleNormal);
-
-                if (grid.TryGetValue(Cell(centre), out var cellFaces))
-                {
-                    foreach (var faceIndex in cellFaces)
-                    {
-                        MatchFace(faceIndex, centre, triangleNormal, targets);
-                    }
-                }
-
-                foreach (var faceIndex in largeFaces)
-                {
-                    MatchFace(faceIndex, centre, triangleNormal, targets);
-                }
-            }
-
-            // the targets only count in the target objects projection mode, everything else stays at project on all
-            if (targets.Count > 0)
-            {
-                overlay.ProjectionTargets.AddRange(targets);
-                overlay.ProjectionMode = 3;
-            }
-        }
-
-        // the render triangles of a prop model at its first lod, in model space
-        (Vector3[] Positions, int[] Triangles, List<(int Start, int Length)> DrawCalls)? LoadModelTriangles(string modelName)
-        {
-            using var modelResource = FileLoader.LoadFileCompiled(modelName);
-            if (modelResource?.DataBlock is not Model propModel)
-            {
-                return null;
-            }
-
-            var positions = new List<Vector3>();
-            var triangles = new List<int>();
-            var drawCalls = new List<(int Start, int Length)>();
-
-            // straight out of the vertex and index buffers, converting these models properly is far too slow for
-            // what is only a triangle lookup
-            void AddMesh(Mesh propMesh)
-            {
-                var vbib = propMesh.VBIB;
-                var bufferStarts = new Dictionary<int, int>();
-
-                foreach (var sceneObject in propMesh.Data.GetArray("m_sceneObjects"))
-                {
-                    foreach (var drawCall in sceneObject.GetArray("m_drawCalls"))
-                    {
-                        // every draw call gets a range, even an empty one, its index is how fragment props find theirs
-                        var rangeStart = triangles.Count;
-                        drawCalls.Add((rangeStart, 0));
-
-                        var vertexBufferIndex = drawCall.GetArray("m_vertexBuffers")[0].GetInt32Property("m_hBuffer");
-
-                        if (!bufferStarts.TryGetValue(vertexBufferIndex, out var bufferStart))
-                        {
-                            var vertexBuffer = vbib.VertexBuffers[vertexBufferIndex];
-                            var positionAttribute = vertexBuffer.InputLayoutFields.FirstOrDefault(a => a.SemanticName == "POSITION");
-
-                            if (positionAttribute.SemanticName != "POSITION")
-                            {
-                                bufferStarts[vertexBufferIndex] = -1;
-                                continue;
-                            }
-
-                            bufferStart = positions.Count;
-                            bufferStarts[vertexBufferIndex] = bufferStart;
-                            positions.AddRange(VBIB.GetVector3AttributeArray(vertexBuffer, positionAttribute));
-                        }
-
-                        if (bufferStart < 0)
-                        {
-                            continue;
-                        }
-
-                        var indexBuffer = vbib.IndexBuffers[drawCall.GetSubCollection("m_indexBuffer").GetInt32Property("m_hBuffer")];
-                        var indices = GltfModelExporter.ReadIndices(indexBuffer, drawCall.GetInt32Property("m_nStartIndex"), drawCall.GetInt32Property("m_nIndexCount"), drawCall.GetInt32Property("m_nBaseVertex"));
-
-                        foreach (var index in indices)
-                        {
-                            triangles.Add(bufferStart + index);
-                        }
-
-                        drawCalls[^1] = (rangeStart, triangles.Count - rangeStart);
-                    }
-                }
-            }
-
-            foreach (var embedded in propModel.GetEmbeddedMeshes())
-            {
-                if ((embedded.LodMask & 1) != 0)
-                {
-                    AddMesh(embedded.Mesh);
-                }
-            }
-
-            foreach (var reference in propModel.GetReferenceMeshNamesAndLoD())
-            {
-                if ((reference.LodMask & 1) == 0)
-                {
-                    continue;
-                }
-
-                using var meshResource = FileLoader.LoadFileCompiled(reference.MeshName);
-                if (meshResource?.DataBlock is not Mesh referenceMesh)
-                {
-                    continue;
-                }
-
-                propModel.SetExternalMeshData(referenceMesh);
-                AddMesh(referenceMesh);
-            }
-
-            return positions.Count > 0 ? (positions.ToArray(), triangles.ToArray(), drawCalls) : null;
-        }
-
-        static bool IsPhysicsMesh(CMapMesh mesh)
-            => mesh.MeshData.Materials.Count > 0 && mesh.MeshData.Materials.All(m =>
-                m.Contains("/_vrf/physics_surfaces/", StringComparison.Ordinal) || m.StartsWith("materials/tools/", StringComparison.Ordinal));
-
-        // inside the polygon in the plane, or within the tolerance of one of its edges
-        static bool PointInFace(Vector3 point, Vector3[] corners, Vector3 normal, float tolerance)
-        {
-            var absNormal = Vector3.Abs(normal);
-            var (u, v) = absNormal.X >= absNormal.Y && absNormal.X >= absNormal.Z ? (1, 2) : absNormal.Y >= absNormal.Z ? (0, 2) : (0, 1);
-
-            var inside = false;
-            var pu = point[u];
-            var pv = point[v];
-
-            for (int i = 0, j = corners.Length - 1; i < corners.Length; j = i++)
-            {
-                var ci = corners[i];
-                var cj = corners[j];
-
-                if ((ci[v] > pv) != (cj[v] > pv) && pu < (cj[u] - ci[u]) * (pv - ci[v]) / (cj[v] - ci[v]) + ci[u])
-                {
-                    inside = !inside;
-                }
-
-                // distance to the edge
-                var edge = cj - ci;
-                var along = MathUtils.Saturate(Vector3.Dot(point - ci, edge) / MathF.Max(edge.LengthSquared(), 1e-12f));
-
-                if (Vector3.Distance(point, ci + edge * along) <= tolerance)
-                {
-                    return true;
-                }
-            }
-
-            return inside;
-        }
-    }
-
     /// <summary>
     /// Tint of a draw call in gamma space, 0-255, with its alpha in W. The compiler stores it as (tint / 255) to the
     /// power of 2.2.
@@ -1690,7 +1080,7 @@ public sealed partial class MapExtract
     /// <summary>
     /// The tint every draw call of a model shares, or <see langword="null"/> when they differ.
     /// </summary>
-    private static Vector4? GetUniformDrawCallTint(Model model)
+    private Vector4? GetUniformDrawCallTint(Model model)
     {
         Vector4? uniformTint = null;
 
@@ -1720,7 +1110,7 @@ public sealed partial class MapExtract
             return new Vector4(255f);
         }
 
-        KVObject tint = fragment.GetSubCollection("m_vTintColor");
+        var tint = fragment.GetSubCollection("m_vTintColor");
 
         return tint.Count > 3 ? tint.ToVector4() : new Vector4(tint.ToVector3(), 255f);
     }
@@ -1736,17 +1126,25 @@ public sealed partial class MapExtract
         for (var i = 0; i < phys.Parts.Length; i++)
         {
             var shape = phys.Parts[i].Shape;
-            var hulls = shape.GetAllHulls().ToArray();
+            Action<HammerMeshBuilder>[] convexShapes =
+            [
+                .. shape.GetAllHulls().Select(hull => (Action<HammerMeshBuilder>)(builder =>
+                    builder.AddPhysHull(hull, phys, GetAndExportAutoPhysicsMaterialName, transform, materialOverride))),
+                .. shape.GetAllSpheres().Select(sphere => (Action<HammerMeshBuilder>)(builder =>
+                    builder.AddPhysSphere(sphere, phys, GetAndExportAutoPhysicsMaterialName, transform, materialOverride))),
+                .. shape.GetAllCapsules().Select(capsule => (Action<HammerMeshBuilder>)(builder =>
+                    builder.AddPhysCapsule(capsule, phys, GetAndExportAutoPhysicsMaterialName, transform, materialOverride))),
+            ];
             var meshes = shape.GetAllMeshes().ToArray();
 
             var hullsSelectionSet = new CMapSelectionSet
             {
-                SelectionSetName = "physics shape (" + hulls.Length + " hulls)"
+                SelectionSetName = "physics shape (" + convexShapes.Length + " hulls)"
             };
 
             var hullsEntitySelectionSet = new CMapSelectionSet
             {
-                SelectionSetName = "physics hull entity " + entityClassname + " (reconstructed from " + hulls.Length + (hulls.Length > 1 ? " hulls)" : " hull)")
+                SelectionSetName = "physics hull entity " + entityClassname + " (reconstructed from " + convexShapes.Length + (convexShapes.Length > 1 ? " hulls)" : " hull)")
             };
 
             var meshesSelectionSet = new CMapSelectionSet
@@ -1759,10 +1157,10 @@ public sealed partial class MapExtract
                 SelectionSetName = "physics mesh entity " + entityClassname + " (reconstructed from " + meshes.Length + (meshes.Length > 1 ? " meshes)" : " mesh)")
             };
 
-            foreach (var hull in hulls)
+            foreach (var addConvexShape in convexShapes)
             {
-                var hammerMeshBuilder = new HammerMeshBuilder { Untriangulate = true, TextureSizeProvider = GetMaterialTextureSize, DefaultTextureScale = TextureScale };
-                hammerMeshBuilder.AddPhysHull(hull, phys, GetAndExportAutoPhysicsMaterialName, transform, materialOverride);
+                var hammerMeshBuilder = new HammerMeshBuilder { Untriangulate = true, TextureSizeProvider = GetMaterialTextureSize, DefaultTextureScale = TextureScale, SurfacePropertyNames = SurfacePropertyNames };
+                addConvexShape(hammerMeshBuilder);
                 var meshData = hammerMeshBuilder.GenerateMesh();
 
                 if (meshData.FaceEdgeIndices.Count == 0)
@@ -1784,9 +1182,9 @@ public sealed partial class MapExtract
                 cMapMeshesToReturn.Add(hammerMesh);
             }
 
-            // physics meshes are welded together and split by connectivity like the render geometry is, however
-            // material doesnt matter and neither does tint
-            var physicsMeshBuilder = new HammerMeshBuilder { Untriangulate = true, TextureSizeProvider = GetMaterialTextureSize, DefaultTextureScale = TextureScale };
+            // physics meshes are welded together and split by connectivity like the render geometry,
+            // regardless of material and tint
+            var physicsMeshBuilder = new HammerMeshBuilder { Untriangulate = true, TextureSizeProvider = GetMaterialTextureSize, DefaultTextureScale = TextureScale, SurfacePropertyNames = SurfacePropertyNames };
 
             foreach (var mesh in meshes)
             {
@@ -1812,7 +1210,7 @@ public sealed partial class MapExtract
                 }
             }
 
-            if (hulls.Length != 0)
+            if (convexShapes.Length != 0)
             {
                 if (string.IsNullOrEmpty(entityClassname))
                 {
@@ -1843,13 +1241,58 @@ public sealed partial class MapExtract
     static Datamodel.Color ConvertToColor32(Vector4 tint)
     {
         var rounded = Vector4.Clamp(Vector4.Round(tint), Vector4.Zero, new Vector4(255f));
-        Span<byte> color32 = stackalloc byte[] { (byte)rounded.X, (byte)rounded.Y, (byte)rounded.Z, (byte)rounded.W };
+        Span<byte> color32 = [(byte)rounded.X, (byte)rounded.Y, (byte)rounded.Z, (byte)rounded.W];
         return Datamodel.Color.FromBytes(color32);
     }
 
     private void HandleWorldNode(WorldNode node)
     {
-        var layerNames = node.LayerNames;
+        var layerNodes = CreateWorldLayerNodes(node.LayerNames);
+
+        var extraVertexStreamOverrides = node.ExtraVertexStreamOverrides.ToLookup(static streamOverride => streamOverride.SceneObjectIndex);
+        var extraVertexStreams = node.GetExtraVertexStreams();
+        var materialOverrides = node.MaterialOverrides.ToLookup(static materialOverride => materialOverride.SceneObjectIndex);
+        var overrides = new SceneObjectOverrides(extraVertexStreamOverrides, extraVertexStreams, materialOverrides);
+
+        var sceneObjects = node.SceneObjects;
+        var sceneObjectLayerIndices = node.SceneObjectLayerIndices;
+        for (var i = 0; i < sceneObjects.Count; i++)
+        {
+            var sceneObject = sceneObjects[i];
+            var layerIndex = (int)(sceneObjectLayerIndices?[i] ?? -1);
+            ProcessSceneObject(sceneObject, i, layerIndex, layerNodes, overrides);
+        }
+
+        foreach (var aggregateSceneObject in node.AggregateSceneObjects)
+        {
+            var layerIndex = aggregateSceneObject.GetInt32Property("m_nLayer");
+            ProcessAggregate(aggregateSceneObject, layerIndex, layerNodes);
+        }
+
+        var clutterGroups = new Dictionary<int, CMapGroup>();
+
+        foreach (var clutterSceneObject in node.ClutterSceneObjects)
+        {
+            var clutter = new WorldNode.ClutterSceneObject(clutterSceneObject);
+
+            if (!clutterGroups.TryGetValue(clutter.Layer, out var clutterGroup))
+            {
+                clutterGroup = new CMapGroup { Name = "clutter" };
+                GetWorldLayerNode(clutter.Layer, layerNodes).Children.Add(clutterGroup);
+                clutterGroups.Add(clutter.Layer, clutterGroup);
+            }
+
+            AddClutter(clutter, clutterGroup);
+        }
+    }
+
+    private readonly record struct SceneObjectOverrides(
+        ILookup<uint, WorldNode.ExtraVertexStreamOverride> ExtraVertexStreamOverrides,
+        VBIB ExtraVertexStreams,
+        ILookup<uint, WorldNode.MaterialOverride> MaterialOverrides);
+
+    private List<MapNode> CreateWorldLayerNodes(IReadOnlyList<string> layerNames)
+    {
         var layerNodes = new List<MapNode>(layerNames.Count);
         foreach (var layerName in layerNames)
         {
@@ -1865,411 +1308,415 @@ public sealed partial class MapExtract
             MapDocument.World.Children.Add(layer);
         }
 
-        MapNode GetWorldLayerNode(int layerIndex, List<MapNode> layerNodes)
-        {
-            if (layerIndex > -1)
-            {
-                return layerNodes[layerIndex];
-            }
+        return layerNodes;
+    }
 
-            return MapDocument.World;
+    private MapNode GetWorldLayerNode(int layerIndex, List<MapNode> layerNodes)
+    {
+        if (layerIndex > -1)
+        {
+            return layerNodes[layerIndex];
         }
 
-        void AddChildMaybeGrouped(MapNode node, MapNode child, string? selectionSetName)
-        {
-            node.Children.Add(child);
+        return MapDocument.World;
+    }
 
-            if (!string.IsNullOrEmpty(selectionSetName))
+    private void AddChildMaybeGrouped(MapNode node, MapNode child, string? selectionSetName)
+    {
+        node.Children.Add(child);
+
+        if (!string.IsNullOrEmpty(selectionSetName))
+        {
+            if (S2VSelectionSet is not null)
             {
-                if (S2VSelectionSet is not null)
+                var selectionSet = (CMapSelectionSet?)S2VSelectionSet.Children
+                .FirstOrDefault(set => ((CMapSelectionSet)set).SelectionSetName == selectionSetName);
+
+                if (selectionSet is null)
                 {
-                    var selectionSet = (CMapSelectionSet?)S2VSelectionSet.Children
-                    .FirstOrDefault(set => ((CMapSelectionSet)set).SelectionSetName == selectionSetName);
-
-                    if (selectionSet is null)
-                    {
-                        selectionSet = new CMapSelectionSet { SelectionSetName = selectionSetName };
-                        S2VSelectionSet.Children.Add(selectionSet);
-                    }
-
-                    selectionSet.ObjectSelection.SelectedObjects.Add(child);
+                    selectionSet = new CMapSelectionSet { SelectionSetName = selectionSetName };
+                    S2VSelectionSet.Children.Add(selectionSet);
                 }
+
+                selectionSet.ObjectSelection.SelectedObjects.Add(child);
             }
         }
+    }
 
-        void StaticPropFinalize(MapNode node, int layerIndex, List<MapNode> layerNodes, bool isBakedToWorld)
+    private void StaticPropFinalize(MapNode node, int layerIndex, List<MapNode> layerNodes, bool isBakedToWorld)
+    {
+        var destNode = GetWorldLayerNode(layerIndex, layerNodes);
+
+        // Only use this group in the base world layer
+        var bakedGroup = isBakedToWorld && destNode == MapDocument.World
+            ? "Baked World Models"
+            : null;
+
+        AddChildMaybeGrouped(destNode, node, bakedGroup);
+    }
+
+    private static void SetTintAlpha(BaseEntity entity, Vector4 tint)
+    {
+        var color32 = ConvertToColor32(tint);
+        if (entity is CMapInstance instance)
         {
-            var destNode = GetWorldLayerNode(layerIndex, layerNodes);
-
-            // Only use this group in the base world layer
-            var bakedGroup = isBakedToWorld && destNode == MapDocument.World
-                ? "Baked World Models"
-                : null;
-
-            AddChildMaybeGrouped(destNode, node, bakedGroup);
+            instance.TintColor = color32;
+            return;
         }
 
-        void SetTintAlpha(BaseEntity entity, Vector4 tint)
+        entity.EntityProperties["rendercolor"] = $"{color32.R} {color32.G} {color32.B}";
+        entity.EntityProperties["renderamt"] = color32.A.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static void SetPropertiesFromFlags(BaseEntity prop, ObjectTypeFlags objectFlags)
+    {
+        var properties = prop.EntityProperties;
+        properties["renderwithdynamic"] = StringBool(objectFlags.HasFlag(ObjectTypeFlags.RenderWithDynamic));
+        properties["rendertocubemaps"] = StringBool(objectFlags.HasFlag(ObjectTypeFlags.RenderToCubemaps));
+        properties["disableinlowquality"] = StringBool(objectFlags.HasFlag(ObjectTypeFlags.DisabledInLowQuality));
+    }
+
+    private void ProcessSceneObject(KVObject sceneObject, int sceneObjectIndex, int layerIndex, List<MapNode> layerNodes, SceneObjectOverrides overrides)
+    {
+        var modelName = sceneObject.GetStringProperty("m_renderableModel");
+        var meshName = sceneObject.GetStringProperty("m_renderable");
+
+        if (string.IsNullOrEmpty(modelName))
         {
-            var color32 = ConvertToColor32(tint);
-            if (entity is CMapInstance instance)
+            if (string.IsNullOrEmpty(meshName))
             {
-                instance.TintColor = color32;
                 return;
             }
 
-            entity.EntityProperties["rendercolor"] = $"{color32.R} {color32.G} {color32.B}";
-            entity.EntityProperties["renderamt"] = color32.A.ToString(CultureInfo.InvariantCulture);
+            SceneObjectsToExtract.Add(meshName);
+
+            return;
         }
 
-        void SetPropertiesFromFlags(BaseEntity prop, ObjectTypeFlags objectFlags)
+        var objectFlags = sceneObject.GetEnumValue<ObjectTypeFlags>("m_nObjectTypeFlags", normalize: true);
+
+        FolderExtractFilter.Add(modelName ?? meshName);
+
+        var objectTransform = sceneObject.GetArray("m_vTransform").ToMatrix4x4();
+        Vector4? drawCallTint = null;
+
+        // Model marks draw calls of props baked into the world node
+        if (!objectFlags.HasFlag(ObjectTypeFlags.Model) && SceneObjectShouldConvertToHammerMesh(modelName))
         {
-            var properties = prop.EntityProperties;
-            properties["renderwithdynamic"] = StringBool(objectFlags.HasFlag(ObjectTypeFlags.RenderWithDynamic));
-            properties["rendertocubemaps"] = StringBool(objectFlags.HasFlag(ObjectTypeFlags.RenderToCubemaps));
-            properties["disableinlowquality"] = StringBool(objectFlags.HasFlag(ObjectTypeFlags.DisabledInLowQuality));
-        }
-
-        var extraVertexStreamOverrides = node.ExtraVertexStreamOverrides.ToLookup(static streamOverride => streamOverride.SceneObjectIndex);
-        var extraVertexStreams = node.GetExtraVertexStreams();
-        var materialOverrides = node.MaterialOverrides.ToLookup(static materialOverride => materialOverride.SceneObjectIndex);
-
-        void ProcessSceneObject(KVObject sceneObject, int sceneObjectIndex, int layerIndex, List<MapNode> layerNodes)
-        {
-            var modelName = sceneObject.GetStringProperty("m_renderableModel");
-            var meshName = sceneObject.GetStringProperty("m_renderable");
-
-            if (string.IsNullOrEmpty(modelName))
+            var isConverted = TryConvertSceneObjectToHammerMesh(modelName!, objectTransform, GetWorldLayerNode(layerIndex, layerNodes), out drawCallTint);
+            if (isConverted)
             {
-                if (string.IsNullOrEmpty(meshName))
-                {
-                    return;
-                }
-
-                SceneObjectsToExtract.Add(meshName);
-
                 return;
             }
+        }
 
-            var objectFlags = sceneObject.GetEnumValue<ObjectTypeFlags>("m_nObjectTypeFlags", normalize: true);
+        SceneObjectsToExtract.Add(modelName!);
+        AssetReferences.Add(modelName!);
 
-            FolderExtractFilter.Add(modelName ?? meshName);
+        var propStatic = CreateStaticPropFromSceneObject(sceneObject, sceneObjectIndex, modelName!, objectFlags, objectTransform, drawCallTint, overrides);
+        var isEmbeddedModel = !objectFlags.HasFlag(ObjectTypeFlags.Model);
 
-            var objectTransform = sceneObject.GetArray("m_vTransform").ToMatrix4x4();
-            Vector4? drawCallTint = null;
+        StaticPropFinalize(propStatic, layerIndex, layerNodes, isEmbeddedModel);
+    }
 
-            if (SceneObjectShouldConvertToHammerMesh(modelName))
+    /// <summary>
+    /// Converts a scene object to hammer meshes. Returns false when the object is a prop that stays a model, and then
+    /// sets <paramref name="drawCallTint"/> to the tint the compiler baked into the draw calls of that model.
+    /// </summary>
+    private bool TryConvertSceneObjectToHammerMesh(string modelName, Matrix4x4 objectTransform, MapNode destNode, out Vector4? drawCallTint)
+    {
+        drawCallTint = null;
+
+        var meshNameCompiled = modelName + GameFileLoader.CompiledFileSuffix;
+        using var mesh = FileLoader.LoadFile(meshNameCompiled);
+
+        if (mesh is null || mesh.DataBlock is null)
+        {
+            return true;
+        }
+
+        var model = (Model)mesh.DataBlock;
+
+        // Source 2 bakes a mesh's scale into its vertices, so bake it here and keep only origin/angles on the node.
+        var meshOrigin = Vector3.Zero;
+        var meshAngles = new Datamodel.QAngle();
+        var scaleTransform = Matrix4x4.Identity;
+        if (!objectTransform.IsIdentity)
+        {
+            if (!Matrix4x4.Decompose(objectTransform, out var scales, out var rotation, out var translation))
             {
-                var meshNameCompiled = modelName + GameFileLoader.CompiledFileSuffix;
-                using var mesh = FileLoader.LoadFile(meshNameCompiled);
-
-                if (mesh is null || mesh.DataBlock is null)
-                {
-                    return;
-                }
-
-                var model = (Model)mesh.DataBlock;
-
-                // overlays are not normal hammer geo, their projected geometry is collected and reconstructed at the end
-                if (modelName!.Contains("_mesh_overlay", StringComparison.Ordinal))
-                {
-                    AddOverlayGeometry(model, mesh, objectTransform, sceneObject, objectFlags);
-                    return;
-                }
-
-                // Source 2 bakes a mesh's scale into its vertices, so bake it here and keep only origin/angles on the node.
-                var meshOrigin = Vector3.Zero;
-                var meshAngles = new Datamodel.QAngle();
-                var scaleTransform = Matrix4x4.Identity;
-                if (!objectTransform.IsIdentity)
-                {
-                    if (!Matrix4x4.Decompose(objectTransform, out var scales, out var rotation, out var translation))
-                    {
-                        throw new InvalidOperationException("Matrix decompose failed");
-                    }
-
-                    meshOrigin = translation;
-                    meshAngles = EntityTransformHelper.ToEulerAngles(rotation);
-                    scaleTransform = Matrix4x4.CreateScale(scales);
-                }
-
-                if (!HasFoliageAnimationStreams(model))
-                {
-                    foreach (var hammermesh in RenderMeshToHammerMesh(model, mesh, transform: scaleTransform))
-                    {
-                        hammermesh.Origin = meshOrigin;
-                        hammermesh.Angles = meshAngles;
-                        MapDocument.World.Children.Add(hammermesh);
-                    }
-                    return;
-                }
-
-                // the compiler bakes the tint of the prop into the draw calls of its model
-                drawCallTint = GetUniformDrawCallTint(model);
+                throw new InvalidOperationException("Matrix decompose failed");
             }
 
-            SceneObjectsToExtract.Add(modelName!);
-            AssetReferences.Add(modelName!);
+            meshOrigin = translation;
+            meshAngles = EntityTransformHelper.ToEulerAngles(rotation);
+            scaleTransform = Matrix4x4.CreateScale(scales);
+        }
 
-            var propStatic = new CMapEntity()
-                .WithClassName("prop_static")
-                .WithProperty("model", modelName!);
-
-            if (!objectTransform.IsIdentity)
+        if (!HasFoliageAnimationStreams(model))
+        {
+            foreach (var hammermesh in RenderMeshToHammerMesh(model, mesh, transform: scaleTransform))
             {
-                if (!Matrix4x4.Decompose(objectTransform, out var scales, out var rotation, out var translation))
+                hammermesh.Origin = meshOrigin;
+                hammermesh.Angles = meshAngles;
+                destNode.Children.Add(hammermesh);
+            }
+
+            return true;
+        }
+
+        // the compiler bakes the tint of the prop into the draw calls of its model
+        drawCallTint = GetUniformDrawCallTint(model);
+
+        return false;
+    }
+
+    private BaseEntity CreateStaticPropFromSceneObject(KVObject sceneObject, int sceneObjectIndex, string modelName, ObjectTypeFlags objectFlags, Matrix4x4 objectTransform, Vector4? drawCallTint, SceneObjectOverrides overrides)
+    {
+        var propStatic = new CMapEntity()
+            .WithClassName("prop_static")
+            .WithProperty("model", modelName);
+
+        if (!objectTransform.IsIdentity)
+        {
+            if (!Matrix4x4.Decompose(objectTransform, out var scales, out var rotation, out var translation))
+            {
+                throw new InvalidOperationException("Matrix decompose failed");
+            }
+
+            propStatic.Origin = translation;
+            propStatic.Angles = EntityTransformHelper.ToEulerAngles(rotation);
+            propStatic.Scales = scales;
+        }
+
+        var fadeStartDistance = sceneObject.GetDoubleProperty("m_flFadeStartDistance");
+        var fadeEndDistance = sceneObject.GetDoubleProperty("m_flFadeEndDistance");
+        if (fadeEndDistance > 0)
+        {
+            propStatic.EntityProperties["fademindist"] = fadeStartDistance.ToString(CultureInfo.InvariantCulture);
+            propStatic.EntityProperties["fademaxdist"] = fadeEndDistance.ToString(CultureInfo.InvariantCulture);
+        }
+
+        var tintColor = sceneObject.GetSubCollection("m_vTintColor").ToVector4();
+        if (tintColor != Vector4.Zero)
+        {
+            SetTintAlpha(propStatic, tintColor * 255f);
+        }
+        else if (drawCallTint is { } bakedTint && bakedTint != new Vector4(255f))
+        {
+            SetTintAlpha(propStatic, bakedTint);
+        }
+
+        /* // TODO: check for values being 0
+        if (!sceneObject.ContainsKey("m_nLightProbeVolumePrecomputedHandshake") || !sceneObject.ContainsKey("m_nCubeMapPrecomputedHandshake"))
+        {
+            propStatic.EntityProperties["precomputelightprobes"] = StringBool(false);
+        }*/
+
+        var skin = sceneObject.GetStringProperty("m_skin");
+        if (!string.IsNullOrEmpty(skin))
+        {
+            propStatic.EntityProperties["skin"] = skin;
+        }
+
+        SetPropertiesFromFlags(propStatic, objectFlags);
+
+        if (!objectFlags.HasFlag(ObjectTypeFlags.Model))
+        {
+            propStatic.EntityProperties["baketoworld"] = StringBool(true);
+            ModelsToExtract.Add(modelName);
+        }
+
+        if (Path.GetFileName(modelName).Contains("nomerge", StringComparison.Ordinal))
+        {
+            propStatic.EntityProperties["disablemerging"] = StringBool(true);
+        }
+
+        if (GetWholeModelMaterialOverride(modelName, [.. overrides.MaterialOverrides[(uint)sceneObjectIndex]]) is { } materialOverride)
+        {
+            propStatic.EntityProperties["materialoverride"] = materialOverride;
+        }
+
+        if (GetExtraVertexData(modelName, [.. overrides.ExtraVertexStreamOverrides[(uint)sceneObjectIndex]], overrides.ExtraVertexStreams) is { } extraVertexData)
+        {
+            propStatic["extra_vertex_data"] = extraVertexData;
+        }
+
+        return propStatic;
+    }
+
+    private void ProcessAggregate(KVObject agg, int layerIndex, List<MapNode> layerNodes)
+    {
+        var modelName = agg.GetStringProperty("m_renderableModel");
+        var allFlags = agg.GetEnumValue<ObjectTypeFlags>("m_allFlags", normalize: true);
+
+        var hasModelFlag = allFlags.HasFlag(ObjectTypeFlags.Model);
+        var convertToHalfEdge = !hasModelFlag;
+
+        var aggregateMeshes = agg.GetArray("m_aggregateMeshes");
+
+        var drawCenters = Array.Empty<Vector3>();
+
+        var fragmentTransforms = agg.GetArray("m_fragmentTransforms") ?? [];
+
+        var aggregateHasTransforms = fragmentTransforms.Count > 0;
+
+        FolderExtractFilter.Add(modelName);
+        using var modelRes = FileLoader.LoadFileCompiled(modelName);
+
+        if (modelRes is null || modelRes.DataBlock is null)
+        {
+            return;
+        }
+
+        var model = (Model)modelRes.DataBlock;
+
+        var renderMeshes = GetRenderMeshes(model);
+
+        if (renderMeshes.Count == 0)
+        {
+            return;
+        }
+
+        var sceneObject = renderMeshes[0].Mesh.Data.GetArray("m_sceneObjects")[0];
+        IReadOnlyList<KVObject> drawCalls = convertToHalfEdge
+            ? [.. renderMeshes.SelectMany(static mesh => EnumerateDrawCalls(mesh.Mesh))]
+            : [.. EnumerateDrawCalls(renderMeshes[0].Mesh)];
+
+        if (convertToHalfEdge)
+        {
+            if (aggregateHasTransforms)
+            {
+                throw new InvalidOperationException("Unhandled aggregate with instanced transforms exported as hammer mesh!");
+            }
+
+            AddAggregateHammerMesh(model, modelRes, aggregateMeshes, drawCalls, allFlags);
+            return;
+        }
+
+        if (!aggregateHasTransforms)
+        {
+            drawCenters = [.. (sceneObject.GetArray("m_drawBounds") ?? []).Select(aabb => (aabb.GetSubCollection("m_vMinBounds").ToVector3() + aabb.GetSubCollection("m_vMaxBounds").ToVector3()) / 2f)];
+        }
+
+        var modelFiles = ModelExtract.GetContentFiles_DrawCallSplit(modelRes, FileLoader, drawCenters, drawCalls.Count);
+        PreExportedFragments.AddRange(modelFiles);
+
+        AddAggregateFragmentProps(modelName, aggregateMeshes, drawCalls, drawCenters, fragmentTransforms, layerIndex, layerNodes);
+    }
+
+    private void AddAggregateHammerMesh(Model model, Resource modelRes, IReadOnlyList<KVObject> aggregateMeshes, IReadOnlyList<KVObject> drawCalls, ObjectTypeFlags allFlags)
+    {
+        // the fragment tint multiplies the draw call tint, one fragment per draw call is expected here
+        var fragmentTints = new Dictionary<int, Vector4>();
+        var fragmentFlags = new Dictionary<int, ObjectTypeFlags>();
+        foreach (var fragment in aggregateMeshes)
+        {
+            var drawCallIndex = fragment.GetInt32Property("m_nDrawCallIndex");
+            if (fragment.ContainsKey("m_vTintColor"))
+            {
+                fragmentTints.TryAdd(drawCallIndex, GetFragmentTint(fragment));
+            }
+
+            if (fragment.ContainsKey("m_objectFlags"))
+            {
+                fragmentFlags.TryAdd(drawCallIndex, fragment.GetEnumValue<ObjectTypeFlags>("m_objectFlags", normalize: true));
+            }
+        }
+
+        Vector4 HammerMeshTint(int drawCallIndex)
+        {
+            var tint = GetDrawCallTint(drawCalls[drawCallIndex]);
+
+            if (fragmentTints.TryGetValue(drawCallIndex, out var fragmentTint))
+            {
+                tint = fragmentTint * tint / 255f;
+            }
+
+            return tint;
+        }
+
+        int HammerMeshShadows(int drawCallIndex)
+            => DisableShadowsFromFlags(fragmentFlags.GetValueOrDefault(drawCallIndex, allFlags));
+
+        // world geometry is welded across all aggregates, the meshes are made once every world node is in
+        WorldHammerMeshDrawCalls += AddRenderMeshToBuilders(model, modelRes, Matrix4x4.Identity, HammerMeshTint, HammerMeshShadows, WorldHammerMeshBuilders);
+    }
+
+    private void AddAggregateFragmentProps(string modelName, IReadOnlyList<KVObject> aggregateMeshes, IReadOnlyList<KVObject> drawCalls, Vector3[] drawCenters, IReadOnlyList<KVObject> fragmentTransforms, int layerIndex, List<MapNode> layerNodes)
+    {
+        var aggregateHasTransforms = fragmentTransforms.Count > 0;
+        var transformIndex = 0;
+
+        var drawSelectionSet = new CMapSelectionSet
+        {
+            SelectionSetName = "prop_static render mesh " + (aggregateHasTransforms ? "(instanced) " : "(" + drawCalls.Count + " split draw meshes) ") + Path.GetFileNameWithoutExtension(modelName),
+        };
+        StaticPropsSelectionSet?.Children.Add(drawSelectionSet);
+
+        foreach (var fragment in aggregateMeshes)
+        {
+            var i = fragment.GetInt32Property("m_nDrawCallIndex");
+            var fragmentFlags = fragment.GetEnumValue<ObjectTypeFlags>("m_objectFlags", normalize: true);
+
+            var fragmentTint = GetFragmentTint(fragment);
+            var drawCallTint = GetDrawCallTint(drawCalls[i]) / 255f;
+
+            var tint = fragmentTint.AsVector3() * drawCallTint.AsVector3();
+            float alpha = fragmentTint.W * drawCallTint.W;
+
+            var fragmentModelName = ModelExtract.GetFragmentModelName(modelName, i);
+            AssetReferences.Add(fragmentModelName);
+
+            var instance = NewAggregateFragmentProp(fragmentModelName);
+
+            // Only the fragments that have a transform take one, the others are placed as authored
+            if (aggregateHasTransforms && fragment.GetBooleanProperty("m_bHasTransform"))
+            {
+                var transform = fragmentTransforms[transformIndex++].ToMatrix4x4();
+                if (!Matrix4x4.Decompose(transform, out var scales, out var rotation, out var translation))
                 {
                     throw new InvalidOperationException("Matrix decompose failed");
                 }
 
-                propStatic.Origin = translation;
-                propStatic.Angles = EntityTransformHelper.ToEulerAngles(rotation);
-                propStatic.Scales = scales;
-            }
-
-            var fadeStartDistance = sceneObject.GetDoubleProperty("m_flFadeStartDistance");
-            var fadeEndDistance = sceneObject.GetDoubleProperty("m_flFadeEndDistance");
-            if (fadeStartDistance > 0)
-            {
-                propStatic.EntityProperties["fademindist"] = fadeStartDistance.ToString(CultureInfo.InvariantCulture);
-                propStatic.EntityProperties["fademaxdist"] = fadeEndDistance.ToString(CultureInfo.InvariantCulture);
-            }
-
-            var tintColor = sceneObject.GetSubCollection("m_vTintColor").ToVector4();
-            if (tintColor != Vector4.Zero)
-            {
-                SetTintAlpha(propStatic, tintColor * 255f);
-            }
-            else if (drawCallTint is { } bakedTint && bakedTint != new Vector4(255f))
-            {
-                SetTintAlpha(propStatic, bakedTint);
-            }
-
-            /* // TODO: check for values being 0
-            if (!sceneObject.ContainsKey("m_nLightProbeVolumePrecomputedHandshake") || !sceneObject.ContainsKey("m_nCubeMapPrecomputedHandshake"))
-            {
-                propStatic.EntityProperties["precomputelightprobes"] = StringBool(false);
-            }*/
-
-            var skin = sceneObject.GetStringProperty("m_skin");
-            if (!string.IsNullOrEmpty(skin))
-            {
-                propStatic.EntityProperties["skin"] = skin;
-            }
-
-            SetPropertiesFromFlags(propStatic, objectFlags);
-
-            var isEmbeddedModel = false;
-            if (!objectFlags.HasFlag(ObjectTypeFlags.Model))
-            {
-                isEmbeddedModel = true;
-                propStatic.EntityProperties["baketoworld"] = StringBool(true);
-                ModelsToExtract.Add(modelName!);
-            }
-
-            if (Path.GetFileName(modelName!).Contains("nomerge", StringComparison.Ordinal))
-            {
-                propStatic.EntityProperties["disablemerging"] = StringBool(true);
-            }
-
-            if (GetWholeModelMaterialOverride(modelName!, [.. materialOverrides[(uint)sceneObjectIndex]]) is { } materialOverride)
-            {
-                propStatic.EntityProperties["materialoverride"] = materialOverride;
-            }
-
-            if (GetExtraVertexData(modelName!, [.. extraVertexStreamOverrides[(uint)sceneObjectIndex]], extraVertexStreams) is { } extraVertexData)
-            {
-                propStatic["extra_vertex_data"] = extraVertexData;
-            }
-
-            StaticPropFinalize(propStatic, layerIndex, layerNodes, isEmbeddedModel);
-        }
-
-        void ProcessAggregate(KVObject agg, int layerIndex, List<MapNode> layerNodes)
-        {
-            var modelName = agg.GetStringProperty("m_renderableModel");
-            var anyFlags = agg.GetEnumValue<ObjectTypeFlags>("m_anyFlags", normalize: true);
-            var allFlags = agg.GetEnumValue<ObjectTypeFlags>("m_allFlags", normalize: true);
-
-            var hasModelFlag = allFlags.HasFlag(ObjectTypeFlags.Model);
-            var convertToHalfEdge = !hasModelFlag;
-
-            var aggregateMeshes = agg.GetArray("m_aggregateMeshes");
-
-            IReadOnlyList<KVObject> drawCalls = [];
-            var drawCenters = Array.Empty<Vector3>();
-
-            var transformIndex = 0;
-            var fragmentTransforms = agg.GetArray("m_fragmentTransforms") ?? [];
-
-            var aggregateHasTransforms = fragmentTransforms.Count > 0;
-
-            if (aggregateHasTransforms)
-            {
-                InstancedAggregateModels.Add(modelName);
-            }
-
-            FolderExtractFilter.Add(modelName);
-            using var modelRes = FileLoader.LoadFileCompiled(modelName);
-
-            if (modelRes is null || modelRes.DataBlock is null)
-            {
-                return;
-            }
-
-            var model = (Model)modelRes.DataBlock;
-
-            // TODO: reference meshes
-            var mesh = ((Model)modelRes.DataBlock).GetEmbeddedMeshes().First();
-            var sceneObject = mesh.Mesh.Data.GetArray("m_sceneObjects")[0];
-            drawCalls = sceneObject.GetArray("m_drawCalls");
-
-            if (!convertToHalfEdge)
-            {
-                if (!aggregateHasTransforms)
-                {
-                    drawCenters = (sceneObject.GetArray("m_drawBounds") ?? [])
-                        .Select(aabb => (aabb.GetSubCollection("m_vMinBounds").ToVector3() + aabb.GetSubCollection("m_vMaxBounds").ToVector3()) / 2f)
-                        .ToArray();
-                }
-
-                var modelFiles = ModelExtract.GetContentFiles_DrawCallSplit(modelRes, FileLoader, drawCenters, drawCalls.Count);
-                PreExportedFragments.AddRange(modelFiles);
-            }
-
-            BaseEntity NewPropStatic(string modelName) => new CMapEntity()
-                .WithClassName("prop_static")
-                .WithProperty("model", modelName)
-                .WithProperty("baketoworld", StringBool(true))
-                .WithProperty("disablemerging", StringBool(true))
-                .WithProperty("visoccluder", StringBool(true));
-
-            var drawSelectionSet = new CMapSelectionSet();
-            if (convertToHalfEdge)
-            {
-                if (aggregateHasTransforms)
-                {
-                    throw new InvalidOperationException("Unhandled aggregate with instanced transforms exported as hammer mesh!");
-                }
-
-                // the fragment tint multiplies the draw call tint, one fragment per draw call is expected here
-                var fragmentTints = new Dictionary<int, Vector4>();
-                var fragmentFlags = new Dictionary<int, ObjectTypeFlags>();
-                foreach (var fragment in aggregateMeshes)
-                {
-                    var drawCallIndex = fragment.GetInt32Property("m_nDrawCallIndex");
-                    if (fragment.ContainsKey("m_vTintColor"))
-                    {
-                        fragmentTints.TryAdd(drawCallIndex, GetFragmentTint(fragment));
-                    }
-
-                    if (fragment.ContainsKey("m_objectFlags"))
-                    {
-                        fragmentFlags.TryAdd(drawCallIndex, fragment.GetEnumValue<ObjectTypeFlags>("m_objectFlags", normalize: true));
-                    }
-                }
-
-                Vector4 HammerMeshTint(int drawCallIndex)
-                {
-                    Vector4 tint = GetDrawCallTint(drawCalls[drawCallIndex]);
-
-                    if (fragmentTints.TryGetValue(drawCallIndex, out var fragmentTint))
-                    {
-                        tint = fragmentTint * tint / 255f;
-                    }
-
-                    return tint;
-                }
-
-                int HammerMeshShadows(int drawCallIndex)
-                    => DisableShadowsFromFlags(fragmentFlags.GetValueOrDefault(drawCallIndex, allFlags));
-
-                // world geometry is welded across all aggregates, the meshes are made once every world node is in
-                WorldHammerMeshDrawCalls += AddRenderMeshToBuilders(model, modelRes, Matrix4x4.Identity, HammerMeshTint, HammerMeshShadows, WorldHammerMeshBuilders);
-
-                return;
-            }
-
-            drawSelectionSet.SelectionSetName = "prop_static render mesh " + (aggregateHasTransforms ? "(instanced) " : "(" + drawCalls.Count + " split draw meshes) ") + Path.GetFileNameWithoutExtension(modelName);
-            StaticPropsSelectionSet?.Children.Add(drawSelectionSet);
-
-            foreach (var fragment in aggregateMeshes)
-            {
-                var i = fragment.GetInt32Property("m_nDrawCallIndex");
-                var fragmentFlags = fragment.GetEnumValue<ObjectTypeFlags>("m_objectFlags", normalize: true);
-
-                Vector4 fragmentTint = GetFragmentTint(fragment);
-                Vector4 drawCallTint = GetDrawCallTint(drawCalls[i]) / 255f;
-
-                Vector3 tint = fragmentTint.AsVector3() * drawCallTint.AsVector3();
-                float alpha = fragmentTint.W * drawCallTint.W;
-
-                var fragmentModelName = ModelExtract.GetFragmentModelName(modelName, i);
-                AssetReferences.Add(fragmentModelName);
-
-                var instance = NewPropStatic(fragmentModelName);
-
-                // Only the fragments that have a transform take one, the others are placed as authored
-                if (aggregateHasTransforms && fragment.GetBooleanProperty("m_bHasTransform"))
-                {
-                    var transform = fragmentTransforms[transformIndex++].ToMatrix4x4();
-                    if (!Matrix4x4.Decompose(transform, out var scales, out var rotation, out var translation))
-                    {
-                        throw new InvalidOperationException("Matrix decompose failed");
-                    }
-
-                    instance.Origin = translation;
-                    var angles = EntityTransformHelper.ToEulerAngles(rotation);
-                    instance.Angles = angles;
-                    instance.Scales = scales;
-
-                    SetPropertiesFromFlags(instance, fragmentFlags);
-                    SetTintAlpha(instance, new Vector4(tint, alpha));
-
-                    // Keep adding the same prop
-                    GetWorldLayerNode(layerIndex, layerNodes).Children.Add(instance);
-                    drawSelectionSet.ObjectSelection.SelectedObjects.Add(instance);
-                    continue;
-                }
-
-                if (drawCenters.Length > 0)
-                {
-                    // fragment recentering based on bounding box
-                    // apply positive vector in the vmap, and negative vector in the vmdl
-                    instance.Origin = drawCenters[i];
-                }
+                instance.Origin = translation;
+                var angles = EntityTransformHelper.ToEulerAngles(rotation);
+                instance.Angles = angles;
+                instance.Scales = scales;
 
                 SetPropertiesFromFlags(instance, fragmentFlags);
                 SetTintAlpha(instance, new Vector4(tint, alpha));
 
+                // Keep adding the same prop
                 GetWorldLayerNode(layerIndex, layerNodes).Children.Add(instance);
                 drawSelectionSet.ObjectSelection.SelectedObjects.Add(instance);
+                continue;
             }
-        }
 
-        var sceneObjects = node.SceneObjects;
-        var sceneObjectLayerIndices = node.SceneObjectLayerIndices;
-        for (var i = 0; i < sceneObjects.Count; i++)
-        {
-            var sceneObject = sceneObjects[i];
-            var layerIndex = (int)(sceneObjectLayerIndices?[i] ?? -1);
-            ProcessSceneObject(sceneObject, i, layerIndex, layerNodes);
-        }
+            if (drawCenters.Length > 0)
+            {
+                // fragment recentering based on bounding box
+                // apply positive vector in the vmap, and negative vector in the vmdl
+                instance.Origin = drawCenters[i];
+            }
 
-        foreach (var aggregateSceneObject in node.AggregateSceneObjects)
-        {
-            var layerIndex = aggregateSceneObject.GetInt32Property("m_nLayer");
-            ProcessAggregate(aggregateSceneObject, layerIndex, layerNodes);
-        }
+            SetPropertiesFromFlags(instance, fragmentFlags);
+            SetTintAlpha(instance, new Vector4(tint, alpha));
 
-        foreach (var clutterSceneObject in node.ClutterSceneObjects)
-        {
-            // TODO: Clutter
+            GetWorldLayerNode(layerIndex, layerNodes).Children.Add(instance);
+            drawSelectionSet.ObjectSelection.SelectedObjects.Add(instance);
         }
     }
 
+    private static BaseEntity NewAggregateFragmentProp(string modelName) => new CMapEntity()
+        .WithClassName("prop_static")
+        .WithProperty("model", modelName)
+        .WithProperty("baketoworld", StringBool(true))
+        .WithProperty("disablemerging", StringBool(true))
+        .WithProperty("visoccluder", StringBool(true));
+
     internal static string GetAutoPhysicsMaterialName(string rootFolder, string surfaceProperty)
-        => NormalizePath(Path.Combine(rootFolder, "_vrf", "physics_surfaces", surfaceProperty.ToLowerInvariant() + ".vmat"))!;
+        => NormalizePath(Path.Combine(rootFolder, "_vrf", "physics_surfaces", surfaceProperty.ToLowerInvariant() + ".vmat"));
 
     private string GetAndExportAutoPhysicsMaterialName(string surfaceProperty)
     {
@@ -2381,7 +1828,7 @@ public sealed partial class MapExtract
             if (className == "worldspawn")
             {
                 AddProperties(className, compiledEntity, MapDocument.World);
-                MapDocument.World.EntityProperties["description"] = $"Decompiled with {StringToken.VRF_GENERATOR}";
+                MapDocument.World.WithProperty("description", $"Decompiled with {StringToken.VRF_GENERATOR}");
                 var mapType = compiledEntity.GetStringProperty("mapusagetype");
                 if (mapType != null)
                 {
@@ -2500,7 +1947,7 @@ public sealed partial class MapExtract
                     RecoverCableAttributes(cable, className, compiledEntity, modelName, pathNodes);
                 }
 
-                mapEntity.EntityProperties.Remove("model");
+                mapEntity.RemoveProperty("model");
             }
             else if (modelName != null && PathIsSubPath(modelName, LumpFolder))
             {
@@ -2513,6 +1960,7 @@ public sealed partial class MapExtract
                 }
 
                 ExtractEntityModel(mapEntity, modelName, worldTransform);
+                mapEntity.EntityProperties.Remove("model");
 
                 ReadOnlySpan<char> entityIdFull = Path.GetFileNameWithoutExtension(modelName);
                 var nameCutoff = entityIdFull.Length;
@@ -2586,25 +2034,7 @@ public sealed partial class MapExtract
 
         if (EntitiesToHammerMesh)
         {
-            if (isJustPhysics)
-            {
-                var phys = data.GetEmbeddedPhys();
-                if (phys != null)
-                {
-                    foreach (var hammermesh in PhysToHammerMeshes(phys, worldTransform, associatedEntityClass))
-                    {
-                        mapEntity.Children.Add(hammermesh);
-                    }
-                }
-            }
-            else
-            {
-                foreach (var hammermesh in RenderMeshToHammerMesh(data, model, associatedEntityClass, worldTransform))
-                {
-                    mapEntity.Children.Add(hammermesh);
-                }
-            }
-
+            AddEntityModelHammerMeshes(mapEntity, data, model, isJustPhysics, associatedEntityClass, worldTransform);
             return;
         }
 
@@ -2623,26 +2053,48 @@ public sealed partial class MapExtract
         EntityModels.Add(vmdl);
     }
 
+    private void AddEntityModelHammerMeshes(CMapEntity mapEntity, Model data, Resource model, bool isJustPhysics, string? associatedEntityClass, Matrix4x4 worldTransform)
+    {
+        if (isJustPhysics)
+        {
+            var phys = data.GetEmbeddedPhys();
+            if (phys != null)
+            {
+                foreach (var hammermesh in PhysToHammerMeshes(phys, worldTransform, associatedEntityClass))
+                {
+                    mapEntity.Children.Add(hammermesh);
+                }
+            }
+
+            return;
+        }
+
+        foreach (var hammermesh in RenderMeshToHammerMesh(data, model, associatedEntityClass, worldTransform))
+        {
+            mapEntity.Children.Add(hammermesh);
+        }
+    }
+
     private static int[] AddProperties(string className, Entity compiledEntity, BaseEntity mapEntity)
     {
         var entityLineage = Array.Empty<int>();
-        foreach (var (key, value) in compiledEntity.Children)
+        foreach (var (key, value) in compiledEntity.Properties)
         {
-            var propertyKey = key.ToLowerInvariant();
+            var propertyKey = key;
 
-            if (TryHandleSpecialProperty(propertyKey, compiledEntity, mapEntity, ref entityLineage))
+            if (TryHandleSpecialProperty(key.ToLowerInvariant(), compiledEntity, mapEntity, ref entityLineage))
             {
                 continue;
             }
 
-            if (RemoveOrMutateCompilerGeneratedProperty(className, ref propertyKey))
+            if (RemoveOrMutateCompilerGeneratedProperty(className, compiledEntity, ref propertyKey))
             {
                 continue;
             }
 
             var editString = ApplyNameFixup(ToEditString(value) ?? string.Empty, string.Empty, string.Empty);
 
-            mapEntity.EntityProperties.Add(propertyKey, editString);
+            mapEntity.WithProperty(propertyKey, editString);
         }
 
         if (compiledEntity.Connections != null)
@@ -2695,17 +2147,12 @@ public sealed partial class MapExtract
         }
         else if (key == "hammeruniqueid")
         {
-            try
+            var hammerUniqueIdString = compiledEntity.TryGetValue(key, out var hammerValue) ? ToEditString(hammerValue) : null;
+
+            // The lineage is not essential, so an unreadable id leaves it unchanged.
+            if (!string.IsNullOrEmpty(hammerUniqueIdString) && TryParseLineage(hammerUniqueIdString, out var ids))
             {
-                var hammerUniqueIdString = compiledEntity.TryGetValue(key, out var hammerValue) ? ToEditString(hammerValue) : null;
-                if (!string.IsNullOrEmpty(hammerUniqueIdString))
-                {
-                    lineage = Array.ConvertAll(hammerUniqueIdString.Split(':'), static part => int.Parse(part, CultureInfo.InvariantCulture));
-                }
-            }
-            catch (FormatException)
-            {
-                // not essential, ignore
+                lineage = ids;
             }
 
             if (lineage.Length > 0)
@@ -2717,18 +2164,36 @@ public sealed partial class MapExtract
         }
 
         return false;
+
+        static bool TryParseLineage(string text, out int[] ids)
+        {
+            var parts = text.Split(':');
+            ids = new int[parts.Length];
+
+            for (var i = 0; i < parts.Length; i++)
+            {
+                if (!ValueParsing.TryParseInt(parts[i], out ids[i]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
     }
 
-    // TODO: cubemaptexture may be set by artist, needs to be handled differently (reference: CS2 /ui/ maps)
-    private static bool RemoveOrMutateCompilerGeneratedProperty(string className, ref string propertyKey)
+    private static bool RemoveOrMutateCompilerGeneratedProperty(string className, Entity compiledEntity, ref string propertyKey)
     {
         const string prefix = "vrf_stripped_";
         if (className is "env_combined_light_probe_volume" or "env_light_probe_volume" or "env_cubemap_box" or "env_cubemap")
         {
             // in newer s2 engine branches having `array_index` present causes all sort of issues and crashes
-            if (propertyKey is "cubemaptexture" or "lightprobetexture" or "array_index")
+            var key = propertyKey.ToLowerInvariant();
+
+            if (key is "lightprobetexture" or "array_index"
+                || (key == "cubemaptexture" && !compiledEntity.GetBooleanProperty("customcubemaptexture")))
             {
-                propertyKey = prefix + propertyKey;
+                propertyKey = prefix + key;
             }
         }
 
@@ -2876,9 +2341,9 @@ public sealed partial class MapExtract
 
         return vectors[0].Length switch
         {
-            2 => new Datamodel.Vector2Array(vectors.Select(static v => new Vector2(v[0], v[1]))),
-            3 => new Datamodel.Vector3Array(vectors.Select(static v => new Vector3(v[0], v[1], v[2]))),
-            4 => new Datamodel.Vector4Array(vectors.Select(static v => new Vector4(v[0], v[1], v[2], v[3]))),
+            2 => new Datamodel.Vector2Array(vectors.Select(static v => new Vector2(v))),
+            3 => new Datamodel.Vector3Array(vectors.Select(static v => new Vector3(v))),
+            4 => new Datamodel.Vector4Array(vectors.Select(static v => new Vector4(v))),
             _ => null,
         };
     }
