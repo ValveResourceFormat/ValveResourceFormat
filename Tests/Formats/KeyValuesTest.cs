@@ -307,7 +307,7 @@ namespace Tests.Formats
                 await Assert.That(binaryKV3.SerializationVersion).IsEqualTo(5);
                 await Assert.That(binaryKV3.SerializationCompressionMethod).IsEqualTo(KV3BinaryCompressionMethod.Z3);
                 await Assert.That(root["name"]!.ToString()).IsEqualTo("z3 sample");
-                await Assert.That(root["entries"]!.Count()).IsEqualTo(40);
+                await Assert.That(root["entries"]!.Count).IsEqualTo(40);
                 await Assert.That(blobA.Length).IsEqualTo(6000);
                 await Assert.That(blobB).IsEquivalentTo(expectedBlobB, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
             }

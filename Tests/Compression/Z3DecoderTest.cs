@@ -25,8 +25,8 @@ namespace Tests.Compression
         [MethodDataSource(nameof(FramesWithExpectedOutput))]
         public async Task DecodesFrame(string name)
         {
-            var frame = File.ReadAllBytes(TestFixtures.Path("Z3", name + ".z3.bin"));
-            var expected = File.ReadAllBytes(TestFixtures.Path("Z3", name + ".raw.bin"));
+            var frame = await File.ReadAllBytesAsync(TestFixtures.Path("Z3", name + ".z3.bin"));
+            var expected = await File.ReadAllBytesAsync(TestFixtures.Path("Z3", name + ".raw.bin"));
             var output = new byte[expected.Length];
 
             var written = Z3Decoder.Decompress(frame, output);
@@ -38,7 +38,7 @@ namespace Tests.Compression
         [Test]
         public async Task DecodesMultiBlockFrameWithCrossBlockMatches()
         {
-            var frame = File.ReadAllBytes(TestFixtures.Path("Z3", "big_zero_1m_plus.z3.bin"));
+            var frame = await File.ReadAllBytesAsync(TestFixtures.Path("Z3", "big_zero_1m_plus.z3.bin"));
             var output = new byte[1048832];
             output.AsSpan().Fill(0xFF);
 
@@ -125,15 +125,14 @@ namespace Tests.Compression
             Assert.Throws<InvalidDataException>(() => Z3Decoder.Decompress(frame, output));
         }
 
-        public static IEnumerable<string> DictionaryFrames() =>
-            ["dict_offset_is_content_length", "dict_run_into_output", "dict_delta_at_start"];
+        public static IEnumerable<string> DictionaryFrames() => ["dict_offset_is_content_length", "dict_run_into_output", "dict_delta_at_start"];
 
         [Test]
         [MethodDataSource(nameof(DictionaryFrames))]
         public async Task DecodesDictionaryFrame(string name)
         {
-            var frame = File.ReadAllBytes(TestFixtures.Path("Z3", name + ".z3.bin"));
-            var expected = File.ReadAllBytes(TestFixtures.Path("Z3", name + ".raw.bin"));
+            var frame = await File.ReadAllBytesAsync(TestFixtures.Path("Z3", name + ".z3.bin"));
+            var expected = await File.ReadAllBytesAsync(TestFixtures.Path("Z3", name + ".raw.bin"));
             var output = new byte[expected.Length];
 
             var written = Z3Decoder.Decompress(frame, output, Z3ShaderDictionary.GetDictionary_e60c546c());
@@ -178,7 +177,7 @@ namespace Tests.Compression
         [Test]
         public async Task IgnoresDictionaryForFrameWithoutDictionaryId()
         {
-            var frame = File.ReadAllBytes(TestFixtures.Path("Z3", "crafted_mode2.z3.bin"));
+            var frame = await File.ReadAllBytesAsync(TestFixtures.Path("Z3", "crafted_mode2.z3.bin"));
             var expected = new byte[520];
             var output = new byte[520];
 
