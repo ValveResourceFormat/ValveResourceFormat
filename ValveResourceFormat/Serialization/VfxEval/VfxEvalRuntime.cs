@@ -262,7 +262,7 @@ namespace ValveResourceFormat.Serialization.VfxEval
                             OpCode.Subtract => a - b,
                             OpCode.Multiply => a * b,
                             OpCode.Divide => a / b,
-                            _ => new Vector4(a.X % b.X, a.Y % b.Y, a.Z % b.Z, a.W % b.W),
+                            _ => FlooredModulo(a, b),
                         });
                         break;
                     }
@@ -377,6 +377,12 @@ namespace ValveResourceFormat.Serialization.VfxEval
             };
 
             return result ? 1f : 0f;
+        }
+
+        private static Vector4 FlooredModulo(Vector4 a, Vector4 b)
+        {
+            var quotient = a / b;
+            return (quotient - Map(quotient, MathF.Floor)) * b;
         }
 
         private static bool CallFunction(ExpressionFunction function, ref ValueStack stack, IVfxEvalContext context)
