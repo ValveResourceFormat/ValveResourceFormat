@@ -27,6 +27,7 @@ internal abstract class ThumbnailRenderer : IDisposable
 {
     protected Renderer? SceneRenderer;
     private Framebuffer? framebuffer;
+    private Framebuffer? outputFramebuffer;
     private TextRenderer? textRenderer;
     private RendererContext? RendererContext;
     private NativeWindow? NativeWindow;
@@ -100,6 +101,10 @@ internal abstract class ThumbnailRenderer : IDisposable
             ImageFormat.D16);
         framebuffer.Initialize();
 
+        // The framebuffer of a hidden window has undefined contents, so the thumbnail is read from this one
+        outputFramebuffer = Framebuffer.Prepare("ThumbnailOutput", 4, 4, 0, ImageFormat.RGBA8888, null);
+        outputFramebuffer.Initialize();
+
         SceneRenderer.Initialize();
         SceneRenderer.MainFramebuffer = framebuffer;
 
@@ -133,16 +138,14 @@ internal abstract class ThumbnailRenderer : IDisposable
         SceneRenderer.Scene.PostProcessInfo.AddPostProcessVolume(post);
     }
 
-    public Bitmap? ReadPixelsToBitmap()
+    private Bitmap ReadPixelsToBitmap()
     {
-        var currentSize = NativeWindow?.ClientSize.X ?? 256;
+        Debug.Assert(outputFramebuffer is not null, "Output framebuffer is not created.");
 
-        NativeWindow?.MakeCurrent();
-        using var bitmap = new SkiaSharp.SKBitmap(currentSize, currentSize, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Opaque);
-        var pixels = bitmap.GetPixels(out var length);
+        using var bitmap = new SkiaSharp.SKBitmap(outputFramebuffer.Width, outputFramebuffer.Height, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Opaque);
 
-        Framebuffer.GLDefaultFramebuffer.Bind(FramebufferTarget.ReadFramebuffer);
-        GL.ReadPixels(0, 0, currentSize, currentSize, PixelFormat.Bgra, PixelType.UnsignedByte, pixels);
+        outputFramebuffer.Bind(FramebufferTarget.ReadFramebuffer);
+        GL.ReadPixels(0, 0, outputFramebuffer.Width, outputFramebuffer.Height, PixelFormat.Bgra, PixelType.UnsignedByte, bitmap.GetPixels());
 
         return bitmap.ToBitmap();
     }
@@ -193,6 +196,7 @@ internal abstract class ThumbnailRenderer : IDisposable
         Debug.Assert(RendererContext != null, "RendererContext is not created.");
         Debug.Assert(SceneRenderer != null, "SceneRenderer is not loaded.");
         Debug.Assert(framebuffer is not null, "Framebuffer is not created.");
+        Debug.Assert(outputFramebuffer is not null, "Output framebuffer is not created.");
         Debug.Assert(textRenderer != null, "TextRenderer is not created.");
 
         SceneRenderer.Clear();
@@ -209,10 +213,9 @@ internal abstract class ThumbnailRenderer : IDisposable
         SceneRenderer.Scene.Initialize();
 
         RendererContext.MaxTextureSize = size;
-        NativeWindow.ClientSize = new(size);
-        NativeWindow.Size = new OpenTK.Mathematics.Vector2i(size, size);
         GraphicsContext.RenderState.SetViewport(0, 0, size, size);
         framebuffer.Resize(size, size);
+        outputFramebuffer.Resize(size, size);
 
         NativeWindow.MakeCurrent();
 
@@ -229,16 +232,9 @@ internal abstract class ThumbnailRenderer : IDisposable
         GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
 
         SceneRenderer.Render(framebuffer);
-        framebuffer.Bind(FramebufferTarget.ReadFramebuffer);
-        Framebuffer.GLDefaultFramebuffer.Bind(FramebufferTarget.DrawFramebuffer);
-        SceneRenderer.PostprocessRender(framebuffer, Framebuffer.GLDefaultFramebuffer);
+        SceneRenderer.PostprocessRender(framebuffer, outputFramebuffer);
 
         textRenderer.Render(SceneRenderer.Camera);
-
-        // no need for this since we just want the pixels into bitmap
-        //NativeWindow.Context.SwapBuffers();
-
-        GL.Flush();
 
         return ReadPixelsToBitmap();
     }
