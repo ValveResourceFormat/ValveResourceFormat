@@ -10,6 +10,7 @@ runs:
       global-json-file: global.json
 
   - name: Cache NuGet
+    if: github.ref_type != 'tag'
     uses: actions/cache@v6
     with:
       path: ${{ github.workspace }}/.nuget/packages
