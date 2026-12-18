@@ -1193,13 +1193,16 @@ namespace ValveResourceFormat.ResourceTypes
                 return;
             }
 
-            if (MipCompression == MipCompressionMethod.Zstd)
+            switch (MipCompression)
             {
-                throw new NotSupportedException("Zstd compressed texture mips are not supported.");
-            }
+                case MipCompressionMethod.LZ4:
+                    BinaryKV3.DecompressLZ4(Reader, output, compressedSize);
+                    break;
 
-            using var buf = new RentedBuffer<byte>(compressedSize);
-            DecompressLz4Mip(buf.Span, output);
+                case MipCompressionMethod.Zstd:
+                    BinaryKV3.DecompressZSTD(Reader, output, compressedSize);
+                    break;
+            }
         }
 
         private void DecompressLz4Mip(Span<byte> source, Span<byte> output)
