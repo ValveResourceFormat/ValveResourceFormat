@@ -77,7 +77,6 @@ public class ShadowMapper
         ShadowCasters.Clear();
 
         var cameraFrustum = camera.ViewFrustum;
-        var pixelsPerUnit = camera.ProjectionMatrix.M22 * camera.WindowSize.Y * 0.5f;
 
         if (candidates.Length < lights.Count)
         {
@@ -105,7 +104,7 @@ public class ShadowMapper
                 continue;
             }
 
-            var importance = ComputeImportance(light, camera.Location, pixelsPerUnit);
+            var importance = ComputeImportance(light, camera);
             var maskCulledFaces = ComputeMaskCulledFaces(light, visibilitySequence);
 
             var candidate = new BinnedLight
@@ -197,7 +196,7 @@ public class ShadowMapper
     /// <summary>
     /// How much of the screen a light's bounds cover, as a radius in pixels.
     /// </summary>
-    private static float ComputeImportance(SceneLight light, Vector3 cameraPosition, float pixelsPerUnit)
+    private static float ComputeImportance(SceneLight light, Camera camera)
     {
         Vector3 boundsCenter;
         float boundsRadius;
@@ -214,9 +213,9 @@ public class ShadowMapper
             boundsRadius = light.Range;
         }
 
-        var distance = Vector3.Distance(cameraPosition, boundsCenter);
+        var distance = Vector3.Distance(camera.Location, boundsCenter);
 
-        return boundsRadius / MathF.Max(distance - boundsRadius, 1f) * pixelsPerUnit;
+        return boundsRadius / camera.GetWorldUnitsPerPixel(MathF.Max(distance - boundsRadius, 1f));
     }
 
     /// <summary>
