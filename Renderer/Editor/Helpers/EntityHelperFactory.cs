@@ -77,6 +77,11 @@ public static class EntityHelperFactory
             }
         }
 
+        if (entityClass is { Kind: EntityClassKind.Path })
+        {
+            helpers.Add(new PathNodesHelper(owner));
+        }
+
         // A solid entity shows its map geometry and a path node shows its path, so neither gets a box
         if (entityClass is { Kind: EntityClassKind.Solid or EntityClassKind.PathNode })
         {
