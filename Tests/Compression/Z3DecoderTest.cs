@@ -1,6 +1,7 @@
 using System.IO;
 using System.Threading.Tasks;
 using TUnit.Assertions.Enums;
+using ValveResourceFormat.CompiledShader;
 using ValveResourceFormat.Compression;
 
 namespace Tests.Compression
@@ -13,7 +14,7 @@ namespace Tests.Compression
             {
                 var name = file[..^".z3.bin".Length];
 
-                if (File.Exists(TestFixtures.Path("Z3", name + ".raw.bin")))
+                if (!name.StartsWith("dict_", StringComparison.Ordinal) && File.Exists(TestFixtures.Path("Z3", name + ".raw.bin")))
                 {
                     yield return name;
                 }
@@ -98,8 +99,8 @@ namespace Tests.Compression
         [Test]
         public void ThrowsWhenContentIsLargerThanOutput()
         {
-            var frame = File.ReadAllBytes(TestFixtures.Path("Z3", "run_a_300.z3.bin"));
-            var output = new byte[299];
+            var frame = File.ReadAllBytes(TestFixtures.Path("Z3", "crafted_mode2.z3.bin"));
+            var output = new byte[519];
 
             Assert.Throws<InvalidDataException>(() => Z3Decoder.Decompress(frame, output));
         }
@@ -107,8 +108,8 @@ namespace Tests.Compression
         [Test]
         public void ThrowsOnTrailingByte()
         {
-            var frame = File.ReadAllBytes(TestFixtures.Path("Z3", "run_a_300.z3.bin"));
-            var output = new byte[300];
+            var frame = File.ReadAllBytes(TestFixtures.Path("Z3", "crafted_mode2.z3.bin"));
+            var output = new byte[520];
 
             Assert.Throws<InvalidDataException>(() => Z3Decoder.Decompress([.. frame, 0], output));
         }
@@ -116,23 +117,101 @@ namespace Tests.Compression
         [Test]
         public void ThrowsOnChecksumMismatch()
         {
-            var frame = File.ReadAllBytes(TestFixtures.Path("Z3", "cksum_one_byte.z3.bin"));
-            var output = new byte[1];
+            var frame = File.ReadAllBytes(TestFixtures.Path("Z3", "stream_tiny_chunks_ck.z3.bin"));
+            var output = new byte[375];
 
             frame[^1] ^= 1;
 
             Assert.Throws<InvalidDataException>(() => Z3Decoder.Decompress(frame, output));
         }
 
-        [Test]
-        public void ThrowsOnDictionaryFrame()
-        {
-            var frame = File.ReadAllBytes(TestFixtures.Path("Z3", "run_a_300.z3.bin"));
-            var output = new byte[300];
+        public static IEnumerable<string> DictionaryFrames() =>
+            ["dict_offset_is_content_length", "dict_run_into_output", "dict_delta_at_start"];
 
-            frame[0] |= 0x10;
+        [Test]
+        [MethodDataSource(nameof(DictionaryFrames))]
+        public async Task DecodesDictionaryFrame(string name)
+        {
+            var frame = File.ReadAllBytes(TestFixtures.Path("Z3", name + ".z3.bin"));
+            var expected = File.ReadAllBytes(TestFixtures.Path("Z3", name + ".raw.bin"));
+            var output = new byte[expected.Length];
+
+            var written = Z3Decoder.Decompress(frame, output, Z3ShaderDictionary.GetDictionary_e60c546c());
+
+            await Assert.That(written).IsEqualTo(expected.Length);
+            await Assert.That(output).IsEquivalentTo(expected, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+        }
+
+        [Test]
+        public void ThrowsOnDictionaryFrameWithoutDictionary()
+        {
+            var frame = File.ReadAllBytes(TestFixtures.Path("Z3", "dict_delta_at_start.z3.bin"));
+            var output = new byte[400];
 
             Assert.Throws<InvalidDataException>(() => Z3Decoder.Decompress(frame, output));
+        }
+
+        [Test]
+        public void ThrowsOnDictionaryIdMismatch()
+        {
+            var frame = File.ReadAllBytes(TestFixtures.Path("Z3", "dict_delta_at_start.z3.bin"));
+            var output = new byte[400];
+            // Frame byte, then a two byte content size
+            var idOffset = 3;
+
+            frame[idOffset] ^= 1;
+
+            Assert.Throws<InvalidDataException>(() => Z3Decoder.Decompress(frame, output, Z3ShaderDictionary.GetDictionary_e60c546c()));
+        }
+
+        [Test]
+        public void ThrowsOnDictionaryFrameWithPresetBits()
+        {
+            var frame = File.ReadAllBytes(TestFixtures.Path("Z3", "dict_delta_at_start.z3.bin"));
+            var output = new byte[400];
+
+            frame[0] |= 0x40;
+
+            Assert.Throws<InvalidDataException>(() => Z3Decoder.Decompress(frame, output, Z3ShaderDictionary.GetDictionary_e60c546c()));
+        }
+
+        [Test]
+        public async Task IgnoresDictionaryForFrameWithoutDictionaryId()
+        {
+            var frame = File.ReadAllBytes(TestFixtures.Path("Z3", "crafted_mode2.z3.bin"));
+            var expected = new byte[520];
+            var output = new byte[520];
+
+            Z3Decoder.Decompress(frame, expected);
+            Z3Decoder.Decompress(frame, output, Z3ShaderDictionary.GetDictionary_e60c546c());
+
+            await Assert.That(output).IsEquivalentTo(expected, EqualityComparer<byte>.Default, CollectionOrdering.Matching);
+        }
+
+        private static byte[] ReadEmbeddedDictionary()
+        {
+            using var stream = typeof(Z3Dictionary).Assembly.GetManifestResourceStream("ValveResourceFormat.Utils.vfx_z3_e60c546c.bin")!;
+            var data = new byte[stream.Length];
+            stream.ReadExactly(data);
+            return data;
+        }
+
+        [Test]
+        public void ThrowsOnTruncatedDictionary()
+        {
+            var data = ReadEmbeddedDictionary();
+
+            Assert.Throws<InvalidDataException>(() => Z3Dictionary.Parse(data[..^1]));
+        }
+
+        [Test]
+        public void ThrowsOnDictionaryWithoutId()
+        {
+            var data = ReadEmbeddedDictionary();
+
+            data.AsSpan(4, 4).Clear();
+
+            Assert.Throws<InvalidDataException>(() => Z3Dictionary.Parse(data));
         }
     }
 }

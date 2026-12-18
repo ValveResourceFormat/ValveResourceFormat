@@ -12,8 +12,11 @@ namespace ValveResourceFormat.Compression
     /// </summary>
     /// <remarks>
     /// <para>Frame: a byte, a varint content size, a varint window, blocks and an optional u32 checksum.
-    /// The low nibble of the byte is 7, bit 4 is a dictionary id (rejected), bit 5 is the checksum flag and bits 6-7 select a preset table set.
+    /// The low nibble of the byte is 7, bit 4 is a dictionary id, bit 5 is the checksum flag and bits 6-7 select a preset table set.
     /// The window is present only when the content size is above 1 MiB. It must be at least 16 and bounds every new match offset.
+    /// A dictionary id, when present, follows them and must be the id of the given dictionary, with bits 6-7 clear.
+    /// The dictionary supplies the preset tables and the history before output position 0.
+    /// Without a dictionary id the preset table set from bits 6-7 is used, with no history.
     /// The checksum is the low 32 bits of XXH3-64 of the whole output, little endian.
     /// The frame must end exactly after the checksum. Varints are LEB128 limited to 64 bits.</para>
     /// <para>Block: a byte, then a varint size unless bit 7 is set. Bit 7 set takes all remaining output.
@@ -113,9 +116,10 @@ namespace ValveResourceFormat.Compression
         /// </summary>
         /// <param name="input">The complete frame.</param>
         /// <param name="output">Destination, at least as long as the content size stored in the frame. Only that many bytes are written.</param>
+        /// <param name="dictionary">Dictionary for frames that name one. A frame without a dictionary id ignores it.</param>
         /// <returns>The content size of the frame.</returns>
-        /// <exception cref="InvalidDataException">The frame is malformed or its content does not fit the output.</exception>
-        public static int Decompress(ReadOnlySpan<byte> input, Span<byte> output)
+        /// <exception cref="InvalidDataException">The frame is malformed, needs a different dictionary, or its content does not fit the output.</exception>
+        public static int Decompress(ReadOnlySpan<byte> input, Span<byte> output, Z3Dictionary? dictionary = null)
         {
             if (input.IsEmpty)
             {
@@ -129,9 +133,11 @@ namespace ValveResourceFormat.Compression
                 throw new InvalidDataException("z3 frame has a bad magic nibble.");
             }
 
-            if ((frameByte & 0x10) != 0)
+            var hasDictionary = (frameByte & 0x10) != 0;
+
+            if (hasDictionary && (frameByte & 0xC0) != 0)
             {
-                throw new InvalidDataException("z3 frames with a dictionary are not supported.");
+                throw new InvalidDataException("z3 frame has both a dictionary and a preset.");
             }
 
             var position = 1;
@@ -156,6 +162,30 @@ namespace ValveResourceFormat.Compression
                 }
             }
 
+            Z3Dictionary tables;
+
+            if (hasDictionary)
+            {
+                if (input.Length - position < 4)
+                {
+                    throw new InvalidDataException("z3 dictionary id is truncated.");
+                }
+
+                var dictionaryId = BinaryPrimitives.ReadUInt32LittleEndian(input[position..]);
+                position += 4;
+
+                if (dictionary is null || dictionary.Id != dictionaryId)
+                {
+                    throw new InvalidDataException("z3 frame needs a different dictionary.");
+                }
+
+                tables = dictionary;
+            }
+            else
+            {
+                tables = GetPreset(frameByte >> 6);
+            }
+
             var maxBlockSize = (int)Math.Min(contentSize, MaxBlockSize);
             var tokenCapacity = maxBlockSize / 3;
 
@@ -164,7 +194,7 @@ namespace ValveResourceFormat.Compression
             using var lookups = new RentedBuffer<ushort>(TotalSlots * LookupSize);
 
             var hasChecksum = (frameByte & 0x20) != 0;
-            var frame = new Frame(input, frameByte >> 6, windowLimit, maxBlockSize, bytes.Span, longs.Span, lookups.Span);
+            var frame = new Frame(input, tables, windowLimit, maxBlockSize, bytes.Span, longs.Span, lookups.Span);
             frame.Decode(position, hasChecksum, output);
 
             return output.Length;
@@ -205,7 +235,10 @@ namespace ValveResourceFormat.Compression
             private readonly ReadOnlySpan<byte> Data;
             private readonly ulong WindowLimit;
             private readonly Span<ushort> Lookups;
-            private readonly int Preset;
+            private readonly Z3Dictionary Tables;
+
+            // Table set content, addressed as the bytes before output position 0
+            private readonly ReadOnlySpan<byte> History;
 
             private long Rep0;
             private long Rep1;
@@ -228,13 +261,14 @@ namespace ValveResourceFormat.Compression
             private readonly Span<long> LiteralLengths;
             private readonly Span<long> MatchLengths;
 
-            public Frame(ReadOnlySpan<byte> input, int preset, ulong windowLimit, int maxBlockSize, Span<byte> bytes, Span<long> longs, Span<ushort> lookups)
+            public Frame(ReadOnlySpan<byte> input, Z3Dictionary tables, ulong windowLimit, int maxBlockSize, Span<byte> bytes, Span<long> longs, Span<ushort> lookups)
             {
                 Data = input;
                 WindowLimit = windowLimit;
-                Preset = preset;
+                Tables = tables;
+                History = tables.Content.Span;
+                PresetSlots = tables.SlotMask;
                 Lookups = lookups;
-                PresetSlots = PresetSlotMasks[preset];
 
                 Rep0 = 1;
                 Rep1 = 4;
@@ -616,18 +650,43 @@ namespace ValveResourceFormat.Compression
 
                     var offset = Rep0;
 
+                    var length = (int)matchLength;
+
                     if (offset > outputPosition)
                     {
-                        throw new InvalidDataException("z3 match offset is out of range.");
+                        CopyHistoryMatch(output, outputPosition, offset, length);
+                    }
+                    else
+                    {
+                        CopyMatch(output, outputPosition, (int)offset, length);
                     }
 
-                    var length = (int)matchLength;
-                    CopyMatch(output, outputPosition, (int)offset, length);
                     outputPosition += length;
                 }
 
                 var trailing = literalCount - literalIndex;
                 WriteLiterals(trailing, delta, output, ref outputPosition, ref literalIndex);
+            }
+
+            // The source starts in the dictionary and may run on into the output
+            private readonly void CopyHistoryMatch(Span<byte> output, int position, long offset, int length)
+            {
+                var historyBytes = offset - position;
+
+                if (historyBytes > History.Length)
+                {
+                    throw new InvalidDataException("z3 match offset is out of range.");
+                }
+
+                var fromHistory = (int)Math.Min(length, historyBytes);
+                History.Slice(History.Length - (int)historyBytes, fromHistory).CopyTo(output[position..]);
+
+                var rest = length - fromHistory;
+
+                if (rest > 0)
+                {
+                    CopyMatch(output, position + fromHistory, position + fromHistory, rest);
+                }
             }
 
             private static void CopyMatch(Span<byte> output, int position, int distance, int length)
@@ -665,7 +724,7 @@ namespace ValveResourceFormat.Compression
                 }
             }
 
-            // Delta adds the byte rep0 behind the position, which is zero before the frame start
+            // Delta adds the byte rep0 behind the position, which comes from the dictionary before the frame start
             private void WriteLiterals(int length, bool delta, Span<byte> output, ref int outputPosition, ref int literalIndex)
             {
                 var position = outputPosition;
@@ -695,7 +754,7 @@ namespace ValveResourceFormat.Compression
                         for (var j = 0; j < length; j++)
                         {
                             var source = position + j - rep0;
-                            var previous = source >= 0 ? output[(int)source] : (byte)0;
+                            var previous = source >= 0 ? output[(int)source] : HistoryByte(source);
                             output[position + j] = (byte)(Literals[literalIndex + j] + previous);
                         }
                     }
@@ -703,6 +762,13 @@ namespace ValveResourceFormat.Compression
 
                 literalIndex += length;
                 outputPosition += length;
+            }
+
+            // Byte at a negative output position, zero past the start of the dictionary
+            private readonly byte HistoryByte(long source)
+            {
+                var index = History.Length + source;
+                return index >= 0 ? History[(int)index] : (byte)0;
             }
         }
     }

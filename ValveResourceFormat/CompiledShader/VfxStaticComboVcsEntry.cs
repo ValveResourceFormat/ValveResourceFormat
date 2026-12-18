@@ -147,6 +147,19 @@ public class VfxStaticComboVcsEntry
                 BinaryKV3.DecompressLZ4(reader, stream.BufferSpan, compressedSize);
                 break;
 
+            case 6: // Z3 with dictionary 1
+            case 7: // Z3 with dictionary 2
+            {
+                var dictionary = compressionType switch
+                {
+                    6 => Z3ShaderDictionary.GetDictionary_e60c546c(),
+                    _ => Z3ShaderDictionary.GetDictionary_c832b0cc(),
+                };
+
+                BinaryKV3.DecompressZ3(reader, stream.BufferSpan, compressedSize, dictionary);
+                break;
+            }
+
             default:
                 throw new UnexpectedMagicException("Unknown compression", compressionType);
         }

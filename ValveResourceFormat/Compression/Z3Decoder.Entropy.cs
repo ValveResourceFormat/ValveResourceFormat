@@ -13,8 +13,8 @@ namespace ValveResourceFormat.Compression
     {
         private const int MaxCodeLength = 11;
         private const int LookupSize = 1 << MaxCodeLength;
-        private const int PresetTableSize = 256;
-        private const int PresetTablesPerSet = 17;
+        internal const int PresetTableSize = 256;
+        internal const int PresetTablesPerSet = 17;
 
         private const int TokenGroup = 0;
         private const int OffsetGroup = 1;
@@ -34,8 +34,7 @@ namespace ValveResourceFormat.Compression
         private static int GroupSlotCount(int group) => GroupFirstSlot[group + 1] - GroupFirstSlot[group];
 
         private static readonly byte[] PresetData = LoadPresets();
-        private static readonly int[] PresetSlotMasks = CreatePresetSlotMasks();
-        private static readonly ushort[]?[] PresetLookups = new ushort[4 * PresetTablesPerSet][];
+        private static readonly Z3Dictionary?[] PresetSets = new Z3Dictionary?[4];
         private static readonly ushort[] FlatLookup = CreateFlatLookup();
 
         // Offset code tables indexed by low bit count
@@ -62,48 +61,73 @@ namespace ValveResourceFormat.Compression
             return data;
         }
 
-        private static ReadOnlySpan<byte> PresetLengths(int preset, int group, int slot)
+        private static Z3Dictionary GetPreset(int preset)
         {
-            var table = GroupFirstSlot[group] + slot;
-            var offset = ((preset * PresetTablesPerSet) + table) * PresetTableSize;
-            return PresetData.AsSpan(offset, GroupAlphabet[group]);
+            var tables = Volatile.Read(ref PresetSets[preset]);
+
+            if (tables is null)
+            {
+                tables = CreatePreset(preset);
+                Volatile.Write(ref PresetSets[preset], tables);
+            }
+
+            return tables;
         }
 
-        // Bit per global slot whose preset table is not empty
-        private static int[] CreatePresetSlotMasks()
+        private static Z3Dictionary CreatePreset(int preset)
         {
-            var masks = new int[4];
+            var setSize = PresetTablesPerSet * PresetTableSize;
+            var lengths = PresetData.AsSpan(preset * setSize, setSize);
+            var slotMask = 0;
 
-            for (var preset = 0; preset < masks.Length; preset++)
+            for (var table = 0; table < PresetTablesPerSet; table++)
             {
-                for (var group = 0; group < PackedGroup; group++)
+                if (lengths.Slice(table * PresetTableSize, PresetTableSize).ContainsAnyExcept((byte)0))
                 {
-                    for (var slot = 0; slot < GroupSlotCount(group); slot++)
-                    {
-                        if (PresetLengths(preset, group, slot).ContainsAnyExcept((byte)0))
-                        {
-                            masks[preset] |= 1 << (GroupFirstSlot[group] + slot);
-                        }
-                    }
+                    slotMask |= 1 << table;
                 }
             }
 
-            return masks;
+            return new Z3Dictionary(0, default, lengths, slotMask);
         }
 
-        private static ushort[] GetPresetLookup(int preset, int group, int slot)
+        internal static ushort[][] BuildTableLookups(ReadOnlySpan<byte> lengths, int slotMask)
         {
-            var index = (preset * PresetTablesPerSet) + GroupFirstSlot[group] + slot;
-            var lookup = Volatile.Read(ref PresetLookups[index]);
+            var lookups = new ushort[PresetTablesPerSet][];
 
-            if (lookup is null)
+            for (var group = 0; group < PackedGroup; group++)
             {
-                lookup = new ushort[LookupSize];
-                BuildLookup(PresetLengths(preset, group, slot), lookup, MaxCodeLength);
-                Volatile.Write(ref PresetLookups[index], lookup);
+                var alphabet = GroupAlphabet[group];
+
+                for (var slot = 0; slot < GroupSlotCount(group); slot++)
+                {
+                    var table = GroupFirstSlot[group] + slot;
+
+                    if ((slotMask & (1 << table)) == 0)
+                    {
+                        lookups[table] = [];
+                        continue;
+                    }
+
+                    var tableLengths = lengths.Slice(table * PresetTableSize, PresetTableSize);
+
+                    if (tableLengths[alphabet..].ContainsAnyExcept((byte)0))
+                    {
+                        throw new InvalidDataException("z3 table has lengths beyond its alphabet.");
+                    }
+
+                    var lookup = new ushort[LookupSize];
+
+                    if (!BuildLookup(tableLengths[..alphabet], lookup, MaxCodeLength))
+                    {
+                        throw new InvalidDataException("z3 table is not a complete code.");
+                    }
+
+                    lookups[table] = lookup;
+                }
             }
 
-            return lookup;
+            return lookups;
         }
 
         private sealed class ExtraCode(byte[] bits, long[] values)
@@ -452,6 +476,11 @@ namespace ValveResourceFormat.Compression
                 }
             }
 
+            private readonly ushort[] GetTableLookup(int group, int slot)
+            {
+                return Tables.Lookups[GroupFirstSlot[group] + slot];
+            }
+
             private Span<ushort> GetLookup(int firstSlot, int slotCount)
             {
                 return Lookups.Slice(firstSlot * LookupSize, slotCount * LookupSize);
@@ -519,7 +548,7 @@ namespace ValveResourceFormat.Compression
                                 }
                                 else
                                 {
-                                    GetPresetLookup(Preset, group, slot).CopyTo(GetLookup(globalSlot, 1));
+                                    GetTableLookup(group, slot).CopyTo(GetLookup(globalSlot, 1));
                                 }
                             }
                             else if ((DefinedSlots & slotBit) == 0)
@@ -723,7 +752,7 @@ namespace ValveResourceFormat.Compression
                 var streams = ParseStreamHeader(ref bitPosition, sectionByte, minStreams, maxStreams, count, budget, hasLengths, cursors, offsets, out var total);
 
                 var lookups = usesPreset
-                    ? GetPresetLookup(Preset, group, 0)
+                    ? GetTableLookup(group, 0)
                     : GetLookup(GroupFirstSlot[group], tableCount);
                 var j = 0;
 

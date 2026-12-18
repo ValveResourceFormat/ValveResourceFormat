@@ -298,7 +298,7 @@ namespace ValveResourceFormat.ResourceTypes
             }
         }
 
-        private static void DecompressZ3(BinaryReader reader, Span<byte> output, int compressedSize)
+        internal static void DecompressZ3(BinaryReader reader, Span<byte> output, int compressedSize, Z3Dictionary? dictionary = null)
         {
             if (compressedSize < 0 || compressedSize > reader.BaseStream.Length - reader.BaseStream.Position)
             {
@@ -309,7 +309,7 @@ namespace ValveResourceFormat.ResourceTypes
             var input = inputBuf.Span;
             reader.BaseStream.ReadExactly(input);
 
-            var written = Z3Decoder.Decompress(input, output);
+            var written = Z3Decoder.Decompress(input, output, dictionary);
 
             if (written != output.Length)
             {
