@@ -1431,7 +1431,7 @@ namespace GUI.Types.GLViewers
                 return;
             }
 
-            if (keyData == Keys.Delete)
+            if (keyData is Keys.Delete or Keys.H)
             {
                 // Hides the selection, or shows it again
                 foreach (var node in Selection.Nodes)
