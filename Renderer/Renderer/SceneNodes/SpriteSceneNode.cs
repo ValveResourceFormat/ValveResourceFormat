@@ -63,6 +63,22 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             }
         }
 
+        /// <summary>Gets the half width in world units, from the material unless set.</summary>
+        public float Size
+        {
+            get => spriteSize;
+            init => spriteSize = value;
+        }
+
+        /// <summary>Gets the half width in pixels approached up close, or 0 for no limit.</summary>
+        public float MaxScreenSize { get; init; }
+
+        /// <summary>Gets the distance in world units to move toward the camera, keeping the screen position.</summary>
+        public float DepthOffset { get; init; }
+
+        // Depth offset in the transform since the last update
+        private Vector3 appliedDepthOffset;
+
         public SpriteSceneNode(Scene scene, RendererContext renderContext, Resource resource, Vector3 position, SpriteBorder? border = null)
             : base(scene)
         {
@@ -98,9 +114,37 @@ namespace ValveResourceFormat.Renderer.SceneNodes
 
         public override void Update(Scene.UpdateContext context)
         {
-            Transform = Matrix4x4.CreateScale(spriteSize * PlacementScale)
-                * context.Camera.BillboardMatrix
-                * Matrix4x4.CreateTranslation(Transform.Translation);
+            var camera = context.Camera;
+            var position = Transform.Translation - appliedDepthOffset;
+
+            appliedDepthOffset = Vector3.Zero;
+
+            var toCamera = camera.Location - position;
+            var distance = toCamera.Length();
+
+            // Never past the camera, and none at zero distance to avoid NaN
+            if (DepthOffset > 0f && distance > 0f)
+            {
+                appliedDepthOffset = toCamera / distance * MathF.Min(DepthOffset, distance * 0.5f);
+            }
+
+            position += appliedDepthOffset;
+
+            var scale = spriteSize * PlacementScale;
+
+            var depth = Vector3.Dot(position - camera.Location, camera.Forward);
+
+            if (MaxScreenSize > 0f && depth > 0f && camera.WindowSize.Y > 0f)
+            {
+                var maxScale = MaxScreenSize * camera.GetWorldUnitsPerPixel(depth);
+
+                // Soft limit, without a ratio that overflows at tiny depths
+                scale = scale * maxScale / MathF.Sqrt(scale * scale + maxScale * maxScale);
+            }
+
+            Transform = Matrix4x4.CreateScale(scale)
+                * camera.BillboardMatrix
+                * Matrix4x4.CreateTranslation(position);
         }
 
         public override void Render(Scene.RenderContext context)
