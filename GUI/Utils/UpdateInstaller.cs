@@ -9,6 +9,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -24,8 +25,8 @@ namespace GUI.Utils;
 /// </summary>
 static class UpdateInstaller
 {
-    private const string Repository = "ValveResourceFormat/ValveResourceFormat";
     private const string RepositoryId = "42366054";
+    private const string RepositoryOwnerId = "142305535";
     private const string Workflow = ".github/workflows/build.yml";
     private const string ProvenancePredicateType = "https://slsa.dev/provenance/v1";
 
@@ -92,7 +93,7 @@ static class UpdateInstaller
                     // Downloads can take a while on a slow connection, the dialog's cancel button is the way out
                     Timeout = Timeout.InfiniteTimeSpan,
                 };
-                httpClient.DefaultRequestHeaders.Add("User-Agent", $"Source2Viewer/{Program.ProductVersion} (+https://github.com/{Repository})");
+                httpClient.DefaultRequestHeaders.Add("User-Agent", $"Source2Viewer/{Program.ProductVersion} (+https://s2v.app/)");
 
                 try
                 {
@@ -102,7 +103,7 @@ static class UpdateInstaller
                     }
                     catch (HttpRequestException e) when (e.StatusCode == HttpStatusCode.NotFound)
                     {
-                        // Older dev builds are removed once newer ones are published, the manifest names the one to get instead
+                        // A dev build's file and provenance are removed once newer ones are published, the manifest names the one to get instead
                         dialog.SetProgress("Checking for a newer build…");
                         // The manifest request is shared with other checks, so cancelling only stops waiting for it
                         await UpdateChecker.RecheckForUpdates().WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -118,6 +119,9 @@ static class UpdateInstaller
 
                         build = newerBuild;
                         download = newerDownload;
+
+                        // The file is already complete when only the provenance request failed
+                        File.Delete(downloadPath);
 
                         await DownloadVerifiedAsync(httpClient, build, download, downloadPath, dialog, cancellationToken).ConfigureAwait(false);
                     }
@@ -261,40 +265,33 @@ static class UpdateInstaller
         return (destination.BytesWritten, destination.GetHash());
     }
 
-    // The manifest only names the file. The CI origin of the file is proven by the provenance attestation GitHub stores for
-    // the file hash, signed through Sigstore with the identity of the workflow run that produced it.
+    // The manifest only names the file. The CI origin of the file is proven by the provenance attestation bundles the manifest
+    // links, signed through Sigstore with the identity of the workflow run that produced it.
     private static async Task VerifyProvenanceAsync(HttpClient httpClient, UpdateChecker.UpdateBuild build, UpdateChecker.UpdateDownload download, CancellationToken cancellationToken)
     {
         var hash = download.Sha256;
-        var url = $"https://api.github.com/repositories/{RepositoryId}/attestations/sha256:{hash}?per_page=100&predicate_type={Uri.EscapeDataString(ProvenancePredicateType)}";
-        using var response = await httpClient.GetAsync(new Uri(url), cancellationToken).ConfigureAwait(false);
-
-        if (response.StatusCode == HttpStatusCode.NotFound)
-        {
-            throw new InvalidDataException("No build provenance was found for the downloaded file.");
-        }
-
-        if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
-        {
-            throw new HttpRequestException("GitHub is limiting requests from this network, try the update again later.", null, response.StatusCode);
-        }
-
+        using var response = await httpClient.GetAsync(new Uri(download.ProvenanceUrl), cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
 
         using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false), cancellationToken: cancellationToken).ConfigureAwait(false);
 
         // Dev builds are attested on the branch, releases on their tag
         var expectedRef = build.GitRef;
+
+        // The owner and repository names are open, as the numeric ids below survive a rename or transfer
+        var workflow = Regex.Escape(Workflow);
+        var workflowRef = Regex.Escape(expectedRef);
+        var signerPattern = $@"^https://github\.com/[^/]+/[^/]+/{workflow}@{workflowRef}$";
         var policy = new VerificationPolicy
         {
             CertificateIdentity = new CertificateIdentity
             {
                 Issuer = "https://token.actions.githubusercontent.com",
-                SubjectAlternativeName = $"https://github.com/{Repository}/{Workflow}@{expectedRef}",
+                SubjectAlternativeNamePattern = signerPattern,
                 Extensions = new CertificateExtensionPolicy
                 {
-                    SourceRepositoryUri = $"https://github.com/{Repository}",
                     SourceRepositoryIdentifier = RepositoryId,
+                    SourceRepositoryOwnerIdentifier = RepositoryOwnerId,
                     SourceRepositoryRef = expectedRef,
                     RunnerEnvironment = "github-hosted",
                 },
@@ -304,12 +301,12 @@ static class UpdateInstaller
         var hashBytes = Convert.FromHexString(hash);
         var failure = "No build provenance was found for the downloaded file.";
 
-        foreach (var attestation in document.RootElement.GetProperty("attestations").EnumerateArray())
+        foreach (var bundleJson in document.RootElement.EnumerateArray())
         {
-            // One unusable attestation must not stop the others from being tried
+            // One unusable bundle must not stop the others from being tried
             try
             {
-                var bundle = await LoadBundleAsync(httpClient, attestation, cancellationToken).ConfigureAwait(false);
+                var bundle = SigstoreBundle.Deserialize(bundleJson.GetRawText());
 
                 // The library proves who signed the statement, the statement itself must still be
                 // build provenance that names our file
@@ -331,6 +328,16 @@ static class UpdateInstaller
 
                 if (success)
                 {
+                    // A reusable workflow signs as its own file, which can live in any repository
+                    var signer = result?.SignerIdentity?.Extensions;
+                    var isSignedByCalledWorkflow = signer?.BuildSignerUri == null || signer.BuildSignerUri != signer.BuildConfigUri;
+
+                    if (isSignedByCalledWorkflow)
+                    {
+                        failure = "The attestation was not signed by the workflow that started the build.";
+                        continue;
+                    }
+
                     Log.Info(nameof(UpdateInstaller), $"Verified build provenance signed by {result?.SignerIdentity}");
                     return;
                 }
@@ -344,20 +351,6 @@ static class UpdateInstaller
         }
 
         throw new InvalidDataException($"The build provenance of the downloaded file could not be verified. {failure}");
-    }
-
-    // The bundle is usually inlined, but the API also offers it as a separate download
-    private static async Task<SigstoreBundle> LoadBundleAsync(HttpClient httpClient, JsonElement attestation, CancellationToken cancellationToken)
-    {
-        if (attestation.TryGetProperty("bundle", out var inline) && inline.ValueKind == JsonValueKind.Object)
-        {
-            return SigstoreBundle.Deserialize(inline.GetRawText());
-        }
-
-        var bundleUrl = attestation.GetProperty("bundle_url").GetString() ?? throw new InvalidDataException("The attestation has no bundle.");
-        var json = await httpClient.GetStringAsync(new Uri(bundleUrl), cancellationToken).ConfigureAwait(false);
-
-        return SigstoreBundle.Deserialize(json);
     }
 
     private static void Verify(UpdateChecker.UpdateBuild build, UpdateChecker.UpdateDownload download, string downloadPath, long actualSize, string actualHash)

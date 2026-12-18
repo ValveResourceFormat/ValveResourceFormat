@@ -28,6 +28,9 @@ static partial class UpdateChecker
 
         [JsonPropertyName("sha256")]
         public string? Sha256 { get; set; }
+
+        [JsonPropertyName("provenance")]
+        public string? Provenance { get; set; }
     }
 
     /// <summary>
@@ -167,14 +170,14 @@ static partial class UpdateChecker
         public UpdateBuild? Build { get; init; }
         public string? ReleaseNotesUrl { get; init; }
         public string? ReleaseNotesVersion { get; init; }
-        /// <summary>The file to install, or null when the manifest does not give a download that can be verified.</summary>
+        /// <summary>The file to install, or null when the manifest does not give a download with a hash and provenance that can be verified.</summary>
         public UpdateDownload? Download { get; init; }
     }
 
     /// <summary>
-    /// A file offered for installation, with the hash it must match.
+    /// A file offered for installation, with the hash it must match and the URL of its build provenance bundles.
     /// </summary>
-    public sealed record UpdateDownload(string Url, string Sha256, long? Size);
+    public sealed record UpdateDownload(string Url, string Sha256, long? Size, string ProvenanceUrl);
 
     /// <summary>How the running build compares to the releases recorded by the last successful update check.</summary>
     public enum UpdateStatus
@@ -442,12 +445,18 @@ static partial class UpdateChecker
         var isNewer = build != null && build.IsNewerThan(Program.Version);
         var asset = assets?.GetValueOrDefault(RuntimeInformation.RuntimeIdentifier);
 
-        // The file is verified after download, but the request itself should not go out in the clear either
         UpdateDownload? download = null;
 
-        if (asset?.Url != null && asset.Sha256 != null && asset.Url.StartsWith("https://", StringComparison.Ordinal))
+        if (asset?.Url != null && asset.Sha256 != null && asset.Provenance != null)
         {
-            download = new UpdateDownload(asset.Url, asset.Sha256, asset.Size);
+            // The file is verified after download, but the requests themselves should not go out in the clear either
+            var isFileSecure = asset.Url.StartsWith("https://", StringComparison.Ordinal);
+            var isProvenanceSecure = asset.Provenance.StartsWith("https://", StringComparison.Ordinal);
+
+            if (isFileSecure && isProvenanceSecure)
+            {
+                download = new UpdateDownload(asset.Url, asset.Sha256, asset.Size, asset.Provenance);
+            }
         }
 
         return new UpdateOffer
@@ -471,7 +480,7 @@ static partial class UpdateChecker
         }
 
         using var httpClient = new HttpClient();
-        httpClient.DefaultRequestHeaders.Add("User-Agent", $"Source2Viewer/{Program.ProductVersion} (+https://github.com/ValveResourceFormat/ValveResourceFormat)");
+        httpClient.DefaultRequestHeaders.Add("User-Agent", $"Source2Viewer/{Program.ProductVersion} (+https://s2v.app/)");
 
         using var response = await httpClient.GetAsync(new Uri(ManifestUrl)).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();

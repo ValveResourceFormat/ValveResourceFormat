@@ -21,8 +21,8 @@ the About dialog also checks.
 
 ## Downloading an Update
 
-When you choose to download an update, the file is fetched from GitHub, and it is verified to
-be a genuine build using the GitHub API and the public [Sigstore](https://sigstore.dev)
+When you choose to download an update, the file is fetched from our update server or GitHub,
+and it is verified to be a genuine build using the public [Sigstore](https://sigstore.dev)
 service. These services see your IP address as part of serving the request, as with any
 download.
 
