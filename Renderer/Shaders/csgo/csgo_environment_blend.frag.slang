@@ -390,6 +390,78 @@ vec2 DetailInheritedScale(int detailUvSet, vec2 layerScale)
     return (detailUvSet == -1) ? layerScale : vec2(1.0);
 }
 
+// Vertex paint of a layer, widened so both ends of the range saturate
+float PaintAmount(float painted)
+{
+    return saturate(painted * 1.1 - 0.05);
+}
+
+// The UV2 frame of the last slot in the order layers, then details. Layer 3 slots only where painted.
+mat3 GetBlendUv2ToMesh(vec2 texCoord, MaterialProperties_t mat)
+{
+    bool useUv2 = false;
+    vec2 uv = vec2(0.0);
+
+    if (g_nUVSet1 > 1)
+    {
+        useUv2 = true;
+        uv = texCoord;
+    }
+
+    if (g_nUVSet2 > 1)
+    {
+        useUv2 = true;
+        uv = vTexCoord2.xy;
+    }
+
+#if (F_ENABLE_LAYER_3 == 1)
+    bool hasLayer3 = PaintAmount(vColorBlendValues.y) > 0.0;
+
+    if (g_nUVSet3 > 1)
+    {
+        useUv2 = true;
+
+        if (hasLayer3)
+        {
+            uv = vTexCoord3.xy;
+        }
+    }
+#endif
+
+#if (F_DETAIL_NORMAL == 1)
+    if (g_nDetailUVSet1 > 1)
+    {
+        useUv2 = true;
+        uv = vDetailTexCoords;
+    }
+
+    if (g_nDetailUVSet2 > 1)
+    {
+        useUv2 = true;
+        uv = vTexCoord2.zw;
+    }
+
+    #if (F_ENABLE_LAYER_3 == 1)
+        if (g_nDetailUVSet3 > 1)
+        {
+            useUv2 = true;
+
+            if (hasLayer3)
+            {
+                uv = vTexCoord3.zw;
+            }
+        }
+    #endif
+#endif
+
+    if (!useUv2)
+    {
+        return mat3(1.0);
+    }
+
+    return GetUv2ToMesh(uv, mat.GeometricNormal, mat.Tangent, mat.Bitangent);
+}
+
 vec3 GetLayerNormal1(HeightLayer_t layer, BiplanarFrame_t biplanar, MaterialProperties_t mat)
 {
     vec3 normalTs = LayerNormal(layer.EncodedNormal, g_tNormal1, g_nUVSet1, g_vTexCoordScale1,
@@ -452,8 +524,8 @@ BlendState_t GetBlendState(vec2 texCoord, HeightLayer_t layer1, HeightLayer_t la
 {
     BlendState_t blend;
     blend.NewBlending = (F_USE_NEW_BLENDING == 1);
-    blend.BlendFactor2 = saturate(vColorBlendValues.x * 1.1 - 0.05);
-    blend.Paint3 = saturate(vColorBlendValues.y * 1.1 - 0.05);
+    blend.BlendFactor2 = PaintAmount(vColorBlendValues.x);
+    blend.Paint3 = PaintAmount(vColorBlendValues.y);
 
     // Each layer's share of the paint, which weighs how much it widens the softness
     blend.PaintShares = normalize(vec3(saturate(1.0 - blend.BlendFactor2 - blend.Paint3), blend.BlendFactor2, blend.Paint3));
@@ -817,6 +889,8 @@ MaterialProperties_t GetMaterial(vec2 texCoord, vec3 vertexNormals)
     InitProperties(mat, vertexNormals, vFragPosition, vTangentOut.xyz, GetBitangent(vNormalOut, vTangentOut));
 
     BiplanarFrame_t biplanar = GetBiplanarFrame(mat.GeometricNormal, vFragPosition);
+
+    biplanar.Uv2ToMesh = GetBlendUv2ToMesh(texCoord, mat);
 
     HeightLayer_t layer1 = SampleLayer1(texCoord, biplanar);
     HeightLayer_t layer2 = SampleLayer2(biplanar);

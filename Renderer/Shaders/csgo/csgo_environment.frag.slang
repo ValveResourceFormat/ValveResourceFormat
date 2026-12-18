@@ -16,6 +16,7 @@
 
 in vec4 vTintColor_ModelAmount;
 in vec4 vColorBlendValues;
+in vec2 vRawTexCoord2;
 
 #if (F_DETAIL_NORMAL == 1)
     in vec2 vDetailTexCoords;
@@ -80,6 +81,17 @@ MaterialProperties_t GetMaterial(vec2 texCoord, vec3 vertexNormals)
     InitProperties(mat, vertexNormals, vFragPosition, vTangentOut.xyz, GetBitangent(vNormalOut, vTangentOut));
 
     BiplanarFrame_t biplanar = GetBiplanarFrame(mat.GeometricNormal, vFragPosition);
+
+    bool usesUv2 = g_nUVSet1 > 1;
+
+#if (F_DETAIL_NORMAL == 1)
+    usesUv2 = usesUv2 || DetailUvSet(g_nDetailUVSet1, g_nUVSet1) > 1;
+#endif
+
+    if (usesUv2)
+    {
+        biplanar.Uv2ToMesh = GetUv2ToMesh(vRawTexCoord2, mat.GeometricNormal, mat.Tangent, mat.Bitangent);
+    }
 
     HeightLayer_t layer = SampleHeightLayer(g_tColor1, g_tHeight1, g_tNormal1, g_nUVSet1, texCoord, g_vTexCoordScale1, biplanar,
         g_fTintMaskContrast1, g_fTintMaskBrightness1, g_fTextureRoughnessContrast1, g_fTextureRoughnessBrightness1,

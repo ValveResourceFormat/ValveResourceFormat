@@ -27,6 +27,7 @@ struct BiplanarFrame_t
     vec2 MedianDdx;
     vec2 MedianDdy;
     vec2 Weights;       // major in x, median in y, summing to 1
+    mat3 Uv2ToMesh;     // tangent frame of the second UV set to the mesh tangent frame
 };
 
 // Which two components of the position a plane reads, swapped when the plane faces Y.
@@ -56,8 +57,25 @@ BiplanarFrame_t GetBiplanarFrame(vec3 geometricNormal, vec3 positionWs)
     frame.MedianDdy = vec2(ddy[medianAxes.x], ddy[medianAxes.y]);
 
     frame.Weights = GetPlanarWeights(planarAxes);
+    frame.Uv2ToMesh = mat3(1.0);
 
     return frame;
+}
+
+// Takes a normal from the screen space tangent frame of uv2 to the mesh tangent frame.
+// Identity where uv2 has no derivatives or the mesh frame is degenerate.
+mat3 GetUv2ToMesh(vec2 uv2, vec3 geometricNormal, vec3 tangent, vec3 bitangent)
+{
+    vec3 uv2Bitangent;
+    vec3 uv2Tangent = GetDerivedTangent(uv2, geometricNormal, uv2Bitangent);
+    mat3 mesh = mat3(tangent, bitangent, geometricNormal);
+
+    if (abs(determinant(mesh)) > 1e-6 && dot(uv2Tangent, uv2Tangent) > 0.0)
+    {
+        return inverse(mesh) * mat3(uv2Tangent, uv2Bitangent, geometricNormal);
+    }
+
+    return mat3(1.0);
 }
 
 vec4 SampleMaterialTexture(sampler2D materialTexture, int uvSet, vec2 meshTexCoord, vec2 scale, BiplanarFrame_t frame)
@@ -113,6 +131,11 @@ vec3 LayerNormal(vec2 encoded, sampler2D normalTexture, int uvSet, vec2 scale, f
         layerNormal = DecodeHemiOctahedronNormal(encoded);
         // Rotate by the transpose, because the decode flips Y and mirrors the angle
         layerNormal.xy = vec2(dot(normalXform.xz, layerNormal.xy), dot(normalXform.yw, layerNormal.xy));
+
+        if (uvSet > 1)
+        {
+            layerNormal = frame.Uv2ToMesh * layerNormal;
+        }
     }
     else
     {
