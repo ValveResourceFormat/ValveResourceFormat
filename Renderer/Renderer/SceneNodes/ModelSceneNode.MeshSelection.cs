@@ -109,12 +109,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             var distance = Vector3.Distance(BoundingBox.Center, camera.Location);
             var scale = Transform.MaxAxisScale();
 
-            // M22 is the projection's 1/tan(vFov/2) y-scale.
-            var unitSphereSize = distance > 0f
-                ? camera.WindowSize.Y * camera.ProjectionMatrix.M22 * scale / distance
-                : float.MaxValue;
-
-            return unitSphereSize > 0f ? 100f / unitSphereSize : 0f;
+            return 50f * camera.GetWorldUnitsPerPixel(distance) / scale;
         }
 
         private void RebuildRenderableMeshes()

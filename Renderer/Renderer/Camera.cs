@@ -84,6 +84,14 @@ namespace ValveResourceFormat.Renderer
         /// </summary>
         public float AspectRatio { get; private set; }
 
+        /// <summary>Gets the world units a pixel covers at a view depth, the same at any depth when orthographic.</summary>
+        /// <param name="depth">Distance from the camera along its forward direction.</param>
+        public float GetWorldUnitsPerPixel(float depth)
+        {
+            var atUnitDepth = 2f / (ProjectionMatrix.M22 * WindowSize.Y);
+            return ProjectionMatrix.M44 == 1f ? atUnitDepth : atUnitDepth * depth;
+        }
+
         /// <summary>
         /// Initializes a new camera with a default position, 16:9 viewport, and the given field of view.
         /// </summary>

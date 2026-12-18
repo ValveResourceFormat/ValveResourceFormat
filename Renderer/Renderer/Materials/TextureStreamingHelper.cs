@@ -69,9 +69,7 @@ namespace ValveResourceFormat.Renderer.Materials
         // Simulation time since the last demand pass, in seconds
         private float simulationSecondsSincePass;
 
-        private Vector3 demandEye;
-        private bool demandOrthographic;
-        private float demandPixelsPerUnitAtUnitDistance;
+        private Camera? demandCamera;
         private float demandPixelsPerModelUnit;
         private SceneNode? demandNode;
 
@@ -274,12 +272,7 @@ namespace ValveResourceFormat.Renderer.Materials
         /// </summary>
         internal void BeginDemandView(Camera camera)
         {
-            // Pixels a world unit covers at distance 1. An orthographic projection is the same at any distance.
-            var projection = camera.ProjectionMatrix;
-
-            demandEye = camera.Location;
-            demandOrthographic = projection.M44 == 1f;
-            demandPixelsPerUnitAtUnitDistance = projection.M22 * camera.WindowSize.Y * 0.5f;
+            demandCamera = camera;
             demandNode = null;
         }
 
@@ -291,8 +284,8 @@ namespace ValveResourceFormat.Renderer.Materials
             // A node has many draws, and they are given together
             if (node != demandNode)
             {
-                var distance = MathF.Sqrt(node.BoundingBox.DistanceSquared(demandEye));
-                var pixelsPerUnit = demandOrthographic ? demandPixelsPerUnitAtUnitDistance : demandPixelsPerUnitAtUnitDistance / Math.Max(distance, 1f);
+                var distance = MathF.Sqrt(node.BoundingBox.DistanceSquared(demandCamera!.Location));
+                var pixelsPerUnit = 1f / demandCamera.GetWorldUnitsPerPixel(MathF.Max(distance, 1f));
 
                 demandNode = node;
                 demandPixelsPerModelUnit = pixelsPerUnit * MathUtils.MaxAxisScale(node.Transform);

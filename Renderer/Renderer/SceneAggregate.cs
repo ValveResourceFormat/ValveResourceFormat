@@ -202,9 +202,7 @@ namespace ValveResourceFormat.Renderer
             }
 
             var camera = context.Camera;
-            var projectionScale = camera.WindowSize.Y * camera.ProjectionMatrix.M22;
-
-            if (projectionScale <= 0f)
+            if (camera.WindowSize.Y <= 0f)
             {
                 return;
             }
@@ -215,7 +213,7 @@ namespace ValveResourceFormat.Renderer
             {
                 var setup = LodSetups[i];
                 var distance = Vector3.Distance(cameraPosition, setup.Origin);
-                var metric = 100f * distance / (setup.MaxObjectScale * projectionScale);
+                var metric = 50f * camera.GetWorldUnitsPerPixel(distance) / setup.MaxObjectScale;
                 var level = 0;
 
                 for (var j = 1; j < setup.SwitchDistances.Length; j++)
