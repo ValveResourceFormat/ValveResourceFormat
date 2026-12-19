@@ -750,7 +750,9 @@ namespace GUI.Types.GLViewers
                 ? $"Entity: {classname}"
                 : $"Entity: {classname} ({targetName})";
 
-            if (Renderer.EntitySystem.SpawnGroupManager.FindOwnSceneGroup(entity) is { } spawnGroup)
+            var spawnGroup = Renderer.EntitySystem.SpawnGroupManager.FindEntityGroup(entity);
+
+            if (spawnGroup != null && (spawnGroup.HasOwnScene || spawnGroup.WorldGroup != null))
             {
                 form.Text += SpawnGroupSuffix(spawnGroup);
             }

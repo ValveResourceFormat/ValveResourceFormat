@@ -778,14 +778,14 @@ public sealed class EntitySystem
     public Vector3 GetViewerOrigin(Entity data)
     {
         var spawned = FindSpawned(data);
-        var group = spawned == null ? SpawnGroupManager.FindOwnSceneGroup(data) : null;
+        var group = spawned == null ? SpawnGroupManager.FindEntityGroup(data) : null;
 
         return GetViewerOrigin(data, group, spawned);
     }
 
     /// <summary>Gets where a map entity is, in the world the viewer draws, from its group and spawned entity.</summary>
     /// <param name="data">The map entity to locate.</param>
-    /// <param name="group">The group with a scene of its own that lists the entity, or <see langword="null"/>.</param>
+    /// <param name="group">The group that lists the entity, or <see langword="null"/>.</param>
     /// <param name="spawned">The live entity spawned from it, or <see langword="null"/>.</param>
     /// <returns>The origin of the spawned entity, or the keyvalue origin placed by the group.</returns>
     public static Vector3 GetViewerOrigin(Entity data, SpawnGroup? group, BaseEntity? spawned)

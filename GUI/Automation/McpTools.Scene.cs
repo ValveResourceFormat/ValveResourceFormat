@@ -140,10 +140,18 @@ internal sealed partial class McpTools
     }
 
     /// <summary>An entity by id, with where it renders. Call between frames.</summary>
-    private static EntityRow EntityRowOf(EntityTable entities, int id, BaseEntity? instance)
+    private static EntityRow EntityRowOf(EntityTable entities, SpawnGroupManager groups, int id, BaseEntity? instance)
     {
         var (data, group) = EntityById(entities, id);
-        return new EntityRow(id, data, group, instance, EntitySystem.GetViewerOrigin(data, group, instance));
+        var placement = group;
+
+        // An entity that never spawned is placed by the last group listing it, such as a prefab
+        if (placement == null && instance == null)
+        {
+            placement = groups.FindEntityGroup(data);
+        }
+
+        return new EntityRow(id, data, group, instance, EntitySystem.GetViewerOrigin(data, placement, instance));
     }
 
     private static object DescribeEntity(EntityRow entity, string[]? fields = null)
@@ -247,15 +255,15 @@ internal sealed partial class McpTools
             }
         }
 
-        var entities = Entities(viewer).Entities;
-        var rows = new List<EntityRow>(entities.Count);
+        var entities = Entities(viewer);
+        var groups = viewer.Renderer.EntitySystem.SpawnGroupManager;
+        var rows = new List<EntityRow>(entities.Entities.Count);
 
-        for (var id = 0; id < entities.Count; id++)
+        for (var id = 0; id < entities.Entities.Count; id++)
         {
-            var (data, group) = entities[id];
-            var instance = spawned.GetValueOrDefault(data);
+            var instance = spawned.GetValueOrDefault(entities.Entities[id].Data);
 
-            rows.Add(new EntityRow(id, data, group, instance, EntitySystem.GetViewerOrigin(data, group, instance)));
+            rows.Add(EntityRowOf(entities, groups, id, instance));
         }
 
         return rows;
@@ -294,7 +302,7 @@ internal sealed partial class McpTools
         var entities = Entities(viewer);
         var data = EntityById(entities, id).Data;
         var instance = viewer.Renderer.EntitySystem.FindSpawned(data);
-        var row = EntityRowOf(entities, id, instance);
+        var row = EntityRowOf(entities, viewer.Renderer.EntitySystem.SpawnGroupManager, id, instance);
         var entityNodes = AllNodes(viewer).Where(node => ReferenceEquals(node.EntityData, data)).ToList();
         object? describedNodes = null;
 
@@ -700,7 +708,7 @@ internal sealed partial class McpTools
             return new { Class = entity.GetType().Name };
         }
 
-        return DescribeEntity(EntityRowOf(entities, id.Value, entity));
+        return DescribeEntity(EntityRowOf(entities, viewer.Renderer.EntitySystem.SpawnGroupManager, id.Value, entity));
     }
 }
 #endif

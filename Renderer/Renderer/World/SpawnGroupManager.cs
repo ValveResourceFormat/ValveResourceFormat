@@ -58,11 +58,11 @@ public sealed class SpawnGroupManager
     public SpawnGroup? FindOwnSceneGroup(Scene scene)
         => OwnSceneGroups.FirstOrDefault(group => group.Scene == scene);
 
-    /// <summary>Finds the group with a scene of its own that an entity spawned from.</summary>
+    /// <summary>Finds the group an entity belongs to, which is the last loaded group listing it.</summary>
     /// <param name="entity">The entity to look for.</param>
-    /// <returns>The first group listing the entity, or <see langword="null"/>.</returns>
-    public SpawnGroup? FindOwnSceneGroup(EntityLump.Entity entity)
-        => OwnSceneGroups.FirstOrDefault(group => group.Entities.Contains(entity));
+    /// <returns>The last group listing the entity, or <see langword="null"/>.</returns>
+    public SpawnGroup? FindEntityGroup(EntityLump.Entity entity)
+        => groups.FindLast(group => group.Entities.Contains(entity));
 
     /// <summary>Finds a spawned group by the world it spawns from, comparing the names as paths.</summary>
     /// <param name="worldName">The world, such as <c>maps/stages/lms_stage1</c>.</param>
