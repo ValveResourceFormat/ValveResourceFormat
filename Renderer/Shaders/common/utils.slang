@@ -340,6 +340,19 @@ float RemapByRange(float texel, vec2 range)
     return texel * scale + range.x;
 }
 
+// smoothstep that also takes edge0 >= edge1; equal edges give a hard step.
+float SmoothStepAnyOrder(float edge0, float edge1, float x)
+{
+    if (edge0 == edge1)
+    {
+        return x > edge0 ? 1.0 : 0.0;
+    }
+
+    float t = saturate((x - edge0) / (edge1 - edge0));
+
+    return t * t * (3.0 - 2.0 * t);
+}
+
 float ApplyBlendModulation(float blendFactor, float blendMask, float blendSoftness)
 {
     float minb = max(0.0, blendMask - blendSoftness);

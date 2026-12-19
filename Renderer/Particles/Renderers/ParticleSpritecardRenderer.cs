@@ -214,6 +214,9 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         /// <summary>Whether the game's shader multiplies the uv by the first layer's scale instead of dividing by it.</summary>
         private bool TextureScaleIsMultiplier { get; }
 
+        /// <summary>Whether the view angle fade dots the facing axis with the camera forward vector instead of the direction to the camera.</summary>
+        private bool ViewAngleFadeUsesCameraDir { get; }
+
         /// <summary>The vertex array the draws read through.</summary>
         protected int VertexArrayHandle { get; private set; }
 
@@ -306,6 +309,9 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
 
             // Engines before vpcf28 keep the scale a multiplier. Newer ones upgrade any file to a divisor.
             TextureScaleIsMultiplier = gameInfo.Game is Game.Hlvr or Game.Steamtours or Game.Vr;
+
+            // Half-Life: Alyx and Aperture Desk Job dot the facing axis with the camera forward vector
+            ViewAngleFadeUsesCameraDir = gameInfo.Game is Game.Hlvr or Game.Steampal;
 
             GammaCorrectVertexColors &= OutputIsColor;
             SaturateColorPreAlphaBlend &= OutputIsColor;
@@ -748,14 +754,21 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             return true;
         }
 
-        /// <summary>Whether the view angle fade can take anything away, which needs its start below 1 and its end past the start.</summary>
-        protected bool FadesByViewAngle => StartFadeDot < 1f && EndFadeDot > StartFadeDot;
+        /// <summary>Whether the view angle fade can take anything away, which a start at 1 with the end past it cannot.</summary>
+        protected bool FadesByViewAngle => StartFadeDot < 1f || EndFadeDot < StartFadeDot;
 
         /// <summary>Turns the shader's view angle fade on or off; when on, it fades over the start and end dots.</summary>
         protected void SetViewAngleFadeUniforms(bool active)
         {
             Shader.SetUniform("g_bViewAngleFade", active);
+
+            if (!active)
+            {
+                return;
+            }
+
             Shader.SetUniform("g_vViewAngleFadeDots", new Vector2(StartFadeDot, EndFadeDot));
+            Shader.SetUniform("g_bViewAngleFadeUsesCameraDir", ViewAngleFadeUsesCameraDir);
         }
 
         /// <summary>

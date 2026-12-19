@@ -91,10 +91,10 @@ uniform float g_flDepthBias = 0.0;
 uniform bool g_bSizeClampAndFade = false;
 uniform vec4 g_vSizeBounds = vec4(0.0, 1.0, 2.0, 1.0);
 
-// The absolute cosine between the facing axis and the direction to the camera over which the card
-// fades out by view angle.
+// Absolute cosines between the facing axis and the view direction at the fade start and end.
 uniform bool g_bViewAngleFade = false;
 uniform vec2 g_vViewAngleFadeDots = vec2(1.0, 2.0);
+uniform bool g_bViewAngleFadeUsesCameraDir = false;
 
 #if S_PARTICLE_INSTANCED == 1
 // m_flCenterXOffset and m_flCenterYOffset, in radii along the card's axes.
@@ -463,12 +463,14 @@ float LayerFrameZoom(int layer)
 }
 
 // Alpha multiplier of the view angle fade, which fades the card out as the facing axis lines up with
-// the direction to the camera.
+// the view direction.
 float ViewAngleFade(vec3 facingAxis, vec3 position)
 {
-    float facing = abs(dot(normalize(facingAxis), normalize(g_vCameraPositionWs - position)));
+    // Half-Life: Alyx and Aperture Desk Job use the camera forward vector, other games the direction to the camera
+    vec3 viewDirection = g_bViewAngleFadeUsesCameraDir ? g_vCameraDirWs : normalize(g_vCameraPositionWs - position);
+    float facing = abs(dot(normalize(facingAxis), viewDirection));
 
-    return 1.0 - smoothstep(g_vViewAngleFadeDots.x, g_vViewAngleFadeDots.y, facing);
+    return 1.0 - SmoothStepAnyOrder(g_vViewAngleFadeDots.x, g_vViewAngleFadeDots.y, facing);
 }
 
 // Fades the whole colour out as the radius grows past the fade start at this distance, and takes it

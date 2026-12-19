@@ -525,8 +525,8 @@ void ApplyOutline(float rawAlpha, inout vec3 color, inout float alpha)
     }
 
     float outlineRamp = rawAlpha <= g_vOutlineRanges.z
-        ? smoothstep(g_vOutlineRanges.x, g_vOutlineRanges.z, rawAlpha)
-        : 1.0 - smoothstep(g_vOutlineRanges.y, g_vOutlineRanges.w, rawAlpha);
+        ? SmoothStepAnyOrder(g_vOutlineRanges.x, g_vOutlineRanges.z, rawAlpha)
+        : 1.0 - SmoothStepAnyOrder(g_vOutlineRanges.y, g_vOutlineRanges.w, rawAlpha);
 
     color = mix(color, g_vOutlineColor.rgb, outlineRamp);
     alpha = mix(alpha, g_vOutlineColor.a, outlineRamp);
