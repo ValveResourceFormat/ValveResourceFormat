@@ -179,7 +179,7 @@ namespace GUI.Utils
             if (control is ComboBox combo)
             {
                 combo.ForeColor = CurrentThemeColors.Contrast;
-                combo.BackColor = combo.Parent?.BackColor ?? CurrentThemeColors.AppMiddle;
+                combo.BackColor = CurrentThemeColors.AppSoft;
             }
             if (control is GroupBox groupBox)
             {
@@ -247,7 +247,7 @@ namespace GUI.Utils
             }
             if (control is TextBox textBox)
             {
-                textBox.BackColor = textBox.Parent?.BackColor ?? CurrentThemeColors.AppMiddle;
+                textBox.BackColor = CurrentThemeColors.AppSoft;
                 textBox.ForeColor = CurrentThemeColors.Contrast;
             }
             if (control is CodeTextBox console)
@@ -287,7 +287,7 @@ namespace GUI.Utils
             if (control is NumericUpDown numeric)
             {
                 numeric.ForeColor = CurrentThemeColors.Contrast;
-                numeric.BackColor = numeric.Parent?.BackColor ?? CurrentThemeColors.AppMiddle;
+                numeric.BackColor = CurrentThemeColors.AppSoft;
             }
             if (control is TreeView treeView)
             {

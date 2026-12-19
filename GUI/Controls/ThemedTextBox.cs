@@ -16,8 +16,11 @@ namespace GUI.Controls
         {
             base.OnCreateControl();
 
-            BackColor = Themer.CurrentThemeColors.AppMiddle;
-            ForeColor = Themer.CurrentThemeColors.Contrast;
+            var colors = Themer.CurrentThemeColors;
+
+            // A borderless box takes the color of the bar around it
+            BackColor = BorderStyle == BorderStyle.None ? colors.AppMiddle : colors.AppSoft;
+            ForeColor = colors.Contrast;
         }
 
         protected override void OnKeyDown(KeyEventArgs e)

@@ -194,13 +194,6 @@ namespace GUI.Forms
             filterValueComboBox.Visible = true;
         }
 
-        protected override void OnCreateControl()
-        {
-            base.OnCreateControl();
-
-            findTextBox.BackColor = Themer.CurrentThemeColors.AppMiddle;
-        }
-
         /// <summary>
         /// On form load, set the search textbox as the focused control.
         /// </summary>
