@@ -98,8 +98,17 @@ namespace ValveResourceFormat.Renderer.Materials
         /// <summary>Screen space ambient occlusion of the opaque scene, 1 where nothing occludes.</summary>
         [SamplerName("g_tSsao")]
         Ssao,
+        /// <summary>Depth of the seasonal snow occlusion map, seen from above.</summary>
+        [SamplerName("g_tSnowOcclusionDepth")]
+        SnowOcclusionDepth,
+        /// <summary>Seasonal snow normals and roughness, and its overlay.</summary>
+        [SamplerName("g_tSnowDetail")]
+        SnowDetail,
+        /// <summary>Seasonal snow colors, depth modulation and slush.</summary>
+        [SamplerName("g_tSnowBase")]
+        SnowBase,
         /// <summary>Last reserved slot.</summary>
-        Last = Ssao,
+        Last = SnowBase,
     }
 
     /// <summary>
@@ -178,6 +187,9 @@ namespace ValveResourceFormat.Renderer.Materials
 
         /// <summary>Gets a value indicating whether geometry using this material should be excluded from shadow passes.</summary>
         public bool DoNotCastShadows { get; private set; }
+
+        /// <summary>Gets a value indicating whether geometry using this material is left out of the seasonal snow occlusion map.</summary>
+        public bool NoSnowOcclusion { get; private set; }
 
         /// <summary>Gets a value indicating whether this material uses any blending mode that requires back-to-front ordering.</summary>
         public bool IsTranslucent { get; private set; }
@@ -354,6 +366,7 @@ namespace ValveResourceFormat.Renderer.Materials
             IsToolsMaterial = attributes.ContainsKey("tools.toolsmaterial");
             BlocksLight = attributes.GetValueOrDefault("mapbuilder.blocklight") != 0;
             DoNotCastShadows = attributes.GetValueOrDefault("DoNotCastShadows") == 1;
+            NoSnowOcclusion = attributes.GetValueOrDefault("NoSnowOcclusion") != 0;
             IsCs2Water = attributes.GetValueOrDefault("bCsgoWater") == 1;
             IsSkyOccluder = ShaderName == "sky_occluder.vfx";
             isRenderBackfaces = shaderDataProvider.GetRenderBackfaces(material, IntParams);

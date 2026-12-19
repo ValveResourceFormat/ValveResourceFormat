@@ -402,6 +402,11 @@ namespace GUI.Types.GLViewers
                     UiControl.AddCheckBox("Show Fog", Renderer.Settings.FogEnabled, v => Renderer.Settings.FogEnabled = v);
                     UiControl.AddCheckBox("Show Volumetric Fog", Renderer.Settings.VolumetricFogEnabled, v => Renderer.Settings.VolumetricFogEnabled = v);
 
+                    if (Renderer.HasSeasonalSnow)
+                    {
+                        UiControl.AddCheckBox("Seasonal Snow", Renderer.Settings.SeasonalSnow, v => Renderer.Settings.SeasonalSnow = v);
+                    }
+
                     UiControl.AddCheckBox("Color Correction", Renderer.Postprocess.ColorCorrectionEnabled, v => Renderer.Postprocess.ColorCorrectionEnabled = v);
 
                     if (Scene.VoxelVisibility != null)

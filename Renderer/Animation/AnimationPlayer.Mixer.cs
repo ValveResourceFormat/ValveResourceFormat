@@ -140,6 +140,21 @@ namespace ValveResourceFormat.Renderer
         private PlaybackClip? activeClip;
         private PlaybackClip? previousClip;
         private readonly Dictionary<string, PlaybackClip> clips = [];
+
+        /// <summary>Whether <paramref name="clip"/> is one of the player's clips.</summary>
+        internal bool HasClip(PlaybackClip clip)
+        {
+            foreach (var playing in clips.Values)
+            {
+                // Clips are records, which compare by value
+                if (ReferenceEquals(playing, clip))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
         private const string WarpSuffix = ".warp";
         private readonly Frame BlendedFrame;
         private readonly Frame LocalLayerFrame;

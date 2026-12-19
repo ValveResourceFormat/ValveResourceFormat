@@ -1,3 +1,4 @@
+using ValveResourceFormat.Renderer.Editor.Entities;
 using ValveResourceFormat.Renderer.SceneNodes;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
@@ -7,7 +8,7 @@ namespace ValveResourceFormat.Renderer.Entities;
 /// <summary>
 /// A Panorama panel drawn in the world: <c>point_clientui_world_panel</c>, its text variant
 /// <c>point_clientui_world_text_panel</c>, and HL:A's <c>point_clientui_world_movie_panel</c>.
-/// The panel's contents are not rendered, only the rectangle they would fill.
+/// The panel's contents are not rendered, only the rectangle they would fill, which is shown with the tools.
 /// </summary>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CPointClientUIWorldPanel">CPointClientUIWorldPanel</seealso>
 /// <seealso href="https://s2v.app/SchemaExplorer/cs2/server/CPointClientUIWorldTextPanel">CPointClientUIWorldTextPanel</seealso>
@@ -41,7 +42,10 @@ public sealed class PointClientUIWorldPanel : BaseEntity
 
         var orientation = (WorldPanelSceneNode.PanelOrientation)keyValues.GetInt32Property("orientation", isTextPanel ? 2 : 0);
 
-        return new WorldPanelSceneNode(scene, size, anchor, orientation, Color32.White);
+        return new WorldPanelSceneNode(scene, size, anchor, orientation, Color32.White)
+        {
+            Layers = [HammerEntityVisuals.MarkerLayer],
+        };
     }
 
     // Left/Bottom, Center, Right/Top, as the fraction of the panel that lies before its origin

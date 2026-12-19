@@ -10,16 +10,16 @@ namespace ValveResourceFormat.Renderer
     {
         /// <summary>
         /// Raised for every event of an animation graph clip crossed while the player advances its clips.
-        /// Consumers filter for the event types they handle.
+        /// Consumers filter for the event types they handle. Passes the clip that crossed the event.
         /// </summary>
-        public event Action<Animation.Event>? ClipEventFired;
+        public event Action<PlaybackClip, Animation.Event>? ClipEventFired;
 
         /// <summary>
-        /// Raised for every event of a sequence animation crossed while the player advances its clips.
-        /// Separate from <see cref="ClipEventFired"/> because sequence events are structs.
+        /// Raised for every event of a sequence animation crossed while the player advances its clips, with
+        /// the clip that crossed it. Separate from <see cref="ClipEventFired"/> because sequence events are structs.
         /// Passing one to a delegate of their shared interface would box it on every fire.
         /// </summary>
-        public event Action<AnimationEvent>? SequenceEventFired;
+        public event Action<PlaybackClip, AnimationEvent>? SequenceEventFired;
 
         /// <summary>
         /// Fires the events of a clip crossed while it advanced from <paramref name="previousTime"/> to
@@ -44,7 +44,7 @@ namespace ValveResourceFormat.Renderer
 
                 foreach (var clipEvent in new SampledAnimationEvents<Animation.Event>(clipAnimation.Events, duration, previousTime, newTime, finished))
                 {
-                    clipHandler?.Invoke(clipEvent);
+                    clipHandler?.Invoke(clip, clipEvent);
                     PlayEventSound(clip, clipEvent, newTime, finished);
                 }
             }
@@ -54,7 +54,7 @@ namespace ValveResourceFormat.Renderer
 
                 foreach (var sequenceEvent in new SampledAnimationEvents<AnimationEvent>(sequence.Events, duration, previousTime, newTime, finished))
                 {
-                    sequenceHandler?.Invoke(sequenceEvent);
+                    sequenceHandler?.Invoke(clip, sequenceEvent);
                     PlayEventSound(sequenceEvent);
                 }
             }

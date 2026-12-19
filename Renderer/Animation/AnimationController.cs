@@ -105,6 +105,18 @@ namespace ValveResourceFormat.Renderer
             }
         }
 
+        /// <summary>Raised for every animation graph clip event crossed by any of the controller's players, with the clip that crossed it.</summary>
+        public event Action<AnimationPlayer.PlaybackClip, Animation.Event>? ClipEventFired;
+
+        /// <summary>Raised for every sequence event crossed by any of the controller's players, with the clip that crossed it.</summary>
+        public event Action<AnimationPlayer.PlaybackClip, AnimationEvent>? SequenceEventFired;
+
+        private void ForwardEvents(AnimationPlayer eventPlayer)
+        {
+            eventPlayer.ClipEventFired += (clip, clipEvent) => ClipEventFired?.Invoke(clip, clipEvent);
+            eventPlayer.SequenceEventFired += (clip, sequenceEvent) => SequenceEventFired?.Invoke(clip, sequenceEvent);
+        }
+
         /// <summary>Gets or sets whether animations should loop when reaching the end.</summary>
         public bool Looping { get; set; } = true;
 
@@ -182,6 +194,9 @@ namespace ValveResourceFormat.Renderer
         /// <summary>Gets the clips of the player currently driving the pose.</summary>
         public IReadOnlyDictionary<string, AnimationPlayer.PlaybackClip> Clips => player.Clips;
 
+        /// <summary>Whether <paramref name="clip"/> is a clip of the player driving the pose, and has weight.</summary>
+        internal bool IsPlaying(AnimationPlayer.PlaybackClip clip) => clip.Weight > 0f && player.HasClip(clip);
+
         /// <summary>
         /// Initializes a new <see cref="AnimationController"/> for the given skeleton and flex controllers,
         /// computing the bind pose and inverse bind pose matrices.
@@ -206,6 +221,7 @@ namespace ValveResourceFormat.Renderer
             // The model player writes directly into our pose buffer.
             modelPlayer = new AnimationPlayer(skeleton, flexControllers, BindPose, Pose);
             player = modelPlayer;
+            ForwardEvents(modelPlayer);
         }
 
         private static Matrix4x4[] ComputeBindPose(Skeleton skeleton)
@@ -475,6 +491,7 @@ namespace ValveResourceFormat.Renderer
                 AnimationLookup = AnimationLookup,
             };
 
+            ForwardEvents(externalPlayer);
             externalSkeletons[skeletonName] = new(externalPlayer, retargeter);
         }
 

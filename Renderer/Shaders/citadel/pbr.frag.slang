@@ -17,6 +17,10 @@
     #define SCREEN_SPACE_AO 1
 #endif
 
+#if (F_UNLIT == 0) && (F_GLASS == 0) && (F_TRANSLUCENT == 0) && (F_ADDITIVE_BLEND == 0)
+    #define SEASONAL_SNOW 1
+#endif
+
 #include "../common/surface_base_ps.slang"
 #include "../common/citadel.slang"
 #include "../common/surface_material.slang"

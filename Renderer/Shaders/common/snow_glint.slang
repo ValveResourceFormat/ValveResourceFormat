@@ -3,18 +3,6 @@
 #ifndef VRF_SNOW_GLINT_INCLUDE
 #define VRF_SNOW_GLINT_INCLUDE
 
-#if (SNOW_GLINT)
-
-// Sparkling disks in a grid of one world unit cells, each with a jittered normal.
-
-uniform float g_flSnowGlintIntensity = 1.0;
-uniform float g_flSnowGlintSparkle = 1.0;
-uniform float g_flSnowGlintTwinkleAmount = 0.02;
-uniform float g_flSnowGlintTwinkleSpeed = 5.0;
-
-// Maps 16 bits of the hash to 0 to 1
-const float SNOW_GLINT_HASH_SCALE = 1.0 / 65535.0;
-
 uvec3 SnowGlintHash(uvec3 v)
 {
     v = v * 1664525u + 1013904223u;
@@ -31,6 +19,18 @@ uvec3 SnowGlintHash(uvec3 v)
 
     return v;
 }
+
+#if (SNOW_GLINT)
+
+// Sparkling disks in a grid of one world unit cells, each with a jittered normal.
+
+uniform float g_flSnowGlintIntensity = 1.0;
+uniform float g_flSnowGlintSparkle = 1.0;
+uniform float g_flSnowGlintTwinkleAmount = 0.02;
+uniform float g_flSnowGlintTwinkleSpeed = 5.0;
+
+// Maps 16 bits of the hash to 0 to 1
+const float SNOW_GLINT_HASH_SCALE = 1.0 / 65535.0;
 
 // Moves the roughness and reflectance toward the disk of the cell under the pixel
 void ApplySnowGlint(inout MaterialProperties_t mat, float strength, inout float reflectance)

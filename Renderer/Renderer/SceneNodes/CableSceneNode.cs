@@ -63,39 +63,43 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         /// </summary>
         public static bool TryCreate(Scene scene, Entity entity, [NotNullWhen(true)] out ParticleSceneNode? node)
         {
-            node = null;
-
             var nodes = PathParticleRope.ParseNodes(entity.GetStringProperty("pathnodes"));
-            if (nodes.Count < 2)
-            {
-                return false;
-            }
-
-            var (particleSystem, maxParticles) = LoadEffect(scene, entity);
-            if (particleSystem == null)
-            {
-                return false;
-            }
-
-            var baseRadius = entity.GetFloatProperty("radius", DefaultRadius);
-            var particleSpacing = entity.GetFloatProperty("particle_spacing", DefaultParticleSpacing);
-            if (baseRadius <= 0f || particleSpacing <= 0f)
-            {
-                return false;
-            }
-
-            var slack = entity.GetFloatProperty("slack", DefaultSlack);
-
+            var effectName = entity.GetStringProperty("effect_name");
             var geometry = new CableGeometry
             {
                 Nodes = nodes,
                 RadiusScales = PathParticleRope.ParseRadiusScales(entity.GetStringProperty("pathnoderadiusscales"), nodes.Count),
                 Colors = PathParticleRope.ParseColors(entity.GetStringProperty("pathnodecolors"), nodes.Count),
                 Pins = PathParticleRope.ParsePins(entity.GetStringProperty("pathnodepinsenabled"), nodes.Count),
-                BaseRadius = baseRadius,
-                ParticleSpacing = particleSpacing,
+                BaseRadius = entity.GetFloatProperty("radius", DefaultRadius),
+                ParticleSpacing = entity.GetFloatProperty("particle_spacing", DefaultParticleSpacing),
             };
 
+            if (string.IsNullOrEmpty(effectName))
+            {
+                effectName = DefaultEffectName;
+            }
+
+            return TryCreate(scene, effectName, geometry,
+                entity.GetFloatProperty("slack", DefaultSlack), entity.GetColor32Property("color_tint"), entity.TargetName, out node);
+        }
+
+        /// <summary>
+        /// Builds a cable node for <paramref name="geometry"/> drawn with <paramref name="effectName"/>. Returns false
+        /// when the geometry or the effect cannot make a cable.
+        /// </summary>
+        internal static bool TryCreate(Scene scene, string effectName, CableGeometry geometry, float slack, Vector3 colorTint,
+            string? targetName, [NotNullWhen(true)] out ParticleSceneNode? node)
+        {
+            node = null;
+
+            if (geometry.Nodes.Count < 2 || geometry.BaseRadius <= 0f || geometry.ParticleSpacing <= 0f
+                || scene.RendererContext.FileLoader.LoadFileCompiled(effectName)?.DataBlock is not ParticleSystem particleSystem)
+            {
+                return false;
+            }
+
+            var maxParticles = particleSystem.Data.GetInt32Property("m_nMaxParticles", 1000);
             var samples = CableMeshBuilder.SampleRope(geometry, maxParticles, out var capped);
             if (samples.Count < 2)
             {
@@ -105,10 +109,10 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             if (capped)
             {
                 scene.RendererContext.Logger.LogWarning("path_particle_rope '{Target}' exceeded the effect particle budget ({Max}) and was truncated",
-                    entity.TargetName, maxParticles);
+                    targetName, maxParticles);
             }
 
-            var snapshot = BuildSnapshot(samples, entity.GetColor32Property("color_tint"));
+            var snapshot = BuildSnapshot(samples, colorTint);
 
             // The effect settles via its own m_flPreSimulationTime and freezes via m_flStopSimulationAfterTime
             // when it authors them (the static cable presets do); effects that omit them settle live.
@@ -116,7 +120,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
 
             // Control point 1 carries the rope parameters the effect reads: X = radius, Y = slack (the
             // C_OP_RopeSpringConstraint rest length). Set before the first update so the settle uses them.
-            node.GetControlPoint(1).Position = new Vector3(baseRadius, slack, 0f);
+            node.GetControlPoint(1).Position = new Vector3(geometry.BaseRadius, slack, 0f);
 
             return true;
         }
@@ -157,22 +161,6 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             };
 
             return ParticleSnapshot.Create((uint)count, attributes);
-        }
-
-        private static (ParticleSystem? System, int MaxParticles) LoadEffect(Scene scene, Entity entity)
-        {
-            var effectName = entity.GetStringProperty("effect_name");
-            if (string.IsNullOrEmpty(effectName))
-            {
-                effectName = DefaultEffectName;
-            }
-
-            if (scene.RendererContext.FileLoader.LoadFileCompiled(effectName)?.DataBlock is ParticleSystem loadedSystem)
-            {
-                return (loadedSystem, loadedSystem.Data.GetInt32Property("m_nMaxParticles", 1000));
-            }
-
-            return (null, 0);
         }
     }
 }
