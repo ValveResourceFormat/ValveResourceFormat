@@ -85,7 +85,7 @@ namespace GUI.Controls
             Controls.Add(groupBox);
             AccessibleName = name;
             Margin = new Padding(0);
-            Padding = new Padding(3);
+            Padding = new Padding(0, 2, 0, 2);
             Size = new Size(220, 154);
         }
 

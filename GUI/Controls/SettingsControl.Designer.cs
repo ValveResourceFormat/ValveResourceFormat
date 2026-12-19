@@ -344,7 +344,7 @@ namespace GUI.Controls
             groupBox2.Location = new System.Drawing.Point(16, 261);
             groupBox2.Name = "groupBox2";
             groupBox2.Padding = new System.Windows.Forms.Padding(16, 18, 16, 18);
-            groupBox2.Size = new System.Drawing.Size(501, 442);
+            groupBox2.Size = new System.Drawing.Size(501, 419);
             groupBox2.TabIndex = 2;
             groupBox2.TabStop = false;
             groupBox2.Text = "Video settings";
@@ -354,7 +354,7 @@ namespace GUI.Controls
             smoothCamCheckbox.AutoSize = true;
             smoothCamCheckbox.Checked = true;
             smoothCamCheckbox.CheckState = System.Windows.Forms.CheckState.Checked;
-            smoothCamCheckbox.Location = new System.Drawing.Point(15, 401);
+            smoothCamCheckbox.Location = new System.Drawing.Point(15, 378);
             smoothCamCheckbox.Name = "smoothCamCheckbox";
             smoothCamCheckbox.Size = new System.Drawing.Size(98, 23);
             smoothCamCheckbox.TabIndex = 13;

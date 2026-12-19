@@ -79,7 +79,7 @@ partial class RendererControl
         bottomPanel.Margin = new System.Windows.Forms.Padding(0);
         bottomPanel.Name = "bottomPanel";
         bottomPanel.Padding = new System.Windows.Forms.Padding(5);
-        bottomPanel.Size = new System.Drawing.Size(210, 40);
+        bottomPanel.Size = new System.Drawing.Size(210, 56);
         bottomPanel.TabIndex = 7;
         //
         // moveSpeed
@@ -87,7 +87,7 @@ partial class RendererControl
         moveSpeed.Dock = System.Windows.Forms.DockStyle.Bottom;
         moveSpeed.Location = new System.Drawing.Point(5, 20);
         moveSpeed.Name = "moveSpeed";
-        moveSpeed.Size = new System.Drawing.Size(200, 15);
+        moveSpeed.Size = new System.Drawing.Size(200, 32);
         moveSpeed.TabIndex = 5;
         moveSpeed.Text = "";
         //

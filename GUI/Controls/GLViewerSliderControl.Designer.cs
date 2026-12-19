@@ -33,7 +33,6 @@ namespace GUI.Controls
             // 
             // slider1
             // 
-            slider1.BackColor = System.Drawing.SystemColors.Control;
             slider1.Dock = System.Windows.Forms.DockStyle.Fill;
             slider1.ForeColor = System.Drawing.Color.Black;
             slider1.Location = new System.Drawing.Point(0, 8);

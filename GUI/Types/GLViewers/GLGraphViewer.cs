@@ -236,7 +236,7 @@ namespace GUI.Types.GLViewers
 
             var reduceButton = new ThemedButton
             {
-                Text = "Reduce Visual Graph Complexity",
+                Text = "Reduce Graph Complexity",
                 MinimumSize = new System.Drawing.Size(0, UiControl.AdjustForDPI(30)),
             };
 

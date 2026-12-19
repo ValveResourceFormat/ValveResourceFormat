@@ -333,7 +333,7 @@ namespace GUI.Types.GLViewers
                 var value = graph.VectorParameters[paramName];
 
                 // Only look-at targets report a hint, so only they show a gizmo
-                Add(RendererControl.CreatePropertyRow(paramName,
+                Add(RendererControl.CreatePropertyRow(paramName, null,
                     RendererControl.CreateRowCheckBox(binding.Gizmo.Visible, visible => binding.Gizmo.Visible = visible, "Gizmo"),
                     RendererControl.CreateRowButton("Reset", () => binding.ResetPending = true)));
 
@@ -355,7 +355,7 @@ namespace GUI.Types.GLViewers
                 var binding = new GraphGizmoBinding(paramName, isTarget: true);
 
                 // An unset target leaves the IK off and the gizmo on the animated bone
-                Add(RendererControl.CreatePropertyRow(paramName,
+                Add(RendererControl.CreatePropertyRow(paramName, null,
                     RendererControl.CreateRowCheckBox(binding.Gizmo.Visible, visible => binding.Gizmo.Visible = visible, "Gizmo"),
                     RendererControl.CreateRowButton("Reset", () => graph.TargetParameters[paramName] = null)));
 

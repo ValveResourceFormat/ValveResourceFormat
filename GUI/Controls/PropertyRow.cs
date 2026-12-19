@@ -82,8 +82,9 @@ internal sealed class PropertyRow : Panel
         for (var i = trailing.Length - 1; i >= 0; i--)
         {
             var control = trailing[i];
-            right -= control.Width;
-            control.SetBounds(right, CenterTop(area, control.Height), control.Width, control.Height);
+            var width = control is CheckBox ? control.PreferredSize.Width : control.Width;
+            right -= width;
+            control.SetBounds(right, CenterTop(area, control.Height), width, control.Height);
             right -= gap;
         }
 
@@ -91,7 +92,7 @@ internal sealed class PropertyRow : Panel
 
         if (nameLabel != null)
         {
-            var nameWidth = area.Width / 2;
+            var nameWidth = Math.Min(area.Width / 2, right - left);
             nameLabel.SetBounds(left, area.Top, nameWidth - gap, area.Height);
             left += nameWidth;
         }

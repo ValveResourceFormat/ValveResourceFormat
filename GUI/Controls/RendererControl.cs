@@ -182,7 +182,7 @@ partial class RendererControl : UserControl
             AutoSize = false,
         };
 
-        button.Size = new Size(button.AdjustForDPI(46), button.AdjustForDPI(PropertyRowHeight - 4));
+        button.Size = new Size(button.AdjustForDPI(46), button.AdjustForDPI(PropertyRowHeight));
 
         if (onClick != null)
         {

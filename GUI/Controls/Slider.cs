@@ -28,7 +28,6 @@ internal class Slider : UserControl
     {
         base.OnHandleCreated(e);
 
-        BackColor = Parent?.BackColor ?? Themer.CurrentThemeColors.AppMiddle;
         SliderColor = Themer.CurrentThemeColors.Accent;
         ForeColor = Themer.CurrentThemeColors.Contrast;
     }

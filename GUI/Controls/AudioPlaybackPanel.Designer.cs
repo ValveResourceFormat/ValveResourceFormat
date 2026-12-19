@@ -112,7 +112,6 @@ namespace GUI.Controls
             // 
             // playbackSlider
             // 
-            playbackSlider.BackColor = System.Drawing.SystemColors.Control;
             playbackSlider.Dock = System.Windows.Forms.DockStyle.Fill;
             playbackSlider.ForeColor = System.Drawing.Color.Black;
             playbackSlider.KnobSize = 14;
@@ -237,7 +236,6 @@ namespace GUI.Controls
             // 
             // volumeSlider
             // 
-            volumeSlider.BackColor = System.Drawing.SystemColors.Control;
             volumeSlider.Dock = System.Windows.Forms.DockStyle.Fill;
             volumeSlider.ForeColor = System.Drawing.Color.Black;
             volumeSlider.KnobSize = 14;
