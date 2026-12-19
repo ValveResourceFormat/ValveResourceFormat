@@ -21,7 +21,7 @@ internal class ThumbnailModelRenderer : ThumbnailRenderer
         // if model has no meshes try to show physics
         if (modelSceneNode.RenderableMeshes.Count == 0)
         {
-            phys = model.GetEmbeddedPhys();
+            phys = model.LoadPhysics(SceneRenderer.Scene.RendererContext.FileLoader);
 
             if (phys != null)
             {

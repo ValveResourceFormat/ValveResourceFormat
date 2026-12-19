@@ -567,7 +567,7 @@ public sealed partial class MapExtract
 
         return physicsResource.ResourceType switch
         {
-            ResourceType.Model => ((Model)physicsResource.DataBlock).GetEmbeddedPhys(),
+            ResourceType.Model => ((Model)physicsResource.DataBlock).LoadPhysics(FileLoader),
             ResourceType.PhysicsCollisionMesh => (PhysAggregateData)physicsResource.DataBlock,
             _ => throw new InvalidDataException($"Unexpected resource type {physicsResource.ResourceType} for world physics"),
         };
@@ -2057,7 +2057,7 @@ public sealed partial class MapExtract
     {
         if (isJustPhysics)
         {
-            var phys = data.GetEmbeddedPhys();
+            var phys = data.LoadPhysics(FileLoader);
             if (phys != null)
             {
                 foreach (var hammermesh in PhysToHammerMeshes(phys, worldTransform, associatedEntityClass))

@@ -60,20 +60,7 @@ public partial class ModelExtract
         this.modelResource = modelResource;
         model = modelData;
 
-        var refPhysics = model.GetReferencedPhysNames()?.FirstOrDefault();
-        if (refPhysics != null)
-        {
-            using var physResource = fileLoader.LoadFileCompiled(refPhysics);
-
-            if (physResource?.DataBlock is PhysAggregateData physData)
-            {
-                physAggregateData = physData;
-            }
-        }
-        else
-        {
-            physAggregateData = model.GetEmbeddedPhys();
-        }
+        physAggregateData = model.LoadPhysics(fileLoader);
 
         fileName = Path.ChangeExtension(modelResource.FileName ?? "model", ".vmdl");
         EnqueueMeshes();

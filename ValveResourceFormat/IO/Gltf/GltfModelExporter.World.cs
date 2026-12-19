@@ -157,7 +157,7 @@ public partial class GltfModelExporter
             LoadModel(exportedModel, scene, model, Path.GetFileNameWithoutExtension(modelName),
                 transform, entity.GetRenderTint(), skinName, entity);
 
-            var phys = GetModelPhysics(model);
+            var phys = model.LoadPhysics(FileLoader);
             if (phys != null)
             {
                 var drawsMeshes = model.GetEmbeddedMeshes().Any() || model.GetReferenceMeshNamesAndLoD().Any();
