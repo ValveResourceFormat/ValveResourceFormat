@@ -9,7 +9,6 @@ using System.Windows.Forms;
 using GUI.Controls;
 using GUI.Types.GLViewers;
 using GUI.Utils;
-using Svg.Skia;
 using ValveResourceFormat.Renderer;
 using ValveResourceFormat.TextureDecoders;
 
@@ -26,13 +25,7 @@ namespace GUI.Forms
 
             Icon = Program.MainForm.Icon;
 
-            {
-                using var svg = new SKSvg();
-                using var svgResource = Program.Assembly.GetManifestResourceStream(Themer.CurrentThemeColors.ColorMode == SystemColorMode.Classic ? "GUI.Icons.Logo_light.svg" : "GUI.Icons.Logo.svg");
-                Debug.Assert(svgResource is not null);
-                svg.Load(svgResource);
-                icon.Image = Themer.SvgToBitmap(svg, icon.Width, icon.Height);
-            }
+            icon.Image = Themer.SvgToBitmap(AppIcons.ExtensionSVGS["Logo"], icon.Width, icon.Height);
 
             // Start the decoder thread so that it fetches the opengl version and is ready for the version copy
             if (GLEnvironment.GpuRendererAndDriver == null && HardwareAcceleratedTextureDecoder.Decoder is GLTextureDecoder decoder)

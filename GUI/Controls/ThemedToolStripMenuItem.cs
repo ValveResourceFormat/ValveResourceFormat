@@ -3,7 +3,6 @@ using System.Drawing;
 using System.IO;
 using System.Windows.Forms;
 using GUI.Utils;
-using Svg.Skia;
 using Windows.Win32.Graphics.Dwm;
 
 namespace GUI.Controls;
@@ -91,29 +90,13 @@ public class ThemedToolStripMenuItem : ToolStripMenuItem
             return;
         }
 
-        var resourceName = SVGImageResourceName;
-        Stream? svgResource = null;
-
-        // Skip svg icons in design mode, program.assembly and themer don't exist
-        if (!DesignMode)
+        // Skip svg icons in design mode, AppIcons is not loaded
+        if (DesignMode)
         {
-            // Try loading light variant if in light mode
-            if (Themer.CurrentThemeColors.ColorMode == SystemColorMode.Classic)
-            {
-                var lightVariantName = $"{resourceName.AsSpan()[..^4]}_light.svg";
-                svgResource = Program.Assembly.GetManifestResourceStream(lightVariantName);
-            }
-
-            svgResource
-                ??= Program.Assembly.GetManifestResourceStream(resourceName)
-                ?? throw new InvalidOperationException($"Failed to find resource `{resourceName}` for SVG icon in ${nameof(ThemedToolStripMenuItem)}.");
-
-            using (svgResource)
-            {
-                using var svg = new SKSvg();
-                svg.Load(svgResource);
-                Image = Themer.SvgToBitmap(svg, Owner.ImageScalingSize.Width, Owner.ImageScalingSize.Height);
-            }
+            return;
         }
+
+        var iconName = Path.GetFileNameWithoutExtension(SVGImageResourceName.AsSpan("GUI.Icons.".Length)).ToString();
+        Image = Themer.SvgToBitmap(AppIcons.ExtensionSVGS[iconName], Owner.ImageScalingSize.Width, Owner.ImageScalingSize.Height);
     }
 }

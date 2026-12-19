@@ -97,6 +97,12 @@ namespace GUI
                 return;
             }
 
+            Settings.Load();
+            Themer.InitializeTheme();
+
+            // The menus and tabs need the icons, parse them while the window is being created
+            AppIcons.StartParsing();
+
             // The explorer and tab paths need the installed games, find them while the window is being created
             _ = InstalledSteamGames.FindAsync();
 

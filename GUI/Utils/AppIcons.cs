@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Svg.Skia;
 using ValveResourceFormat.IO;
@@ -45,9 +46,38 @@ static class AppIcons
     /// </summary>
     public static ConcurrentDictionary<int, int> GameIcons { get; } = new();
 
+    // Fills the lookups on a background thread, they are only read after Load has waited for it
+    private static Task<List<SKSvg>>? ParseTask;
+
+    /// <summary>
+    /// Starts parsing the icons on a background thread, <see cref="Load"/> waits for it.
+    /// </summary>
+    public static void StartParsing()
+    {
+        ParseTask = Task.Run(Parse);
+    }
+
     public static void Load(int iconSize)
     {
+        Debug.Assert(ParseTask is not null);
+
+        var svgs = ParseTask.GetAwaiter().GetResult();
+
         ImageList.ImageSize = new Size(iconSize, iconSize);
+
+        foreach (var svg in svgs)
+        {
+            using var bitmap = Themer.SvgToBitmap(svg, iconSize, iconSize);
+            AddFixedImageToImageList(bitmap, ImageList);
+        }
+    }
+
+    /// <summary>
+    /// Fills the icon lookups, and returns the icons in the order of their <see cref="ImageList"/> indices.
+    /// </summary>
+    private static List<SKSvg> Parse()
+    {
+        List<SKSvg> svgs = [];
 
         var resources = Program.Assembly.GetManifestResourceNames().Where(static r => r.StartsWith("GUI.Icons.", StringComparison.Ordinal));
 
@@ -92,7 +122,7 @@ static class AppIcons
             Debug.Assert(stream is not null);
 
             var iconName = name.ToString();
-            var index = ImageList.Images.Count;
+            var index = svgs.Count;
 
             if (isAssetType)
             {
@@ -113,9 +143,7 @@ static class AppIcons
                 svg.Load(stream);
 
                 ExtensionSVGS.TryAdd(iconName, svg);
-
-                using var bitmap = Themer.SvgToBitmap(svg, ImageList.ImageSize.Width, ImageList.ImageSize.Height);
-                AddFixedImageToImageList(bitmap, ImageList);
+                svgs.Add(svg);
 #pragma warning restore CA2000
             }
             else
@@ -139,6 +167,8 @@ static class AppIcons
                 Debug.Assert(addResultSVG, "Duplicate SVG icon");
             }
         }
+
+        return svgs;
     }
 
     public static int GetImageIndexForExtension(ReadOnlySpan<char> extension)

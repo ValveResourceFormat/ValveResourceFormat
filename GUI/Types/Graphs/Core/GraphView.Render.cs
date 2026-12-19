@@ -1,5 +1,5 @@
+using GUI.Utils;
 using SkiaSharp;
-using Svg.Skia;
 using ValveResourceFormat.Graphs;
 
 namespace GUI.Types.Graphs.Core;
@@ -9,32 +9,10 @@ partial class GraphView
     // Below this zoom only header, body and wires are drawn.
     private const float DetailZoomCutoff = 0.2f;
 
-    private const string MessageIconResource = "GUI.Icons.About.svg";
-
-    private static readonly Dictionary<string, SKSvg?> IconCache = [];
-
-    private static SKSvg? GetIcon(string resourcePath)
+    private static void DrawIcon(SKCanvas canvas, string iconName, float x, float rowCenterY)
     {
-        lock (IconCache)
-        {
-            if (!IconCache.TryGetValue(resourcePath, out var svg))
-            {
-                using var svgResource = typeof(GraphView).Assembly.GetManifestResourceStream(resourcePath);
-                if (svgResource != null)
-                {
-                    svg = new SKSvg();
-                    svg.Load(svgResource);
-                }
+        var svg = AppIcons.ExtensionSVGS.GetValueOrDefault(iconName);
 
-                IconCache[resourcePath] = svg;
-            }
-
-            return svg;
-        }
-    }
-
-    private static void DrawIcon(SKCanvas canvas, SKSvg? svg, float x, float rowCenterY)
-    {
         if (svg?.Picture is { } picture && picture.CullRect.Width > 0)
         {
             canvas.Save();
@@ -671,7 +649,7 @@ partial class GraphView
     private void DrawResourceRow(SKCanvas canvas, ResourceRow row, float x, float rowCenterY)
     {
         var textX = x + GraphMetrics.MarginX;
-        DrawIcon(canvas, GetIcon($"GUI.Icons.AssetTypes.{row.Icon}.svg"), textX, rowCenterY);
+        DrawIcon(canvas, row.Icon, textX, rowCenterY);
         textX += 19f;
 
         var metrics = GraphMetrics.RowFont.Metrics;
@@ -714,7 +692,7 @@ partial class GraphView
 
         if (row.IsMessage)
         {
-            DrawIcon(canvas, GetIcon(MessageIconResource), textX, rowCenterY);
+            DrawIcon(canvas, "About", textX, rowCenterY);
             textX += 19f;
             textPaint.Color = Palette.MessageText;
         }

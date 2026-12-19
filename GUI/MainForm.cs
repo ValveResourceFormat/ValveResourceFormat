@@ -57,10 +57,9 @@ namespace GUI
         {
             Args = args;
 
-            Settings.Load();
-            Themer.InitializeTheme();
+            AppIcons.Load(this.AdjustForDPI(24));
             InitializeComponent();
-            LoadIcons();
+            mainLogo.Image = Themer.SvgToBitmap(AppIcons.ExtensionSVGS["Logo"], mainLogo.Width, mainLogo.Height);
 
             var installText = AppInstaller.GetInstallButtonText();
             installToolStripMenuItem.Visible = installText != null;
@@ -158,13 +157,6 @@ namespace GUI
 
             // Force refresh title due to OpenFile calls above, SelectedIndexChanged is not called in the same tick
             OnMainSelectedTabChanged(null, EventArgs.Empty);
-        }
-
-        private void LoadIcons()
-        {
-            AppIcons.Load(this.AdjustForDPI(24));
-
-            mainLogo.Image = Themer.SvgToBitmap(AppIcons.ExtensionSVGS["Logo"], mainLogo.Width, mainLogo.Height);
         }
 
         public void OpenCommandLineArgFiles(string[] args)
