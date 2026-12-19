@@ -8,7 +8,7 @@ using System.Windows.Forms;
 using GUI.Controls;
 using GUI.Utils;
 using ValveResourceFormat.Animation;
-using ValveResourceFormat.ResourceTypes.ModelAnimation;
+using ValveResourceFormat.Renderer.Editor;
 using ValveResourceFormat.ResourceTypes.ModelAnimation2;
 
 namespace GUI.Types.GLViewers
@@ -103,7 +103,7 @@ namespace GUI.Types.GLViewers
             public string DisplayName { get; } = displayName;
             public AnimationGraph Graph { get; } = graph;
             public Panel? Controls { get; set; }
-            public List<GraphGizmoBinding> GizmoBindings { get; } = [];
+            public List<AnimationGraphGizmos.Binding> GizmoBindings { get; } = [];
         }
 
         private GraphSession? LoadGraphSession(string identifier, string path)
@@ -257,7 +257,7 @@ namespace GUI.Types.GLViewers
         }
 
         [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Each row adds its editors to its Controls, which dispose them")]
-        private static Panel CreateAnimGraphControls(AnimationGraph graph, List<GraphGizmoBinding> gizmoBindings)
+        private static Panel CreateAnimGraphControls(AnimationGraph graph, List<AnimationGraphGizmos.Binding> gizmoBindings)
         {
             var panel = new Panel
             {
@@ -329,7 +329,7 @@ namespace GUI.Types.GLViewers
 
             foreach (var paramName in Sorted(graph.VectorParameters))
             {
-                var binding = new GraphGizmoBinding(paramName, isTarget: false);
+                var binding = new AnimationGraphGizmos.Binding(paramName, isTarget: false);
                 var value = graph.VectorParameters[paramName];
 
                 // Only look-at targets report a hint, so only they show a gizmo
@@ -343,7 +343,12 @@ namespace GUI.Types.GLViewers
                     binding.Initialized = true;
                 });
 
-                binding.Fields = fields;
+                binding.VectorChanged = vector => fields[0].BeginInvoke(() =>
+                {
+                    fields[0].Value = vector.X;
+                    fields[1].Value = vector.Y;
+                    fields[2].Value = vector.Z;
+                });
                 Add(row);
                 gizmoBindings.Add(binding);
             }
@@ -352,7 +357,7 @@ namespace GUI.Types.GLViewers
 
             foreach (var paramName in Sorted(graph.TargetParameters))
             {
-                var binding = new GraphGizmoBinding(paramName, isTarget: true);
+                var binding = new AnimationGraphGizmos.Binding(paramName, isTarget: true);
 
                 // An unset target leaves the IK off and the gizmo on the animated bone
                 Add(RendererControl.CreatePropertyRow(paramName, null,
@@ -366,26 +371,10 @@ namespace GUI.Types.GLViewers
             return panel;
         }
 
-        private sealed class GraphGizmoBinding(string parameterName, bool isTarget)
-        {
-            public string ParameterName { get; } = parameterName;
-            public bool IsTarget { get; } = isTarget;
-            public TransformGizmos.Gizmo Gizmo { get; } = new(parameterName, allowRotation: isTarget);
-            public ThemedFloatNumeric[]? Fields { get; set; }
-            public bool IsWorldSpace { get; set; }
-            public volatile bool Initialized;
-            public volatile bool ResetPending;
-        }
+        // Swapped with the active graph under the GL lock
+        private List<AnimationGraphGizmos.Binding> graphGizmoBindings = [];
 
-        // Swapped with the active graph under the GL lock, synced into the gizmos on the render thread
-        private List<GraphGizmoBinding> graphGizmoBindings = [];
-        private List<GraphGizmoBinding>? shownGizmoBindings;
-        private TransformGizmos? graphGizmos;
-
-        // Written on the UI thread, read by the render loop
-        private long gizmoMousePosition;
-        private volatile bool gizmoPressPending;
-        private volatile bool gizmoDragging;
+        private readonly AnimationGraphGizmos graphGizmos = new();
 
         private ReadOnlyMemory<char> FormatGraphDebugText(AnimationGraph graph)
         {
@@ -537,106 +526,5 @@ namespace GUI.Types.GLViewers
             && a.GraphEventType == b.GraphEventType
             && a.ID == b.ID
             && a.AnimEvent == b.AnimEvent;
-
-        private void ReadGizmoFromParameter(GraphGizmoBinding binding, Matrix4x4 nodeTransform)
-        {
-            Debug.Assert(animGraph != null);
-
-            var gizmo = binding.Gizmo;
-            var hasHint = animGraph.ParameterHints.TryGetValue(binding.ParameterName, out var hint);
-            binding.IsWorldSpace = hasHint && hint.IsWorldSpace;
-
-            FrameBone parameterValue;
-
-            if (binding.IsTarget)
-            {
-                if (animGraph.TargetParameters.GetValueOrDefault(binding.ParameterName) is { } target)
-                {
-                    parameterValue = target;
-                }
-                else if (hasHint)
-                {
-                    parameterValue = hint.Transform;
-                }
-                else
-                {
-                    gizmo.HasValue = false;
-                    return;
-                }
-            }
-            else
-            {
-                if (!hasHint)
-                {
-                    gizmo.HasValue = false;
-                    return;
-                }
-
-                // Look-at targets start ahead of the head rather than at the origin
-                if (binding.ResetPending || !binding.Initialized)
-                {
-                    binding.ResetPending = false;
-                    binding.Initialized = true;
-                    animGraph.VectorParameters[binding.ParameterName] = new Vector4(hint.Transform.Position, 0f);
-                    RefreshVectorFields(binding);
-                }
-
-                var vector = animGraph.VectorParameters[binding.ParameterName];
-                parameterValue = new FrameBone(vector.AsVector3(), 1f, Quaternion.Identity);
-            }
-
-            var characterValue = binding.IsWorldSpace ? parameterValue * animGraph.WorldTransform.Inverse() : parameterValue;
-
-            if (!Matrix4x4.Decompose(characterValue.ToMatrix() * nodeTransform, out _, out var rotation, out var position))
-            {
-                gizmo.HasValue = false;
-                return;
-            }
-
-            gizmo.Position = position;
-            gizmo.Rotation = rotation;
-            gizmo.HasValue = true;
-        }
-
-        private void WriteParameterFromGizmo(GraphGizmoBinding binding, Matrix4x4 nodeInverse)
-        {
-            Debug.Assert(animGraph != null);
-
-            var gizmo = binding.Gizmo;
-            var scene = Matrix4x4.CreateFromQuaternion(gizmo.Rotation) * Matrix4x4.CreateTranslation(gizmo.Position);
-
-            if (!Matrix4x4.Decompose(scene * nodeInverse, out _, out var rotation, out var position))
-            {
-                return;
-            }
-
-            var characterValue = new FrameBone(position, 1f, rotation);
-            var parameterValue = binding.IsWorldSpace ? characterValue * animGraph.WorldTransform : characterValue;
-
-            if (binding.IsTarget)
-            {
-                animGraph.TargetParameters[binding.ParameterName] = parameterValue;
-            }
-            else
-            {
-                animGraph.VectorParameters[binding.ParameterName] = new Vector4(parameterValue.Position, 0f);
-            }
-        }
-
-        private void RefreshVectorFields(GraphGizmoBinding binding)
-        {
-            if (animGraph == null || binding.Fields is not { } fields || binding.IsTarget)
-            {
-                return;
-            }
-
-            var vector = animGraph.VectorParameters[binding.ParameterName];
-            fields[0].BeginInvoke(() =>
-            {
-                fields[0].Value = vector.X;
-                fields[1].Value = vector.Y;
-                fields[2].Value = vector.Z;
-            });
-        }
     }
 }

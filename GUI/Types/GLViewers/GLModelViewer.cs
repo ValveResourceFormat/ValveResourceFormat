@@ -4,7 +4,6 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Windows.Forms;
 using GUI.Controls;
 using GUI.Utils;
@@ -195,7 +194,7 @@ namespace GUI.Types.GLViewers
                         }
                     }
 
-                    gizmoDragging = false;
+                    graphGizmos.Release();
                     activeGraphSession = graph != null ? session : null;
                     animGraph = graph;
                     graphGizmoBindings = activeGraphSession?.GizmoBindings ?? [];
@@ -1043,17 +1042,14 @@ namespace GUI.Types.GLViewers
 
         protected override void OnMouseMove(int x, int y)
         {
-            Interlocked.Exchange(ref gizmoMousePosition, ((long)x << 32) | (uint)y);
+            graphGizmos.SetPointerPosition(x, y);
             base.OnMouseMove(x, y);
         }
 
         protected override void OnMouseDown(object? sender, MouseEventArgs e)
         {
-            if (e.Button == MouseButtons.Left && graphGizmos?.HoveredGizmo != null)
+            if (e.Button == MouseButtons.Left && graphGizmos.Press(e.X, e.Y))
             {
-                Interlocked.Exchange(ref gizmoMousePosition, ((long)e.X << 32) | (uint)e.Y);
-                gizmoPressPending = true;
-                gizmoDragging = true;
                 GLControl?.Focus();
                 return;
             }
@@ -1063,9 +1059,8 @@ namespace GUI.Types.GLViewers
 
         protected override void OnMouseUp(object? sender, MouseEventArgs e)
         {
-            if (gizmoDragging && e.Button == MouseButtons.Left)
+            if (e.Button == MouseButtons.Left && graphGizmos.Release())
             {
-                gizmoDragging = false;
                 return;
             }
 
@@ -1086,67 +1081,10 @@ namespace GUI.Types.GLViewers
                 return;
             }
 
-            graphGizmos ??= new TransformGizmos();
+            var cameraDragging = (CurrentlyPressedKeys & TrackedKeys.MouseLeftOrRight) != 0;
+            var pointerOver = MouseOverRenderArea && !cameraDragging;
 
-            if (shownGizmoBindings != graphGizmoBindings)
-            {
-                shownGizmoBindings = graphGizmoBindings;
-                graphGizmos.EndDrag();
-                graphGizmos.Gizmos.Clear();
-                graphGizmos.Gizmos.AddRange(graphGizmoBindings.Select(static binding => binding.Gizmo));
-            }
-
-            var camera = Renderer.Camera;
-            var packedMouse = Interlocked.Read(ref gizmoMousePosition);
-            var mouse = new Vector2((int)(packedMouse >> 32), (int)(packedMouse & 0xFFFFFFFF));
-
-            var nodeTransform = modelSceneNode.Transform;
-            if (!Matrix4x4.Invert(nodeTransform, out var nodeInverse))
-            {
-                return;
-            }
-
-            foreach (var binding in graphGizmoBindings)
-            {
-                if (binding.Gizmo != graphGizmos.ActiveGizmo)
-                {
-                    ReadGizmoFromParameter(binding, nodeTransform);
-                }
-            }
-
-            if (gizmoPressPending)
-            {
-                gizmoPressPending = false;
-                graphGizmos.BeginDrag(camera, mouse);
-            }
-
-            if (gizmoDragging && graphGizmos.ActiveGizmo is { } activeGizmo)
-            {
-                graphGizmos.Drag(camera, mouse);
-
-                var binding = graphGizmoBindings.First(binding => binding.Gizmo == activeGizmo);
-                WriteParameterFromGizmo(binding, nodeInverse);
-            }
-            else
-            {
-                if (graphGizmos.ActiveGizmo is { } releasedGizmo)
-                {
-                    graphGizmos.EndDrag();
-                    RefreshVectorFields(graphGizmoBindings.First(binding => binding.Gizmo == releasedGizmo));
-                }
-
-                var cameraDragging = (CurrentlyPressedKeys & TrackedKeys.MouseLeftOrRight) != 0;
-                if (MouseOverRenderArea && !cameraDragging)
-                {
-                    graphGizmos.UpdateHover(camera, mouse);
-                }
-                else
-                {
-                    graphGizmos.UpdateHover(camera, new Vector2(float.MinValue));
-                }
-            }
-
-            graphGizmos.Draw(context, camera);
+            graphGizmos.Update(context, Renderer.Camera, animGraph, graphGizmoBindings, modelSceneNode.Transform, pointerOver);
         }
 
         protected void SetAnimationControllerUpdateHandler()
