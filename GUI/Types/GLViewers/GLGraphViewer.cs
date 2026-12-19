@@ -156,27 +156,17 @@ namespace GUI.Types.GLViewers
             searchBox = new ThemedTextBox
             {
                 PlaceholderText = "Name search (Enter = next)",
-                BorderStyle = BorderStyle.None,
                 Dock = DockStyle.Fill,
             };
             searchBox.KeyDown += OnSearchKeyDown;
             searchBox.TextChanged += (_, _) => View.SetSearchHighlight(searchBox.Text);
 
-            // A one-pixel outline panel keeps the themed textbox visible inside the sidebar.
-            var searchOutline = new Panel
-            {
-                Padding = new Padding(1),
-                BackColor = Themer.CurrentThemeColors.Border,
-                Dock = DockStyle.Fill,
-            };
-            searchOutline.Controls.Add(searchBox);
-
             var searchContent = new Panel
             {
                 Padding = new Padding(0, 4, 0, 4),
-                Height = searchBox.PreferredHeight + UiControl.AdjustForDPI(10),
             };
-            searchContent.Controls.Add(searchOutline);
+            searchContent.Height = searchBox.PreferredHeight + searchContent.Padding.Vertical;
+            searchContent.Controls.Add(searchBox);
 
             var section = new GLViewerGroupedSectionControl("Search");
             section.AddRow(searchContent);
@@ -388,8 +378,6 @@ namespace GUI.Types.GLViewers
             {
                 return;
             }
-
-            e.SuppressKeyPress = true;
 
             var match = View.FindNextNode(searchBox.Text, lastSearchResult);
             lastSearchResult = match;

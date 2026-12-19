@@ -94,6 +94,7 @@ namespace GUI.Controls
             // 
             // gamePaths
             // 
+            gamePaths.BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle;
             gamePaths.Location = new System.Drawing.Point(16, 36);
             gamePaths.Margin = new System.Windows.Forms.Padding(0);
             gamePaths.Name = "gamePaths";
@@ -149,7 +150,7 @@ namespace GUI.Controls
             // 
             maxTextureSizeLabel.Anchor = System.Windows.Forms.AnchorStyles.Left;
             maxTextureSizeLabel.AutoSize = true;
-            maxTextureSizeLabel.Location = new System.Drawing.Point(15, 185);
+            maxTextureSizeLabel.Location = new System.Drawing.Point(15, 188);
             maxTextureSizeLabel.Name = "maxTextureSizeLabel";
             maxTextureSizeLabel.Size = new System.Drawing.Size(111, 19);
             maxTextureSizeLabel.TabIndex = 0;
@@ -215,7 +216,7 @@ namespace GUI.Controls
             // 
             fovLabel.Anchor = System.Windows.Forms.AnchorStyles.Left;
             fovLabel.AutoSize = true;
-            fovLabel.Location = new System.Drawing.Point(15, 83);
+            fovLabel.Location = new System.Drawing.Point(15, 86);
             fovLabel.Name = "fovLabel";
             fovLabel.Size = new System.Drawing.Size(87, 19);
             fovLabel.TabIndex = 4;
@@ -236,7 +237,7 @@ namespace GUI.Controls
             //
             viewmodelFovLabel.Anchor = System.Windows.Forms.AnchorStyles.Left;
             viewmodelFovLabel.AutoSize = true;
-            viewmodelFovLabel.Location = new System.Drawing.Point(15, 134);
+            viewmodelFovLabel.Location = new System.Drawing.Point(15, 137);
             viewmodelFovLabel.Name = "viewmodelFovLabel";
             viewmodelFovLabel.Size = new System.Drawing.Size(160, 19);
             viewmodelFovLabel.TabIndex = 15;
@@ -414,7 +415,7 @@ namespace GUI.Controls
             // 
             textViewerFontSizeLabel.Anchor = System.Windows.Forms.AnchorStyles.Left;
             textViewerFontSizeLabel.AutoSize = true;
-            textViewerFontSizeLabel.Location = new System.Drawing.Point(15, 78);
+            textViewerFontSizeLabel.Location = new System.Drawing.Point(15, 81);
             textViewerFontSizeLabel.Name = "textViewerFontSizeLabel";
             textViewerFontSizeLabel.Size = new System.Drawing.Size(134, 19);
             textViewerFontSizeLabel.TabIndex = 15;

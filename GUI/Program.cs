@@ -87,6 +87,7 @@ namespace GUI
             CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.InvariantCulture;
 
             Application.EnableVisualStyles();
+            Application.SetDefaultVisualStylesMode(VisualStylesMode.Latest);
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
 

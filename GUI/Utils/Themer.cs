@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Reflection;
 using System.Windows.Forms;
 using GUI.Controls;
 using GUI.Forms;
@@ -134,29 +133,11 @@ namespace GUI.Utils
             control.ResumeLayout(true);
         }
 
-        private static readonly Dictionary<Type, PropertyInfo?> BorderStyleProperties = [];
-
         private static void ThemeControlInternal(Control control)
         {
             if (control is ExplorerControl or TreeViewWithSearchResults)
             {
                 return;
-            }
-
-            var controlType = control.GetType();
-            if (!BorderStyleProperties.TryGetValue(controlType, out var borderStyleInfo))
-            {
-                borderStyleInfo = controlType.GetProperty("BorderStyle");
-                BorderStyleProperties[controlType] = borderStyleInfo;
-            }
-
-            if (borderStyleInfo != null)
-            {
-                var borderStyle = (BorderStyle?)borderStyleInfo.GetValue(control);
-                if (borderStyle != BorderStyle.None)
-                {
-                    borderStyleInfo.SetValue(control, BorderStyle.FixedSingle);
-                }
             }
 
             if (control is Panel panel and not UnstyledPanel)

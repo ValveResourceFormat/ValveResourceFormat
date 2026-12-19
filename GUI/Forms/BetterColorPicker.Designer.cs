@@ -99,14 +99,12 @@ namespace GUI.Forms
             // 
             // ColorTextBoxR
             // 
-            ColorTextBoxR.BorderStyle = BorderStyle.FixedSingle;
             ColorTextBoxR.Dock = DockStyle.Fill;
             ColorTextBoxR.Location = new Point(16, 0);
             ColorTextBoxR.Margin = new Padding(0);
             ColorTextBoxR.MaxLength = 3;
             ColorTextBoxR.MaxValue = 255;
             ColorTextBoxR.MinValue = 0;
-            ColorTextBoxR.Multiline = true;
             ColorTextBoxR.Name = "ColorTextBoxR";
             ColorTextBoxR.Size = new Size(50, 19);
             ColorTextBoxR.TabIndex = 1;
@@ -130,14 +128,12 @@ namespace GUI.Forms
             // 
             // ColorTextBoxG
             // 
-            ColorTextBoxG.BorderStyle = BorderStyle.FixedSingle;
             ColorTextBoxG.Dock = DockStyle.Fill;
             ColorTextBoxG.Location = new Point(16, 0);
             ColorTextBoxG.Margin = new Padding(0);
             ColorTextBoxG.MaxLength = 3;
             ColorTextBoxG.MaxValue = 255;
             ColorTextBoxG.MinValue = 0;
-            ColorTextBoxG.Multiline = true;
             ColorTextBoxG.Name = "ColorTextBoxG";
             ColorTextBoxG.Size = new Size(50, 19);
             ColorTextBoxG.TabIndex = 1;
@@ -161,14 +157,12 @@ namespace GUI.Forms
             // 
             // ColorTextBoxB
             // 
-            ColorTextBoxB.BorderStyle = BorderStyle.FixedSingle;
             ColorTextBoxB.Dock = DockStyle.Fill;
             ColorTextBoxB.Location = new Point(16, 0);
             ColorTextBoxB.Margin = new Padding(0);
             ColorTextBoxB.MaxLength = 3;
             ColorTextBoxB.MaxValue = 255;
             ColorTextBoxB.MinValue = 0;
-            ColorTextBoxB.Multiline = true;
             ColorTextBoxB.Name = "ColorTextBoxB";
             ColorTextBoxB.Size = new Size(50, 19);
             ColorTextBoxB.TabIndex = 1;
@@ -230,7 +224,7 @@ namespace GUI.Forms
             tableLayoutPanel9.Controls.Add(VSlider, 1, 0);
             tableLayoutPanel9.Dock = DockStyle.Fill;
             tableLayoutPanel9.Location = new Point(0, 99);
-            tableLayoutPanel9.Margin = new Padding(0, 6, 0, 6);
+            tableLayoutPanel9.Margin = new Padding(0, 2, 0, 2);
             tableLayoutPanel9.Name = "tableLayoutPanel9";
             tableLayoutPanel9.RowCount = 1;
             tableLayoutPanel9.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
@@ -239,14 +233,12 @@ namespace GUI.Forms
             // 
             // VSliderValueInput
             // 
-            VSliderValueInput.BorderStyle = BorderStyle.FixedSingle;
             VSliderValueInput.DecimalMax = 2;
             VSliderValueInput.Dock = DockStyle.Fill;
             VSliderValueInput.Location = new Point(231, 0);
             VSliderValueInput.Margin = new Padding(4, 0, 0, 0);
             VSliderValueInput.MaxValue = 1;
             VSliderValueInput.MinValue = 0;
-            VSliderValueInput.Multiline = true;
             VSliderValueInput.Name = "VSliderValueInput";
             VSliderValueInput.Size = new Size(35, 19);
             VSliderValueInput.TabIndex = 2;
@@ -270,7 +262,7 @@ namespace GUI.Forms
             VSlider.BackColor = SystemColors.Control;
             VSlider.Dock = DockStyle.Fill;
             VSlider.Location = new Point(15, 0);
-            VSlider.Margin = new Padding(0);
+            VSlider.Margin = new Padding(0, 4, 0, 4);
             VSlider.Name = "VSlider";
             VSlider.Size = new Size(212, 19);
             VSlider.TabIndex = 3;
@@ -286,7 +278,7 @@ namespace GUI.Forms
             tableLayoutPanel8.Controls.Add(SSlider, 1, 0);
             tableLayoutPanel8.Dock = DockStyle.Fill;
             tableLayoutPanel8.Location = new Point(0, 68);
-            tableLayoutPanel8.Margin = new Padding(0, 6, 0, 6);
+            tableLayoutPanel8.Margin = new Padding(0, 2, 0, 2);
             tableLayoutPanel8.Name = "tableLayoutPanel8";
             tableLayoutPanel8.RowCount = 1;
             tableLayoutPanel8.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
@@ -295,14 +287,12 @@ namespace GUI.Forms
             // 
             // SSliderValueInput
             // 
-            SSliderValueInput.BorderStyle = BorderStyle.FixedSingle;
             SSliderValueInput.DecimalMax = 2;
             SSliderValueInput.Dock = DockStyle.Fill;
             SSliderValueInput.Location = new Point(231, 0);
             SSliderValueInput.Margin = new Padding(4, 0, 0, 0);
             SSliderValueInput.MaxValue = 1;
             SSliderValueInput.MinValue = 0;
-            SSliderValueInput.Multiline = true;
             SSliderValueInput.Name = "SSliderValueInput";
             SSliderValueInput.Size = new Size(35, 19);
             SSliderValueInput.TabIndex = 3;
@@ -325,7 +315,7 @@ namespace GUI.Forms
             // 
             SSlider.Dock = DockStyle.Fill;
             SSlider.Location = new Point(15, 0);
-            SSlider.Margin = new Padding(0);
+            SSlider.Margin = new Padding(0, 4, 0, 4);
             SSlider.Name = "SSlider";
             SSlider.Size = new Size(212, 19);
             SSlider.TabIndex = 4;
@@ -343,7 +333,7 @@ namespace GUI.Forms
             tableLayoutPanel1.Controls.Add(tableLayoutPanel3, 3, 0);
             tableLayoutPanel1.Dock = DockStyle.Fill;
             tableLayoutPanel1.Location = new Point(0, 6);
-            tableLayoutPanel1.Margin = new Padding(0, 6, 0, 6);
+            tableLayoutPanel1.Margin = new Padding(0, 2, 0, 2);
             tableLayoutPanel1.Name = "tableLayoutPanel1";
             tableLayoutPanel1.RowCount = 1;
             tableLayoutPanel1.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
@@ -433,12 +423,10 @@ namespace GUI.Forms
             // 
             // HexTextBox
             // 
-            HexTextBox.BorderStyle = BorderStyle.FixedSingle;
             HexTextBox.Dock = DockStyle.Fill;
             HexTextBox.Font = new Font("Segoe UI", 9F, FontStyle.Regular, GraphicsUnit.Point, 0);
             HexTextBox.Location = new Point(17, 0);
             HexTextBox.Margin = new Padding(0);
-            HexTextBox.Multiline = true;
             HexTextBox.Name = "HexTextBox";
             HexTextBox.Size = new Size(51, 19);
             HexTextBox.TabIndex = 0;
@@ -456,7 +444,7 @@ namespace GUI.Forms
             tableLayoutPanel7.Controls.Add(HSlider, 1, 0);
             tableLayoutPanel7.Dock = DockStyle.Fill;
             tableLayoutPanel7.Location = new Point(0, 37);
-            tableLayoutPanel7.Margin = new Padding(0, 6, 0, 6);
+            tableLayoutPanel7.Margin = new Padding(0, 2, 0, 2);
             tableLayoutPanel7.Name = "tableLayoutPanel7";
             tableLayoutPanel7.RowCount = 1;
             tableLayoutPanel7.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
@@ -465,13 +453,11 @@ namespace GUI.Forms
             // 
             // HSliderValueInput
             // 
-            HSliderValueInput.BorderStyle = BorderStyle.FixedSingle;
             HSliderValueInput.Dock = DockStyle.Fill;
             HSliderValueInput.Location = new Point(231, 0);
             HSliderValueInput.Margin = new Padding(4, 0, 0, 0);
             HSliderValueInput.MaxValue = 1;
             HSliderValueInput.MinValue = 0;
-            HSliderValueInput.Multiline = true;
             HSliderValueInput.Name = "HSliderValueInput";
             HSliderValueInput.Size = new Size(35, 19);
             HSliderValueInput.TabIndex = 4;
@@ -494,7 +480,7 @@ namespace GUI.Forms
             // 
             HSlider.Dock = DockStyle.Fill;
             HSlider.Location = new Point(15, 0);
-            HSlider.Margin = new Padding(0);
+            HSlider.Margin = new Padding(0, 4, 0, 4);
             HSlider.Name = "HSlider";
             HSlider.Size = new Size(212, 19);
             HSlider.TabIndex = 5;

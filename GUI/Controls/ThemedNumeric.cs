@@ -54,7 +54,12 @@ namespace GUI.Controls
         {
             UpdateValue(true);
             base.OnTextChanged(e);
-            SelectionStart = Text.Length;
+
+            // An unfocused box keeps the caret at the start, so a value wider than the box shows its leading digits
+            if (Focused)
+            {
+                SelectionStart = Text.Length;
+            }
         }
 
         protected override void OnLostFocus(EventArgs e)
@@ -67,7 +72,6 @@ namespace GUI.Controls
         {
             if (e.KeyCode == Keys.Enter)
             {
-                e.SuppressKeyPress = true;
                 UpdateValue();
             }
 

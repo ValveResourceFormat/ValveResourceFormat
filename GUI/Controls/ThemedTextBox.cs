@@ -10,7 +10,6 @@ namespace GUI.Controls
 
         public ThemedTextBox() : base()
         {
-            Multiline = true;
             Margin = new Padding(0, 3, 0, 3);
         }
         protected override void OnCreateControl()
@@ -19,6 +18,17 @@ namespace GUI.Controls
 
             BackColor = Themer.CurrentThemeColors.AppMiddle;
             ForeColor = Themer.CurrentThemeColors.Contrast;
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+
+            // A single-line edit control beeps when Enter reaches it
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+            }
         }
 
         public event EventHandler? CustomTextChanged;

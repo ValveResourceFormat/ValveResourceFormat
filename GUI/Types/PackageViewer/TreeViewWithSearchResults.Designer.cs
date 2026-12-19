@@ -92,11 +92,11 @@ namespace GUI.Types.PackageViewer
             // searchTextBox
             // 
             searchTextBox.BackColor = System.Drawing.Color.FromArgb(236, 236, 236);
+            searchTextBox.BorderStyle = System.Windows.Forms.BorderStyle.None;
             searchTextBox.Dock = System.Windows.Forms.DockStyle.Top;
             searchTextBox.ForeColor = System.Drawing.Color.Black;
             searchTextBox.Location = new System.Drawing.Point(0, 0);
             searchTextBox.Margin = new System.Windows.Forms.Padding(0);
-            searchTextBox.Multiline = true;
             searchTextBox.Name = "searchTextBox";
             searchTextBox.PlaceholderText = "Search…";
             searchTextBox.Size = new System.Drawing.Size(800, 23);
@@ -154,8 +154,8 @@ namespace GUI.Types.PackageViewer
             tableLayoutPanel2.ColumnCount = 6;
             tableLayoutPanel2.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.Absolute, 36F));
             tableLayoutPanel2.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.Absolute, 36F));
-            tableLayoutPanel2.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.Absolute, 60F));
-            tableLayoutPanel2.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.Absolute, 60F));
+            tableLayoutPanel2.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle());
+            tableLayoutPanel2.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle());
             tableLayoutPanel2.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.Absolute, 170F));
             tableLayoutPanel2.ColumnStyles.Add(new System.Windows.Forms.ColumnStyle(System.Windows.Forms.SizeType.Percent, 100F));
             tableLayoutPanel2.Controls.Add(backButton, 0, 0);

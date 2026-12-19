@@ -60,11 +60,11 @@ namespace GUI.Controls
             // filterTextBox
             // 
             filterTextBox.BackColor = System.Drawing.Color.FromArgb(236, 236, 236);
+            filterTextBox.BorderStyle = System.Windows.Forms.BorderStyle.None;
             filterTextBox.Dock = System.Windows.Forms.DockStyle.Fill;
             filterTextBox.ForeColor = System.Drawing.Color.Black;
             filterTextBox.Location = new System.Drawing.Point(0, 0);
             filterTextBox.Margin = new System.Windows.Forms.Padding(0);
-            filterTextBox.Multiline = true;
             filterTextBox.Name = "filterTextBox";
             filterTextBox.PlaceholderText = "Filter…";
             filterTextBox.Size = new System.Drawing.Size(581, 23);

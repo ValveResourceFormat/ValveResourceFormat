@@ -215,7 +215,6 @@ partial class EntityViewer
         KeyValue_Key.ForeColor = System.Drawing.Color.Black;
         KeyValue_Key.Location = new System.Drawing.Point(41, 3);
         KeyValue_Key.Margin = new System.Windows.Forms.Padding(0, 3, 0, 3);
-        KeyValue_Key.Multiline = true;
         KeyValue_Key.Name = "KeyValue_Key";
         KeyValue_Key.Size = new System.Drawing.Size(203, 23);
         KeyValue_Key.TabIndex = 0;
@@ -228,7 +227,6 @@ partial class EntityViewer
         KeyValue_Value.ForeColor = System.Drawing.Color.Black;
         KeyValue_Value.Location = new System.Drawing.Point(41, 32);
         KeyValue_Value.Margin = new System.Windows.Forms.Padding(0, 3, 0, 3);
-        KeyValue_Value.Multiline = true;
         KeyValue_Value.Name = "KeyValue_Value";
         KeyValue_Value.Size = new System.Drawing.Size(203, 23);
         KeyValue_Value.TabIndex = 1;
@@ -298,11 +296,11 @@ partial class EntityViewer
         tableLayoutPanelObjects.Location = new System.Drawing.Point(3, 19);
         tableLayoutPanelObjects.Name = "tableLayoutPanelObjects";
         tableLayoutPanelObjects.RowCount = 5;
-        tableLayoutPanelObjects.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Percent, 20F));
-        tableLayoutPanelObjects.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Percent, 20F));
-        tableLayoutPanelObjects.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Percent, 20F));
-        tableLayoutPanelObjects.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Percent, 20F));
-        tableLayoutPanelObjects.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Percent, 20F));
+        tableLayoutPanelObjects.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Percent, 25F));
+        tableLayoutPanelObjects.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Percent, 25F));
+        tableLayoutPanelObjects.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Percent, 25F));
+        tableLayoutPanelObjects.RowStyles.Add(new System.Windows.Forms.RowStyle(System.Windows.Forms.SizeType.Percent, 25F));
+        tableLayoutPanelObjects.RowStyles.Add(new System.Windows.Forms.RowStyle());
         tableLayoutPanelObjects.Size = new System.Drawing.Size(244, 156);
         tableLayoutPanelObjects.TabIndex = 0;
         // 
@@ -351,7 +349,6 @@ partial class EntityViewer
         ObjectsToInclude_ClassTextBox.ForeColor = System.Drawing.Color.Black;
         ObjectsToInclude_ClassTextBox.Location = new System.Drawing.Point(0, 127);
         ObjectsToInclude_ClassTextBox.Margin = new System.Windows.Forms.Padding(0, 3, 0, 3);
-        ObjectsToInclude_ClassTextBox.Multiline = true;
         ObjectsToInclude_ClassTextBox.Name = "ObjectsToInclude_ClassTextBox";
         ObjectsToInclude_ClassTextBox.Size = new System.Drawing.Size(244, 26);
         ObjectsToInclude_ClassTextBox.TabIndex = 4;
