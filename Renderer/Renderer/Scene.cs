@@ -252,7 +252,7 @@ namespace ValveResourceFormat.Renderer
 
         // Bound probes in precedence order: most indoor first, then smallest, so the first volume
         // containing a point is the best one
-        private List<SceneLightProbe>? boundLightProbes;
+        private List<SceneLightProbe> boundLightProbes = [];
 
         /// <summary>
         /// Initializes a new scene with the given renderer context, with empty spatial sets.
@@ -1028,7 +1028,7 @@ namespace ValveResourceFormat.Renderer
 
             var transforms = CollectionsMarshal.AsSpan(transformDataCpu);
             var readsNodeBindings = LightingInfo.LightmapGameVersionNumber < 2;
-            var rebindProbes = readsNodeBindings && boundLightProbes is { Count: > 0 };
+            var rebindProbes = readsNodeBindings && boundLightProbes.Count > 0;
             var rebindEnvMaps = readsNodeBindings && LightingInfo.EnvMaps.Count > 0;
 
             foreach (var node in dynamicNodes)
@@ -1756,8 +1756,7 @@ namespace ValveResourceFormat.Renderer
             return LightingInfo.ProbeHandshakes.GetValueOrDefault(lightingCache.Handshakes.LightProbeVolume);
         }
 
-        internal IReadOnlyList<SceneLightProbe> ProbeAtlasVolumes
-            => boundLightProbes ?? [];
+        internal IReadOnlyList<SceneLightProbe> ProbeAtlasVolumes => boundLightProbes;
 
         /// <summary>
         /// Returns the environment map that best covers a position: one whose volume contains it, the
@@ -1860,11 +1859,6 @@ namespace ValveResourceFormat.Renderer
         /// <returns>The probe volume, or <see langword="null"/> when the scene has none.</returns>
         public SceneLightProbe? ChooseLightProbeVolume(Vector3 position, AABB? objectBounds = null, uint lightGroup = 0)
         {
-            if (boundLightProbes == null)
-            {
-                return null;
-            }
-
             SceneLightProbe? best = null;
             var bestInside = false;
             var bestPriority = int.MinValue;
@@ -2029,11 +2023,20 @@ namespace ValveResourceFormat.Renderer
                 nodes.Clear();
             }
 
+            var scratchEnvMaps = new List<SceneEnvMap>();
+
             foreach (var node in AllNodes)
             {
                 var lightingCache = EnableLightingCache(node);
 
-                AssignEnvironmentMaps(node, lightingCache, overlapping.GetValueOrDefault(node) ?? []);
+                // AssignEnvironmentMaps fills the list it is given
+                if (!overlapping.TryGetValue(node, out var nodeEnvMaps))
+                {
+                    nodeEnvMaps = scratchEnvMaps;
+                    nodeEnvMaps.Clear();
+                }
+
+                AssignEnvironmentMaps(node, lightingCache, nodeEnvMaps);
             }
         }
 
@@ -2244,7 +2247,7 @@ namespace ValveResourceFormat.Renderer
 
         private int GetBoundLightProbeIndex(SceneLightProbe? probe)
         {
-            if (probe == null || boundLightProbes == null)
+            if (probe == null)
             {
                 return -1;
             }

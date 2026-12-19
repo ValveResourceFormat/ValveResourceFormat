@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using ValveResourceFormat.ResourceTypes.ModelAnimation;
 using ValveResourceFormat.ResourceTypes.ModelData.Attachments;
 
@@ -38,7 +39,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         {
             this.pose = pose;
             this.skeleton = skeleton;
-            this.attachments = attachments ?? new Dictionary<string, Attachment>();
+            this.attachments = attachments ?? FrozenDictionary<string, Attachment>.Empty;
 
             lineBuffer = new LineBuffer(Scene.RendererContext, nameof(SkeletonSceneNode));
         }

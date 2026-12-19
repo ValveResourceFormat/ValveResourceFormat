@@ -74,7 +74,14 @@ namespace ValveResourceFormat.ResourceTypes
         /// <param name="targetName">The target name to look up.</param>
         /// <returns>The entities with that name.</returns>
         public IReadOnlyList<Entity> GetByTargetName(string? targetName)
-            => !string.IsNullOrEmpty(targetName) && byTargetName.TryGetValue(targetName, out var list) ? list : [];
+        {
+            if (!string.IsNullOrEmpty(targetName) && byTargetName.TryGetValue(targetName, out var list))
+            {
+                return list;
+            }
+
+            return [];
+        }
 
         /// <summary>
         /// Resolves a connection's target, appending every matching entity to <paramref name="results"/>.
