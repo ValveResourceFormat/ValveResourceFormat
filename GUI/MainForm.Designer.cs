@@ -21,18 +21,6 @@ namespace GUI
                 components.Dispose();
             }
 
-            if (disposing && searchForm != null)
-            {
-                searchForm.Dispose();
-                searchForm = null;
-            }
-
-            if (disposing && explorerControl != null)
-            {
-                explorerControl.Dispose();
-                explorerControl = null;
-            }
-
             base.Dispose(disposing);
         }
 
