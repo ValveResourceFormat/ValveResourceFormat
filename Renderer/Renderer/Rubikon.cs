@@ -996,16 +996,14 @@ public class Rubikon
     /// <param name="v0">The first triangle vertex.</param>
     /// <param name="v1">The second triangle vertex.</param>
     /// <param name="v2">The third triangle vertex.</param>
-    /// <param name="skipDegenerateFace">Whether to also leave out the face axis of a zero-area triangle
-    /// (its edge and box axes still apply).</param>
     /// <param name="axes">Receives the generated, unnormalized axes; at least 13 long.</param>
     /// <returns>The number of axes written.</returns>
-    private static int GetSatAxes(Vector3 v0, Vector3 v1, Vector3 v2, bool skipDegenerateFace, Span<Vector3> axes)
+    private static int GetSatAxes(Vector3 v0, Vector3 v1, Vector3 v2, Span<Vector3> axes)
     {
         var count = 0;
         var face = MathUtils.TriangleCross(v0, v1, v2);
 
-        if (!(skipDegenerateFace && face.LengthSquared() < Epsilon * Epsilon))
+        if (face.LengthSquared() >= Epsilon * Epsilon)
         {
             axes[count++] = face;
         }
@@ -1047,7 +1045,7 @@ public class Rubikon
     {
         ReadOnlySpan<Vector3> triangle = [v0, v1, v2];
         Span<Vector3> axes = stackalloc Vector3[13];
-        var axisCount = GetSatAxes(v0, v1, v2, skipDegenerateFace: true, axes);
+        var axisCount = GetSatAxes(v0, v1, v2, axes);
 
         foreach (var axisVector in axes[..axisCount])
         {
@@ -1397,8 +1395,10 @@ public class Rubikon
         var tNear = Vector3.Min(t1, t2);
         var tFar = Vector3.Max(t1, t2);
 
-        var tNearMax = tNear.MaxComponent();
-        var tFarMin = tFar.MinComponent();
+        // A ray parallel to a slab that starts on its boundary computes 0 * infinity.
+        // The NaN lands in both vectors, and MaxNumber and MinNumber leave that axis out.
+        var tNearMax = float.MaxNumber(float.MaxNumber(tNear.X, tNear.Y), tNear.Z);
+        var tFarMin = float.MinNumber(float.MinNumber(tFar.X, tFar.Y), tFar.Z);
 
         // Negative when the ray starts inside the box
         entryDistance = tNearMax;
@@ -1515,7 +1515,7 @@ public class Rubikon
         float enter = float.NegativeInfinity, exit = float.PositiveInfinity;
 
         Span<Vector3> axes = stackalloc Vector3[13];
-        var axisCount = GetSatAxes(v0, v1, v2, skipDegenerateFace: false, axes);
+        var axisCount = GetSatAxes(v0, v1, v2, axes);
 
         foreach (var generatedAxis in axes[..axisCount])
         {

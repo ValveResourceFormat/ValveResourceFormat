@@ -172,8 +172,8 @@ namespace ValveResourceFormat.ResourceTypes.RubikonPhysics.Shapes
         public float SurfaceArea { get; }
 
         /// <summary>
-        /// Gets the mass properties: a 3x3 inertia tensor in the upper-left block, with the mass-centre
-        /// offset in the 4th column.
+        /// Gets the mass properties: a 3x3 inertia tensor in the upper-left block, with the mass centre
+        /// as the translation.
         /// </summary>
         public Matrix4x4 MassProperties { get; }
 
@@ -224,7 +224,7 @@ namespace ValveResourceFormat.ResourceTypes.RubikonPhysics.Shapes
             => data.ContainsKey("m_VertexPositions");
 
         /// <summary>
-        /// Hull vertex indices. Hulls can have up to 255 vertices.
+        /// Gets the index of one outgoing half edge per vertex. Hulls can have up to 255 vertices.
         /// </summary>
         /// <remarks>Empty for resources compiled before 2023-11-04.</remarks>
         public Span<byte> GetVertices()
