@@ -380,11 +380,7 @@ namespace GUI.Types.GLViewers
         {
             base.OnResize(w, h);
 
-            if (w > 0 && h > 0)
-            {
-                MainFramebuffer?.Resize(w, h, NumSamples);
-            }
-
+            MainFramebuffer?.Resize(w, h, NumSamples);
             Renderer.Camera.SetViewportSize(w, h);
 
             // The input camera frames objects against its own aspect ratio, so it needs the size too

@@ -8,6 +8,9 @@ namespace GUI.Controls
 {
     partial class SettingsControl : UserControl
     {
+        // Mouse sensitivity at the right end of the slider
+        private const float MaxMouseSensitivity = 8f;
+
         private static readonly int[] AntiAliasingSampleOptions = [0, 2, 4, 8, 16];
         private static readonly int[] ShadowQualityResolutions = [512, 1024, 2048, 4096];
         private static readonly string[] ShadowQualityNames = ["Low", "Medium", "High", "Very High"];
@@ -27,12 +30,13 @@ namespace GUI.Controls
             maxTextureSizeInput.Value = Settings.Config.MaxTextureSize;
             fovInput.Value = Settings.Config.FieldOfView;
             viewmodelFovInput.Value = Settings.Config.ViewmodelFieldOfView;
-            mouseSensitivitySlider.Value = (int)(Settings.Config.MouseSensitivity * 10f);
+            mouseSensitivitySlider.Value = Settings.Config.MouseSensitivity / MaxMouseSensitivity;
+            mouseSensitivitySlider.ValueChanged = OnMouseSensitivitySliderValueChanged;
             mouseSensitivityValueLabel.Text = Settings.Config.MouseSensitivity.ToString("0.0", CultureInfo.InvariantCulture);
 
-            var volumePercent = Math.Clamp((int)MathF.Round(Settings.Config.Volume * 100f), 0, 100);
-            volumeSlider.Value = volumePercent;
-            volumeValueLabel.Text = string.Create(CultureInfo.InvariantCulture, $"{volumePercent}%");
+            volumeSlider.Value = Settings.Config.Volume;
+            volumeSlider.ValueChanged = OnVolumeSliderValueChanged;
+            volumeValueLabel.Text = volumeSlider.Value.ToString("0%", CultureInfo.InvariantCulture);
             smoothCamCheckbox.Checked = Settings.Config.SmoothCameraEnabled;
 
             shadowQualityComboBox.Items.AddRange(ShadowQualityNames);
@@ -185,27 +189,18 @@ namespace GUI.Controls
             Settings.Config.ViewmodelFieldOfView = (float)viewmodelFovInput.Value;
         }
 
-        private void OnMouseSensitivitySliderValueChanged(object sender, EventArgs e)
+        private void OnMouseSensitivitySliderValueChanged(float value)
         {
-            if (!IsHandleCreated)
-            {
-                return;
-            }
+            var sensitivity = MathF.Round(value * MaxMouseSensitivity, 1);
 
-            var sensitivity = mouseSensitivitySlider.Value / 10f;
             Settings.Config.MouseSensitivity = sensitivity;
             mouseSensitivityValueLabel.Text = sensitivity.ToString("0.0", CultureInfo.InvariantCulture);
         }
 
-        private void OnVolumeSliderValueChanged(object sender, EventArgs e)
+        private void OnVolumeSliderValueChanged(float value)
         {
-            if (!IsHandleCreated)
-            {
-                return;
-            }
-
-            Settings.Config.Volume = volumeSlider.Value / 100f;
-            volumeValueLabel.Text = string.Create(CultureInfo.InvariantCulture, $"{volumeSlider.Value}%");
+            Settings.Config.Volume = value;
+            volumeValueLabel.Text = value.ToString("0%", CultureInfo.InvariantCulture);
         }
 
         private void OnOpenExplorerOnStartValueChanged(object sender, EventArgs e)

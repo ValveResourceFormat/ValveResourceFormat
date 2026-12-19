@@ -394,11 +394,6 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
 
     protected virtual void OnResize(int w, int h)
     {
-        if (w <= 0 || h <= 0)
-        {
-            return;
-        }
-
         if (GLDefaultFramebuffer is null || Backbuffer is null)
         {
             return;
@@ -944,7 +939,7 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
 
     protected virtual void OnSizeChanged(object? sender, EventArgs e)
     {
-        ShouldResize = GLControl is not null && GLControl.Width > 0 && GLControl.Height > 0;
+        ShouldResize = true;
     }
 
     protected virtual void OnFirstPaint()
@@ -1224,8 +1219,15 @@ internal abstract class GLBaseControl : IDisposable, IMessageFilter
 
         if (ShouldResize)
         {
-            OnResize(GLNativeWindow.Size.X, GLNativeWindow.Size.Y);
+            // Clear first, so a size change during the resize is seen by the next draw
             ShouldResize = false;
+
+            var size = GLNativeWindow.Size;
+
+            if (size.X > 0 && size.Y > 0)
+            {
+                OnResize(size.X, size.Y);
+            }
         }
 
         var firstDraw = FirstPaint;

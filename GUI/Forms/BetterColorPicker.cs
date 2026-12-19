@@ -88,9 +88,9 @@ namespace GUI.Forms
             if (updateSliderValue)
             {
                 NonPaintRefresh = true;
-                HSliderValueInput.SetTextWithoutCustomEvent((H / 360f).ToString(CultureInfo.InvariantCulture));
-                SSliderValueInput.SetTextWithoutCustomEvent(S.ToString(CultureInfo.InvariantCulture));
-                VSliderValueInput.SetTextWithoutCustomEvent(V.ToString(CultureInfo.InvariantCulture));
+                HSliderValueInput.SetValueWithoutCustomEvent((float)(H / 360f));
+                SSliderValueInput.SetValueWithoutCustomEvent((float)S);
+                VSliderValueInput.SetValueWithoutCustomEvent((float)V);
                 NonPaintRefresh = false;
             }
 

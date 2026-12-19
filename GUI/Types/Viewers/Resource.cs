@@ -460,7 +460,6 @@ namespace GUI.Types.Viewers
         {
             Dock = DockStyle.Fill,
             AutoGenerateColumns = true,
-            AutoSize = true,
             ReadOnly = true,
             AllowUserToAddRows = false,
             AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,

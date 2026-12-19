@@ -40,6 +40,7 @@ namespace GUI.Controls
             // 
             splitContainer.Dock = DockStyle.Fill;
             splitContainer.Location = new System.Drawing.Point(0, 0);
+            splitContainer.FixedPanel = FixedPanel.Panel1;
             splitContainer.Name = "splitContainer";
             splitContainer.Size = new System.Drawing.Size(1632, 923);
             splitContainer.SplitterDistance = 320;

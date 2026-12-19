@@ -46,7 +46,7 @@ namespace GUI.Controls
             viewmodelFovInput = new ThemedFloatNumeric() { MaxValue = 70, MinValue = 50 };
             viewmodelFovLabel = new System.Windows.Forms.Label();
             mouseSensitivityLabel = new System.Windows.Forms.Label();
-            mouseSensitivitySlider = new System.Windows.Forms.TrackBar();
+            mouseSensitivitySlider = new Slider();
             mouseSensitivityValueLabel = new System.Windows.Forms.Label();
             antiAliasingLabel = new System.Windows.Forms.Label();
             antiAliasingComboBox = new ThemedComboBox();
@@ -68,7 +68,7 @@ namespace GUI.Controls
             quickPreviewSoundsCheckbox = new System.Windows.Forms.CheckBox();
             groupBoxAudio = new ThemedGroupBox();
             volumeLabel = new System.Windows.Forms.Label();
-            volumeSlider = new System.Windows.Forms.TrackBar();
+            volumeSlider = new Slider();
             volumeValueLabel = new System.Windows.Forms.Label();
             footerLabel = new System.Windows.Forms.Label();
             footerPanel = new System.Windows.Forms.Panel();
@@ -192,15 +192,9 @@ namespace GUI.Controls
             // 
             mouseSensitivitySlider.Anchor = System.Windows.Forms.AnchorStyles.Left;
             mouseSensitivitySlider.Location = new System.Drawing.Point(170, 221);
-            mouseSensitivitySlider.Maximum = 80;
-            mouseSensitivitySlider.Minimum = 0;
-            mouseSensitivitySlider.SmallChange = 1;
-            mouseSensitivitySlider.LargeChange = 2;
             mouseSensitivitySlider.Size = new System.Drawing.Size(160, 45);
             mouseSensitivitySlider.TabIndex = 7;
-            mouseSensitivitySlider.TickFrequency = 5;
-            mouseSensitivitySlider.Value = 40;
-            mouseSensitivitySlider.ValueChanged += OnMouseSensitivitySliderValueChanged;
+            mouseSensitivitySlider.Value = 0.5F;
             // 
             // mouseSensitivityValueLabel
             // 
@@ -541,17 +535,10 @@ namespace GUI.Controls
             // volumeSlider
             //
             volumeSlider.Anchor = System.Windows.Forms.AnchorStyles.Left;
-            volumeSlider.AutoSize = false;
             volumeSlider.Location = new System.Drawing.Point(170, 22);
-            volumeSlider.Maximum = 100;
-            volumeSlider.Minimum = 0;
-            volumeSlider.SmallChange = 1;
-            volumeSlider.LargeChange = 10;
             volumeSlider.Size = new System.Drawing.Size(160, 28);
             volumeSlider.TabIndex = 1;
-            volumeSlider.TickStyle = System.Windows.Forms.TickStyle.None;
-            volumeSlider.Value = 50;
-            volumeSlider.ValueChanged += OnVolumeSliderValueChanged;
+            volumeSlider.Value = 0.5F;
             //
             // volumeValueLabel
             //
@@ -637,7 +624,7 @@ namespace GUI.Controls
         private System.Windows.Forms.Label textViewerFontSizeLabel;
         private ThemedIntNumeric textViewerFontSize;
         private System.Windows.Forms.Label mouseSensitivityLabel;
-        private System.Windows.Forms.TrackBar mouseSensitivitySlider;
+        private Slider mouseSensitivitySlider;
         private System.Windows.Forms.Label mouseSensitivityValueLabel;
         private System.Windows.Forms.Label footerLabel;
         private System.Windows.Forms.Panel footerPanel;
@@ -654,7 +641,7 @@ namespace GUI.Controls
         private System.Windows.Forms.CheckBox smoothCamCheckbox;
         private ThemedGroupBox groupBoxAudio;
         private System.Windows.Forms.Label volumeLabel;
-        private System.Windows.Forms.TrackBar volumeSlider;
+        private Slider volumeSlider;
         private System.Windows.Forms.Label volumeValueLabel;
     }
 }

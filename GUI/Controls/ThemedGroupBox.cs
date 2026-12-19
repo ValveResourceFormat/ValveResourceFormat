@@ -17,6 +17,19 @@ namespace GUI.Controls
             DoubleBuffered = true;
         }
 
+        public override Rectangle DisplayRectangle
+        {
+            get
+            {
+                // The framework insets the visual styles group box further than its Padding
+                var top = base.DisplayRectangle.Y;
+                var width = ClientSize.Width - Padding.Horizontal;
+                var height = ClientSize.Height - top - Padding.Bottom;
+
+                return new Rectangle(Padding.Left, top, width, height);
+            }
+        }
+
         protected override void OnCreateControl()
         {
             base.OnCreateControl();

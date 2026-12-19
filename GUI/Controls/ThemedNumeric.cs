@@ -36,6 +36,11 @@ namespace GUI.Controls
         protected abstract string ConvertToText(T value);
         protected abstract T Parse(string text);
 
+        public void SetValueWithoutCustomEvent(T value)
+        {
+            SetTextWithoutCustomEvent(ConvertToText(value));
+        }
+
         private void UpdateValue(bool internalUpdateOnly = false)
         {
             var val = Parse(Text);
@@ -234,7 +239,7 @@ namespace GUI.Controls
         {
             if (DragWithinRange)
             {
-                return value + MathUtils.RemapRange(delta, 0, DragDistance, MinValue, MaxValue - MinValue);
+                return value + MathUtils.RemapRange(delta, 0, DragDistance, 0, MaxValue - MinValue);
             }
             else
             {
