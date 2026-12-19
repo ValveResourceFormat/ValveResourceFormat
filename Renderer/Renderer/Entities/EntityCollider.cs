@@ -144,7 +144,7 @@ public sealed class EntityCollider
             return false;
         }
 
-        return Shape.IntersectsOrContainsAABB(Vector3.Transform(center, inverseTransform), halfExtents, "player");
+        return Shape.IntersectsAABB(Vector3.Transform(center, inverseTransform), halfExtents, "player");
     }
 
     /// <summary>Tests whether a world-space point is inside this shape's solid volume.</summary>

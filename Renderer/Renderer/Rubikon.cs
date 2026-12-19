@@ -507,15 +507,19 @@ public class Rubikon
     /// <summary>Tests a box at rest for overlap against the physics shapes it collides with, without sweeping.
     /// Unlike <see cref="TraceAABB(Vector3, Vector3, Vector3, string, bool, bool)"/> this accepts
     /// a pure position, so it can answer "am I stuck here" without a probe direction.</summary>
+    /// <remarks>
+    /// A hull is solid, so a box wholly inside one overlaps it. A triangle mesh is a surface and
+    /// encloses nothing, so contact is the only overlap it can report.
+    /// </remarks>
     /// <param name="center">Center of the box.</param>
     /// <param name="halfExtents">Half-extents of the box.</param>
     /// <param name="collisionName">Collision interaction name used to filter shapes.</param>
-    /// <returns><see langword="true"/> if any physics triangle overlaps the box.</returns>
+    /// <returns><see langword="true"/> if the box overlaps a shape.</returns>
     public bool IntersectsAABB(Vector3 center, Vector3 halfExtents, string collisionName)
     {
         var filter = CollisionFilter.Named(collisionName);
 
-        if (CheckCompoundOverlap(center, halfExtents, filter, CompoundOverlap.Surface))
+        if (CheckCompoundOverlap(center, halfExtents, filter, includeMeshes: true))
         {
             return true;
         }
@@ -525,53 +529,20 @@ public class Rubikon
             return true;
         }
 
-        if (HullTree.Length > 0)
-        {
-            var hullQuery = new OverlapHullsQuery(center, halfExtents, filter, Hulls, HullIndices);
-            TraverseBvh(HullTree, ref hullQuery);
-
-            if (hullQuery.Overlaps)
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return CheckHullOverlap(center, halfExtents, filter);
     }
 
-    /// <summary>
-    /// Tests a box at rest against the solid volume of this shape, rather than against its surface.
-    /// </summary>
-    /// <remarks>
-    /// Trigger volumes need this: a box fully inside a hull touches no surface, so <see cref="IntersectsAABB"/>
-    /// calls it a miss, and the trigger would let go of anything that walked far enough in.
-    /// </remarks>
-    /// <param name="center">Center of the box.</param>
-    /// <param name="halfExtents">Half-extents of the box.</param>
-    /// <param name="collisionName">Collision interaction name used to filter shapes.</param>
-    /// <returns><see langword="true"/> if the box is inside or touching one of the hulls.</returns>
-    public bool IntersectsOrContainsAABB(Vector3 center, Vector3 halfExtents, string collisionName)
+    private bool CheckHullOverlap(Vector3 center, Vector3 halfExtents, CollisionFilter filter)
     {
-        var filter = CollisionFilter.Named(collisionName);
-
-        if (CheckCompoundOverlap(center, halfExtents, filter, CompoundOverlap.Volume))
+        if (HullTree.Length == 0)
         {
-            return true;
+            return false;
         }
 
-        if (HullTree.Length > 0)
-        {
-            var hullQuery = new VolumeOverlapHullsQuery(center, halfExtents, filter, Hulls, HullIndices);
-            TraverseBvh(HullTree, ref hullQuery);
+        var hullQuery = new OverlapHullsQuery(center, halfExtents, filter, Hulls, HullIndices);
+        TraverseBvh(HullTree, ref hullQuery);
 
-            if (hullQuery.Overlaps)
-            {
-                return true;
-            }
-        }
-
-        // A triangle mesh is a surface and encloses nothing, so contact is the only overlap it can report
-        return CheckMeshOverlap(center, halfExtents, filter);
+        return hullQuery.Overlaps;
     }
 
     private bool CheckMeshOverlap(Vector3 center, Vector3 halfExtents, CollisionFilter filter)
@@ -600,36 +571,35 @@ public class Rubikon
     /// </summary>
     private static bool HullVolumeOverlapsBox(PhysicsHullData hull, Vector3 center, Vector3 halfExtents)
     {
-        if (!BoxIntersectsAABB(center, halfExtents, hull.Min, hull.Max) || HullSeparatesBox(hull, center, halfExtents))
+        if (!BoxIntersectsAABB(center, halfExtents, hull.Min, hull.Max))
         {
             return false;
+        }
+
+        var centerInside = true;
+
+        foreach (var plane in hull.Planes)
+        {
+            var centerProjection = Vector3.Dot(plane.Normal, center);
+
+            // Projection of the box corner nearest the hull's inside; when it is outside the plane the whole box is
+            var nearestProjection = centerProjection - Vector3.Dot(Vector3.Abs(plane.Normal), halfExtents);
+
+            if (nearestProjection - plane.Offset > 0f)
+            {
+                return false;
+            }
+
+            if (centerProjection - plane.Offset > 0f)
+            {
+                centerInside = false;
+            }
         }
 
         // Outside a hull's edges only an edge axis separates, and a thin hull with slanted sides leaves a
         // wide band there that no face plane clears. A box that touches no face is wholly inside or
         // wholly outside, so its center decides.
-        return !HullSeparatesBox(hull, center, Vector3.Zero) || HullSurfaceOverlapsBox(hull, center, halfExtents);
-    }
-
-    /// <summary>
-    /// Whether one of a hull's face planes has the whole box on its outside, which is what makes the box
-    /// and the hull disjoint. Passing every plane does not prove an overlap: outside a hull's edges and
-    /// corners a box can clear every face and still miss the hull.
-    /// </summary>
-    private static bool HullSeparatesBox(in PhysicsHullData hull, Vector3 center, Vector3 halfExtents)
-    {
-        foreach (var plane in hull.Planes)
-        {
-            // Signed distance of the box corner nearest the hull's inside, so when it is outside the plane the whole box is outside
-            var nearest = Vector3.Dot(plane.Normal, center) - Vector3.Dot(Vector3.Abs(plane.Normal), halfExtents);
-
-            if (nearest - plane.Offset > 0f)
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return centerInside || HullSurfaceOverlapsBox(hull, center, halfExtents);
     }
 
     /// <summary>
@@ -639,26 +609,15 @@ public class Rubikon
     /// <returns><see langword="true"/> when the point is inside a hull.</returns>
     public bool ContainsPoint(Vector3 point)
     {
-        if (CheckCompoundOverlap(point, Vector3.Zero, CollisionFilter.Everything, CompoundOverlap.HullVolumeOnly))
+        var filter = CollisionFilter.Everything;
+
+        // A point is a box with no extents
+        if (CheckCompoundOverlap(point, Vector3.Zero, filter, includeMeshes: false))
         {
             return true;
         }
 
-        foreach (var hull in Hulls)
-        {
-            if (Vector3.LessThanAny(point, hull.Min) || Vector3.GreaterThanAny(point, hull.Max))
-            {
-                continue;
-            }
-
-            // A point is a box with no extents, so the plane test is the same one
-            if (!HullSeparatesBox(hull, point, Vector3.Zero))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return CheckHullOverlap(point, Vector3.Zero, filter);
     }
 
     /// <summary>A volume query runnable against a BVH by <see cref="TraverseBvh"/>. Implemented by
@@ -742,8 +701,7 @@ public class Rubikon
         }
     }
 
-    /// <summary>The <see cref="OverlapHullsQuery"/> for solid volumes: a box inside a hull counts.</summary>
-    private struct VolumeOverlapHullsQuery(Vector3 center, Vector3 halfExtents, CollisionFilter filter, PhysicsHullData[] hulls, int[] hullIndices) : IBvhQuery
+    private struct OverlapHullsQuery(Vector3 center, Vector3 halfExtents, CollisionFilter filter, PhysicsHullData[] hulls, int[] hullIndices) : IBvhQuery
     {
         public bool Overlaps;
 
@@ -773,43 +731,8 @@ public class Rubikon
         }
     }
 
-    private struct OverlapHullsQuery(Vector3 center, Vector3 halfExtents, CollisionFilter filter, PhysicsHullData[] hulls, int[] hullIndices) : IBvhQuery
-    {
-        public bool Overlaps;
-
-        public readonly bool IntersectsNode(in Node node) => BoxIntersectsAABB(center, halfExtents, node.Min, node.Max);
-
-        public readonly bool DescendLeftFirst(int splitAxis) => true;
-
-        public bool VisitLeaf(int start, int count)
-        {
-            for (var i = start; i < start + count; i++)
-            {
-                var hull = hulls[hullIndices[i]];
-
-                if (!filter.Collides(hull.InteractAs, hull.InteractExclude))
-                {
-                    continue;
-                }
-
-                if (HullSurfaceOverlapsBox(hull, center, halfExtents))
-                {
-                    Overlaps = true;
-                    return true;
-                }
-            }
-
-            return false;
-        }
-    }
-
     private static bool HullSurfaceOverlapsBox(PhysicsHullData hull, Vector3 center, Vector3 halfExtents)
     {
-        if (!BoxIntersectsAABB(center, halfExtents, hull.Min, hull.Max))
-        {
-            return false;
-        }
-
         var triangles = new HullTriangleEnumerator(hull);
 
         while (triangles.MoveNext(out var v0, out var v1, out var v2))
@@ -928,14 +851,7 @@ public class Rubikon
         }
     }
 
-    private enum CompoundOverlap
-    {
-        Surface,
-        Volume,
-        HullVolumeOnly,
-    }
-
-    private bool CheckCompoundOverlap(Vector3 center, Vector3 halfExtents, CollisionFilter filter, CompoundOverlap mode)
+    private bool CheckCompoundOverlap(Vector3 center, Vector3 halfExtents, CollisionFilter filter, bool includeMeshes)
     {
         foreach (var compound in Compounds)
         {
@@ -944,7 +860,7 @@ public class Rubikon
                 continue;
             }
 
-            var query = new CompoundOverlapQuery(center, halfExtents, compound, mode);
+            var query = new CompoundOverlapQuery(center, halfExtents, compound, includeMeshes);
             TraverseCompound(compound.Tree, ref query);
 
             if (query.Overlaps)
@@ -956,7 +872,7 @@ public class Rubikon
         return false;
     }
 
-    private struct CompoundOverlapQuery(Vector3 center, Vector3 halfExtents, PhysicsCompoundData compound, CompoundOverlap mode) : ICompoundQuery
+    private struct CompoundOverlapQuery(Vector3 center, Vector3 halfExtents, PhysicsCompoundData compound, bool includeMeshes) : ICompoundQuery
     {
         public bool Overlaps;
 
@@ -968,7 +884,7 @@ public class Rubikon
         {
             if (childId >= compound.MeshBaseIndex)
             {
-                if (mode != CompoundOverlap.HullVolumeOnly)
+                if (includeMeshes)
                 {
                     var mesh = compound.Meshes[childId - compound.MeshBaseIndex];
                     var meshQuery = new OverlapMeshQuery(center, halfExtents, mesh);
@@ -979,9 +895,7 @@ public class Rubikon
             else if (childId >= compound.HullBaseIndex)
             {
                 var hull = compound.Hulls[childId - compound.HullBaseIndex];
-                Overlaps = mode == CompoundOverlap.Surface
-                    ? HullSurfaceOverlapsBox(hull, center, halfExtents)
-                    : HullVolumeOverlapsBox(hull, center, halfExtents);
+                Overlaps = HullVolumeOverlapsBox(hull, center, halfExtents);
             }
 
             return Overlaps;
@@ -1396,7 +1310,7 @@ public class Rubikon
         var tFar = Vector3.Max(t1, t2);
 
         // A ray parallel to a slab that starts on its boundary computes 0 * infinity.
-        // The NaN lands in both vectors, and MaxNumber and MinNumber leave that axis out.
+        // MaxNumber and MinNumber leave that NaN axis out.
         var tNearMax = float.MaxNumber(float.MaxNumber(tNear.X, tNear.Y), tNear.Z);
         var tFarMin = float.MinNumber(float.MinNumber(tFar.X, tFar.Y), tFar.Z);
 
