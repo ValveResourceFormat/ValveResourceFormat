@@ -135,28 +135,9 @@ namespace ValveResourceFormat.Particles.Utils
         /// </summary>
         public static float PhysicsVolume(Model model, IFileLoader? fileLoader) => PhysicsVolumeCache.Get(model, fileLoader);
 
-        private static PhysAggregateData? LoadPhysics(Model model, IFileLoader? fileLoader)
-        {
-            var embedded = model.GetEmbeddedPhys();
-
-            if (embedded != null)
-            {
-                return embedded;
-            }
-
-            var referenced = model.GetReferencedPhysNames().FirstOrDefault();
-
-            if (referenced == null)
-            {
-                return null;
-            }
-
-            return fileLoader?.LoadFileCompiled(referenced)?.DataBlock as PhysAggregateData;
-        }
-
         private static AABB ReadPhysicsBounds(Model model, IFileLoader? fileLoader)
         {
-            var physics = LoadPhysics(model, fileLoader);
+            var physics = model.LoadPhysics(fileLoader);
             AABB? bounds = null;
 
             if (physics != null)
@@ -246,7 +227,7 @@ namespace ValveResourceFormat.Particles.Utils
 
         private static float ReadPhysicsVolume(Model model, IFileLoader? fileLoader)
         {
-            var physics = LoadPhysics(model, fileLoader);
+            var physics = model.LoadPhysics(fileLoader);
 
             if (physics == null)
             {

@@ -76,7 +76,7 @@ public sealed partial class PostProcessingVolume : BaseModelEntity
             postProcess.ModelVolume = volumeModel;
 
             // Local volumes apply while the camera is inside their trigger shape
-            var volumePhysics = EntityCollider.LoadPhysics(volumeModel, EntitySystem.FileLoader);
+            var volumePhysics = volumeModel.LoadPhysics(EntitySystem.FileLoader);
 
             if (volumePhysics != null)
             {

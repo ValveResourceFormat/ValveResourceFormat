@@ -1,4 +1,3 @@
-using System.Linq;
 using ValveResourceFormat.ResourceTypes;
 
 namespace ValveResourceFormat.Renderer.Entities;
@@ -173,30 +172,5 @@ public sealed class EntityCollider
 
         var sweep = new AABB(Vector3.Min(from, to) - halfExtents, Vector3.Max(from, to) + halfExtents);
         return WorldBounds.Intersects(sweep);
-    }
-
-    /// <summary>Loads a brush entity model's physics, from the referenced physics file when none is embedded.</summary>
-    /// <param name="model">The entity's model, already loaded.</param>
-    /// <param name="fileLoader">Loader used for the referenced physics file.</param>
-    /// <returns>The physics aggregate, or <see langword="null"/> when the model has none.</returns>
-    public static PhysAggregateData? LoadPhysics(Model? model, IO.IFileLoader fileLoader)
-    {
-        if (model == null)
-        {
-            return null;
-        }
-
-        var physics = model.GetEmbeddedPhys();
-
-        if (physics != null)
-        {
-            return physics;
-        }
-
-        var referenced = model.GetReferencedPhysNames().FirstOrDefault();
-
-        return referenced == null
-            ? null
-            : fileLoader?.LoadFileCompiled(referenced)?.DataBlock as PhysAggregateData;
     }
 }

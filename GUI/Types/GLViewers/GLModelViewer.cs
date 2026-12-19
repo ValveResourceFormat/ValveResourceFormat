@@ -397,26 +397,7 @@ namespace GUI.Types.GLViewers
                     Scene.Add(particleNode, true);
                 }
 
-                phys = model.GetEmbeddedPhys();
-                if (phys == null)
-                {
-                    var refPhysicsPaths = model.GetReferencedPhysNames().ToArray();
-                    if (refPhysicsPaths.Length != 0)
-                    {
-                        //TODO are there any models with more than one vphys?
-                        if (refPhysicsPaths.Length != 1)
-                        {
-                            Log.Debug(nameof(GLModelViewer), $"Model has more than 1 vphys ({refPhysicsPaths.Length})." +
-                                " Please report this on https://github.com/ValveResourceFormat/ValveResourceFormat and provide the file that caused this.");
-                        }
-
-                        var newResource = Scene.RendererContext.FileLoader.LoadFileCompiled(refPhysicsPaths.First());
-                        if (newResource != null && newResource.DataBlock is PhysAggregateData newPhys)
-                        {
-                            phys = newPhys;
-                        }
-                    }
-                }
+                phys = model.LoadPhysics(Scene.RendererContext.FileLoader);
             }
             else
             {

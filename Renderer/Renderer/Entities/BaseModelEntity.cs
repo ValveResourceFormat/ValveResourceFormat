@@ -173,7 +173,7 @@ public abstract partial class BaseModelEntity : BaseEntity
             ApplyModelState(model, modelNode);
         }
 
-        if (EntityCollider.LoadPhysics(model, fileLoader) is { } physics)
+        if (model.LoadPhysics(fileLoader) is { } physics)
         {
             Physics = physics;
 

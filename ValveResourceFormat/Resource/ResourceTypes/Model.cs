@@ -564,6 +564,30 @@ namespace ValveResourceFormat.ResourceTypes
             => Data.GetArray<string>("m_refPhysicsData");
 
         /// <summary>
+        /// Loads the model's physics, from the first referenced physics file when none is embedded.
+        /// </summary>
+        /// <param name="fileLoader">Loader used for the referenced physics file.</param>
+        /// <returns>The physics aggregate data, or null if the model has none or the file cannot be loaded.</returns>
+        public PhysAggregateData? LoadPhysics(IFileLoader? fileLoader)
+        {
+            var embedded = GetEmbeddedPhys();
+
+            if (embedded != null)
+            {
+                return embedded;
+            }
+
+            var referenced = GetReferencedPhysNames().FirstOrDefault();
+
+            if (referenced == null)
+            {
+                return null;
+            }
+
+            return fileLoader?.LoadFileCompiled(referenced)?.DataBlock as PhysAggregateData;
+        }
+
+        /// <summary>
         /// Gets referenced animation group names.
         /// </summary>
         /// <returns>Enumerable of animation group names.</returns>
