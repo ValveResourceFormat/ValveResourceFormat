@@ -717,16 +717,9 @@ namespace GUI.Types.Viewers
                 }
             }
 
-            if (model.Data.GetArray("m_animGraph2Refs") is { } animGraph2Refs)
+            foreach (var (_, graphPath) in model.AnimGraph2References)
             {
-                foreach (var graphRef in animGraph2Refs)
-                {
-                    AddGraphPath(graphRef.GetStringProperty("m_hGraph"));
-                }
-            }
-            else if (model.Data.ContainsKey("m_animGraph2Refs"))
-            {
-                Log.Warn(nameof(Resource), $"Model \"{vrfGuiContext.DisplayPath}\" has a non-array m_animGraph2Refs value, skipping its animation graph tabs.");
+                AddGraphPath(graphPath);
             }
 
             if (model.Data.ContainsKey("m_refAnimGraph"))

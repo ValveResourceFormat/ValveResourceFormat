@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -93,9 +94,6 @@ namespace GUI.Types.Viewers
             };
             fileListView.Nodes.Add(collectionNode);
 
-            List<string> comboNamesAbbrev = [];
-            List<string> comboNames = [];
-
             Debug.Assert(shaderCollection.Features != null);
             featuresProgram = shaderCollection.Features;
 
@@ -130,33 +128,7 @@ namespace GUI.Types.Viewers
                     {
                         var config = configMapping.GetConfigState(staticComboEntry.Key);
 
-                        comboNames.Clear();
-                        comboNamesAbbrev.Clear();
-
-                        for (var i = 0; i < program.StaticComboArray.Length; i++)
-                        {
-                            if (config[i] == 0)
-                            {
-                                continue;
-                            }
-
-                            var staticCombo = program.StaticComboArray[i];
-                            var shortName = ShortenShaderParam(staticCombo.Name).ToLowerInvariant();
-
-                            if (config[i] > 1)
-                            {
-                                comboNames.Add($"{staticCombo.Name}={config[i]}");
-                                comboNamesAbbrev.Add($"{shortName}={config[i]}");
-                            }
-                            else
-                            {
-                                comboNames.Add(staticCombo.Name);
-                                comboNamesAbbrev.Add(shortName);
-                            }
-                        }
-
-                        var variantsAbbrev = comboNamesAbbrev.Count > 0 ? $" ({string.Join(", ", comboNamesAbbrev)})" : string.Empty;
-                        var variantsTooltip = string.Join(Environment.NewLine, comboNames);
+                        var variantsAbbrev = FormatComboVariants(program.StaticComboArray, config, out var variantsTooltip);
 
                         var comboNode = new TreeNode($"{staticComboEntry.Key:x08}{variantsAbbrev}")
                         {
@@ -338,12 +310,48 @@ namespace GUI.Types.Viewers
             }
         }
 
+        private static string FormatComboVariants(VfxCombo[] combos, int[] config, out string tooltip)
+        {
+            var names = new List<string>();
+            var abbreviations = new List<string>();
+
+            for (var i = 0; i < combos.Length; i++)
+            {
+                if (config[i] == 0)
+                {
+                    continue;
+                }
+
+                var name = combos[i].Name;
+                var shortName = ShortenShaderParam(name).ToLowerInvariant();
+
+                if (config[i] > 1)
+                {
+                    var value = config[i].ToString(CultureInfo.InvariantCulture);
+                    names.Add($"{name}={value}");
+                    abbreviations.Add($"{shortName}={value}");
+                }
+                else
+                {
+                    names.Add(name);
+                    abbreviations.Add(shortName);
+                }
+            }
+
+            tooltip = string.Join(Environment.NewLine, names);
+
+            if (abbreviations.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            return $" ({string.Join(", ", abbreviations)})";
+        }
+
         private static void CreateStaticComboNodes(VfxStaticComboData combo, TreeNode treeNode)
         {
             var sourceFileImage = AppIcons.GetImageIndexForExtension("ini");
 
-            List<string> comboNamesAbbrev = [];
-            List<string> comboNames = [];
             var shaderFileIdToRenderStateInfo = new Dictionary<int, VfxRenderStateInfo>(combo.ShaderFiles.Length);
 
             // We are only taking the first render state info currently
@@ -364,34 +372,11 @@ namespace GUI.Types.Viewers
 
                 var config = combo.ParentProgramData.GetDynamicComboConfig(shaderFileIdToRenderStateInfo[shaderFile.ShaderFileId].DynamicComboId);
 
-                comboNames.Clear();
-                comboNamesAbbrev.Clear();
+                var variantsAbbrev = FormatComboVariants(combo.ParentProgramData.DynamicComboArray, config, out var variantsTooltip);
 
-                for (var i = 0; i < combo.ParentProgramData.DynamicComboArray.Length; i++)
+                var node = new TreeNode($"{shaderFile.ShaderFileId:X2}{variantsAbbrev}")
                 {
-                    if (config[i] == 0)
-                    {
-                        continue;
-                    }
-
-                    var dynamicCombo = combo.ParentProgramData.DynamicComboArray[i];
-                    var shortName = ShortenShaderParam(dynamicCombo.Name).ToLowerInvariant();
-
-                    if (config[i] > 1)
-                    {
-                        comboNames.Add($"{dynamicCombo.Name}={config[i]}");
-                        comboNamesAbbrev.Add($"{shortName}={config[i]}");
-                    }
-                    else
-                    {
-                        comboNames.Add(dynamicCombo.Name);
-                        comboNamesAbbrev.Add(shortName);
-                    }
-                }
-
-                var node = new TreeNode($"{shaderFile.ShaderFileId:X2}{(comboNamesAbbrev.Count > 0 ? $" ({string.Join(", ", comboNamesAbbrev)})" : string.Empty)}")
-                {
-                    ToolTipText = string.Join(Environment.NewLine, comboNames),
+                    ToolTipText = variantsTooltip,
                     Tag = shaderFile,
                     ImageIndex = sourceFileImage,
                     SelectedImageIndex = sourceFileImage,
