@@ -1171,6 +1171,18 @@ public class Rubikon
             return;
         }
 
+        // A box wholly inside a solid hull touches no triangle, so test its center as a box with no extents
+        if (trace.DetectStartSolid && HullVolumeOverlapsBox(hull, trace.Origin, Vector3.Zero))
+        {
+            closestHit = new TraceResult(true, trace.Origin, -trace.Direction, 0f, -1)
+            {
+                StartSolid = true,
+                ContactPoint = trace.Origin,
+                SurfacePropertyHash = hull.SurfacePropertyHash,
+            };
+            return;
+        }
+
         var triangles = new HullTriangleEnumerator(hull);
 
         while (triangles.MoveNext(out var v0, out var v1, out var v2))

@@ -49,35 +49,35 @@ public sealed class EntityCollider
     public EntityCollider(PhysAggregateData physics)
     {
         Shape = new Rubikon(physics);
-        LocalBounds = ComputeBounds(Shape, out var isEmpty);
-        IsEmpty = isEmpty;
+        var bounds = UnionBounds(null, Shape.Hulls, Shape.Meshes);
+
+        foreach (var compound in Shape.Compounds)
+        {
+            bounds = UnionBounds(bounds, compound.Hulls, compound.Meshes);
+        }
+
+        LocalBounds = bounds ?? new AABB(Vector3.Zero, Vector3.Zero);
+        IsEmpty = bounds == null;
         Transform = Matrix4x4.Identity;
     }
 
-    private static AABB ComputeBounds(Rubikon shape, out bool isEmpty)
+    private static AABB? UnionBounds(AABB? bounds, Rubikon.PhysicsHullData[] hulls, Rubikon.PhysicsMeshData[] meshes)
     {
-        var min = new Vector3(float.MaxValue);
-        var max = new Vector3(float.MinValue);
-        isEmpty = true;
-
-        foreach (var hull in shape.Hulls)
+        foreach (var hull in hulls)
         {
-            min = Vector3.Min(min, hull.Min);
-            max = Vector3.Max(max, hull.Max);
-            isEmpty = false;
+            var hullBounds = new AABB(hull.Min, hull.Max);
+            bounds = bounds?.Union(hullBounds) ?? hullBounds;
         }
 
-        foreach (var mesh in shape.Meshes)
+        foreach (var mesh in meshes)
         {
             foreach (var vertex in mesh.VertexPositions)
             {
-                min = Vector3.Min(min, vertex);
-                max = Vector3.Max(max, vertex);
-                isEmpty = false;
+                bounds = bounds?.Encapsulate(vertex) ?? new AABB(vertex, vertex);
             }
         }
 
-        return isEmpty ? new AABB(Vector3.Zero, Vector3.Zero) : new AABB(min, max);
+        return bounds;
     }
 
     /// <summary>Sweeps an axis-aligned box through this shape.</summary>

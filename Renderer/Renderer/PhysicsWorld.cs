@@ -85,7 +85,7 @@ public sealed class PhysicsWorld
             closest.MinimizeWith(body.ToWorld(body.Shape.TraceRay(body.ToLocal(from), body.ToLocal(to), collisionName)));
         }
 
-        // A ray from under the plane passes through, as it does through the back of a triangle
+        // A ray starting under the ground plane passes through it
         if (GetGroundPlane(collisionName) is { } height && from.Z >= height)
         {
             closest.MinimizeWith(TracePlane(from, to, Vector3.Zero, Vector3.UnitZ, height));
