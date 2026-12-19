@@ -39,6 +39,6 @@ internal class ThumbnailModelRenderer : ThumbnailRenderer
         // add some padding
         var size = bbox.Size * (phys == null ? 1.5f : 1);
 
-        SceneRenderer.Camera.FrameObject(bbox.Center, size.X, size.Z, size.Y);
+        SceneRenderer.Camera.FrameObject(bbox.Center, size);
     }
 }

@@ -28,6 +28,6 @@ internal class ThumbnailParticleRenderer : ThumbnailRenderer
         // Add some padding
         var size = bbox.Size * 1.5f;
 
-        SceneRenderer.Camera.FrameObject(bbox.Center, size.X, size.Z, size.Y);
+        SceneRenderer.Camera.FrameObject(bbox.Center, size);
     }
 }

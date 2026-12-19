@@ -330,20 +330,14 @@ namespace GUI.Types.GLViewers
 
             if (Scene.AllNodes.Any() && this is not GLWorldViewer)
             {
-                var bbox = sceneBounds;
+                var direction = this is GLAnimationViewer ? new Vector3(-1f, -1f, -1f) : new Vector3(-1f, 0f, -1f);
+                var forward = Vector3.Normalize(direction);
 
-                // If there is no bbox, LookAt will break camera, so +1 to location
-                var offset = bbox.Max.MaxComponent() + 1f * 1.5f;
-                offset = Math.Clamp(offset, 0f, 2000f);
-                var location = new Vector3(offset, 0, offset);
+                var center = sceneBounds.Center;
+                var distance = Input.Camera.GetFramingDistance(sceneBounds.Size * 1.25f, forward);
 
-                if (this is GLAnimationViewer)
-                {
-                    location = new(offset);
-                }
-
-                Input.Camera.SetLocation(location);
-                Input.Camera.LookAt(bbox.Center);
+                Input.Camera.SetLocation(center - forward * distance);
+                Input.Camera.LookAt(center);
             }
         }
 

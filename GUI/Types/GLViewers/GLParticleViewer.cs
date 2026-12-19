@@ -97,9 +97,8 @@ namespace GUI.Types.GLViewers
             if (particleSnapshot != null)
             {
                 var bounds = SnapshotParticleSystem.GetBounds(particleSnapshot);
-                var size = bounds.Size;
 
-                Input.Camera.FrameObject(bounds.Center, size.X, size.Y, size.Z);
+                Input.Camera.FrameObject(bounds.Center, bounds.Size);
                 Input.OrbitTargetProvider = () => bounds.Center;
 
                 ApplyScreenSize();

@@ -40,7 +40,7 @@ internal class ThumbnailMaterialRenderer : ThumbnailRenderer
 
             SceneRenderer.Scene.LightingInfo.SetSunDirectionFromAngles(new Vector3(71, -196, 0));
 
-            SceneRenderer.Camera.FrameObjectFromAngle(Vector3.Zero, 32, 32, 0, 0, float.DegreesToRadians(90f));
+            SceneRenderer.Camera.FrameObjectFromAngle(Vector3.Zero, new Vector3(32, 32, 0), 0, float.DegreesToRadians(90f));
         }
         else
         {
@@ -48,7 +48,7 @@ internal class ThumbnailMaterialRenderer : ThumbnailRenderer
 
             SceneRenderer.Scene.LightingInfo.SetSunDirectionFromAngles(new Vector3(-22, 205, 0));
 
-            SceneRenderer.Camera.FrameObjectFromAngle(Vector3.Zero, 0, 32, 32, float.DegreesToRadians(180f), 0);
+            SceneRenderer.Camera.FrameObjectFromAngle(Vector3.Zero, new Vector3(0, 32, 32), float.DegreesToRadians(180f), 0);
         }
 
         SceneRenderer.Scene.Add(planeMesh, false);

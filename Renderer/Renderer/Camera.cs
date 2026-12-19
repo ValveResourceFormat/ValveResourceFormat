@@ -483,12 +483,10 @@ namespace ValveResourceFormat.Renderer
         /// Positions the camera so the specified bounding box fills the view.
         /// </summary>
         /// <param name="objectPosition">Center of the object to frame.</param>
-        /// <param name="width">Width of the object's bounding box.</param>
-        /// <param name="height">Height of the object's bounding box.</param>
-        /// <param name="depth">Depth of the object's bounding box.</param>
-        public void FrameObject(Vector3 objectPosition, float width, float height, float depth)
+        /// <param name="size">Size of the object's bounding box along the world axes.</param>
+        public void FrameObject(Vector3 objectPosition, Vector3 size)
         {
-            if (width == 0 && height == 0 && depth == 0)
+            if (size == Vector3.Zero)
             {
                 return;
             }
@@ -502,7 +500,7 @@ namespace ValveResourceFormat.Renderer
 
             RecalculateDirectionVectors();
 
-            Location = objectPosition - Forward * GetFramingDistance(new Vector3(width, height, depth), Right, Up);
+            Location = objectPosition - Forward * GetFramingDistance(size, Right, Up);
 
             LookAt(objectPosition);
         }
@@ -560,20 +558,17 @@ namespace ValveResourceFormat.Renderer
         /// Positions the camera at the given yaw/pitch angle so the bounding box fills the view.
         /// </summary>
         /// <param name="objectPosition">Center of the object to frame.</param>
-        /// <param name="width">Width of the object's bounding box.</param>
-        /// <param name="height">Height of the object's bounding box.</param>
-        /// <param name="depth">Depth of the object's bounding box.</param>
+        /// <param name="size">Size of the object's bounding box along the world axes.</param>
         /// <param name="yaw">Horizontal angle in radians.</param>
         /// <param name="pitch">Vertical angle in radians, positive looking down.</param>
-        public void FrameObjectFromAngle(Vector3 objectPosition, float width, float height, float depth,
-            float yaw, float pitch)
+        public void FrameObjectFromAngle(Vector3 objectPosition, Vector3 size, float yaw, float pitch)
         {
             Yaw = yaw;
             Pitch = pitch;
             ClampRotation();
             RecalculateDirectionVectors();
 
-            FrameObject(objectPosition, width, height, depth);
+            FrameObject(objectPosition, size);
         }
 
         /// <summary>

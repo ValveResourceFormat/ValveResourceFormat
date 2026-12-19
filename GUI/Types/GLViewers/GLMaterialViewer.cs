@@ -503,13 +503,13 @@ namespace GUI.Types.GLViewers
 
             // The preview cable runs along X, so look at it from the side
             var bounds = previewNode.BoundingBox;
-            Input.Camera.FrameObjectFromAngle(bounds.Center, bounds.Size.X, bounds.Size.Y, bounds.Size.Z, float.DegreesToRadians(-90f), float.DegreesToRadians(15f));
+            Input.Camera.FrameObjectFromAngle(bounds.Center, bounds.Size, float.DegreesToRadians(-90f), float.DegreesToRadians(15f));
             Input.OrbitTarget = bounds.Center;
         }
 
         protected override void OnFirstPaint()
         {
-            Input.Camera.FrameObjectFromAngle(Vector3.Zero, 0, 32, 32, float.DegreesToRadians(180f), 0);
+            Input.Camera.FrameObjectFromAngle(Vector3.Zero, new Vector3(0, 32, 32), float.DegreesToRadians(180f), 0);
             if (currentPreviewObject == PreviewObjectType.Cable)
             {
                 cableFrameDelay = CableSettleTime;
@@ -523,7 +523,7 @@ namespace GUI.Types.GLViewers
             }
             else if (renderMat != null && renderMat.IsCs2Water)
             {
-                Input.Camera.FrameObjectFromAngle(Vector3.Zero, 32, 32, 0, 0, float.DegreesToRadians(90f));
+                Input.Camera.FrameObjectFromAngle(Vector3.Zero, new Vector3(32, 32, 0), 0, float.DegreesToRadians(90f));
             }
 
             if (previewNode != null)
