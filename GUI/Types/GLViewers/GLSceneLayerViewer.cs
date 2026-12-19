@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Linq;
 using GUI.Controls;
 using GUI.Utils;
 using ValveResourceFormat.Renderer;
@@ -41,7 +40,7 @@ namespace GUI.Types.GLViewers
 
             AddRenderModeSelectionControl();
 
-            var listedLayers = Scene.AllNodes.SelectMany(static node => node.Layers).Where(static layer => !layer.IsInternal).Distinct().ToList();
+            var listedLayers = Scene.GetListedLayers();
 
             layersTree = AddLayersTree(LayersControlName, listedLayers, layer => IsLayerEnabledByDefault(listedLayers.IndexOf(layer)));
 

@@ -154,6 +154,43 @@ public class Renderer : ISceneHost
     }
 
     /// <summary>
+    /// The world point at a pixel and depth, seen from the main camera. Each view draws into a separate
+    /// slice of the reverse-Z depth range, so the slice of the depth selects the camera to unproject through.
+    /// </summary>
+    /// <param name="scene">The scene the pixel shows.</param>
+    /// <param name="u">The horizontal position in the viewport, from 0 at the left to 1 at the right.</param>
+    /// <param name="v">The vertical position in the viewport, from 0 at the top to 1 at the bottom.</param>
+    /// <param name="depth">The window-space depth at the pixel.</param>
+    /// <returns>The point in the viewer's world, or <see langword="null"/> when the depth is not positive or the camera cannot be inverted.</returns>
+    public Vector3? Unproject(Scene scene, float u, float v, float depth)
+    {
+        var inSky = scene.WorldGroup != null;
+        var range = DepthRange.Scene;
+        var camera = Camera;
+
+        if (inSky)
+        {
+            range = DepthRange.Sky;
+            camera = SkyCamera;
+        }
+        else if (depth > DepthRange.Scene.Far)
+        {
+            range = DepthRange.Viewmodel;
+            camera = ViewmodelCamera;
+        }
+
+        if (depth <= 0f || !Matrix4x4.Invert(camera.ViewProjectionMatrix, out var clipToWorld))
+        {
+            return null;
+        }
+
+        var point = Vector4.Transform(new Vector4(u * 2f - 1f, 1f - v * 2f, (depth - range.Near) / (range.Far - range.Near), 1f), clipToWorld);
+        var position = point.AsVector3() / point.W;
+
+        return inSky ? Vector3.Transform(position, scene.ToViewerWorld) : position;
+    }
+
+    /// <summary>
     /// Gets the scenes drawn, the main scene first, then the added ones in the order they were added. The main
     /// view draws those of the main world group, and the 3D sky those of the sky's world group.
     /// </summary>

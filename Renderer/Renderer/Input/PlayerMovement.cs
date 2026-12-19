@@ -1,3 +1,4 @@
+using System.IO;
 using ValveResourceFormat.IO;
 using ValveResourceFormat.Renderer.Entities;
 using ValveResourceFormat.Renderer.Gameplay;
@@ -58,6 +59,8 @@ public class PlayerMovement : IPlayerController
     private float ViewHeightStanding => StandingHullHalfExtents.Z * 2f - ViewHeightOffset;
 
     private const float BunnyjumpMaxSpeedFactor = 1.1f;   // Only allow bunny jumping up to 1.1x max speed
+
+    private static readonly string[] MovementMapPrefixes = ["bhop", "surf", "kz", "dr"];
 
     private const float SurfaceEpsilon = Rubikon.SurfaceEpsilon; // Keep-away margin maintained by TraceBBox
     private const float ContactNudge = SurfaceEpsilon / 4f; // Clearance kept short of a degenerate opposing surface in the margin-restore push
@@ -277,6 +280,33 @@ public class PlayerMovement : IPlayerController
 
     /// <summary>Gets or sets sv_airaccelerate, the air-control acceleration rate.</summary>
     public float AirAccelerate { get; set; } = AirAccelerateMovementMaps;
+
+    /// <summary>
+    /// Sets the hull, air acceleration and bunny hopping from the map and the game.
+    /// </summary>
+    /// <param name="mapName">The map name or path, whose file name prefix tells a movement map apart.</param>
+    /// <param name="game">The game the map is loaded from.</param>
+    /// <returns>Whether the map is a movement map.</returns>
+    public bool ConfigureForMap(string mapName, Game game)
+    {
+        var fileName = Path.GetFileName(mapName);
+        var isMovementMap = false;
+
+        foreach (var prefix in MovementMapPrefixes)
+        {
+            if (fileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                isMovementMap = true;
+                break;
+            }
+        }
+
+        AutoBunnyHop = isMovementMap;
+        CompactHull = game is Game.Hlvr or Game.Steamtours or Game.Vr;
+        AirAccelerate = isMovementMap ? AirAccelerateMovementMaps : AirAccelerateCompetitive;
+
+        return isMovementMap;
+    }
 
     /// <summary>
     /// Gets or sets view_punch_decay, the exponential rate the landing punch recovers at.

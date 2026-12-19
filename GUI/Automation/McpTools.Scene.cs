@@ -17,7 +17,6 @@ using ValveResourceFormat.Renderer.SceneNodes;
 using ValveResourceFormat.Renderer.World;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
-using DepthRange = ValveResourceFormat.Renderer.Renderer.DepthRange;
 
 namespace GUI.Automation;
 
@@ -59,7 +58,7 @@ internal sealed partial class McpTools
     private readonly IdRegistry<SceneNode> NodeIds = new();
 
     /// <summary>An entity with the data find_entities matches, read between frames so the matching can run afterwards.</summary>
-    /// <param name="Position">Where it renders, from <see cref="EntityPosition"/>.</param>
+    /// <param name="Position">Where it renders, from <see cref="EntitySystem.GetViewerOrigin(EntityLump.Entity, SpawnGroup?, BaseEntity?)"/>.</param>
     private sealed record EntityRow(int Id, EntityLump.Entity Data, SpawnGroup? Group, BaseEntity? Instance, Vector3 Position);
 
     /// <summary>
@@ -80,7 +79,7 @@ internal sealed partial class McpTools
 
         table.Add(world.Entities, null);
 
-        foreach (var group in viewer.OwnSceneSpawnGroups.ToArray())
+        foreach (var group in viewer.Renderer.EntitySystem.SpawnGroupManager.OwnSceneGroups.ToArray())
         {
             table.Add(group.Entities, group);
         }
@@ -140,32 +139,11 @@ internal sealed partial class McpTools
         return null;
     }
 
-    private static BaseEntity? Spawned(GLSceneViewer viewer, EntityLump.Entity data)
-        => viewer.Renderer.EntitySystem.Entities.ToArray().FirstOrDefault(entity => ReferenceEquals(entity.Data, data));
-
-    /// <summary>Where an entity renders. A 3D sky entity appears where its sky is seen.</summary>
-    private static Vector3 EntityPosition(EntityLump.Entity data, SpawnGroup? group, BaseEntity? instance)
-    {
-        if (instance != null)
-        {
-            return Vector3.Transform(instance.Transform.Translation, instance.Scene.ToViewerWorld);
-        }
-
-        var origin = data.GetVector3Property("origin");
-
-        if (group == null)
-        {
-            return origin;
-        }
-
-        return group.EntityOriginToWorld(origin);
-    }
-
     /// <summary>An entity by id, with where it renders. Call between frames.</summary>
     private static EntityRow EntityRowOf(EntityTable entities, int id, BaseEntity? instance)
     {
         var (data, group) = EntityById(entities, id);
-        return new EntityRow(id, data, group, instance, EntityPosition(data, group, instance));
+        return new EntityRow(id, data, group, instance, EntitySystem.GetViewerOrigin(data, group, instance));
     }
 
     private static object DescribeEntity(EntityRow entity, string[]? fields = null)
@@ -263,7 +241,7 @@ internal sealed partial class McpTools
 
         foreach (var instance in viewer.Renderer.EntitySystem.Entities.ToArray())
         {
-            if (instance.Data != null)
+            if (instance.Data != null && !instance.IsRemoved)
             {
                 spawned.TryAdd(instance.Data, instance);
             }
@@ -277,7 +255,7 @@ internal sealed partial class McpTools
             var (data, group) = entities[id];
             var instance = spawned.GetValueOrDefault(data);
 
-            rows.Add(new EntityRow(id, data, group, instance, EntityPosition(data, group, instance)));
+            rows.Add(new EntityRow(id, data, group, instance, EntitySystem.GetViewerOrigin(data, group, instance)));
         }
 
         return rows;
@@ -315,7 +293,7 @@ internal sealed partial class McpTools
         var keysPattern = Pattern(keys, nameof(keys));
         var entities = Entities(viewer);
         var data = EntityById(entities, id).Data;
-        var instance = Spawned(viewer, data);
+        var instance = viewer.Renderer.EntitySystem.FindSpawned(data);
         var row = EntityRowOf(entities, id, instance);
         var entityNodes = AllNodes(viewer).Where(node => ReferenceEquals(node.EntityData, data)).ToList();
         object? describedNodes = null;
@@ -417,9 +395,9 @@ internal sealed partial class McpTools
         }
 
         var data = EntityById(Entities(viewer), id).Data;
-        var instance = Spawned(viewer, data);
+        var instance = viewer.Renderer.EntitySystem.FindSpawned(data);
 
-        if (instance == null || instance.IsRemoved)
+        if (instance == null)
         {
             throw new ToolException($"Entity {id} has no live instance.");
         }
@@ -488,7 +466,7 @@ internal sealed partial class McpTools
     }
 
     private static SpawnGroup? SpawnGroupOf(GLSceneViewer viewer, Scene scene)
-        => viewer.Renderer.EntitySystem.SpawnGroupManager.Groups.FirstOrDefault(group => group.HasOwnScene && group.Scene == scene);
+        => viewer.Renderer.EntitySystem.SpawnGroupManager.FindOwnSceneGroup(scene);
 
     /// <param name="entities">The entities of the viewer's map from <see cref="MapEntities"/>.</param>
     private object DescribeNode(GLSceneViewer viewer, EntityTable? entities, SceneNode node)
@@ -570,7 +548,7 @@ internal sealed partial class McpTools
                 return new { Hit = false };
             }
 
-            var position = Unproject(viewer.Renderer, node.Scene, pixelX / (float)width, pixelY / (float)height, result.Depth);
+            var position = viewer.Renderer.Unproject(node.Scene, pixelX / (float)width, pixelY / (float)height, result.Depth);
             float? distance = null;
 
             if (position != null)
@@ -619,38 +597,6 @@ internal sealed partial class McpTools
         await stopDrawing.CancelAsync().ConfigureAwait(false);
 
         return await picked.WaitAsync(FrameTimeout, cancellationToken).ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// The world point at a pixel and depth, seen from the main camera. Each view draws into a separate
-    /// slice of the reverse-Z depth range, so the slice of the depth selects the camera to unproject through.
-    /// </summary>
-    private static Vector3? Unproject(ValveResourceFormat.Renderer.Renderer renderer, Scene scene, float u, float v, float depth)
-    {
-        var inSky = scene.WorldGroup != null;
-        var range = DepthRange.Scene;
-        var camera = renderer.Camera;
-
-        if (inSky)
-        {
-            range = DepthRange.Sky;
-            camera = renderer.SkyCamera;
-        }
-        else if (depth > DepthRange.Scene.Far)
-        {
-            range = DepthRange.Viewmodel;
-            camera = renderer.ViewmodelCamera;
-        }
-
-        if (depth <= 0f || !Matrix4x4.Invert(camera.ViewProjectionMatrix, out var clipToWorld))
-        {
-            return null;
-        }
-
-        var point = Vector4.Transform(new Vector4(u * 2f - 1f, 1f - v * 2f, (depth - range.Near) / (range.Far - range.Near), 1f), clipToWorld);
-        var position = point.AsVector3() / point.W;
-
-        return inSky ? Vector3.Transform(position, scene.ToViewerWorld) : position;
     }
 
     private static object? DescribeMesh(SceneNode node, uint meshId) => node switch

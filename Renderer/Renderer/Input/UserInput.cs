@@ -429,6 +429,28 @@ public class UserInput
     }
 
     /// <summary>
+    /// Moves the camera to look at <paramref name="bbox"/> from a spot with a clear line of sight, with a transition.
+    /// </summary>
+    /// <param name="bbox">Bounds to frame, in viewer world space.</param>
+    public void FocusOnBounds(in AABB bbox)
+    {
+        var center = bbox.Center;
+
+        var size = bbox.Size * 1.25f;
+
+        // Frame the bounds as seen from the camera direction. Their longest axis would place a cable or
+        // a trigger brush as far away as it is long. The minimum distance keeps something player
+        // sized from filling the view with nothing around it to judge its size by.
+        var framing = Camera.GetFramingDistance(size, -CameraPlacement.PreferredDirection(size));
+        var distance = Math.Max(framing, 192f);
+        var location = CameraPlacement.FindOrbitPosition(PhysicsWorld, center, distance, size);
+
+        SaveCameraForTransition();
+        Camera.SetLocation(location);
+        Camera.LookAt(center);
+    }
+
+    /// <summary>
     /// Ends any camera transition where it has got to, so the view stops lagging behind the camera it is
     /// lerping towards.
     /// </summary>

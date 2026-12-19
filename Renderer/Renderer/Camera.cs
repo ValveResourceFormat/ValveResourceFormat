@@ -1,3 +1,4 @@
+using System.Globalization;
 using ValveResourceFormat.ResourceTypes;
 
 namespace ValveResourceFormat.Renderer
@@ -406,6 +407,62 @@ namespace ValveResourceFormat.Renderer
         /// <returns>The QAngle, as (pitch, yaw, roll) in degrees.</returns>
         public Vector3 GetQAngle()
             => new(float.RadiansToDegrees(Pitch), float.RadiansToDegrees(Yaw), float.RadiansToDegrees(Roll));
+
+        /// <summary>
+        /// The camera's position and orientation as a "setpos; setang" console command.
+        /// </summary>
+        public string GetSetPosCommand()
+        {
+            var angles = GetQAngle();
+
+            return string.Create(CultureInfo.InvariantCulture, $"setpos {Location.X:F6} {Location.Y:F6} {Location.Z:F6}; setang {angles.X:F6} {angles.Y:F6} {angles.Z:F6}");
+        }
+
+        /// <summary>
+        /// Reads a "setpos" or "setpos_exact" console command, with an optional "setang" or "setang_exact", from anywhere in the text.
+        /// </summary>
+        /// <param name="text">The text to search.</param>
+        /// <param name="location">The position, in world units.</param>
+        /// <param name="anglesDegrees">The QAngle as (pitch, yaw, roll) in degrees, with zero roll. Zero when the text has no setang.</param>
+        /// <returns>Whether a setpos was found.</returns>
+        public static bool TryParseSetPosCommand(ReadOnlySpan<char> text, out Vector3 location, out Vector3 anglesDegrees)
+        {
+            anglesDegrees = Vector3.Zero;
+
+            if (!ValueParsing.TryParseVector3(GetCommandArguments(text, "setpos"), out location))
+            {
+                return false;
+            }
+
+            Span<float> pitchYaw = stackalloc float[2];
+
+            if (ValueParsing.ParseFloatArray(GetCommandArguments(text, "setang"), pitchYaw) == pitchYaw.Length)
+            {
+                anglesDegrees = new Vector3(pitchYaw[0], pitchYaw[1], 0f);
+            }
+
+            return true;
+        }
+
+        // Text after the command name and optional "_exact" suffix
+        private static ReadOnlySpan<char> GetCommandArguments(ReadOnlySpan<char> text, string command)
+        {
+            var start = text.IndexOf(command, StringComparison.Ordinal);
+
+            if (start < 0)
+            {
+                return [];
+            }
+
+            var arguments = text[(start + command.Length)..];
+
+            if (arguments.StartsWith("_exact", StringComparison.Ordinal))
+            {
+                arguments = arguments["_exact".Length..];
+            }
+
+            return arguments;
+        }
 
         /// <summary>
         /// Orients the camera to face the given world-space target.

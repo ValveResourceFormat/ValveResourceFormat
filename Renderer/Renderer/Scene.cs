@@ -1494,6 +1494,38 @@ namespace ValveResourceFormat.Renderer
             }
         }
 
+        /// <summary>Gets the layers of the nodes that are not internal, in the order they are first found.</summary>
+        public List<WorldLayer> GetListedLayers()
+            => [.. AllNodes.SelectMany(static node => node.Layers).Where(static layer => !layer.IsInternal).Distinct()];
+
+        /// <summary>Gets the union of the node bounds that are finite, an empty box when there are none.</summary>
+        public AABB GetNodeBounds()
+        {
+            var first = true;
+            var bbox = new AABB();
+
+            foreach (var node in AllNodes)
+            {
+                // Nodes drawn wherever the camera looks have a box covering everything
+                var size = node.BoundingBox.Size;
+                if (!float.IsFinite(size.X + size.Y + size.Z))
+                {
+                    continue;
+                }
+
+                if (first)
+                {
+                    first = false;
+                    bbox = node.BoundingBox;
+                    continue;
+                }
+
+                bbox = bbox.Union(node.BoundingBox);
+            }
+
+            return bbox;
+        }
+
         /// <summary>Enables or disables a layer.</summary>
         /// <param name="layer">The layer.</param>
         /// <param name="enabled">Whether the nodes on it may be shown.</param>

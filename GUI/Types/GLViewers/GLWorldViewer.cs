@@ -19,6 +19,7 @@ using ValveResourceFormat.Renderer.Entities;
 using ValveResourceFormat.Renderer.Input;
 using ValveResourceFormat.Renderer.SceneEnvironment;
 using ValveResourceFormat.Renderer.SceneNodes;
+using ValveResourceFormat.Renderer.Utils;
 using ValveResourceFormat.Renderer.World;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
@@ -160,37 +161,19 @@ namespace GUI.Types.GLViewers
         {
             if (!isSetRequest)
             {
-                var loc = Renderer.Camera.Location;
-                var cameraAngles = Renderer.Camera.GetQAngle();
-
-                AppClipboard.SetText(string.Create(CultureInfo.InvariantCulture, $"setpos {loc.X:F6} {loc.Y:F6} {loc.Z:F6}; setang {cameraAngles.X:F6} {cameraAngles.Y:F6} {cameraAngles.Z:F6}"));
+                AppClipboard.SetText(Renderer.Camera.GetSetPosCommand());
 
                 return;
             }
 
-            var text = AppClipboard.GetText();
-            var pos = Regexes.SetPos().Match(text);
-            var ang = Regexes.SetAng().Match(text);
-
-            if (!pos.Success)
+            if (!Camera.TryParseSetPosCommand(AppClipboard.GetText(), out var location, out var viewAngles))
             {
                 Log.Error(nameof(GLWorldViewer), "Failed to find setpos in clipboard text.");
                 return;
             }
 
-            var x = float.Parse(pos.Groups["x"].Value, CultureInfo.InvariantCulture);
-            var y = float.Parse(pos.Groups["y"].Value, CultureInfo.InvariantCulture);
-            var z = float.Parse(pos.Groups["z"].Value, CultureInfo.InvariantCulture);
-
-            var viewAngles = ang.Success
-                ? new Vector3(
-                    float.Parse(ang.Groups["pitch"].Value, CultureInfo.InvariantCulture),
-                    float.Parse(ang.Groups["yaw"].Value, CultureInfo.InvariantCulture),
-                    0f)
-                : Vector3.Zero;
-
             Input.SaveCameraForTransition(exitWalkMode: false);
-            Input.Camera.SetLocation(new Vector3(x, y, z));
+            Input.Camera.SetLocation(location);
             Input.Camera.SetFromQAngle(viewAngles);
         }
 
@@ -281,7 +264,7 @@ namespace GUI.Types.GLViewers
                 CS2BombDamageSceneNode.AddBakedBombDamageToScene(LoadedWorld.BombDamage, Scene);
 
                 // Prewarm draws before the sidebar picks the layers, so it starts from the same defaults
-                SetEnabledLayers(GetListedLayers(), LoadedWorld.DefaultEnabledLayers);
+                SetEnabledLayers(Scene.GetListedLayers(), LoadedWorld.DefaultEnabledLayers);
 
                 if (LoadedWorld.CameraMatrices.Count > 0)
                 {
@@ -298,18 +281,7 @@ namespace GUI.Types.GLViewers
 
                 Input.TryLoadViewmodel(Scene, Renderer.EntitySystem);
 
-                var kzMapPrefixes = new[] { "bhop", "surf", "kz", "dr" };
-                var mapName = Path.GetFileName(LoadedWorld.MapName);
-                var isKzMap = kzMapPrefixes.Any(prefix => mapName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
-
-                ShowSpeed = isKzMap;
-                Input.PlayerMovement.AutoBunnyHop = isKzMap;
-
-                var gameInfo = Renderer.RendererContext.FileLoader.GameInfo;
-                Input.PlayerMovement.CompactHull = gameInfo.Game is Game.Hlvr or Game.Steamtours or Game.Vr;
-                Input.PlayerMovement.AirAccelerate = isKzMap
-                    ? PlayerMovement.AirAccelerateMovementMaps
-                    : PlayerMovement.AirAccelerateCompetitive;
+                ShowSpeed = Input.PlayerMovement.ConfigureForMap(LoadedWorld.MapName, Renderer.RendererContext.FileLoader.GameInfo.Game);
 
                 Input.EntitySystem = Renderer.EntitySystem;
                 Renderer.EntitySystem.SpawnPlayer(Input.PlayerMovement, Scene);
@@ -551,7 +523,7 @@ namespace GUI.Types.GLViewers
             {
                 // Tool entities (logic, sounds, finished particles) have no renderable
                 // scene node; fly to the entity origin instead.
-                FocusCameraOnBounds(EntityOriginBounds(entity));
+                Input.FocusOnBounds(EntityOriginBounds(entity));
                 return;
             }
 
@@ -594,7 +566,7 @@ namespace GUI.Types.GLViewers
                     }
 
                     EnsureNodeVisible(node);
-                    entityBounds = SelectionBounds(node);
+                    entityBounds = CameraPlacement.FocusBounds(node);
                 }
                 else
                 {
@@ -607,7 +579,7 @@ namespace GUI.Types.GLViewers
 
             if (hasBounds)
             {
-                FocusCameraOnBounds(bounds);
+                Input.FocusOnBounds(bounds);
             }
         }
 
@@ -616,29 +588,14 @@ namespace GUI.Types.GLViewers
             ArgumentNullException.ThrowIfNull(node);
 
             Selection.Select(node);
-            FocusCameraOnBounds(SelectionBounds(node));
+            Input.FocusOnBounds(CameraPlacement.FocusBounds(node));
             EnsureNodeVisible(node);
         }
 
         /// <summary>Bounds to focus on for an entity that has no scene node, at its origin.</summary>
         internal AABB EntityOriginBounds(EntityLump.Entity entity)
         {
-            // Try to find the entity in the system and fall back to its lump location otherwise
-            var spawned = Renderer.EntitySystem.Entities.FirstOrDefault(candidate => !candidate.IsRemoved && candidate.Data == entity);
-
-            if (spawned != null)
-            {
-                return PointBounds(Vector3.Transform(spawned.WorldOrigin, spawned.Scene.ToViewerWorld));
-            }
-
-            var origin = entity.GetVector3Property("origin");
-
-            if (OwnSceneSpawnGroups.FirstOrDefault(group => group.Entities.Contains(entity)) is { } spawnGroup)
-            {
-                origin = spawnGroup.EntityOriginToWorld(origin);
-            }
-
-            return PointBounds(origin);
+            return CameraPlacement.PointBounds(Renderer.EntitySystem.GetViewerOrigin(entity));
         }
 
         private void EnsureNodeVisible(SceneNode node)
@@ -768,7 +725,7 @@ namespace GUI.Types.GLViewers
             info.AddProperty("Flags", sceneNode.Flags.ToString());
             info.AddProperty("Layers", string.Join(", ", sceneNode.Layers.Select(static layer => layer.Name)));
 
-            if (OwnSceneSpawnGroups.FirstOrDefault(group => group.Scene == sceneNode.Scene) is { } spawnGroup)
+            if (Renderer.EntitySystem.SpawnGroupManager.FindOwnSceneGroup(sceneNode.Scene) is { } spawnGroup)
             {
                 form.Text += SpawnGroupSuffix(spawnGroup);
             }
@@ -782,9 +739,7 @@ namespace GUI.Types.GLViewers
 
             form.EntityInfoControl.PopulateFromEntity(GetLinkableEntities(), entity);
 
-            var modelEntity = Renderer.EntitySystem.Entities.OfType<BaseModelEntity>().FirstOrDefault(candidate => candidate.Data == entity);
-
-            if (modelEntity?.Physics != null)
+            if (Renderer.EntitySystem.FindSpawned(entity) is BaseModelEntity { Physics: not null } modelEntity)
             {
                 PhysicsDetails.AddEntityDetails(form.EntityInfoControl, modelEntity, modelEntity.Physics, GuiContext.GetSurfacePropertyNames());
             }
@@ -795,17 +750,13 @@ namespace GUI.Types.GLViewers
                 ? $"Entity: {classname}"
                 : $"Entity: {classname} ({targetName})";
 
-            if (OwnSceneSpawnGroups.FirstOrDefault(group => group.Entities.Contains(entity)) is { } spawnGroup)
+            if (Renderer.EntitySystem.SpawnGroupManager.FindOwnSceneGroup(entity) is { } spawnGroup)
             {
                 form.Text += SpawnGroupSuffix(spawnGroup);
             }
 
             form.EntityInfoControl.ShowPopulatedTabs();
         }
-
-        // Drawn as scenes of their own, such as the 3D sky, with entities the map does not list
-        internal IEnumerable<SpawnGroup> OwnSceneSpawnGroups
-            => Renderer.EntitySystem.SpawnGroupManager.Groups.Where(static group => group.HasOwnScene);
 
         private static string SpawnGroupSuffix(SpawnGroup spawnGroup)
             => spawnGroup.WorldGroup != null ? " (in 3D skybox)" : $" (in {spawnGroup.MapName})";
@@ -849,7 +800,7 @@ namespace GUI.Types.GLViewers
                 return [];
             }
 
-            return [.. LoadedWorld.Entities, .. OwnSceneSpawnGroups.SelectMany(static group => group.Entities)];
+            return [.. LoadedWorld.Entities, .. Renderer.EntitySystem.SpawnGroupManager.OwnSceneGroups.SelectMany(static group => group.Entities)];
         }
 
         private void OnLinkedResourceActivated(object? sender, LinkedResource link)
@@ -1032,17 +983,13 @@ namespace GUI.Types.GLViewers
             });
         }
 
-        // Layers of the map nodes, in the order they are first found. The user chooses among them.
-        private List<WorldLayer> GetListedLayers()
-            => [.. Scene.AllNodes.SelectMany(static node => node.Layers).Where(static layer => !layer.IsInternal).Distinct()];
-
         // The layers nested by the slashes in their names, as the Auto Vis Groups are, and folded until opened
         private void AddWorldLayersControl()
         {
             Debug.Assert(UiControl != null);
 
             // Layers that have no nodes yet, such as particles spawned later, are not listed and stay enabled
-            var layers = GetListedLayers();
+            var layers = Scene.GetListedLayers();
 
             if (layers.Count == 0)
             {

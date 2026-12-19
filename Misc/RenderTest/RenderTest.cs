@@ -303,11 +303,7 @@ internal sealed class RenderTestWindow : GameWindow
 
         if (scene.AllNodes.Any())
         {
-            var bbox = scene.AllNodes.First().BoundingBox;
-            foreach (var node in scene.AllNodes.Skip(1))
-            {
-                bbox = bbox.Union(node.BoundingBox);
-            }
+            var bbox = scene.GetNodeBounds();
             var center = bbox.Center;
             var size = bbox.Size;
             var offset = size.MaxComponent() * 0.5f;

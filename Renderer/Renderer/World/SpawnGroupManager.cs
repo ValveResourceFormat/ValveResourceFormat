@@ -1,4 +1,5 @@
 using System.IO;
+using System.Linq;
 using Microsoft.Extensions.Logging;
 using ValveResourceFormat.Renderer.Entities;
 using ValveResourceFormat.ResourceTypes;
@@ -47,6 +48,21 @@ public sealed class SpawnGroupManager
 
     /// <summary>Gets the loaded spawn groups, in load order.</summary>
     public IReadOnlyList<SpawnGroup> Groups => groups;
+
+    /// <summary>Gets the loaded groups drawn as scenes of their own, such as the 3D sky, in load order.</summary>
+    public IEnumerable<SpawnGroup> OwnSceneGroups => groups.Where(static group => group.HasOwnScene);
+
+    /// <summary>Finds the group with a scene of its own that draws a scene.</summary>
+    /// <param name="scene">The scene to look for.</param>
+    /// <returns>The first group drawn as that scene, or <see langword="null"/>.</returns>
+    public SpawnGroup? FindOwnSceneGroup(Scene scene)
+        => OwnSceneGroups.FirstOrDefault(group => group.Scene == scene);
+
+    /// <summary>Finds the group with a scene of its own that an entity spawned from.</summary>
+    /// <param name="entity">The entity to look for.</param>
+    /// <returns>The first group listing the entity, or <see langword="null"/>.</returns>
+    public SpawnGroup? FindOwnSceneGroup(EntityLump.Entity entity)
+        => OwnSceneGroups.FirstOrDefault(group => group.Entities.Contains(entity));
 
     /// <summary>Finds a spawned group by the world it spawns from, comparing the names as paths.</summary>
     /// <param name="worldName">The world, such as <c>maps/stages/lms_stage1</c>.</param>

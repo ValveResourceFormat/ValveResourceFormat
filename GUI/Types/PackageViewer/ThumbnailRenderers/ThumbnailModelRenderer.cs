@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Linq;
 using ValveResourceFormat;
 using ValveResourceFormat.Renderer.Editor.Collision;
 using ValveResourceFormat.Renderer.SceneNodes;
@@ -35,9 +34,7 @@ internal class ThumbnailModelRenderer : ThumbnailRenderer
             }
         }
 
-        var bbox = SceneRenderer.Scene.AllNodes
-        .Select(n => n.BoundingBox)
-        .Aggregate((a, b) => a.Union(b));
+        var bbox = SceneRenderer.Scene.GetNodeBounds();
 
         // add some padding
         var size = bbox.Size * (phys == null ? 1.5f : 1);

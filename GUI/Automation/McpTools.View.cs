@@ -14,6 +14,7 @@ using ValveResourceFormat.IO;
 using ValveResourceFormat.Renderer;
 using ValveResourceFormat.Renderer.Materials;
 using ValveResourceFormat.Renderer.Shaders;
+using ValveResourceFormat.Renderer.Utils;
 using ValveResourceFormat.ResourceTypes;
 
 namespace GUI.Automation;
@@ -702,12 +703,12 @@ internal sealed partial class McpTools
             if (entityData != null)
             {
                 framed = viewer.Renderer.FindNode(entityData);
-                box = framed == null ? ((GLWorldViewer)viewer).EntityOriginBounds(entityData) : GLSceneViewer.SelectionBounds(framed);
+                box = framed == null ? ((GLWorldViewer)viewer).EntityOriginBounds(entityData) : CameraPlacement.FocusBounds(framed);
             }
             else if (node != null)
             {
                 framed = NodeById(viewer, node.Value);
-                box = GLSceneViewer.SelectionBounds(framed);
+                box = CameraPlacement.FocusBounds(framed);
             }
             else if (min != null && max != null)
             {
@@ -755,7 +756,7 @@ internal sealed partial class McpTools
                     viewer.Selection.Select(selected);
                 }
 
-                viewer.FocusCameraOnBounds(bounds);
+                viewer.Input.FocusOnBounds(bounds);
                 viewer.Input.SaveCameraForTransition(transitionDuration: 0f);
 
                 if (viewer.Input.OrbitMode)

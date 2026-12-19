@@ -350,32 +350,7 @@ namespace GUI.Types.GLViewers
         protected abstract void LoadScene();
 
         /// <summary>Gets the bounds of the scene, which the free-flight speed is scaled to.</summary>
-        protected virtual AABB GetSceneBounds()
-        {
-            var first = true;
-            var bbox = new AABB();
-
-            foreach (var node in Scene.AllNodes)
-            {
-                // Nodes drawn wherever the camera looks have a box covering everything
-                var size = node.BoundingBox.Size;
-                if (!float.IsFinite(size.X + size.Y + size.Z))
-                {
-                    continue;
-                }
-
-                if (first)
-                {
-                    first = false;
-                    bbox = node.BoundingBox;
-                    continue;
-                }
-
-                bbox = bbox.Union(node.BoundingBox);
-            }
-
-            return bbox;
-        }
+        protected virtual AABB GetSceneBounds() => Scene.GetNodeBounds();
 
         private void UpdateMoveSpeedLabel()
             => SetMoveSpeedOrZoomLabel(string.Create(CultureInfo.InvariantCulture, $"Move speed: {Input.MoveSpeed:0} u/s (scroll to change)"));
@@ -396,42 +371,6 @@ namespace GUI.Types.GLViewers
             Renderer.Camera.CreateProjectionMatrix();
             Input.Camera.FieldOfView = fieldOfView;
             Input.Camera.CreateProjectionMatrix();
-        }
-
-        internal static AABB SelectionBounds(SceneNode node)
-        {
-            var bbox = node.BoundingBox;
-            var maxSpan = bbox.Size.MaxComponent();
-
-            // Empty or degenerate bounds (e.g. a particle system that finished playing)
-            // would put the camera inside the node or at a garbage position.
-            if (!float.IsFinite(maxSpan) || maxSpan < 1f)
-            {
-                bbox = PointBounds(node.Transform.Translation);
-            }
-
-            // Bounds of a 3D sky node are mapped to where the sky appears in the world
-            return bbox.Transform(node.Scene.ToViewerWorld);
-        }
-
-        internal static AABB PointBounds(Vector3 point) => new(point, 32f);
-
-        internal void FocusCameraOnBounds(in AABB bbox)
-        {
-            var center = bbox.Center;
-
-            var size = bbox.Size * 1.25f;
-
-            // Frame the bounds as seen from the camera direction. Their longest axis would place a cable or
-            // a trigger brush as far away as it is long. The minimum distance keeps something player
-            // sized from filling the view with nothing around it to judge its size by.
-            var framing = Input.Camera.GetFramingDistance(size, -CameraPlacement.PreferredDirection(size));
-            var distance = Math.Max(framing, 192f);
-            var location = CameraPlacement.FindOrbitPosition(Renderer.EntitySystem.PhysicsWorld, center, distance, size);
-
-            Input.SaveCameraForTransition();
-            Input.Camera.SetLocation(location);
-            Input.Camera.LookAt(center);
         }
 
         protected override void TrimRenderTargets()

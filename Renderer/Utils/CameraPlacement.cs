@@ -1,3 +1,5 @@
+using ValveResourceFormat.Renderer.SceneNodes;
+
 namespace ValveResourceFormat.Renderer.Utils
 {
     /// <summary>
@@ -42,6 +44,28 @@ namespace ValveResourceFormat.Renderer.Utils
         /// and thin, a cable or a trigger brush, is seen along its length instead of end-on.
         /// </summary>
         private static float PreferredYaw(Vector3 boundsSize) => boundsSize.X > boundsSize.Y ? MathF.PI / 2f : 0f;
+
+        /// <summary>Bounds of a point marker.</summary>
+        /// <param name="point">World-space position of the marker.</param>
+        public static AABB PointBounds(Vector3 point) => new(point, 32f);
+
+        /// <summary>Bounds to frame a node with, in viewer world space.</summary>
+        /// <param name="node">Node to frame.</param>
+        public static AABB FocusBounds(SceneNode node)
+        {
+            var bbox = node.BoundingBox;
+            var maxSpan = bbox.Size.MaxComponent();
+
+            // Empty or degenerate bounds (e.g. a particle system that finished playing)
+            // would put the camera inside the node or at a garbage position.
+            if (!float.IsFinite(maxSpan) || maxSpan < 1f)
+            {
+                bbox = PointBounds(node.Transform.Translation);
+            }
+
+            // Bounds of a 3D sky node are mapped to where the sky appears in the world
+            return bbox.Transform(node.Scene.ToViewerWorld);
+        }
 
         /// <summary>
         /// Finds a camera position orbiting <paramref name="center"/> that is not embedded in world

@@ -756,6 +756,55 @@ public sealed class EntitySystem
 
     private const float WaterSurfaceSkin = 0.25f;
 
+    /// <summary>Finds the live entity spawned from a map entity.</summary>
+    /// <param name="data">The map entity to look for.</param>
+    /// <returns>The first entity that is not removed and spawned from it, or <see langword="null"/>.</returns>
+    public BaseEntity? FindSpawned(Entity data)
+    {
+        foreach (var entity in entities)
+        {
+            if (!entity.IsRemoved && entity.Data == data)
+            {
+                return entity;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Gets where a map entity is, in the world the viewer draws.</summary>
+    /// <param name="data">The map entity to locate.</param>
+    /// <returns>The origin of the entity spawned from it, or its keyvalue origin when none is.</returns>
+    public Vector3 GetViewerOrigin(Entity data)
+    {
+        var spawned = FindSpawned(data);
+        var group = spawned == null ? SpawnGroupManager.FindOwnSceneGroup(data) : null;
+
+        return GetViewerOrigin(data, group, spawned);
+    }
+
+    /// <summary>Gets where a map entity is, in the world the viewer draws, from its group and spawned entity.</summary>
+    /// <param name="data">The map entity to locate.</param>
+    /// <param name="group">The group with a scene of its own that lists the entity, or <see langword="null"/>.</param>
+    /// <param name="spawned">The live entity spawned from it, or <see langword="null"/>.</param>
+    /// <returns>The origin of the spawned entity, or the keyvalue origin placed by the group.</returns>
+    public static Vector3 GetViewerOrigin(Entity data, SpawnGroup? group, BaseEntity? spawned)
+    {
+        if (spawned != null)
+        {
+            return Vector3.Transform(spawned.WorldOrigin, spawned.Scene.ToViewerWorld);
+        }
+
+        var origin = data.GetVector3Property("origin");
+
+        if (group == null)
+        {
+            return origin;
+        }
+
+        return group.EntityOriginToWorld(origin);
+    }
+
     /// <summary>Finds the nearest usable entity along a ray, for the player's <c>+use</c>.</summary>
     /// <returns>The nearest usable entity in reach, or <see langword="null"/> when there is none.</returns>
     public BaseEntity? FindUseTarget(Vector3 from, Vector3 to)
@@ -905,7 +954,7 @@ public sealed class EntitySystem
     {
         ArgumentNullException.ThrowIfNull(connection);
 
-        var source = entities.Find(entity => !entity.IsRemoved && entity.Data == connection.SourceEntity);
+        var source = FindSpawned(connection.SourceEntity);
         var nameFixup = source?.NameFixup ?? EntityNameFixup.None;
 
         QueueInputByTarget(ConnectionTarget(connection, nameFixup),
