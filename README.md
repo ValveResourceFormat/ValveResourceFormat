@@ -80,7 +80,7 @@ renders, or converts Source 2 assets, put the link in the app's own interface as
 where its users will actually see it, not only in the readme.
 
 Do not present the Source 2 formats as something you or the project worked out on your
-own, none of it is documented by Valve and all of it came from people reverse engineering
+own. None of it is documented by Valve and all of it came from people reverse engineering
 the engine over many years.
 
 </details>
