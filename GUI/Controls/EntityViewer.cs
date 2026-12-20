@@ -93,6 +93,10 @@ namespace GUI.Types.Viewers
             public string Class { get; set; } = string.Empty;
             public string Key { get; set; } = string.Empty;
             public string Value { get; set; } = string.Empty;
+            public string Output { get; set; } = string.Empty;
+            public string Target { get; set; } = string.Empty;
+            public string Input { get; set; } = string.Empty;
+            public string Parameter { get; set; } = string.Empty;
         }
 
         internal EntityViewer(VrfGuiContext guiContext, List<Entity> entities, Action<Entity>? selectAndFocusEntity = null)
@@ -148,6 +152,10 @@ namespace GUI.Types.Viewers
 
             var isKeyEmpty = string.IsNullOrEmpty(SearchData.Key);
             var isValueEmpty = string.IsNullOrEmpty(SearchData.Value);
+            var isEntityIoEmpty = string.IsNullOrEmpty(SearchData.Output)
+                && string.IsNullOrEmpty(SearchData.Target)
+                && string.IsNullOrEmpty(SearchData.Input)
+                && string.IsNullOrEmpty(SearchData.Parameter);
 
             foreach (var entity in Entities)
             {
@@ -206,6 +214,11 @@ namespace GUI.Types.Viewers
                     }
                 }
 
+                if (!isEntityIoEmpty && !HasMatchingConnection(entity))
+                {
+                    continue;
+                }
+
                 var targetname = entity.TargetName ?? string.Empty;
                 filteredEntities.Add((entity, classname, targetname));
             }
@@ -213,38 +226,43 @@ namespace GUI.Types.Viewers
             using var _ = EntityViewerGrid.SuspendPainting();
             EntityViewerGrid.Items.Clear();
 
-            if (filteredEntities.Count > 0)
+            if (filteredEntities.Count == 0)
             {
-                var items = filteredEntities
-                    .OrderBy(static e => e.Classname, StringComparer.OrdinalIgnoreCase)
-                    .ThenBy(static e => e.Targetname, StringComparer.OrdinalIgnoreCase)
-                    .Select(e =>
-                    {
-                        var (entity, classname, targetname) = e;
-                        var item = new ListViewItem(classname);
-                        item.SubItems.Add(targetname);
-                        item.Tag = entity;
-
-                        if (IconIndexByClassname.TryGetValue(classname, out var iconIndex))
-                        {
-                            item.ImageIndex = iconIndex;
-                        }
-                        else
-                        {
-                            item.ImageIndex = GetDefaultIconIndexForEntity(entity);
-                        }
-
-                        return item;
-                    })
-                    .ToArray();
-
-                EntityViewerGrid.Items.AddRange(items);
+                EntityInfo.Clear();
+                EntityInfo.ShowPopulatedTabs();
+                EntityPropertiesGroup.Text = "Entity Properties";
+                return;
             }
 
-            // when search changes set first entity as selected in entity props
-            if (filteredEntities.Count > 0)
+            var items = filteredEntities
+                .OrderBy(static e => e.Classname, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(static e => e.Targetname, StringComparer.OrdinalIgnoreCase)
+                .Select(e =>
+                {
+                    var (entity, classname, targetname) = e;
+                    var item = new ListViewItem(classname);
+                    item.SubItems.Add(targetname);
+                    item.Tag = entity;
+
+                    if (IconIndexByClassname.TryGetValue(classname, out var iconIndex))
+                    {
+                        item.ImageIndex = iconIndex;
+                    }
+                    else
+                    {
+                        item.ImageIndex = GetDefaultIconIndexForEntity(entity);
+                    }
+
+                    return item;
+                })
+                .ToArray();
+
+            EntityViewerGrid.Items.AddRange(items);
+
+            // Show the first row in entity properties when the search changes
+            if (items[0].Tag is Entity firstEntity)
             {
-                ShowEntityProperties(filteredEntities[0].Entity);
+                ShowEntityProperties(firstEntity);
             }
         }
 
@@ -260,6 +278,30 @@ namespace GUI.Types.Viewers
 
             return false;
         }
+
+        private bool HasMatchingConnection(Entity entity)
+        {
+            if (entity.Connections == null)
+            {
+                return false;
+            }
+
+            foreach (var connection in entity.Connections)
+            {
+                if (MatchesFilter(connection.OutputName, SearchData.Output)
+                    && MatchesFilter(connection.TargetName, SearchData.Target)
+                    && MatchesFilter(connection.InputName, SearchData.Input)
+                    && MatchesFilter(connection.OverrideParam, SearchData.Parameter))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool MatchesFilter(string value, string filter)
+            => string.IsNullOrEmpty(filter) || value.Contains(filter, StringComparison.OrdinalIgnoreCase);
 
         private bool ContainsValue(Entity entity, string value)
         {
@@ -364,6 +406,30 @@ namespace GUI.Types.Viewers
 
         private void KeyValue_MatchWholeValue_CheckedChanged(object sender, EventArgs e)
         {
+            UpdateGrid();
+        }
+
+        private void EntityIo_Output_TextChanged(object sender, EventArgs e)
+        {
+            SearchData.Output = ((TextBox)sender).Text;
+            UpdateGrid();
+        }
+
+        private void EntityIo_Target_TextChanged(object sender, EventArgs e)
+        {
+            SearchData.Target = ((TextBox)sender).Text;
+            UpdateGrid();
+        }
+
+        private void EntityIo_Input_TextChanged(object sender, EventArgs e)
+        {
+            SearchData.Input = ((TextBox)sender).Text;
+            UpdateGrid();
+        }
+
+        private void EntityIo_Parameter_TextChanged(object sender, EventArgs e)
+        {
+            SearchData.Parameter = ((TextBox)sender).Text;
             UpdateGrid();
         }
 

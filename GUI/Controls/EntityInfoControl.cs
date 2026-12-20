@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows.Forms;
 using GUI.Utils;
 using ValveKeyValue;
@@ -39,6 +40,7 @@ namespace GUI.Forms
         /// <summary>
         /// Gets or sets whether connections show a button to fire them, for hosts with a live entity world.
         /// </summary>
+        [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
         public bool CanFireConnections
         {
             get => OutputsFire.Visible;
