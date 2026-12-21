@@ -149,5 +149,10 @@ namespace ValveResourceFormat
         /// Meshlet buffer. Contains local vertex and triangle index data for meshlet rendering.
         /// </summary>
         MSLT = 'M' | ('S' << 8) | ('L' << 16) | ('T' << 24),
+
+        /// <summary>
+        /// DNA rig. Contains opaque rig data for meshes.
+        /// </summary>
+        DNAR = 'D' | ('N' << 8) | ('A' << 16) | ('R' << 24),
     }
 }
