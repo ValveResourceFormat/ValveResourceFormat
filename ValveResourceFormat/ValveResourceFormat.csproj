@@ -22,7 +22,7 @@
     <PackageReference Include="K4os.Compression.LZ4" Version="1.3.8" />
     <PackageReference Include="SharpGLTF.Core" Version="1.0.7" />
     <PackageReference Include="SkiaSharp" Version="4.156.1" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.156.1" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.157.0" />
     <PackageReference Include="System.IO.Hashing" Version="$(BundledNETCoreAppPackageVersion)" />
     <PackageReference Include="System.Numerics.Tensors" Version="$(BundledNETCoreAppPackageVersion)" />
     <PackageReference Include="TinyBCSharp" Version="0.1.2" />
