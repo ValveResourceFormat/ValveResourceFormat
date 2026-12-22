@@ -225,7 +225,7 @@ internal sealed unsafe class StagingRing(string name, int size)
         }
 
         GL.UnmapNamedBuffer(Handle);
-        GL.DeleteBuffer(Handle);
+        GraphicsDevice.DeleteBuffer(Handle);
 
         Handle = 0;
         mapped = null;

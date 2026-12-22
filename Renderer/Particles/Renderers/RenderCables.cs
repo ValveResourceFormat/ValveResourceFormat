@@ -496,8 +496,8 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         public override void Delete()
         {
             VertexArray.Delete(vaoHandle);
-            GL.DeleteBuffer(vertexBufferHandle);
-            GL.DeleteBuffer(indexBufferHandle);
+            GraphicsDevice.DeleteBuffer(vertexBufferHandle);
+            GraphicsDevice.DeleteBuffer(indexBufferHandle);
         }
     }
 }

@@ -422,17 +422,10 @@ public class Framebuffer
     /// </summary>
     public void Delete()
     {
-        GL.DeleteFramebuffer(FboHandle);
+        GraphicsDevice.DeleteFramebuffer(FboHandle);
 
-        if (Color != null)
-        {
-            GL.DeleteTexture(Color.Handle);
-        }
-
-        if (Depth != null)
-        {
-            GL.DeleteTexture(Depth.Handle);
-        }
+        Color?.Delete();
+        Depth?.Delete();
     }
 
     /// <summary>

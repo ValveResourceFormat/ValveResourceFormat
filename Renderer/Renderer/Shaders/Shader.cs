@@ -320,7 +320,7 @@ namespace ValveResourceFormat.Renderer.Shaders
             foreach (var obj in ShaderObjects)
             {
                 GL.DetachShader(Program, obj);
-                GL.DeleteShader(obj);
+                GraphicsDevice.DeleteShader(obj);
             }
         }
 
@@ -334,10 +334,14 @@ namespace ValveResourceFormat.Renderer.Shaders
 
             if (!IsLoaded)
             {
-                DetachAndDeleteShaderObjects();
+                // Deleting the program detaches them
+                foreach (var obj in ShaderObjects)
+                {
+                    GraphicsDevice.DeleteShader(obj);
+                }
             }
 
-            GL.DeleteProgram(Program);
+            GraphicsDevice.DeleteProgram(Program);
 
             Program = 0;
             IsLoaded = true;

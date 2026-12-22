@@ -57,6 +57,9 @@ public sealed class GraphicsContext
             $"No graphics context is current on thread {Environment.CurrentManagedThreadId}. "
             + $"Graphics work can only be issued on a thread that has made a context current.");
 
+    /// <summary>Gets the context the calling thread is recording into, or null.</summary>
+    internal static GraphicsContext? CurrentOrNull => current;
+
     /// <summary>
     /// Opens this context for recording on the calling thread, opening its surface with it.
     /// Close it with <see cref="End"/>.

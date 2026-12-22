@@ -163,8 +163,8 @@ namespace ValveResourceFormat.Renderer
         /// <summary>Deletes the composite's vertex buffer. Its rect is given up through <see cref="MorphCompositeAtlas.Release"/>.</summary>
         public void Delete()
         {
-            GL.DeleteVertexArray(vao);
-            GL.DeleteBuffer(bufferHandle);
+            GraphicsDevice.DeleteVertexArray(vao);
+            GraphicsDevice.DeleteBuffer(bufferHandle);
         }
 
         // Adds a quad per rect of every morph, and says whether any rect carries a normal/wrinkle bundle

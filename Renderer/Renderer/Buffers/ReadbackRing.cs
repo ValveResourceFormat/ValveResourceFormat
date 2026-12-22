@@ -157,7 +157,7 @@ internal sealed class ReadbackRing
             }
 
             GL.UnmapNamedBuffer(slot.Handle);
-            GL.DeleteBuffer(slot.Handle);
+            GraphicsDevice.DeleteBuffer(slot.Handle);
 
             slot = default;
         }

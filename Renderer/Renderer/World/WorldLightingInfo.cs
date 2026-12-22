@@ -1314,8 +1314,8 @@ namespace ValveResourceFormat.Renderer.World
                     ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Linear);
             }
 
-            GL.DeleteFramebuffer(readFbo);
-            GL.DeleteFramebuffer(drawFbo);
+            GraphicsDevice.DeleteFramebuffer(readFbo);
+            GraphicsDevice.DeleteFramebuffer(drawFbo);
 
             GL.GenerateTextureMipmap(atlas.Handle);
 

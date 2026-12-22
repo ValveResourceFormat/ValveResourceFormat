@@ -582,11 +582,10 @@ internal sealed partial class McpTools
 
                 if (pixelBuffers[0] == 0)
                 {
-                    GL.CreateBuffers(pixelBuffers.Length, pixelBuffers);
-
-                    foreach (var buffer in pixelBuffers)
+                    for (var i = 0; i < pixelBuffers.Length; i++)
                     {
-                        GL.NamedBufferStorage(buffer, length, IntPtr.Zero, BufferStorageFlags.MapReadBit);
+                        pixelBuffers[i] = GraphicsDevice.CreateBuffer("RecordingPixels");
+                        GL.NamedBufferStorage(pixelBuffers[i], length, IntPtr.Zero, BufferStorageFlags.MapReadBit);
                     }
                 }
 
@@ -708,12 +707,13 @@ internal sealed partial class McpTools
         /// <summary>Deletes the pixel buffers of <see cref="Add"/>, which pass on their last frame before a call ends. Call with the context current.</summary>
         public void DeletePixelBuffers()
         {
-            if (pixelBuffers[0] != 0)
+            foreach (var buffer in pixelBuffers)
             {
-                GL.DeleteBuffers(pixelBuffers.Length, pixelBuffers);
-                Array.Clear(pixelBuffers);
-                pendingBuffer = 0;
+                GraphicsDevice.DeleteBuffer(buffer);
             }
+
+            Array.Clear(pixelBuffers);
+            pendingBuffer = 0;
         }
 
         public async Task Finish()

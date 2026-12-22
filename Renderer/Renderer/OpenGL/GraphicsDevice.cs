@@ -6,13 +6,17 @@ using OpenTK.Graphics.OpenGL;
 namespace ValveResourceFormat.Renderer;
 
 /// <summary>
-/// Creates the GPU objects that one or more <see cref="GraphicsContext"/> record against.
+/// Creates the GPU objects that one or more <see cref="GraphicsContext"/> record against, and keeps a
+/// record of them until they are deleted.
 /// </summary>
 public sealed class GraphicsDevice
 {
     internal static GraphicsDevice Current => GraphicsContext.Current.Device;
 
     private readonly Dictionary<SamplerState, int> samplers = [];
+
+    // Objects not deleted yet, to catch a second delete of the same handle
+    private readonly HashSet<(ObjectLabelIdentifier Type, int Handle)> objects = [];
 
     internal VertexArray.DeviceState VertexArrays { get; } = new();
 
@@ -82,13 +86,66 @@ public sealed class GraphicsDevice
     /// <summary>Creates an empty program object.</summary>
     public static int CreateProgram(string name) => Current.CreateProgramCore(name);
 
-    // The implementations read no instance state yet, but a device holding a real API object will.
-#pragma warning disable CA1822 // Mark members as static
+    /// <summary>
+    /// Deletes a buffer object. Like the other delete methods it does nothing for handle 0, or without a
+    /// current context, because a lost context took its objects along.
+    /// </summary>
+    public static void DeleteBuffer(int handle) => Delete(ObjectLabelIdentifier.Buffer, handle);
+
+    /// <summary>Deletes a texture object or a texture view.</summary>
+    public static void DeleteTexture(int handle) => Delete(ObjectLabelIdentifier.Texture, handle);
+
+    /// <summary>Deletes a framebuffer object, without its attachments.</summary>
+    public static void DeleteFramebuffer(int handle) => Delete(ObjectLabelIdentifier.Framebuffer, handle);
+
+    /// <summary>Deletes a vertex array object.</summary>
+    public static void DeleteVertexArray(int handle) => Delete(ObjectLabelIdentifier.VertexArray, handle);
+
+    /// <summary>Deletes a query object.</summary>
+    public static void DeleteQuery(int handle) => Delete(ObjectLabelIdentifier.Query, handle);
+
+    /// <summary>Deletes a shader object.</summary>
+    public static void DeleteShader(int handle) => Delete(ObjectLabelIdentifier.Shader, handle);
+
+    /// <summary>Deletes a program object.</summary>
+    public static void DeleteProgram(int handle) => Delete(ObjectLabelIdentifier.Program, handle);
+
+    private static void Delete(ObjectLabelIdentifier type, int handle) => GraphicsContext.CurrentOrNull?.Device.DeleteCore(type, handle);
+
+    private void DeleteCore(ObjectLabelIdentifier type, int handle)
+    {
+        if (!objects.Remove((type, handle)))
+        {
+            Debug.Assert(handle == 0, $"{type} {handle} is already deleted or belongs to another device");
+            return;
+        }
+
+        switch (type)
+        {
+            case ObjectLabelIdentifier.Buffer: GL.DeleteBuffer(handle); break;
+            case ObjectLabelIdentifier.Texture: GL.DeleteTexture(handle); break;
+            case ObjectLabelIdentifier.Framebuffer: GL.DeleteFramebuffer(handle); break;
+            case ObjectLabelIdentifier.VertexArray:
+                GL.DeleteVertexArray(handle);
+                VertexArrays.Forget(handle);
+                break;
+            case ObjectLabelIdentifier.Query: GL.DeleteQuery(handle); break;
+            case ObjectLabelIdentifier.Shader: GL.DeleteShader(handle); break;
+            case ObjectLabelIdentifier.Program: GL.DeleteProgram(handle); break;
+            case ObjectLabelIdentifier.Sampler: GL.DeleteSampler(handle); break;
+        }
+    }
+
+    private void Register(ObjectLabelIdentifier type, int handle, string name)
+    {
+        objects.Add((type, handle));
+        Label(type, handle, name);
+    }
 
     private int CreateBufferCore(string name)
     {
         GL.CreateBuffers(1, out int handle);
-        Label(ObjectLabelIdentifier.Buffer, handle, name);
+        Register(ObjectLabelIdentifier.Buffer, handle, name);
         return handle;
     }
 
@@ -115,7 +172,7 @@ public sealed class GraphicsDevice
     private int CreateTextureCore(TextureTarget target, string name)
     {
         GL.CreateTextures(target, 1, out int handle);
-        Label(ObjectLabelIdentifier.Texture, handle, name);
+        Register(ObjectLabelIdentifier.Texture, handle, name);
         return handle;
     }
 
@@ -124,7 +181,7 @@ public sealed class GraphicsDevice
         // A view needs a name without a target yet, which only the non-DSA path hands out.
         var handle = GL.GenTexture();
         GL.TextureView(handle, target, texture, (PixelInternalFormat)format.ToGLSizedInternalFormat(), minLevel, numLevels, minLayer, numLayers);
-        Label(ObjectLabelIdentifier.Texture, handle, name);
+        Register(ObjectLabelIdentifier.Texture, handle, name);
         return handle;
     }
 
@@ -136,7 +193,7 @@ public sealed class GraphicsDevice
         }
 
         GL.CreateSamplers(1, out handle);
-        Label(ObjectLabelIdentifier.Sampler, handle, state.ToString());
+        Register(ObjectLabelIdentifier.Sampler, handle, state.ToString());
         state.ApplyTo(handle);
 
         samplers.Add(state, handle);
@@ -148,7 +205,7 @@ public sealed class GraphicsDevice
     {
         foreach (var handle in samplers.Values)
         {
-            GL.DeleteSampler(handle);
+            Delete(ObjectLabelIdentifier.Sampler, handle);
         }
 
         samplers.Clear();
@@ -157,37 +214,38 @@ public sealed class GraphicsDevice
     private int CreateFramebufferCore(string name)
     {
         GL.CreateFramebuffers(1, out int handle);
-        Label(ObjectLabelIdentifier.Framebuffer, handle, name);
+        Register(ObjectLabelIdentifier.Framebuffer, handle, name);
         return handle;
     }
 
     private int CreateVertexArrayCore(string name)
     {
         GL.CreateVertexArrays(1, out int handle);
-        Label(ObjectLabelIdentifier.VertexArray, handle, name);
+        Register(ObjectLabelIdentifier.VertexArray, handle, name);
         return handle;
     }
 
     private int CreateQueryCore(QueryTarget target, string name)
     {
         GL.CreateQueries(target, 1, out int handle);
-        Label(ObjectLabelIdentifier.Query, handle, name);
+        Register(ObjectLabelIdentifier.Query, handle, name);
         return handle;
     }
 
     private int CreateShaderCore(ShaderProgramType stage, string name)
     {
         var handle = GL.CreateShader(stage.ToGLShaderType());
-        Label(ObjectLabelIdentifier.Shader, handle, name);
+        Register(ObjectLabelIdentifier.Shader, handle, name);
         return handle;
     }
 
     private int CreateProgramCore(string name)
     {
         var handle = GL.CreateProgram();
-        Label(ObjectLabelIdentifier.Program, handle, name);
+        Register(ObjectLabelIdentifier.Program, handle, name);
         return handle;
     }
+
     [Conditional("DEBUG")]
     private static void Label(ObjectLabelIdentifier identifier, int handle, string name)
     {

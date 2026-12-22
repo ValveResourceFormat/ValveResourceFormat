@@ -502,7 +502,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         public override void Delete()
         {
             VertexArray.Delete(VertexArrayHandle);
-            GL.DeleteBuffer(vertexBufferHandle);
+            GraphicsDevice.DeleteBuffer(vertexBufferHandle);
             layerBuffer.Delete();
         }
 

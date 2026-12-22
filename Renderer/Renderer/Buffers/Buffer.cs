@@ -48,14 +48,14 @@ namespace ValveResourceFormat.Renderer.Buffers
         /// <summary>Replaces the buffer object.</summary>
         protected void RecreateHandle()
         {
-            GL.DeleteBuffer(Handle);
+            GraphicsDevice.DeleteBuffer(Handle);
             Handle = GraphicsDevice.CreateBuffer(Name);
         }
 
         /// <summary>Deletes the underlying OpenGL buffer object.</summary>
         public virtual void Delete()
         {
-            GL.DeleteBuffer(Handle);
+            GraphicsDevice.DeleteBuffer(Handle);
         }
     }
 }

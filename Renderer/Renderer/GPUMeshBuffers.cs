@@ -1,5 +1,3 @@
-
-using OpenTK.Graphics.OpenGL;
 using ValveResourceFormat.Blocks;
 
 namespace ValveResourceFormat.Renderer
@@ -47,8 +45,15 @@ namespace ValveResourceFormat.Renderer
         /// <summary>Deletes all GPU vertex and index buffers.</summary>
         public void Delete()
         {
-            GL.DeleteBuffers(VertexBuffers.Length, VertexBuffers);
-            GL.DeleteBuffers(IndexBuffers.Length, IndexBuffers);
+            foreach (var buffer in VertexBuffers)
+            {
+                GraphicsDevice.DeleteBuffer(buffer);
+            }
+
+            foreach (var buffer in IndexBuffers)
+            {
+                GraphicsDevice.DeleteBuffer(buffer);
+            }
         }
     }
 }

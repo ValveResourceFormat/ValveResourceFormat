@@ -273,11 +273,8 @@ namespace ValveResourceFormat.Renderer
             Texture?.Delete();
             Texture = null;
 
-            if (frameBuffer != 0)
-            {
-                GL.DeleteFramebuffer(frameBuffer);
-                frameBuffer = 0;
-            }
+            GraphicsDevice.DeleteFramebuffer(frameBuffer);
+            frameBuffer = 0;
         }
     }
 }

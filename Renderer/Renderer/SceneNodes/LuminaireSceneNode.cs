@@ -140,8 +140,8 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         public override void Delete()
         {
             VertexArray.Delete(vao);
-            GL.DeleteBuffer(vertexBuffer);
-            GL.DeleteBuffer(indexBuffer);
+            GraphicsDevice.DeleteBuffer(vertexBuffer);
+            GraphicsDevice.DeleteBuffer(indexBuffer);
         }
 
         // A rectangle around the origin spanned by two half axes, facing their cross product

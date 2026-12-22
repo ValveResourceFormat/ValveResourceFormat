@@ -699,7 +699,7 @@ public class PerfStats
         {
             foreach (var segment in frame.Segments)
             {
-                GL.DeleteQuery(segment);
+                GraphicsDevice.DeleteQuery(segment);
             }
 
             frame.Segments.Clear();

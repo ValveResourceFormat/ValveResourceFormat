@@ -225,7 +225,7 @@ namespace ValveResourceFormat.Renderer
         // Raw SetParameter writes are not remembered and do not survive the swap.
         internal void ReplaceHandle(int newHandle, int numMipLevels)
         {
-            GL.DeleteTexture(Handle);
+            GraphicsDevice.DeleteTexture(Handle);
             Handle = newHandle;
             NumMipLevels = numMipLevels;
 
@@ -255,7 +255,7 @@ namespace ValveResourceFormat.Renderer
         /// <summary>Deletes the underlying OpenGL texture object.</summary>
         public void Delete()
         {
-            GL.DeleteTexture(Handle);
+            GraphicsDevice.DeleteTexture(Handle);
             Handle = 0;
         }
 

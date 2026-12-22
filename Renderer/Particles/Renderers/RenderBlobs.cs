@@ -214,8 +214,8 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             }
 
             rendererContext.MeshBufferCache.InvalidateVertexArrayObjectsForFreedBuffers(vertexBuffer, indexBuffer);
-            GL.DeleteBuffer(vertexBuffer);
-            GL.DeleteBuffer(indexBuffer);
+            GraphicsDevice.DeleteBuffer(vertexBuffer);
+            GraphicsDevice.DeleteBuffer(indexBuffer);
 
             node = null;
             drawCall = null;

@@ -37,7 +37,7 @@ namespace ValveResourceFormat.Renderer.Buffers
             {
                 if (data.Length > capacityInBytes)
                 {
-                    GL.DeleteBuffer(Handle);
+                    GraphicsDevice.DeleteBuffer(Handle);
                     Handle = GraphicsDevice.CreateBuffer(label);
                     GL.NamedBufferStorage(Handle, data.Length, (nint)source, BufferStorageFlags.DynamicStorageBit);
                     GL.VertexArrayVertexBuffer(vertexArray, bindingIndex, Handle, 0, stride);
@@ -52,7 +52,7 @@ namespace ValveResourceFormat.Renderer.Buffers
 
         public void Delete()
         {
-            GL.DeleteBuffer(Handle);
+            GraphicsDevice.DeleteBuffer(Handle);
             Handle = 0;
             capacityInBytes = 0;
         }

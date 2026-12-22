@@ -94,7 +94,7 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
         /// </summary>
         public virtual void Delete()
         {
-            GL.DeleteVertexArray(vao);
+            GraphicsDevice.DeleteVertexArray(vao);
         }
 
         /// <summary>Renders the skybox using a fullscreen 36-vertex cube draw call.</summary>

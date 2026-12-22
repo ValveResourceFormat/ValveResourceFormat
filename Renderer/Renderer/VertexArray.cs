@@ -127,9 +127,6 @@ namespace ValveResourceFormat.Renderer
         [Conditional("DEBUG")]
         private static void Record(int vao, int location, bool integer) => GraphicsDevice.Current.VertexArrays.Record(vao, location, integer);
 
-        [Conditional("DEBUG")]
-        private static void Forget(int vao) => GraphicsDevice.Current.VertexArrays.Forget(vao);
-
         /// <summary>Names a VAO by the debug label of its geometry.</summary>
         private static string DescribeVertexArray(int vao)
         {
@@ -186,10 +183,6 @@ namespace ValveResourceFormat.Renderer
         }
 
         /// <summary>Deletes a VAO.</summary>
-        public static void Delete(int vao)
-        {
-            GL.DeleteVertexArray(vao);
-            Forget(vao);
-        }
+        public static void Delete(int vao) => GraphicsDevice.DeleteVertexArray(vao);
     }
 }
