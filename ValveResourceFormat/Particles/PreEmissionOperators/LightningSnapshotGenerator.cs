@@ -1,12 +1,14 @@
 using System.Collections;
+using ValveResourceFormat.Animation;
 using ValveResourceFormat.Blocks;
 using ValveResourceFormat.Particles.Utils;
 
 namespace ValveResourceFormat.Particles.PreEmissionOperators
 {
     /// <summary>
-    /// Builds a branching lightning bolt between two control points and publishes it as a snapshot on
-    /// a control point, for snapshot emitters and initializers to spawn one particle per bolt row.
+    /// Builds a branching lightning bolt along a path between two control points and publishes it as a
+    /// snapshot on a control point, for snapshot emitters and initializers to spawn one particle per
+    /// bolt row.
     /// </summary>
     /// <remarks>
     /// The bolt is one flat list of rows. Each pass inserts a jittered midpoint between every pair of
@@ -15,8 +17,12 @@ namespace ValveResourceFormat.Particles.PreEmissionOperators
     /// separator rows with zero radius and an <see cref="ParticleField.AlphaAlternate"/> of 0, so a
     /// rope drawn through all of them in order draws the joins between runs at zero width.
     ///
+    /// <para>The bolt is built along the straight line between the ends of <c>m_PathParams</c>, then
+    /// bent onto the path when its midpoint is off the center of that line.</para>
+    ///
     /// <para>The snapshot carries position, radius, the connected flag as alpha2 and a parametric
-    /// texture coordinate as scratch float. It is padded to the row count of the first bolt (or
+    /// texture coordinate as scratch float. <c>m_bSaveOffset</c> adds the path parameter and the
+    /// control point pair as hitbox offset. It is padded to the row count of the first bolt (or
     /// <c>m_flDedicatedPool</c>) with separator rows at the end point, and capped at the system's
     /// particle limit.</para>
     /// </remarks>
@@ -26,8 +32,8 @@ namespace ValveResourceFormat.Particles.PreEmissionOperators
         private const float MaxSegments = 8f;
 
         private readonly int snapshotControlPoint;
-        private readonly int startControlPoint;
-        private readonly int endControlPoint = 1;
+        private readonly ParticlePathParameters pathParams;
+        private readonly bool saveOffset;
 
         private readonly INumberProvider segments = new LiteralNumberProvider(4f);
         private readonly INumberProvider offset = new LiteralNumberProvider(32f);
@@ -54,6 +60,7 @@ namespace ValveResourceFormat.Particles.PreEmissionOperators
         private float[] radii = [];
         private float[] connected = [];
         private float[] textureCoordinates = [];
+        private Vector3[] pathOffsets = [];
 
         private float nextGenerationTime;
         private int poolSize = -1;
@@ -61,8 +68,8 @@ namespace ValveResourceFormat.Particles.PreEmissionOperators
         public LightningSnapshotGenerator(ParticleDefinitionParser parse) : base(parse)
         {
             snapshotControlPoint = parse.Int32("m_nCPSnapshot", snapshotControlPoint);
-            startControlPoint = parse.Int32("m_nCPStartPnt", startControlPoint);
-            endControlPoint = parse.Int32("m_nCPEndPnt", endControlPoint);
+            pathParams = new ParticlePathParameters(parse, defaultEndControlPoint: 1);
+            saveOffset = parse.Boolean("m_bSaveOffset", saveOffset);
             segments = parse.NumberProvider("m_flSegments", segments);
             offset = parse.NumberProvider("m_flOffset", offset);
             offsetDecay = parse.NumberProvider("m_flOffsetDecay", offsetDecay);
@@ -128,14 +135,17 @@ namespace ValveResourceFormat.Particles.PreEmissionOperators
             builder.BranchBehavior = branchBehavior;
             var textureStart = uvOffset.NextNumber(particleSystemState);
             builder.TextureEnd = textureStart + textureScale;
-            builder.End = particleSystemState.GetControlPoint(endControlPoint).Position;
+
+            var (start, mid, end) = ParticlePath.CalculatePathValues(particleSystemState, pathParams, particleSystemState.Age);
+            builder.End = end;
 
             // Every input is evaluated before the bolt draws, the pool size even when it is already known
             var startRadius = radiusStart.NextNumber(particleSystemState);
             var endRadius = radiusEnd.NextNumber(particleSystemState);
             var dedicated = (int)dedicatedPool.NextNumber(particleSystemState);
 
-            builder.Build(particleSystemState.GetControlPoint(startControlPoint).Position, textureStart, startRadius, endRadius);
+            builder.Build(start, textureStart, startRadius, endRadius);
+            builder.FitToPath(start, mid, saveOffset);
 
             if (poolSize < 0)
             {
@@ -148,6 +158,12 @@ namespace ValveResourceFormat.Particles.PreEmissionOperators
             var count = Math.Min(builder.RowCount, simulation.ParticleCapacity);
 
             builder.CopyTo(count, positions, radii, connected, textureCoordinates);
+
+            if (saveOffset)
+            {
+                builder.CopyPathOffsets(count, pathOffsets, pathParams);
+            }
+
             snapshot.SetParticleCount((uint)count);
             simulation.SetControlPointSnapshot(snapshotControlPoint, snapshot);
         }
@@ -167,6 +183,12 @@ namespace ValveResourceFormat.Particles.PreEmissionOperators
                 [(ParticleSnapshot.GetSnapshotAttributeName(ParticleField.ScratchFloat)!, "float")] = textureCoordinates,
             };
 
+            if (saveOffset)
+            {
+                pathOffsets = new Vector3[capacity];
+                columns[(ParticleSnapshot.GetSnapshotAttributeName(ParticleField.HitboxOffsetPosition)!, "float3")] = pathOffsets;
+            }
+
             return ParticleSnapshot.Create(0, columns);
         }
 
@@ -176,11 +198,17 @@ namespace ValveResourceFormat.Particles.PreEmissionOperators
         /// </summary>
         private readonly record struct BoltRow(Vector3 Position, float Radius, bool Connected, float TextureCoordinate, int Generation)
         {
+            /// <summary>Position along the path, from 0 at the start to 1 at the end.</summary>
+            public float PathParameter { get; init; }
+
             public static BoltRow Separator(Vector3 position, float textureCoordinate) => new(position, 0f, false, textureCoordinate, -1);
         }
 
         private sealed class BoltBuilder
         {
+            // Squared distance of the path midpoint from the center of the straight line
+            private const float MinimumBendSquared = 1e-6f;
+
             private readonly List<BoltRow> rows = [];
 
             public ParticleRandom Random { get; set; } = null!;
@@ -292,11 +320,65 @@ namespace ValveResourceFormat.Particles.PreEmissionOperators
                 rows.Add(BoltRow.Separator(branchEnd, textureEnd));
             }
 
+            /// <summary>
+            /// Moves the rows from the straight line onto a curved path, rotating their sideways offset
+            /// from the line to the path tangent, and stores the path parameter of every row. A straight
+            /// path leaves the rows alone unless <paramref name="needsPathParameter"/> is set.
+            /// </summary>
+            public void FitToPath(Vector3 start, Vector3 mid, bool needsPathParameter)
+            {
+                var line = End - start;
+                var length = line.Length();
+
+                if (length <= ParticleMath.MinimumLength)
+                {
+                    return;
+                }
+
+                var direction = line / length;
+                var isCurved = Vector3.DistanceSquared(mid, start + (line * 0.5f)) > MinimumBendSquared;
+
+                if (!isCurved && !needsPathParameter)
+                {
+                    return;
+                }
+
+                for (var i = 0; i < rows.Count; i++)
+                {
+                    var row = rows[i];
+                    var offset = row.Position - start;
+                    var distance = Vector3.Dot(offset, direction);
+                    var t = MathUtils.Saturate(distance / length);
+                    var position = row.Position;
+
+                    if (isCurved)
+                    {
+                        var tangent = MathUtils.SafeNormalize(Vector3.Lerp(mid, End, t) - Vector3.Lerp(start, mid, t), direction);
+                        var rotation = TransformMath.FromRotationBetweenUnitVectors(direction, tangent);
+                        var sideways = MathUtils.ProjectOntoPlane(offset, direction);
+                        var overshoot = distance - (length * t);
+
+                        position = ParticlePath.Evaluate(start, mid, End, t) + (tangent * overshoot) + TransformMath.RotateVector(rotation, sideways);
+                    }
+
+                    rows[i] = row with { Position = position, PathParameter = t };
+                }
+            }
+
             public void PadTo(int count)
             {
                 while (rows.Count < count)
                 {
-                    rows.Add(BoltRow.Separator(End, 0f));
+                    // The engine leaves the path parameter of padding rows uninitialized
+                    rows.Add(BoltRow.Separator(End, 0f) with { PathParameter = 1f });
+                }
+            }
+
+            public void CopyPathOffsets(int count, Vector3[] pathOffsets, in ParticlePathParameters path)
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    pathOffsets[i] = new Vector3(rows[i].PathParameter, path.StartControlPointNumber, path.EndControlPointNumber);
                 }
             }
 

@@ -84,6 +84,7 @@ public static class ParticleFormatUpgrader
         new Vpcf63ToVpcf64(),
         new Vpcf64ToVpcf65(),
         new Vpcf65ToVpcf66(),
+        new Vpcf66ToVpcf67(),
     ];
 
     private static readonly Guid[] ChainIds = BuildChainIds();
