@@ -850,6 +850,10 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             return BoundingBox.DistanceSquared(camera.Location) < maxDrawDistanceSquared;
         }
 
+        /// <summary>Whether the effect has anything to draw for the camera.</summary>
+        public bool WillDraw(Camera camera)
+            => IsDrawable && particleRenderer.Simulation.HasParticlesInTree() && IsWithinDrawDistance(camera);
+
         /// <summary>
         /// How faded in the effect is at the camera distance, linear in the squared distance from the root
         /// system's start fade distance to its draw distance.
