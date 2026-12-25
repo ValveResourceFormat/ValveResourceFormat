@@ -108,11 +108,6 @@ internal static unsafe class MainWindowProcedure
             case PInvoke.WM_SHOWWINDOW when wParam == 0:
                 PInvoke.SendMessage(hwnd, PInvoke.WM_CANCELMODE, 0, 0);
                 break;
-
-            // RunLoop would get the event of SDL only after a drag. SDL still has to validate the window
-            case PInvoke.WM_PAINT:
-                Window!.FrameNeeded?.Invoke();
-                break;
         }
 
         var result = PInvoke.DefSubclassProc(hwnd, msg, wParam, lParam);
@@ -122,6 +117,12 @@ internal static unsafe class MainWindowProcedure
             case PInvoke.WM_GETMINMAXINFO:
                 var minimum = WindowsPlatform.Scale(MinimumSize, hwnd);
                 ((MINMAXINFO*)lParam.Value)->ptMinTrackSize = new Point(minimum);
+                break;
+
+            // RunLoop would get the event of SDL only after a drag. SDL has validated the window by now. After an
+            // exception before that, Windows would repeat the message without end, and no error box could show
+            case PInvoke.WM_PAINT:
+                Window!.FrameNeeded?.Invoke();
                 break;
 
             // SDL knows the display and its mode by now, but RunLoop would get its events only after a drag

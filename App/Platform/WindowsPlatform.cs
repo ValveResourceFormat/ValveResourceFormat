@@ -29,7 +29,14 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
     }
 
     /// <summary>Stops system DLLs that are requested by name from being hijacked by a copy next to the exe.</summary>
-    public static void LimitDllFolders() => PInvoke.SetDefaultDllDirectories(LOAD_LIBRARY_FLAGS.LOAD_LIBRARY_SEARCH_SYSTEM32);
+    public static void LimitDllFolders()
+    {
+        // For a DllImport, .NET tries the folder of the exe first, even with DllImportSearchPath.System32.
+        // A full path would load a second comctl32.dll, not the one of the manifest
+        NativeLibrary.SetDllImportResolver(typeof(PInvoke).Assembly, static (name, _, _) => NativeLibrary.Load(name));
+
+        PInvoke.SetDefaultDllDirectories(LOAD_LIBRARY_FLAGS.LOAD_LIBRARY_SEARCH_SYSTEM32);
+    }
 
     protected override void WakeMain() => MessageWindow.Wake();
 
