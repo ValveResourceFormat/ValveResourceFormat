@@ -25,10 +25,17 @@ namespace ValveResourceFormat.ResourceTypes
             /// Gets the entity connections (outputs that fire inputs on other entities, part of the entity I/O system).
             /// </summary>
             public List<Connection>? Connections { get; internal set; }
+
             /// <summary>
-            /// Gets the parent entity lump that contains this entity.
+            /// Adds a connection to an entity built in code.
             /// </summary>
-            public required EntityLump ParentLump { get; init; }
+            /// <param name="connection">The connection, with this entity as its source.</param>
+            public void AddConnection(Connection connection) => (Connections ??= []).Add(connection);
+
+            /// <summary>
+            /// Gets the entity lump this entity was read from, or <see langword="null"/> for an entity built in code.
+            /// </summary>
+            public EntityLump? ParentLump { get; init; }
 
             /// <summary>
             /// Gets the target name of the entity.
@@ -192,7 +199,7 @@ namespace ValveResourceFormat.ResourceTypes
             /// <summary>
             /// Finds all connections in the parent lump that target this entity by its targetname.
             /// </summary>
-            /// <param name="entities">List of world entities to look for connections for, defaults to the current lump.</param>
+            /// <param name="entities">List of world entities to look for connections for, defaults to the parent lump. An entity without one has no connections to search then.</param>
             /// <returns>A list of input connections targeting this entity.</returns>
             public List<Connection> GetInputConnections(List<Entity>? entities)
             {
@@ -203,7 +210,7 @@ namespace ValveResourceFormat.ResourceTypes
 
                 var inputConnections = new List<Connection>();
 
-                foreach (var sourceEntity in entities ?? ParentLump.GetEntities())
+                foreach (var sourceEntity in entities ?? ParentLump?.GetEntities() ?? [])
                 {
                     if (sourceEntity.Connections == null)
                     {

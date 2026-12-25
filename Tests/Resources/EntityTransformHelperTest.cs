@@ -12,7 +12,7 @@ namespace Tests.Resources
 
         private static EntityLump.Entity MakeEntity(params (string Key, string Value)[] properties)
         {
-            var entity = new EntityLump.Entity { ParentLump = new EntityLump { Resource = new Resource() } };
+            var entity = new EntityLump.Entity();
 
             foreach (var (key, value) in properties)
             {

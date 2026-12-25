@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using Microsoft.Extensions.Logging;
 using ValveResourceFormat.IO;
@@ -199,6 +200,38 @@ public sealed class EntitySystem
     }
 
     /// <summary>
+    /// Creates an entity from keyvalues, then spawns and activates it at once in a spawn group that has already
+    /// spawned. As in game, the origin and angles are in the world, while the entities of a map are moved by the
+    /// placement of their group.
+    /// </summary>
+    /// <param name="data">The entity's keyvalues.</param>
+    /// <param name="spawnGroup">The spawn group the entity joins.</param>
+    /// <returns>
+    /// The entity, or <see langword="null"/> if the keyvalues name no classname or a <c>worldspawn</c>.
+    /// </returns>
+    public BaseEntity? SpawnEntity(Entity data, SpawnGroup spawnGroup)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        ArgumentNullException.ThrowIfNull(spawnGroup);
+
+        var unplaced = new SpawnGroup(spawnGroup.MapName, spawnGroup.Scene, Matrix4x4.Identity)
+        {
+            Owner = spawnGroup.Owner ?? spawnGroup,
+            NameFixup = spawnGroup.NameFixup,
+            Layers = spawnGroup.Layers,
+        };
+
+        var entity = CreateEntity(data, unplaced);
+
+        if (entity != null)
+        {
+            SpawnEntities([entity]);
+        }
+
+        return entity;
+    }
+
+    /// <summary>
     /// Spawns and then activates a batch of entities created by <see cref="CreateEntity"/>. A spawn group
     /// does this once the groups it placed have finished.
     /// </summary>
@@ -314,6 +347,19 @@ public sealed class EntitySystem
         World.Spawn();
         Add(World);
     }
+
+    private readonly Dictionary<string, EntityCreator> registeredCreators = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Adds an entity class of the application to this world, or replaces the renderer's own of that classname.
+    /// Register before the map that uses it loads.
+    /// </summary>
+    /// <param name="classname">The classname in the keyvalues.</param>
+    /// <param name="creator">Constructs the entity.</param>
+    public void RegisterEntity(string classname, EntityCreator creator) => registeredCreators[classname] = creator;
+
+    internal bool TryGetRegisteredCreator(string classname, [NotNullWhen(true)] out EntityCreator? creator)
+        => registeredCreators.TryGetValue(classname, out creator);
 
     /// <summary>Adds an entity built in code rather than from map keyvalues.</summary>
     public void AddEntity(BaseEntity entity) => Add(entity);
