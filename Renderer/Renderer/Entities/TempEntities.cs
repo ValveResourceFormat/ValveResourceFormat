@@ -122,11 +122,12 @@ public sealed class TempEntities
     /// the impact particle systems, built stopped in the scene so the renderer's prewarm compiles their shaders.
     /// </summary>
     /// <param name="scene">The scene the effects show in.</param>
-    /// <param name="particleNames">Further particle systems to ready the same way, such as tracers.</param>
-    internal void PrecacheImpacts(Scene scene, params IEnumerable<string> particleNames)
+    public void PrecacheImpacts(Scene scene)
     {
+        ArgumentNullException.ThrowIfNull(scene);
+
         var decals = scene.ProjectedDecals;
-        var effects = particleNames.ToHashSet();
+        var effects = new HashSet<string>();
         var surfaces = entitySystem.PhysicsWorld.Shapes
             .Concat(entitySystem.Entities.Select(static entity => entity.Collider?.Shape).OfType<Rubikon>())
             .SelectMany(static shape => shape.SurfacePropertyHashes)
@@ -150,10 +151,21 @@ public sealed class TempEntities
 
         foreach (var effect in effects)
         {
-            if (DispatchParticleEffect(effect, scene, Vector3.Zero, Vector3.UnitX) != null)
-            {
-                Retire(particles.Count - 1);
-            }
+            PrecacheParticleEffect(effect, scene);
+        }
+    }
+
+    /// <summary>
+    /// Readies a particle system for <see cref="DispatchParticleEffect"/>, built stopped in the scene so the
+    /// renderer's prewarm compiles its shaders.
+    /// </summary>
+    /// <param name="particleName">The particle system.</param>
+    /// <param name="scene">The scene it shows in.</param>
+    public void PrecacheParticleEffect(string particleName, Scene scene)
+    {
+        if (DispatchParticleEffect(particleName, scene, Vector3.Zero, Vector3.UnitX) != null)
+        {
+            Retire(particles.Count - 1);
         }
     }
 

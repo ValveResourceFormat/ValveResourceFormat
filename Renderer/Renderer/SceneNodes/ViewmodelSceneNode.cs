@@ -688,7 +688,9 @@ public class ViewmodelSceneNode : ModelSceneNode
         viewmodel.SelectedItemIndex = KnifeItemIndex;
 
         CacheSounds();
-        entitySystem.TempEntities.PrecacheImpacts(scene, RifleTracer, PistolTracer);
+        entitySystem.TempEntities.PrecacheImpacts(scene);
+        entitySystem.TempEntities.PrecacheParticleEffect(RifleTracer, scene);
+        entitySystem.TempEntities.PrecacheParticleEffect(PistolTracer, scene);
 
         viewmodel.Layers = [ViewmodelLayer];
         viewmodel.Flags |= ObjectTypeFlags.DisableVisCulling | ObjectTypeFlags.NoShadows;
