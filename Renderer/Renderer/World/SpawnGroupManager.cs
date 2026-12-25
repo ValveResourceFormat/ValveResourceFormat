@@ -111,7 +111,43 @@ public sealed class SpawnGroupManager
         group.FinishListeners.Add(onFinished);
     }
 
-    private void ThrowIfNotLoaded(SpawnGroup group)
+    /// <summary>
+    /// Gets the group for entities spawned in code: the active one, or a default group in the main scene when none
+    /// is active. The engine always has an active group, that of the map. The default one goes with the entities
+    /// of the map, and the next map to load becomes the active group in its place.
+    /// </summary>
+    internal SpawnGroup GetActiveOrDefaultGroup()
+    {
+        if (entitySystem.ActiveSpawnGroup is { } active)
+        {
+            return active;
+        }
+
+        var group = groups.Find(static group => group.IsDefault);
+
+        if (group == null)
+        {
+            var scene = entitySystem.MainScene
+                ?? throw new InvalidOperationException("No spawn group is active and the entity system has no main scene.");
+
+            // Has no world to spawn from
+            group = new SpawnGroup(string.Empty, scene, Matrix4x4.Identity)
+            {
+                DescriptiveName = "Default",
+                IsDefault = true,
+                IsLoaded = true,
+                IsSpawned = true,
+            };
+
+            groups.Add(group);
+        }
+
+        entitySystem.ActiveSpawnGroup = group;
+
+        return group;
+    }
+
+    internal void ThrowIfNotLoaded(SpawnGroup group)
     {
         ArgumentNullException.ThrowIfNull(group);
 

@@ -140,7 +140,6 @@ public sealed class EntitySystem
 
     private readonly PriorityQueue<QueuedInput, (float FireTime, long Sequence)> inputQueue = new();
     private bool warnedAboutRunawayInputs;
-    private readonly Dictionary<EntityLump.Connection, int> firedCounts = [];
     private readonly HashSet<BaseEntity> playerImpacts = [];
     private long sequence;
     private float tickAccumulator;
@@ -150,11 +149,13 @@ public sealed class EntitySystem
     /// Initializes an entity world. Prefer <see cref="Renderer.EntitySystem"/> over constructing one.
     /// </summary>
     /// <param name="context">The shared renderer context entities load and log through.</param>
-    public EntitySystem(RendererContext context)
+    /// <param name="mainScene">The scene of the entities spawned in code while no map is loaded.</param>
+    public EntitySystem(RendererContext context, Scene? mainScene = null)
     {
         ArgumentNullException.ThrowIfNull(context);
 
         RendererContext = context;
+        MainScene = mainScene;
         TempEntities = new TempEntities(this);
         SpawnGroupManager = new SpawnGroupManager(this);
     }
@@ -164,6 +165,9 @@ public sealed class EntitySystem
 
     /// <summary>Gets the manager that loads, spawns and unloads the spawn groups the entities come from.</summary>
     public SpawnGroupManager SpawnGroupManager { get; }
+
+    // The scene of the default spawn group
+    internal Scene? MainScene { get; }
 
     /// <summary>
     /// Gets the active spawn group, set by <see cref="SpawnGroupManager.PerformActivateSpawnGroup"/>. A
@@ -200,32 +204,51 @@ public sealed class EntitySystem
     }
 
     /// <summary>
-    /// Creates an entity from keyvalues, then spawns and activates it at once in a spawn group that has already
-    /// spawned. As in game, the origin and angles are in the world, while the entities of a map are moved by the
-    /// placement of their group.
+    /// Creates an entity from keyvalues, then spawns and activates it at once in a loaded spawn group. The entity
+    /// is removed with the group. As in game, the origin and angles are in the world, while the entities of a map
+    /// are moved by the placement of their group.
     /// </summary>
     /// <param name="data">The entity's keyvalues.</param>
-    /// <param name="spawnGroup">The spawn group the entity joins.</param>
+    /// <param name="spawnGroup">
+    /// The spawn group the entity joins, or <see langword="null"/> for the active one. While no group is active,
+    /// that is a default group in the main scene.
+    /// </param>
     /// <returns>
     /// The entity, or <see langword="null"/> if the keyvalues name no classname or a <c>worldspawn</c>.
     /// </returns>
-    public BaseEntity? SpawnEntity(Entity data, SpawnGroup spawnGroup)
+    public BaseEntity? SpawnEntity(Entity data, SpawnGroup? spawnGroup = null)
     {
         ArgumentNullException.ThrowIfNull(data);
-        ArgumentNullException.ThrowIfNull(spawnGroup);
+
+        spawnGroup ??= SpawnGroupManager.GetActiveOrDefaultGroup();
+
+        var owner = spawnGroup.Owner ?? spawnGroup;
+        SpawnGroupManager.ThrowIfNotLoaded(owner);
+
+        SpawnWorld(MainScene ?? owner.Scene);
 
         var unplaced = new SpawnGroup(spawnGroup.MapName, spawnGroup.Scene, Matrix4x4.Identity)
         {
-            Owner = spawnGroup.Owner ?? spawnGroup,
+            Owner = owner,
             NameFixup = spawnGroup.NameFixup,
             Layers = spawnGroup.Layers,
         };
 
         var entity = CreateEntity(data, unplaced);
 
-        if (entity != null)
+        if (entity == null)
+        {
+            return null;
+        }
+
+        try
         {
             SpawnEntities([entity]);
+        }
+        catch
+        {
+            Remove(entity);
+            throw;
         }
 
         return entity;
@@ -335,7 +358,7 @@ public sealed class EntitySystem
         }
     }
 
-    // Created on the first map load, before any of its entities so it owns them all. Stays until Clear.
+    // Created before the first entity of a map or of code, so it owns them all. Stays until Clear.
     internal void SpawnWorld(Scene scene)
     {
         if (World != null)
@@ -356,7 +379,13 @@ public sealed class EntitySystem
     /// </summary>
     /// <param name="classname">The classname in the keyvalues.</param>
     /// <param name="creator">Constructs the entity.</param>
-    public void RegisterEntity(string classname, EntityCreator creator) => registeredCreators[classname] = creator;
+    public void RegisterEntity(string classname, EntityCreator creator)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(classname);
+        ArgumentNullException.ThrowIfNull(creator);
+
+        registeredCreators[classname] = creator;
+    }
 
     internal bool TryGetRegisteredCreator(string classname, [NotNullWhen(true)] out EntityCreator? creator)
         => registeredCreators.TryGetValue(classname, out creator);
@@ -534,7 +563,6 @@ public sealed class EntitySystem
         ActiveSkyboxReference = null;
         SpawnGroupManager.Clear();
         inputQueue.Clear();
-        firedCounts.Clear();
         playerImpacts.Clear();
         TempEntities.Clear();
         hasRemovedEntities = false;
@@ -962,9 +990,9 @@ public sealed class EntitySystem
                 connection.InputName, ConnectionParameter(connection, source.NameFixup, value), activator, caller ?? source, connection.Delay);
 
             // Used up when queued, so an input that is cancelled or still waiting on its delay counts too
-            if (connection.TimesToFire >= 0)
+            if (connection.TimesToFire > 0)
             {
-                firedCounts[connection] = FiredCount(connection) + 1;
+                source.CountFired(connection);
             }
         }
     }
@@ -973,7 +1001,7 @@ public sealed class EntitySystem
     /// The connections of an output that can still fire, leaving out the ones whose limited count
     /// (Hammer's "fire once only") is used up.
     /// </summary>
-    internal IEnumerable<EntityLump.Connection> GetLiveConnections(BaseEntity source, string outputName)
+    internal static IEnumerable<EntityLump.Connection> GetLiveConnections(BaseEntity source, string outputName)
     {
         if (source.Data?.Connections == null)
         {
@@ -986,7 +1014,7 @@ public sealed class EntitySystem
             var connection = source.Data.Connections[i];
 
             if (connection.OutputName.Equals(outputName, StringComparison.OrdinalIgnoreCase)
-                && (connection.TimesToFire < 0 || FiredCount(connection) < connection.TimesToFire))
+                && (connection.TimesToFire <= 0 || source.FiredCount(connection) < connection.TimesToFire))
             {
                 yield return connection;
             }
@@ -1194,9 +1222,6 @@ public sealed class EntitySystem
 
     private static bool IsProceduralName(string targetName, string proceduralName)
         => targetName.Equals(proceduralName, StringComparison.OrdinalIgnoreCase);
-
-    private int FiredCount(EntityLump.Connection connection)
-        => firedCounts.TryGetValue(connection, out var count) ? count : 0;
 
     /// <summary>
     /// Resolves the target of an authored connection: <c>!</c> names for an entity in the firing chain,

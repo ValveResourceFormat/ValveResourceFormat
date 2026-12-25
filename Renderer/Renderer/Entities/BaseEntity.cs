@@ -377,6 +377,15 @@ public abstract partial class BaseEntity
     public IReadOnlyCollection<BaseEntity> TouchingEntities => touching;
 
     private readonly HashSet<BaseEntity> touching = [];
+
+    // Per entity as in game, as several entities may spawn from the same keyvalues
+    private Dictionary<EntityLump.Connection, int>? firedCounts;
+
+    internal int FiredCount(EntityLump.Connection connection) => firedCounts?.GetValueOrDefault(connection) ?? 0;
+
+    internal void CountFired(EntityLump.Connection connection)
+        => (firedCounts ??= [])[connection] = FiredCount(connection) + 1;
+
     private readonly List<SceneNode> ownedNodes = [];
 
     // The owned nodes the entity also places; the rest are placed by something else

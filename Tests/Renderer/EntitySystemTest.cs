@@ -1,3 +1,4 @@
+using System.IO;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using ValveResourceFormat;
@@ -29,6 +30,11 @@ namespace Tests.Renderer
             }
         }
 
+        private sealed class BrokenEntity(EntitySystem system, EntitySpawnInfo spawnInfo) : BaseEntity(system, spawnInfo)
+        {
+            public override void Spawn() => throw new InvalidOperationException("Broken on purpose");
+        }
+
         private readonly List<IDisposable> disposables = [];
 
         [After(HookType.Test)]
@@ -53,14 +59,20 @@ namespace Tests.Renderer
             var scene = new Scene(context);
             disposables.Add(scene);
 
-            return (new EntitySystem(context), new SpawnGroup("maps/test", scene, Matrix4x4.CreateTranslation(100f, 0f, 0f)));
+            var system = new EntitySystem(context, scene) { Enabled = true };
+            system.RegisterEntity("my_receiver", static (system, spawnInfo) => new ReceiverEntity(system, spawnInfo));
+
+            var spawnGroup = new SpawnGroup("maps/test", scene, Matrix4x4.CreateTranslation(100f, 0f, 0f));
+            system.SpawnGroupManager.LoadSpawnGroup(spawnGroup);
+            system.SpawnGroupManager.SynchronouslySpawnGroup(spawnGroup);
+
+            return (system, spawnGroup);
         }
 
         [Test]
         public async Task SpawnsRegisteredClass()
         {
             var (system, spawnGroup) = CreateWorld();
-            system.RegisterEntity("my_receiver", static (system, spawnInfo) => new ReceiverEntity(system, spawnInfo));
 
             var entity = system.SpawnEntity(new EntityLump.Entity
             {
@@ -97,37 +109,104 @@ namespace Tests.Renderer
             await Assert.That(system.SpawnEntity(new EntityLump.Entity(), spawnGroup)).IsNull();
         }
 
-        [Test]
-        public async Task ConnectionBuiltInCodeFiresInput()
-        {
-            var (system, spawnGroup) = CreateWorld();
-            system.RegisterEntity("my_receiver", static (system, spawnInfo) => new ReceiverEntity(system, spawnInfo));
-
-            var relayData = new EntityLump.Entity { ["classname"] = "logic_relay" };
-            relayData.AddConnection(new EntityLump.Connection
-            {
-                SourceEntity = relayData,
-                OutputName = "OnTrigger",
-                InputName = "Open",
-                TargetName = "receiver",
-                TargetType = EntityIOTargetType.EntityName,
-                OverrideParam = string.Empty,
-                Delay = 0f,
-                TimesToFire = -1,
-            });
-
-            var relay = system.SpawnEntity(relayData, spawnGroup)!;
-            var receiver = (ReceiverEntity)system.SpawnEntity(new EntityLump.Entity
+        private static ReceiverEntity SpawnReceiver(EntitySystem system, SpawnGroup spawnGroup)
+            => (ReceiverEntity)system.SpawnEntity(new EntityLump.Entity
             {
                 ["classname"] = "my_receiver",
                 ["targetname"] = "receiver",
             }, spawnGroup)!;
 
-            system.Enabled = true;
-            system.TriggerOutput(relay, "OnTrigger");
+        [Test]
+        [Arguments(-1, 3)]
+        [Arguments(0, 3)]
+        [Arguments(1, 1)]
+        [Arguments(2, 2)]
+        public async Task ConnectionFiresLimitedTimes(int timesToFire, int expected)
+        {
+            var (system, spawnGroup) = CreateWorld();
+            var receiver = SpawnReceiver(system, spawnGroup);
+
+            var relayData = new EntityLump.Entity { ["classname"] = "logic_relay" };
+            var connection = relayData.AddConnection("OnTrigger", "receiver", "Open", timesToFire: timesToFire);
+            var relay = system.SpawnEntity(relayData, spawnGroup)!;
+
+            for (var i = 0; i < 3; i++)
+            {
+                system.TriggerOutput(relay, "OnTrigger");
+            }
+
             system.Update(EntitySystem.TickInterval * 2f);
 
-            await Assert.That(receiver.Inputs).Contains("Open");
+            await Assert.That(connection.SourceEntity).IsSameReferenceAs(relayData);
+            await Assert.That(receiver.Inputs.Count).IsEqualTo(expected);
+        }
+
+        [Test]
+        public async Task CountsFireOncePerEntity()
+        {
+            var (system, spawnGroup) = CreateWorld();
+            var receiver = SpawnReceiver(system, spawnGroup);
+
+            var relayData = new EntityLump.Entity { ["classname"] = "logic_relay" };
+            relayData.AddConnection("OnTrigger", "receiver", "Open", timesToFire: 1);
+
+            system.TriggerOutput(system.SpawnEntity(relayData, spawnGroup)!, "OnTrigger");
+            system.TriggerOutput(system.SpawnEntity(relayData, spawnGroup)!, "OnTrigger");
+            system.Update(EntitySystem.TickInterval * 2f);
+
+            await Assert.That(receiver.Inputs.Count).IsEqualTo(2);
+        }
+
+        [Test]
+        public async Task FailedSpawnRemovesEntity()
+        {
+            var (system, spawnGroup) = CreateWorld();
+            system.RegisterEntity("my_broken", static (system, spawnInfo) => new BrokenEntity(system, spawnInfo));
+
+            await Assert.That(() => system.SpawnEntity(new EntityLump.Entity
+            {
+                ["classname"] = "my_broken",
+                ["targetname"] = "broken",
+            }, spawnGroup)).Throws<InvalidDataException>();
+
+            await Assert.That(system.FindByTargetName("broken")).IsNull();
+        }
+
+        [Test]
+        public async Task EntityGoesWithItsSpawnGroup()
+        {
+            var (system, spawnGroup) = CreateWorld();
+            var receiver = SpawnReceiver(system, spawnGroup);
+
+            system.SpawnGroupManager.UnloadSpawnGroup(spawnGroup);
+
+            await Assert.That(receiver.IsRemoved).IsTrue();
+            await Assert.That(() => SpawnReceiver(system, spawnGroup)).Throws<InvalidOperationException>();
+        }
+
+        [Test]
+        public async Task SpawnsInDefaultGroupWhileNoneIsActive()
+        {
+            var (system, spawnGroup) = CreateWorld();
+            var data = new EntityLump.Entity { ["classname"] = "my_receiver" };
+
+            var first = system.SpawnEntity(data)!;
+            var second = system.SpawnEntity(data)!;
+
+            await Assert.That(first.SpawnGroup).IsNotNull();
+            await Assert.That(first.SpawnGroup).IsNotSameReferenceAs(spawnGroup);
+            await Assert.That(first.SpawnGroup).IsSameReferenceAs(system.ActiveSpawnGroup);
+            await Assert.That(second.SpawnGroup).IsSameReferenceAs(first.SpawnGroup);
+
+            system.SpawnGroupManager.PerformActivateSpawnGroup(spawnGroup);
+
+            await Assert.That(system.SpawnEntity(data)!.SpawnGroup).IsSameReferenceAs(spawnGroup);
+
+            system.RemoveAllEntities();
+
+            await Assert.That(first.IsRemoved).IsTrue();
+            await Assert.That(system.SpawnGroupManager.Groups).IsEmpty();
+            await Assert.That(system.SpawnEntity(data)).IsNotNull();
         }
 
         [Test]

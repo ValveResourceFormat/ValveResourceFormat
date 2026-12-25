@@ -357,7 +357,7 @@ namespace ValveResourceFormat.Renderer.World
 
         /// <summary>
         /// Spawns the map's entities from its entity lumps, as a spawn group that becomes the active one when
-        /// there is none. Can be called again once the entities it spawned have been removed. They spawn as they did
+        /// there is none, or only the default one. Can be called again once the entities it spawned have been removed. They spawn as they did
         /// when the map loaded: the 3D sky and the other maps they place load again, reusing the prefab geometry
         /// that is still in the scene.
         /// </summary>
@@ -376,7 +376,7 @@ namespace ValveResourceFormat.Renderer.World
             spawnGroupManager.LoadSpawnGroup(group);
             spawnGroupManager.SynchronouslySpawnGroup(group);
 
-            if (entitySystem.ActiveSpawnGroup == null)
+            if (entitySystem.ActiveSpawnGroup is null or { IsDefault: true })
             {
                 spawnGroupManager.PerformActivateSpawnGroup(group);
             }
