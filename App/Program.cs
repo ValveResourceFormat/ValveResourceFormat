@@ -56,11 +56,18 @@ internal static class Program
 
         var uiThread = new UiThread(app);
 #if DEBUG
+        app.UiQueue.Post(_ => ColorView.Open(app, app.Windows[0]), null);
+        app.UiQueue.Post(_ => ColorView.Open(app, app.Windows[0], firstHue: 0.5f), null);
         StartAutomationServer(app, uiThread);
 #endif
         uiThread.Start();
         platform.RunLoop();
-        uiThread.Join();
+
+        if (!uiThread.Join())
+        {
+            // Before the platform is disposed, because a stuck viewer still uses its window and context
+            Environment.Exit(0);
+        }
     }
 
     private static void HandleErrors(WindowsPlatform platform)

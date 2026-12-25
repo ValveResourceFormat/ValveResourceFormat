@@ -28,8 +28,8 @@ internal sealed class UiRenderer : IDisposable
     private readonly Framebuffer Backbuffer;
     private readonly FlippedPresenter Presenter;
 
-    /// <param name="platform">Presents the frames.</param>
-    /// <param name="window">Its context draws all windows from now on.</param>
+    /// <param name="platform">The platform that presents the frames.</param>
+    /// <param name="window">The window whose context draws all windows from now on.</param>
     public UiRenderer(IPlatform platform, PlatformWindow window)
     {
         Platform = platform;
@@ -53,20 +53,36 @@ internal sealed class UiRenderer : IDisposable
     }
 
     /// <summary>Draws a whole frame and presents it.</summary>
-    public void Present(PlatformWindow window)
+    /// <param name="window">The window that shows the frame.</param>
+    /// <param name="viewers">Pictures of the viewers in the window, from left to right.</param>
+    public void Present(PlatformWindow window, List<ViewerPictures> viewers)
     {
         var size = window.Size;
         var titleBar = TitleBar.Create(size.Width, window.Scale);
 
-        Draw(size, titleBar);
+        foreach (var pictures in viewers)
+        {
+            pictures.TakeNewest();
+        }
+
+        Draw(size, titleBar, viewers);
         Presenter.Present(Backbuffer);
         Platform.SwapBuffers(window);
 
         window.OnPresented(size, titleBar);
+
+        for (var i = 0; i < viewers.Count; i++)
+        {
+            viewers[i].GiveBack(GetViewerPlace(size, titleBar, i, viewers.Count).Size);
+        }
     }
 
+    /// <summary>Place of a viewer in the window. All have the same width, below the title bar.</summary>
+    private static Rectangle GetViewerPlace(Size size, TitleBar titleBar, int index, int count)
+        => Rectangle.FromLTRB(size.Width * index / count, titleBar.Height, size.Width * (index + 1) / count, size.Height);
+
     /// <summary>Draws a frame into <see cref="Backbuffer"/>.</summary>
-    private void Draw(Size size, TitleBar titleBar)
+    private void Draw(Size size, TitleBar titleBar, List<ViewerPictures> viewers)
     {
         Backbuffer.Resize(size.Width, size.Height);
         Backbuffer.BindAndClear();
@@ -78,6 +94,24 @@ internal sealed class UiRenderer : IDisposable
             Fill(titleBar.Maximize, MaximizeBackground);
             Fill(titleBar.Close, CloseBackground);
         }
+
+        for (var i = 0; i < viewers.Count; i++)
+        {
+            if (viewers[i].Shown is { } picture)
+            {
+                DrawPicture(picture, GetViewerPlace(size, titleBar, i, viewers.Count));
+            }
+        }
+    }
+
+    /// <summary>Copies a picture into the upper left corner of its place. One of another size is cut or leaves the rest free.</summary>
+    private void DrawPicture(RenderTexture picture, Rectangle place)
+    {
+        // What another context has written into a texture is only sure to be there after this one binds it
+        GL.BindTextureUnit(0, picture.Handle);
+
+        var size = new Size(Math.Min(picture.Width, place.Width), Math.Min(picture.Height, place.Height));
+        ViewerPictures.Copy(picture, Backbuffer.Color!, place.Location, size);
     }
 
     /// <summary>Fills a rectangle of the bound framebuffer. Needs the scissor test.</summary>
@@ -89,10 +123,10 @@ internal sealed class UiRenderer : IDisposable
     }
 
     /// <summary>Draws a frame and reads it back as the window shows it. Waits for the GPU, so only automation calls it.</summary>
-    public SKBitmap ReadWindowPixels(PlatformWindow window)
+    public SKBitmap ReadWindowPixels(PlatformWindow window, List<ViewerPictures> viewers)
     {
         var size = window.Size;
-        Draw(size, TitleBar.Create(size.Width, window.Scale));
+        Draw(size, TitleBar.Create(size.Width, window.Scale), viewers);
 
         var bitmap = new SKBitmap(Backbuffer.Width, Backbuffer.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
 

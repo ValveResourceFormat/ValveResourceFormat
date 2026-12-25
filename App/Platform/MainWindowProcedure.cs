@@ -30,7 +30,7 @@ internal static unsafe class MainWindowProcedure
 
     /// <summary>Takes over the frame of the window, from its next size on.</summary>
     /// <param name="window">The main window.</param>
-    /// <param name="hwnd">Its window handle.</param>
+    /// <param name="hwnd">Handle of the main window.</param>
     /// <param name="minimumSize">Smallest size at 100% scale, frame included.</param>
     public static void Attach(PlatformWindow window, HWND hwnd, Size minimumSize)
     {
@@ -129,7 +129,7 @@ internal static unsafe class MainWindowProcedure
     private static Point ToPoint(LPARAM lParam) => new(unchecked((int)lParam.Value));
 
     /// <summary>Shrinks the bounds of the window to its content, which starts at the top edge.</summary>
-    /// <param name="hwnd">Already has its new state and scale.</param>
+    /// <param name="hwnd">Handle of the window, which already has its new state and scale.</param>
     /// <param name="area">The bounds of the window on the screen, and then those of its content.</param>
     private static void RemoveFrame(HWND hwnd, ref RECT area)
     {
@@ -195,11 +195,11 @@ internal static unsafe class MainWindowProcedure
     }
 
     /// <summary>Finds what the title bar has at a point.</summary>
-    /// <param name="titleBar">Of the last frame that was presented.</param>
-    /// <param name="point">In pixels of the content, negative over the frame.</param>
+    /// <param name="titleBar">Title bar of the last frame that was presented.</param>
+    /// <param name="point">The point in pixels of the content, negative over the frame.</param>
     /// <param name="width">Width of the content in pixels.</param>
-    /// <param name="isMaximized">Leaves out the edges that resize, so the first row of pixels moves the window too.</param>
-    /// <param name="dpi">Of the window.</param>
+    /// <param name="isMaximized">Whether the window is maximized. It has no edges that resize then, so the first row of pixels moves it too.</param>
+    /// <param name="dpi">Scale of the window in DPI.</param>
     /// <returns>The answer to <c>WM_NCHITTEST</c>, or null below the title bar.</returns>
     internal static uint? HitTest(TitleBar titleBar, Point point, int width, bool isMaximized, uint dpi)
     {

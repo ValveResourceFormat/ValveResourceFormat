@@ -3,7 +3,7 @@ using System.Drawing;
 namespace Source2Viewer.Platform;
 
 /// <summary>Places in the title bar that the app draws, in pixels of the content. Everything beside the buttons moves the window.</summary>
-/// <param name="Height">From the top of the content. The bar is as wide as the window.</param>
+/// <param name="Height">Height from the top of the content. The bar is as wide as the window.</param>
 /// <param name="Minimize">Button left of <paramref name="Maximize"/>.</param>
 /// <param name="Maximize">Button that restores a maximized window, left of <paramref name="Close"/>.</param>
 /// <param name="Close">Button at the right edge.</param>

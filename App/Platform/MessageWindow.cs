@@ -25,7 +25,7 @@ internal sealed unsafe class MessageWindow : IDisposable
 
     private readonly HINSTANCE hInstance;
 
-    /// <summary>Also owns the text that the app copies.</summary>
+    /// <summary>Handle of this window, which also owns the text that the app copies.</summary>
     public HWND Handle { get; }
 
     public MessageWindow(ThreadQueue queue)

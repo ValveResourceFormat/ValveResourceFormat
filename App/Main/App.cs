@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
+using Source2Viewer.Drawing;
 using Source2Viewer.Platform;
 using Source2Viewer.UI.Base;
 
@@ -20,13 +21,16 @@ internal sealed class App(IPlatform platform)
     /// <summary>Work for the UI thread, from any thread.</summary>
     public ThreadQueue UiQueue { get; } = new();
 
-    /// <summary>The main window comes first.</summary>
+    /// <summary>All windows, with the main window first.</summary>
     public List<AppWindow> Windows { get; } = [];
 
-    /// <summary>Ends once the first frame was presented, and never when the app closes before that.</summary>
+    /// <summary>Threads of viewers that have not ended yet, also of those whose view was closed.</summary>
+    public List<GLThread> Viewers { get; } = [];
+
+    /// <summary>Task that ends when the first frame was presented, and never when the app closes before that.</summary>
     public Task FirstFrame => FirstFrameDone.Task;
 
-    /// <summary>Cancelled when the app closes. Ends what runs beside the UI thread, such as the automation server.</summary>
+    /// <summary>Token that is cancelled when the app closes. It ends what runs beside the UI thread, such as the automation server.</summary>
     public CancellationToken Stopping => StoppingSource.Token;
 
     /// <summary>Whether the windows are hidden for good. Nothing is drawn from then on, and the UI thread ends.</summary>
@@ -39,6 +43,7 @@ internal sealed class App(IPlatform platform)
         FirstFrameDone.SetResult();
     }
 
+    /// <summary>Hides the windows for good. The UI thread then closes the viewers and ends.</summary>
     public void Close()
     {
         foreach (var window in Windows)
@@ -48,7 +53,7 @@ internal sealed class App(IPlatform platform)
 
         IsClosed = true;
 
-        // At the end, because it aborts a script that called this method.
+        // Last, because the token aborts a script that called this method.
         // Cancel() would run code of others before it returns.
         StoppingSource.CancelAsync();
     }

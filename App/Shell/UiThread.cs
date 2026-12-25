@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using SkiaSharp;
 using Source2Viewer.Drawing;
 using Source2Viewer.Main;
@@ -15,12 +17,19 @@ internal sealed class UiThread
     /// <summary>Longest last wait of the pacing. Shorter ones end less exactly.</summary>
     private static readonly TimeSpan LastPaceStep = TimeSpan.FromMilliseconds(4);
 
+    /// <summary>Longest wait for the viewers when the app closes, because a slow load may not stop.</summary>
+    private static readonly TimeSpan ViewerTimeout = TimeSpan.FromSeconds(2);
+
     private readonly App App;
     private readonly Thread Thread;
 
+    /// <summary>Time at which the last frame began.</summary>
     private long LastFrame;
 
-    /// <summary>Null until the thread runs, and in tests that don't start it.</summary>
+    /// <summary>Whether all viewers have ended with the app.</summary>
+    private bool HaveViewersEnded;
+
+    /// <summary>The renderer of all windows, null until the thread runs and in tests that don't start it.</summary>
     private UiRenderer? Renderer;
 
     public UiThread(App app)
@@ -36,33 +45,63 @@ internal sealed class UiThread
 
     public void Start() => Thread.Start();
 
-    /// <summary>Waits until the app was closed and nothing uses its windows any more.</summary>
-    public void Join() => Thread.Join();
+    /// <summary>Waits until the app was closed and this thread has ended.</summary>
+    /// <returns>Whether all viewers have ended too. Otherwise a thread still uses its window and context.</returns>
+    public bool Join()
+    {
+        Thread.Join();
+        return HaveViewersEnded;
+    }
 
     private void Run()
     {
-        using (var renderer = new UiRenderer(App.Platform, App.Windows[0].PlatformWindow))
+        var renderer = new UiRenderer(App.Platform, App.Windows[0].PlatformWindow);
+        Renderer = renderer;
+        SynchronizationContext.SetSynchronizationContext(App.UiQueue);
+
+        RunFrame(renderer);
+
+        while (!App.IsClosed)
         {
-            Renderer = renderer;
-            SynchronizationContext.SetSynchronizationContext(App.UiQueue);
-
+            App.UiQueue.Sleep();
+            Pace();
             RunFrame(renderer);
+        }
 
-            while (!App.IsClosed)
-            {
-                App.UiQueue.Sleep();
-                Pace();
-                RunFrame(renderer);
-            }
+        HaveViewersEnded = EndViewers();
+        App.UiQueue.Close();
 
-            App.UiQueue.Close();
+        // The renderer would delete the pictures too, and a stuck viewer may still fill one
+        if (HaveViewersEnded)
+        {
+            renderer.Dispose();
         }
 
         App.Platform.Quit();
     }
 
+    /// <summary>Closes all viewers, waits for them, and then deletes the pictures.</summary>
+    /// <returns>Whether all viewers have ended. Otherwise the pictures stay.</returns>
+    private bool EndViewers()
+    {
+        if (!Task.WaitAll([.. App.Viewers.Select(static viewer => viewer.CloseAsync())], ViewerTimeout))
+        {
+            return false;
+        }
+
+        foreach (var window in App.Windows)
+        {
+            foreach (var pictures in window.Pictures)
+            {
+                pictures.Delete();
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>Takes a picture of the main window. Call on this thread.</summary>
-    public SKBitmap ReadWindowPixels() => Renderer!.ReadWindowPixels(App.Windows[0].PlatformWindow);
+    public SKBitmap ReadWindowPixels() => Renderer!.ReadWindowPixels(App.Windows[0].PlatformWindow, App.Windows[0].Pictures);
 
     /// <summary>Waits until the display can show another frame, or until the main thread waits for one.</summary>
     private void Pace()
@@ -83,7 +122,7 @@ internal sealed class UiThread
     }
 
     /// <summary>Runs the posted work, then draws and presents the windows.</summary>
-    /// <param name="renderer">Null in tests that draw nothing.</param>
+    /// <param name="renderer">The renderer of all windows, null in tests that draw nothing.</param>
     public void RunFrame(UiRenderer? renderer)
     {
         LastFrame = Stopwatch.GetTimestamp();
@@ -97,9 +136,16 @@ internal sealed class UiThread
 
         foreach (var window in App.Windows)
         {
-            if (!window.PlatformWindow.IsMinimized)
+            if (window.PlatformWindow.IsMinimized)
             {
-                renderer?.Present(window.PlatformWindow);
+                foreach (var pictures in window.Pictures)
+                {
+                    pictures.Hide();
+                }
+            }
+            else
+            {
+                renderer?.Present(window.PlatformWindow, window.Pictures);
             }
         }
 

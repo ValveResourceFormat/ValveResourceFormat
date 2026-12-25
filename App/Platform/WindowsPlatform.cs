@@ -34,10 +34,10 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
     protected override void WakeMain() => MessageWindow.Wake();
 
     /// <summary>Makes the hidden main window in the center of the monitor with the pointer.</summary>
-    /// <param name="title">Text of its taskbar button.</param>
+    /// <param name="title">Title of the window, which its taskbar button shows.</param>
     /// <param name="size">First size at 100% scale, frame included.</param>
     /// <param name="minimumSize">Smallest size at 100% scale, frame included.</param>
-    /// <param name="isAutomated">Fills the primary monitor instead, and shows behind all other windows without the focus.</param>
+    /// <param name="isAutomated">Whether an agent drives the app. The window then fills the primary monitor, and shows behind all others without the focus.</param>
     public PlatformWindow CreateMainWindow(string title, Size size, Size minimumSize, bool isAutomated)
     {
         var window = CreateHiddenWindow(title);

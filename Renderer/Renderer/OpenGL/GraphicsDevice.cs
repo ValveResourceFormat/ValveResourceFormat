@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Microsoft.Extensions.Logging;
 using OpenTK.Graphics.OpenGL;
 
 namespace ValveResourceFormat.Renderer;
@@ -209,6 +211,31 @@ public sealed class GraphicsDevice
         }
 
         samplers.Clear();
+    }
+
+    /// <summary>
+    /// Deletes every object that nobody has deleted yet. A context that shares its objects with others does not
+    /// take them along.
+    /// </summary>
+    internal void DeleteRemainingObjects(ILogger logger)
+    {
+        // The objects are gone together with their context
+        if (GraphicsContext.CurrentOrNull == null)
+        {
+            return;
+        }
+
+#if DEBUG
+        foreach (var (type, count) in objects.CountBy(static item => item.Type))
+        {
+            logger.LogDebug("Deleting {Count} objects of type {Type} that nobody has deleted", count, type);
+        }
+#endif
+
+        foreach (var (type, handle) in objects.ToArray())
+        {
+            Delete(type, handle);
+        }
     }
 
     private int CreateFramebufferCore(string name)

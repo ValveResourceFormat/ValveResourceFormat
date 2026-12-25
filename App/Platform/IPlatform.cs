@@ -15,6 +15,16 @@ internal interface IPlatform
     /// <summary>Ends the loop of the main thread, after all calls that were posted to it before.</summary>
     void Quit();
 
+    /// <summary>
+    /// Makes a window that never shows, for its OpenGL context, which shares objects with all others and is not
+    /// current on any thread.
+    /// </summary>
+    /// <param name="title">Title of the window, which only tools of the system show.</param>
+    Task<PlatformWindow> CreateContextWindow(string title);
+
+    /// <summary>Destroys a window and its OpenGL context, which must not be current on any thread.</summary>
+    void DestroyWindow(PlatformWindow window);
+
     /// <summary>Makes the OpenGL context of the window current on the calling thread.</summary>
     void MakeCurrent(PlatformWindow window);
 
@@ -39,8 +49,8 @@ internal interface IPlatform
     /// until it is closed. Also works while the UI thread is stuck.
     /// </summary>
     /// <param name="title">Text of the title bar.</param>
-    /// <param name="text">Can have line breaks.</param>
-    /// <param name="buttons">From left to right. Enter and Escape press the last one.</param>
+    /// <param name="text">Text of the box, which can have line breaks.</param>
+    /// <param name="buttons">Texts of the buttons from left to right. Enter and Escape press the last one.</param>
     /// <returns>Index of the pressed button, or -1 when the box can't show.</returns>
     int ShowErrorBox(string title, string text, params ReadOnlySpan<string> buttons);
 

@@ -20,7 +20,10 @@ public sealed class ThreadQueue : SynchronizationContext
     private bool IsWoken;
     private bool IsClosed;
 
-    /// <param name="wakeThread">Wakes a thread that sleeps somewhere else than in <see cref="Sleep"/>.</param>
+    /// <summary>Token that is cancelled when the queue closes.</summary>
+    public CancellationToken ClosingToken => Closing.Token;
+
+    /// <param name="wakeThread">Method that wakes a thread that sleeps somewhere else than in <see cref="Sleep"/>.</param>
     public ThreadQueue(Action? wakeThread = null)
     {
         WakeThread = wakeThread;
@@ -48,7 +51,7 @@ public sealed class ThreadQueue : SynchronizationContext
         Wake();
     }
 
-    /// <summary>No thread waits for another one this way.</summary>
+    /// <summary>Throws, because no thread waits for another one this way.</summary>
     public override void Send(SendOrPostCallback d, object? state) => throw new NotSupportedException();
 
     public override SynchronizationContext CreateCopy() => this;
@@ -127,7 +130,7 @@ public sealed class ThreadQueue : SynchronizationContext
         next.Callback(next.State);
     }
 
-    /// <summary>Drops the work that has not begun, and all that is posted later.</summary>
+    /// <summary>Drops the work that has not begun, and all that is posted later. Wakes the thread, so that it can end.</summary>
     public void Close()
     {
         lock (QueueLock)
@@ -138,5 +141,6 @@ public sealed class ThreadQueue : SynchronizationContext
 
         // Cancel() would run code of others before it returns
         Closing.CancelAsync();
+        Wake();
     }
 }

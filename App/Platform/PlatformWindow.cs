@@ -20,16 +20,16 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
 
     public nint Context { get; } = context;
 
-    /// <summary>Called on the main thread when the window has to be drawn again.</summary>
+    /// <summary>Handler that the main thread calls when the window has to be drawn again.</summary>
     public Action? FrameNeeded { get; set; }
 
     /// <summary>
-    /// Called on the main thread when the user closes the window. It stays open until somebody hides it.
-    /// The task ends once the UI thread has begun with the request, and is cancelled when that thread runs no more work.
+    /// Handler that the main thread calls when the user closes the window, which stays open until somebody hides it.
+    /// Its task ends when the UI thread has begun with the request, and is cancelled when that thread runs no more work.
     /// </summary>
     public Func<Task>? CloseRequested { get; set; }
 
-    /// <summary>Unset from <see cref="RequestFrame"/> until a frame of the current size was presented.</summary>
+    /// <summary>Event that is set, except from <see cref="RequestFrame"/> until a frame of the current size was presented.</summary>
     public ManualResetEvent FramePresented { get; } = new(true);
 
     /// <summary>Size of the content in pixels.</summary>
@@ -68,7 +68,7 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
         }
     }
 
-    /// <summary>Time between two refreshes of the display that the window is on, or zero when it is not known.</summary>
+    /// <summary>Time between two refreshes of the display that the window is on.</summary>
     public TimeSpan RefreshInterval
     {
         get
@@ -106,7 +106,7 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
         FrameNeeded?.Invoke();
     }
 
-    /// <summary>Called by the UI thread after it presented a frame of this size with this title bar.</summary>
+    /// <summary>Keeps the title bar of a frame and ends the wait for its size. The UI thread calls it after presenting the frame.</summary>
     public void OnPresented(Size presentedSize, TitleBar presentedTitleBar)
     {
         lock (StateLock)

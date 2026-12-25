@@ -69,8 +69,11 @@ public class PerfStats
     private readonly char[] lightCountText = new char[512];
 
     // Must follow LightGroupNames, as static initializers run in textual order.
-    /// <summary>Counters for the frame currently being rendered. Collects nothing while <see cref="Capture"/> is off.</summary>
-    internal static PerfStats Active { get; private set; } = new();
+    /// <summary>Counters that collect nothing, for threads without a graphics context and for contexts before their first marked frame.</summary>
+    private static readonly PerfStats Idle = new();
+
+    /// <summary>Counters for the frame that the current graphics context renders. They collect nothing while <see cref="Capture"/> is off.</summary>
+    internal static PerfStats Active => GraphicsContext.CurrentOrNull?.PerfStats ?? Idle;
 
     /// <summary>Gets or sets whether statistics are actively collected this frame.</summary>
     public bool Capture { get; set; }
@@ -560,7 +563,7 @@ public class PerfStats
         using var _ = threadLock.EnterScope();
         owningThreadId = Environment.CurrentManagedThreadId;
 
-        Active = this;
+        GraphicsContext.Current.PerfStats = this;
 
         Timings.MarkFrameBegin();
         timingFrame = Timings.Capture;

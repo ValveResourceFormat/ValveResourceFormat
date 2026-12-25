@@ -1,3 +1,4 @@
+using Source2Viewer.Drawing;
 using Source2Viewer.Platform;
 
 namespace Source2Viewer.Main;
@@ -6,6 +7,9 @@ namespace Source2Viewer.Main;
 internal sealed class AppWindow
 {
     public PlatformWindow PlatformWindow { get; }
+
+    /// <summary>Pictures of the viewers in this window, from left to right.</summary>
+    public List<ViewerPictures> Pictures { get; } = [];
 
     public AppWindow(App app, PlatformWindow window)
     {

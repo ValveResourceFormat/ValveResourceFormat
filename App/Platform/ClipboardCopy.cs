@@ -5,6 +5,6 @@ internal sealed class ClipboardCopy(string text)
 {
     public string Text { get; } = text;
 
-    /// <summary>How often it was tried.</summary>
+    /// <summary>How often the copy was tried.</summary>
     public int Attempts { get; set; }
 }

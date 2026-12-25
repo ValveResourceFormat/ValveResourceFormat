@@ -114,7 +114,7 @@ public class RendererContext : IDisposable
         MorphAtlas = new MorphCompositeAtlas(this);
     }
 
-    /// <summary>Releases the context. Call it, or <see cref="CancelLoading"/>, before the GL context goes away.</summary>
+    /// <summary>Releases the context and deletes all of its GPU objects. Call it, or <see cref="CancelLoading"/>, before the GL context goes away.</summary>
     public void Dispose()
     {
         Dispose(disposing: true);
@@ -141,6 +141,7 @@ public class RendererContext : IDisposable
         ShaderLoader?.Dispose();
         MorphAtlas.Dispose();
         Device.DeleteSamplers();
+        Device.DeleteRemainingObjects(Logger);
     }
 
     // Outlive Dispose: the loader wait runs off the UI thread after teardown and reads these fields.

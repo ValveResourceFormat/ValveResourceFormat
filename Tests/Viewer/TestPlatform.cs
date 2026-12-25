@@ -30,9 +30,39 @@ namespace Tests.Viewer
 
         public void Quit() => Calls.Enqueue(nameof(Quit));
 
-        public void MakeCurrent(PlatformWindow window) => Calls.Enqueue(nameof(MakeCurrent));
+        /// <summary>Method that makes the window of a viewer, or plays a main thread that is slow or fails.</summary>
+        public Func<Task<PlatformWindow>> MakeContextWindow { get; set; } = static () => Task.FromResult(new PlatformWindow(1, 1));
 
-        public void ReleaseContext() => Calls.Enqueue(nameof(ReleaseContext));
+        /// <summary>The error that <see cref="ReleaseContext"/> throws.</summary>
+        public Exception? ReleaseError { get; set; }
+
+        public Task<PlatformWindow> CreateContextWindow(string title)
+        {
+            Calls.Enqueue(nameof(CreateContextWindow));
+            return MakeContextWindow();
+        }
+
+        public void DestroyWindow(PlatformWindow window)
+        {
+            window.Dispose();
+            Calls.Enqueue(nameof(DestroyWindow));
+        }
+
+        public void MakeCurrent(PlatformWindow window)
+        {
+            TestOpenGL.StartContext();
+            Calls.Enqueue(nameof(MakeCurrent));
+        }
+
+        public void ReleaseContext()
+        {
+            Calls.Enqueue(nameof(ReleaseContext));
+
+            if (ReleaseError != null)
+            {
+                throw ReleaseError;
+            }
+        }
 
         public nint GetGLFunction(string name) => TestOpenGL.GetFunction(name);
 

@@ -39,6 +39,9 @@ public sealed class GraphicsContext
     /// State is per context, not per device.</summary>
     public static RenderStateTracker RenderState => Current.renderState;
 
+    /// <summary>Gets or sets the counters that <see cref="PerfStats.Active"/> returns here, null before the first marked frame.</summary>
+    internal PerfStats? PerfStats { get; set; }
+
     internal GraphicsContext(GraphicsDevice device, IGraphicsSurface? surface)
     {
         Device = device;

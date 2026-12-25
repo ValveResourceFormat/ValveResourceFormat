@@ -6,7 +6,7 @@ namespace Source2Viewer.Platform;
 
 /// <summary>Copies text on the main thread, and tries again while another program holds the clipboard.</summary>
 /// <param name="mainQueue">Work for the main thread.</param>
-/// <param name="tryCopy">Tries once to copy a text, and returns why that failed, or null.</param>
+/// <param name="tryCopy">Method that tries once to copy a text, and returns why that failed, or null.</param>
 internal sealed class AppClipboard(ThreadQueue mainQueue, Func<string, string?> tryCopy)
 {
     private const int MaxAttempts = 10;
@@ -52,7 +52,7 @@ internal sealed class AppClipboard(ThreadQueue mainQueue, Func<string, string?> 
     }
 
     /// <summary>Tries the copy once more. Call on the main thread.</summary>
-    /// <returns>Whether it has ended: it worked, failed too often, or a newer one took its place.</returns>
+    /// <returns>Whether the copy has ended: it worked, failed too often, or a newer one took its place.</returns>
     private bool TryCopy(ClipboardCopy copy)
     {
         if (copy != Pending)

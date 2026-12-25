@@ -21,7 +21,7 @@ static class ErrorReport
     /// <summary>
     /// Logs the exception and shows it in a box of the system, until that is closed. Can be called from any thread, and before the main window exists.
     /// </summary>
-    /// <param name="platform">Shows the box and copies the report.</param>
+    /// <param name="platform">The platform that shows the box and copies the report.</param>
     /// <param name="exception">The exception to report.</param>
     /// <param name="context">What was being done when the exception happened, such as a file path.</param>
     public static void ShowError(IPlatform platform, Exception exception, string? context = null)
@@ -81,7 +81,7 @@ static class ErrorReport
         return mayBeNewerFormat ? NewerFormatHeading : GenericHeading;
     }
 
-    /// <param name="platform">Shows the box and copies the report.</param>
+    /// <param name="platform">The platform that shows the box and copies the report.</param>
     /// <param name="heading">The first line of the box.</param>
     /// <param name="text">The text below the heading.</param>
     /// <param name="report">The text that the copy button places on the clipboard.</param>
