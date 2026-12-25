@@ -53,7 +53,9 @@ internal sealed class McpServer : IDisposable
     {
         Listener.Start();
         Stopping.Register(Dispose);
+#pragma warning disable RS0030 // The server runs beside the UI and has no JobOwner
         Task.Run(AcceptLoop);
+#pragma warning restore RS0030
 
         Log.Info(nameof(McpServer), $"Automation server listening on http://127.0.0.1:{Port}/mcp");
     }
@@ -84,7 +86,9 @@ internal sealed class McpServer : IDisposable
     }
 
     /// <summary>Begins to answer a request, without holding up the next one. Nobody awaits <see cref="Respond"/>, because it logs its own failure.</summary>
+#pragma warning disable RS0030 // The server runs beside the UI and has no JobOwner
     private void StartResponse(HttpListenerContext context) => Task.Run(() => Respond(context));
+#pragma warning restore RS0030
 
     private async Task Respond(HttpListenerContext context)
     {

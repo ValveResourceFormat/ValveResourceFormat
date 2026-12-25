@@ -52,7 +52,9 @@ internal sealed class AppTools(App app)
     private object Quit()
     {
         // Answer first, so the caller gets a reply rather than a dropped connection
+#pragma warning disable RS0030 // The server runs beside the UI and has no JobOwner
         Task.Delay(250).ContinueWith(_ => app.UiQueue.Post(_ => app.Close(), null), TaskScheduler.Default);
+#pragma warning restore RS0030
 
         return new { Closing = true };
     }

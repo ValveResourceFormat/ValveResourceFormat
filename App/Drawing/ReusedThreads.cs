@@ -41,12 +41,14 @@ internal static class ReusedThreads
 
     private static void Start()
     {
+#pragma warning disable RS0030 // The threads that draw with OpenGL start here
         var thread = new Thread(RunWork)
         {
             Name = Name,
             IsBackground = true,
             Priority = ThreadPriority.AboveNormal,
         };
+#pragma warning restore RS0030
         thread.Start();
     }
 

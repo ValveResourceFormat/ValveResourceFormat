@@ -1,4 +1,4 @@
-// For App and UI. Only the folder Platform/ may use these, see .editorconfig
+// For App and UI. The analyzer leaves out the folder Platform/, see .editorconfig
 
 N:SDL;Only Platform/ calls SDL and the operating system, behind IPlatform
 N:Windows.Win32;Only Platform/ calls SDL and the operating system, behind IPlatform
@@ -6,3 +6,63 @@ N:Microsoft.Win32;Only Platform/ calls SDL and the operating system, behind IPla
 T:System.Runtime.InteropServices.DllImportAttribute;Only Platform/ calls SDL and the operating system, behind IPlatform
 T:System.Runtime.InteropServices.LibraryImportAttribute;Only Platform/ calls SDL and the operating system, behind IPlatform
 T:System.Runtime.InteropServices.NativeLibrary;Only Platform/ calls SDL and the operating system, behind IPlatform
+
+// Background work belongs to a JobOwner
+M:System.Threading.Tasks.Task.Run(System.Action);Run work with Job.Run, which drops a late result
+M:System.Threading.Tasks.Task.Run(System.Action,System.Threading.CancellationToken);Run work with Job.Run, which drops a late result
+M:System.Threading.Tasks.Task.Run(System.Func{System.Threading.Tasks.Task});Run work with Job.Run, which drops a late result
+M:System.Threading.Tasks.Task.Run(System.Func{System.Threading.Tasks.Task},System.Threading.CancellationToken);Run work with Job.Run, which drops a late result
+M:System.Threading.Tasks.Task.Run``1(System.Func{System.Threading.Tasks.Task{``0}});Run work with Job.Run, which drops a late result
+M:System.Threading.Tasks.Task.Run``1(System.Func{System.Threading.Tasks.Task{``0}},System.Threading.CancellationToken);Run work with Job.Run, which drops a late result
+M:System.Threading.Tasks.Task.Run``1(System.Func{``0});Run work with Job.Run, which drops a late result
+M:System.Threading.Tasks.Task.Run``1(System.Func{``0},System.Threading.CancellationToken);Run work with Job.Run, which drops a late result
+M:System.Threading.Tasks.Task.Delay(System.Int32);Wait with Job.Delay, which ends with the job
+M:System.Threading.Tasks.Task.Delay(System.Int32,System.Threading.CancellationToken);Wait with Job.Delay, which ends with the job
+M:System.Threading.Tasks.Task.Delay(System.TimeSpan);Wait with Job.Delay, which ends with the job
+M:System.Threading.Tasks.Task.Delay(System.TimeSpan,System.Threading.CancellationToken);Wait with Job.Delay, which ends with the job
+M:System.Threading.Tasks.Task.Delay(System.TimeSpan,System.TimeProvider);Wait with Job.Delay, which ends with the job
+M:System.Threading.Tasks.Task.Delay(System.TimeSpan,System.TimeProvider,System.Threading.CancellationToken);Wait with Job.Delay, which ends with the job
+M:System.Threading.Tasks.Task.ContinueWith(System.Action{System.Threading.Tasks.Task,System.Object},System.Object);Await the task in a Job
+M:System.Threading.Tasks.Task.ContinueWith(System.Action{System.Threading.Tasks.Task,System.Object},System.Object,System.Threading.CancellationToken);Await the task in a Job
+M:System.Threading.Tasks.Task.ContinueWith(System.Action{System.Threading.Tasks.Task,System.Object},System.Object,System.Threading.CancellationToken,System.Threading.Tasks.TaskContinuationOptions,System.Threading.Tasks.TaskScheduler);Await the task in a Job
+M:System.Threading.Tasks.Task.ContinueWith(System.Action{System.Threading.Tasks.Task,System.Object},System.Object,System.Threading.Tasks.TaskContinuationOptions);Await the task in a Job
+M:System.Threading.Tasks.Task.ContinueWith(System.Action{System.Threading.Tasks.Task,System.Object},System.Object,System.Threading.Tasks.TaskScheduler);Await the task in a Job
+M:System.Threading.Tasks.Task.ContinueWith(System.Action{System.Threading.Tasks.Task});Await the task in a Job
+M:System.Threading.Tasks.Task.ContinueWith(System.Action{System.Threading.Tasks.Task},System.Threading.CancellationToken);Await the task in a Job
+M:System.Threading.Tasks.Task.ContinueWith(System.Action{System.Threading.Tasks.Task},System.Threading.CancellationToken,System.Threading.Tasks.TaskContinuationOptions,System.Threading.Tasks.TaskScheduler);Await the task in a Job
+M:System.Threading.Tasks.Task.ContinueWith(System.Action{System.Threading.Tasks.Task},System.Threading.Tasks.TaskContinuationOptions);Await the task in a Job
+M:System.Threading.Tasks.Task.ContinueWith(System.Action{System.Threading.Tasks.Task},System.Threading.Tasks.TaskScheduler);Await the task in a Job
+M:System.Threading.Tasks.Task.ContinueWith``1(System.Func{System.Threading.Tasks.Task,System.Object,``0},System.Object);Await the task in a Job
+M:System.Threading.Tasks.Task.ContinueWith``1(System.Func{System.Threading.Tasks.Task,System.Object,``0},System.Object,System.Threading.CancellationToken);Await the task in a Job
+M:System.Threading.Tasks.Task.ContinueWith``1(System.Func{System.Threading.Tasks.Task,System.Object,``0},System.Object,System.Threading.CancellationToken,System.Threading.Tasks.TaskContinuationOptions,System.Threading.Tasks.TaskScheduler);Await the task in a Job
+M:System.Threading.Tasks.Task.ContinueWith``1(System.Func{System.Threading.Tasks.Task,System.Object,``0},System.Object,System.Threading.Tasks.TaskContinuationOptions);Await the task in a Job
+M:System.Threading.Tasks.Task.ContinueWith``1(System.Func{System.Threading.Tasks.Task,System.Object,``0},System.Object,System.Threading.Tasks.TaskScheduler);Await the task in a Job
+M:System.Threading.Tasks.Task.ContinueWith``1(System.Func{System.Threading.Tasks.Task,``0});Await the task in a Job
+M:System.Threading.Tasks.Task.ContinueWith``1(System.Func{System.Threading.Tasks.Task,``0},System.Threading.CancellationToken);Await the task in a Job
+M:System.Threading.Tasks.Task.ContinueWith``1(System.Func{System.Threading.Tasks.Task,``0},System.Threading.CancellationToken,System.Threading.Tasks.TaskContinuationOptions,System.Threading.Tasks.TaskScheduler);Await the task in a Job
+M:System.Threading.Tasks.Task.ContinueWith``1(System.Func{System.Threading.Tasks.Task,``0},System.Threading.Tasks.TaskContinuationOptions);Await the task in a Job
+M:System.Threading.Tasks.Task.ContinueWith``1(System.Func{System.Threading.Tasks.Task,``0},System.Threading.Tasks.TaskScheduler);Await the task in a Job
+M:System.Threading.Tasks.Task`1.ContinueWith(System.Action{System.Threading.Tasks.Task{`0},System.Object},System.Object);Await the task in a Job
+M:System.Threading.Tasks.Task`1.ContinueWith(System.Action{System.Threading.Tasks.Task{`0},System.Object},System.Object,System.Threading.CancellationToken);Await the task in a Job
+M:System.Threading.Tasks.Task`1.ContinueWith(System.Action{System.Threading.Tasks.Task{`0},System.Object},System.Object,System.Threading.CancellationToken,System.Threading.Tasks.TaskContinuationOptions,System.Threading.Tasks.TaskScheduler);Await the task in a Job
+M:System.Threading.Tasks.Task`1.ContinueWith(System.Action{System.Threading.Tasks.Task{`0},System.Object},System.Object,System.Threading.Tasks.TaskContinuationOptions);Await the task in a Job
+M:System.Threading.Tasks.Task`1.ContinueWith(System.Action{System.Threading.Tasks.Task{`0},System.Object},System.Object,System.Threading.Tasks.TaskScheduler);Await the task in a Job
+M:System.Threading.Tasks.Task`1.ContinueWith(System.Action{System.Threading.Tasks.Task{`0}});Await the task in a Job
+M:System.Threading.Tasks.Task`1.ContinueWith(System.Action{System.Threading.Tasks.Task{`0}},System.Threading.CancellationToken);Await the task in a Job
+M:System.Threading.Tasks.Task`1.ContinueWith(System.Action{System.Threading.Tasks.Task{`0}},System.Threading.CancellationToken,System.Threading.Tasks.TaskContinuationOptions,System.Threading.Tasks.TaskScheduler);Await the task in a Job
+M:System.Threading.Tasks.Task`1.ContinueWith(System.Action{System.Threading.Tasks.Task{`0}},System.Threading.Tasks.TaskContinuationOptions);Await the task in a Job
+M:System.Threading.Tasks.Task`1.ContinueWith(System.Action{System.Threading.Tasks.Task{`0}},System.Threading.Tasks.TaskScheduler);Await the task in a Job
+M:System.Threading.Tasks.Task`1.ContinueWith``1(System.Func{System.Threading.Tasks.Task{`0},System.Object,``0},System.Object);Await the task in a Job
+M:System.Threading.Tasks.Task`1.ContinueWith``1(System.Func{System.Threading.Tasks.Task{`0},System.Object,``0},System.Object,System.Threading.CancellationToken);Await the task in a Job
+M:System.Threading.Tasks.Task`1.ContinueWith``1(System.Func{System.Threading.Tasks.Task{`0},System.Object,``0},System.Object,System.Threading.CancellationToken,System.Threading.Tasks.TaskContinuationOptions,System.Threading.Tasks.TaskScheduler);Await the task in a Job
+M:System.Threading.Tasks.Task`1.ContinueWith``1(System.Func{System.Threading.Tasks.Task{`0},System.Object,``0},System.Object,System.Threading.Tasks.TaskContinuationOptions);Await the task in a Job
+M:System.Threading.Tasks.Task`1.ContinueWith``1(System.Func{System.Threading.Tasks.Task{`0},System.Object,``0},System.Object,System.Threading.Tasks.TaskScheduler);Await the task in a Job
+M:System.Threading.Tasks.Task`1.ContinueWith``1(System.Func{System.Threading.Tasks.Task{`0},``0});Await the task in a Job
+M:System.Threading.Tasks.Task`1.ContinueWith``1(System.Func{System.Threading.Tasks.Task{`0},``0},System.Threading.CancellationToken);Await the task in a Job
+M:System.Threading.Tasks.Task`1.ContinueWith``1(System.Func{System.Threading.Tasks.Task{`0},``0},System.Threading.CancellationToken,System.Threading.Tasks.TaskContinuationOptions,System.Threading.Tasks.TaskScheduler);Await the task in a Job
+M:System.Threading.Tasks.Task`1.ContinueWith``1(System.Func{System.Threading.Tasks.Task{`0},``0},System.Threading.Tasks.TaskContinuationOptions);Await the task in a Job
+M:System.Threading.Tasks.Task`1.ContinueWith``1(System.Func{System.Threading.Tasks.Task{`0},``0},System.Threading.Tasks.TaskScheduler);Await the task in a Job
+M:System.Threading.Thread.#ctor(System.Threading.ParameterizedThreadStart);Start work with JobOwner.Start
+M:System.Threading.Thread.#ctor(System.Threading.ParameterizedThreadStart,System.Int32);Start work with JobOwner.Start
+M:System.Threading.Thread.#ctor(System.Threading.ThreadStart);Start work with JobOwner.Start
+M:System.Threading.Thread.#ctor(System.Threading.ThreadStart,System.Int32);Start work with JobOwner.Start

@@ -35,12 +35,14 @@ internal sealed class UiThread
     public UiThread(App app)
     {
         App = app;
+#pragma warning disable RS0030 // The UI thread starts here
         Thread = new Thread(Run)
         {
             Name = nameof(UiThread),
             IsBackground = true,
             Priority = ThreadPriority.AboveNormal,
         };
+#pragma warning restore RS0030
     }
 
     public void Start() => Thread.Start();
