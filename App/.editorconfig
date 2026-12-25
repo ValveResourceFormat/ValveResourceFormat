@@ -1,0 +1,7 @@
+[*.cs]
+dotnet_diagnostic.CA2007.severity = none # Consider calling ConfigureAwait: the code behind an await has to return to the UI thread
+dotnet_banned_api_analyzer.exclude_generated_code = true # CsWin32 generates calls of Windows for the folder Platform
+
+# The only folder that calls SDL and the operating system.
+[Platform/**.cs]
+dotnet_diagnostic.RS0030.severity = none # Do not use banned APIs

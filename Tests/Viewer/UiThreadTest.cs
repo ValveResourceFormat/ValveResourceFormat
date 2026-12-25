@@ -1,0 +1,234 @@
+using System.Diagnostics;
+using System.Drawing;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Source2Viewer.Drawing;
+using Source2Viewer.Main;
+using Source2Viewer.Platform;
+using Source2Viewer.Shell;
+
+namespace Tests.Viewer
+{
+    public sealed class UiThreadTest : IDisposable
+    {
+        /// <summary>Time after which a thread counts as stuck.</summary>
+        private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+
+        private readonly TestPlatform platform = new();
+        private readonly PlatformWindow window = new(1, 1);
+        private readonly App app;
+        private readonly UiThread uiThread;
+
+        public UiThreadTest()
+        {
+            window.RequestFrame(new Size(765, 464));
+            app = new App(platform);
+            app.Windows.Add(new AppWindow(app, window));
+            uiThread = new UiThread(app);
+        }
+
+        public void Dispose() => window.Dispose();
+
+        /// <summary>Closes the window as the system does, and waits until the thread has ended.</summary>
+        private void CloseAndJoin()
+        {
+            window.CloseRequested!();
+            uiThread.Join();
+        }
+
+        private bool WaitForFrames(int count)
+            => SpinWait.SpinUntil(() => platform.Calls.Count(call => call == nameof(IPlatform.SwapBuffers)) == count, Timeout);
+
+        [Test]
+        public async Task WindowShowsAfterTheFirstFrame()
+        {
+            using var renderer = new UiRenderer(platform, window);
+
+            await Assert.That(app.FirstFrame.IsCompleted).IsFalse();
+            await Assert.That(string.Join(' ', platform.Calls)).IsEqualTo("MakeCurrent");
+
+            uiThread.RunFrame(renderer);
+
+            await Assert.That(app.FirstFrame.IsCompletedSuccessfully).IsTrue();
+            await Assert.That(string.Join(' ', platform.Calls)).IsEqualTo("MakeCurrent SwapBuffers ShowWindow");
+
+            uiThread.RunFrame(renderer);
+
+            await Assert.That(string.Join(' ', platform.Calls)).IsEqualTo("MakeCurrent SwapBuffers ShowWindow SwapBuffers");
+        }
+
+        [Test]
+        public async Task ClosingBeforeTheFirstFrameNeverShowsTheWindow()
+        {
+            window.CloseRequested!();
+            uiThread.RunFrame(null);
+
+            await Assert.That(string.Join(' ', platform.Calls)).IsEqualTo("HideWindow");
+            await Assert.That(app.FirstFrame.IsCompleted).IsFalse();
+        }
+
+        [Test]
+        public async Task CodeBehindTheFirstFrameRunsOutsideOfIt()
+        {
+            var threadName = app.FirstFrame.ContinueWith(_ => Thread.CurrentThread.Name, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+            uiThread.Start();
+            var name = await threadName;
+            CloseAndJoin();
+
+            await Assert.That(name).IsNotEqualTo(nameof(UiThread));
+        }
+
+        [Test]
+        public async Task AwaitReturnsToTheUiThread()
+        {
+            static async Task<string?> GetThreadNameAfterAwait()
+            {
+                await Task.Run(() => Thread.Sleep(10));
+                return Thread.CurrentThread.Name;
+            }
+
+            var started = new TaskCompletionSource<Task<string?>>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            uiThread.Start();
+
+            // Not with ThreadQueue.Run, whose scheduler brings the code behind the await back without a context
+            app.UiQueue.Post(_ => started.SetResult(GetThreadNameAfterAwait()), null);
+
+            var threadName = await await started.Task;
+            CloseAndJoin();
+
+            await Assert.That(threadName).IsEqualTo(nameof(UiThread));
+        }
+
+        [Test]
+        public async Task RepeatedFrameAllocatesNothing()
+        {
+            using var renderer = new UiRenderer(platform, window);
+
+            // The first ones start the app and compile their methods
+            for (var i = 0; i < 3; i++)
+            {
+                uiThread.RunFrame(renderer);
+            }
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            uiThread.RunFrame(renderer);
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            await Assert.That(allocated).IsEqualTo(0);
+        }
+
+        [Test]
+        public async Task MinimizedWindowIsNotDrawn()
+        {
+            using var renderer = new UiRenderer(platform, window);
+
+            window.IsMinimized = true;
+            uiThread.RunFrame(renderer);
+            await Assert.That(platform.PresentedSize).IsEqualTo(Size.Empty);
+
+            window.IsMinimized = false;
+            uiThread.RunFrame(renderer);
+            await Assert.That(platform.PresentedSize).IsEqualTo(new Size(765, 464));
+        }
+
+        [Test]
+        public async Task ClosingTheWindowEndsTheThread()
+        {
+            uiThread.Start();
+            await app.FirstFrame;
+
+            CloseAndJoin();
+
+            await Assert.That(string.Join(' ', platform.Calls)).IsEqualTo("MakeCurrent SwapBuffers ShowWindow HideWindow ReleaseContext Quit");
+        }
+
+        [Test]
+        public async Task FramesWaitForTheRestOfTheRefresh()
+        {
+            window.RefreshInterval = TimeSpan.FromMilliseconds(200);
+            uiThread.Start();
+            await app.FirstFrame;
+
+            // Well past the refresh of the first frame, because a timer can end early
+            await Task.Delay(window.RefreshInterval * 2);
+            var started = Stopwatch.GetTimestamp();
+            app.UiQueue.Wake();
+            var isLateFramePresented = WaitForFrames(2);
+            var delaysOfLateFrame = platform.Delays.Count;
+
+            app.UiQueue.Wake();
+            var isNextFramePresented = WaitForFrames(3);
+            var elapsed = Stopwatch.GetElapsedTime(started);
+            var delayed = TimeSpan.FromTicks(platform.Delays.Sum(delay => delay.Ticks));
+
+            CloseAndJoin();
+
+            await Assert.That(isLateFramePresented).IsTrue();
+            await Assert.That(delaysOfLateFrame).IsEqualTo(0);
+            await Assert.That(isNextFramePresented).IsTrue();
+            await Assert.That(elapsed).IsGreaterThanOrEqualTo(window.RefreshInterval);
+            await Assert.That(delayed).IsLessThanOrEqualTo(window.RefreshInterval);
+        }
+
+        [Test]
+        public async Task NewSizeIsNotPaced()
+        {
+            window.RefreshInterval = Timeout * 3;
+            uiThread.Start();
+            await app.FirstFrame;
+
+            window.RequestFrame(new Size(900, 600));
+            var isPresentedAtOnce = window.FramePresented.WaitOne(Timeout);
+            var delaysOfFirstSize = platform.Delays.Count;
+
+            // The next one comes in the middle of a wait
+            app.UiQueue.Wake();
+            var isPaced = SpinWait.SpinUntil(() => !platform.Delays.IsEmpty, Timeout);
+            window.RequestFrame(new Size(500, 400));
+            var isPresentedDuringTheWait = window.FramePresented.WaitOne(Timeout);
+            var presentedSize = platform.PresentedSize;
+
+            window.RefreshInterval = TimeSpan.Zero;
+            CloseAndJoin();
+
+            await Assert.That(isPresentedAtOnce).IsTrue();
+            await Assert.That(delaysOfFirstSize).IsEqualTo(0);
+            await Assert.That(isPaced).IsTrue();
+            await Assert.That(isPresentedDuringTheWait).IsTrue();
+            await Assert.That(presentedSize).IsEqualTo(new Size(500, 400));
+        }
+
+        [Test]
+        public async Task FrameOfAnOldSizeDoesNotEndTheWait()
+        {
+            window.RequestFrame(new Size(900, 600));
+            window.OnPresented(new Size(765, 464));
+            await Assert.That(window.FramePresented.WaitOne(0)).IsFalse();
+
+            window.OnPresented(new Size(900, 600));
+            await Assert.That(window.FramePresented.WaitOne(0)).IsTrue();
+        }
+
+        [Test]
+        public async Task StuckThreadHoldsTheMainThreadOnlyForAMoment()
+        {
+            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+            {
+                Skip.Test("Only the main thread of Windows waits");
+                return;
+            }
+
+            window.RequestFrame(new Size(900, 600));
+
+            var started = Stopwatch.GetTimestamp();
+            WindowsPlatform.WaitForFrame(window);
+            var elapsed = Stopwatch.GetElapsedTime(started);
+
+            await Assert.That(window.FramePresented.WaitOne(0)).IsFalse();
+            await Assert.That(elapsed).IsBetween(TimeSpan.FromMilliseconds(30), TimeSpan.FromSeconds(1));
+        }
+    }
+}

@@ -1,0 +1,8 @@
+// For App and UI. Only the folder Platform/ may use these, see .editorconfig
+
+N:SDL;Only Platform/ calls SDL and the operating system, behind IPlatform
+N:Windows.Win32;Only Platform/ calls SDL and the operating system, behind IPlatform
+N:Microsoft.Win32;Only Platform/ calls SDL and the operating system, behind IPlatform
+T:System.Runtime.InteropServices.DllImportAttribute;Only Platform/ calls SDL and the operating system, behind IPlatform
+T:System.Runtime.InteropServices.LibraryImportAttribute;Only Platform/ calls SDL and the operating system, behind IPlatform
+T:System.Runtime.InteropServices.NativeLibrary;Only Platform/ calls SDL and the operating system, behind IPlatform

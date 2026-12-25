@@ -12,8 +12,8 @@ deeper than that, and whatever only runs at build time without leaving code of i
 behind.
 
 Each entry covers a project rather than a package, and names a sub package only when its
-license differs. An entry marked (GUI only) or (CLI only) does not ship in the NuGet
-libraries.
+license differs. An entry marked (GUI only), (App only) or (CLI only) does not ship in the
+NuGet libraries.
 
 Blake3
   License: BSD-2-Clause
@@ -80,7 +80,7 @@ meshoptimizer
   Copyright (c) 2016-2026 Arseny Kapoulkine
   https://github.com/zeux/meshoptimizer
 
-Microsoft.Windows.CsWin32 (GUI only)
+Microsoft.Windows.CsWin32 (GUI and App only)
   License: MIT
   Copyright (c) Microsoft Corporation
   https://github.com/microsoft/CsWin32
@@ -124,6 +124,16 @@ s&box
   License: MIT
   Copyright (c) 2025 Facepunch Studios Ltd
   https://github.com/Facepunch/sbox-public
+
+SDL (App only)
+  License: Zlib
+  Copyright (C) 1997-2026 Sam Lantinga
+  https://github.com/libsdl-org/SDL
+
+SDL3-CS (App only)
+  License: MIT
+  Copyright (c) 2024 ppy Pty Ltd
+  https://github.com/ppy/SDL3-CS
 
 SharpGLTF
   License: MIT

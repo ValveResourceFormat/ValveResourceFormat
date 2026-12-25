@@ -202,6 +202,24 @@ jobs:
         archive: false
         path: 'GUI/bin/Release/win-x64/publish/Source2Viewer.exe'
 
+  app:
+    name: App without GUI
+    runs-on: windows-latest
+
+    steps:
+    - uses: actions/checkout@v7
+    - uses: ./.github/actions/setup-dotnet-cache
+
+    # App has to go on building once GUI is deleted
+    - name: Delete GUI
+      run: Remove-Item -Recurse GUI
+
+    - name: Publish
+      run: dotnet publish --configuration Release --self-contained --runtime win-x64 ${{ env.SKIP_ANALYSIS }} ${{ env.PUBLISH_ARGS }} App/App.csproj
+
+    - name: Build tests
+      run: dotnet build --configuration Release ${{ env.SKIP_ANALYSIS }} Tests/Tests.csproj
+
   publish-dev:
     name: Publish dev build
     if: github.repository == 'ValveResourceFormat/ValveResourceFormat' && github.ref == 'refs/heads/master' && github.event_name == 'push'

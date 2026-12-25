@@ -59,7 +59,7 @@
     <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
   </PropertyGroup>
 
-  <ItemGroup Condition="'$(MSBuildProjectName)' == 'ValveResourceFormat' Or '$(MSBuildProjectName)' == 'Renderer' Or '$(MSBuildProjectName)' == 'GUI'">
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'ValveResourceFormat' Or '$(MSBuildProjectName)' == 'Renderer' Or '$(MSBuildProjectName)' == 'GUI' Or '$(MSBuildProjectName)' == 'App' Or '$(MSBuildProjectName)' == 'UI'">
     <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>

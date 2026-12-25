@@ -23,7 +23,7 @@ public sealed class FlippedPresenter
     /// <param name="source">Single sample framebuffer of the window size.</param>
     public void Present(Framebuffer source)
     {
-        Framebuffer.GLDefaultFramebuffer.Bind(FramebufferTarget.Framebuffer);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
         GraphicsContext.RenderState.SetViewport(0, 0, source.Width, source.Height);
 
         // Drawn, since a blit into a window the driver multisamples with another sample count fails
