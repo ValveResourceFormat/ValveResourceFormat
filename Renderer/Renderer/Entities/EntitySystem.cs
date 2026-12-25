@@ -149,7 +149,7 @@ public sealed class EntitySystem
     /// Initializes an entity world. Prefer <see cref="Renderer.EntitySystem"/> over constructing one.
     /// </summary>
     /// <param name="context">The shared renderer context entities load and log through.</param>
-    /// <param name="mainScene">The scene of the entities spawned in code while no map is loaded.</param>
+    /// <param name="mainScene">The scene for entities spawned while no map is loaded.</param>
     public EntitySystem(RendererContext context, Scene? mainScene = null)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -358,7 +358,7 @@ public sealed class EntitySystem
         }
     }
 
-    // Created before the first entity of a map or of code, so it owns them all. Stays until Clear.
+    // Created before the first entity, so it owns them all. Stays until Clear.
     internal void SpawnWorld(Scene scene)
     {
         if (World != null)

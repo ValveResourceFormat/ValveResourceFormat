@@ -27,7 +27,7 @@ namespace ValveResourceFormat.ResourceTypes
             public List<Connection>? Connections { get; internal set; }
 
             /// <summary>
-            /// Connects an output of this entity to an input, for an entity built in code.
+            /// Connects an output of this entity to an input.
             /// </summary>
             /// <param name="outputName">The output of this entity that fires the connection.</param>
             /// <param name="targetName">The entities to fire the input on, by targetname or classname, or a name such as <c>!self</c>.</param>
@@ -61,7 +61,7 @@ namespace ValveResourceFormat.ResourceTypes
             }
 
             /// <summary>
-            /// Gets the entity lump this entity was read from, or <see langword="null"/> for an entity built in code.
+            /// Gets the entity lump this entity was read from, or <see langword="null"/> when it was not read from one.
             /// </summary>
             public EntityLump? ParentLump { get; init; }
 

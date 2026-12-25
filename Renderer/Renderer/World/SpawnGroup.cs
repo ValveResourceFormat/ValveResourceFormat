@@ -74,7 +74,7 @@ public sealed class SpawnGroup
     /// </summary>
     public bool HasOwnScene { get; internal init; }
 
-    // Holds the entities spawned in code while no map is active
+    // Holds the entities spawned while no map is active
     internal bool IsDefault { get; init; }
 
     // The lump found by whoever loaded the group, spawned instead of looking EntityLumpName up again
