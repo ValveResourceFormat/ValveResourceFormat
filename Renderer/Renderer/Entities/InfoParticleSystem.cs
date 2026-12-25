@@ -112,11 +112,13 @@ public partial class InfoParticleSystem : BaseEntity
 
         effect.BindControlPoint(index, target);
 
-        if (target is BaseModelEntity { LoadedModel: { } model } modelEntity)
+        if (target is BaseModelEntity { ModelNode: { } modelNode })
         {
-            effect.GetControlPoint(index).ModelObject = modelEntity.ModelNode is { } modelNode
-                ? new ParticleModelNodeObject(model, modelNode, EntitySystem.RendererContext.FileLoader)
-                : new BindPoseModelObject(model) { Transform = target.Transform };
+            effect.SetControlPointModel(index, modelNode);
+        }
+        else if (target is BaseModelEntity { LoadedModel: { } model })
+        {
+            effect.GetControlPoint(index).ModelObject = new BindPoseModelObject(model) { Transform = target.Transform };
         }
     }
 

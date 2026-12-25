@@ -290,7 +290,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
                         Name = particleName,
                     };
 
-                    particleNode.GetControlPoint(0).ModelObject = new ParticleModelNodeObject(model, modelNode, scene.RendererContext.FileLoader);
+                    particleNode.SetControlPointModel(0, modelNode);
                     AttachOnModel(modelNode, particleNode, attachmentType, attachmentPoint, offset);
                     nodes.Add(particleNode);
                 }
@@ -411,6 +411,32 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         /// <param name="index">The index of the control point to retrieve.</param>
         /// <returns>The control point at the specified index.</returns>
         public ControlPoint GetControlPoint(int index) => particleRenderer.GetControlPoint(index);
+
+        /// <summary>
+        /// Gives a control point of the effect and its children the points of a snapshot, for the functions that
+        /// create particles from them. It stays through a restart.
+        /// </summary>
+        /// <param name="index">The index of the control point.</param>
+        /// <param name="snapshot">The points, which may be rewritten later, see <see cref="ParticleSnapshot.SetParticleCount"/>.</param>
+        public void SetControlPointSnapshot(int index, ParticleSnapshot snapshot)
+        {
+            ArgumentNullException.ThrowIfNull(snapshot);
+
+            ParticleSimulation.SetControlPointSnapshot(index, snapshot);
+        }
+
+        /// <summary>
+        /// Gives a control point of the effect and its children a model, for the functions that place particles on
+        /// its bones, hitboxes or surface. They follow its animation. This does not move the control point.
+        /// </summary>
+        /// <param name="index">The index of the control point.</param>
+        /// <param name="modelNode">The node drawing the model.</param>
+        public void SetControlPointModel(int index, ModelSceneNode modelNode)
+        {
+            ArgumentNullException.ThrowIfNull(modelNode);
+
+            GetControlPoint(index).ModelObject = new ParticleModelNodeObject(modelNode.Model, modelNode, Scene.RendererContext.FileLoader);
+        }
 
         /// <summary>
         /// Places a control point at a transform, taking its position, forward direction and rotation.
