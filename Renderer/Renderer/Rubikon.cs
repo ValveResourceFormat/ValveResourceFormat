@@ -1036,25 +1036,25 @@ public class Rubikon
             && center.Z >= min.Z - halfExtents.Z && center.Z <= max.Z + halfExtents.Z;
     }
 
-    /// <summary>Collision name of solid untagged geometry, which closely resembles the render mesh.</summary>
+    /// <summary>Solid untagged geometry. Closely resembles the render mesh.</summary>
     public const string DefaultGeometry = "default";
 
-    /// <summary>Collision name of geometry that takes decals: default geometry, and the glass and fences that bullets pass through.</summary>
+    /// <summary>Geometry that takes decals. Includes glass and fences.</summary>
     public const string DecalGeometry = "decal";
 
-    /// <summary>Collision name of geometry that stops grenades, their clips included.</summary>
+    /// <summary>Geometry that stops grenades, including grenade clips.</summary>
     public const string GrenadeCollisionName = "grenade";
 
-    /// <summary>Collision name of ladders.</summary>
+    /// <summary>Ladders.</summary>
     public const string LadderCollisionName = "ladder";
 
-    /// <summary>Collision name of water.</summary>
+    /// <summary>Water.</summary>
     public const string WaterCollisionName = "water";
 
-    /// <summary>Collision name of geometry that stops players, their clips included.</summary>
+    /// <summary>Geometry that stops players, including player clips.</summary>
     public const string Cs2PlayerCollisionFilter = "player";
 
-    /// <summary>Collision name of geometry players stand on, without the player clips, to find the surface underfoot.</summary>
+    /// <summary>Geometry that players stand on, without player clips.</summary>
     public const string FootstepCollisionName = "footstep";
 
     /// <summary>Which shapes a query collides with, decided from each shape's interaction tags.</summary>

@@ -118,8 +118,7 @@ public sealed class TempEntities
     }
 
     /// <summary>
-    /// Readies what a bullet leaves on every surface the world collides with: the impact decals and sounds, and
-    /// the impact particle systems, built stopped in the scene so the renderer's prewarm compiles their shaders.
+    /// Loads the bullet impact decals, sounds and particle systems of every surface in the world.
     /// </summary>
     /// <param name="scene">The scene the effects show in.</param>
     public void PrecacheImpacts(Scene scene)
@@ -155,12 +154,9 @@ public sealed class TempEntities
         }
     }
 
-    /// <summary>
-    /// Readies a particle system for <see cref="DispatchParticleEffect"/>, built stopped in the scene so the
-    /// renderer's prewarm compiles its shaders.
-    /// </summary>
+    /// <summary>Loads a particle system ahead of <see cref="DispatchParticleEffect"/>.</summary>
     /// <param name="particleName">The particle system.</param>
-    /// <param name="scene">The scene it shows in.</param>
+    /// <param name="scene">The scene to load into.</param>
     public void PrecacheParticleEffect(string particleName, Scene scene)
     {
         if (DispatchParticleEffect(particleName, scene, Vector3.Zero, Vector3.UnitX) != null)
