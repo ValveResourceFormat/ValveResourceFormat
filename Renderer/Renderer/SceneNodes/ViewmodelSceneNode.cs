@@ -534,7 +534,6 @@ public class ViewmodelSceneNode : ModelSceneNode
             Layers = [FirstPersonModelLayer],
             Flags = ObjectTypeFlags.DisableVisCulling,
             RenderPasses = CustomRenderPasses.DepthOnly,
-            Parent = this,
         };
         thirdpersonBody.BoneMerge(Legs);
         Scene.Add(thirdpersonBody, true);
@@ -1046,9 +1045,6 @@ public class ViewmodelSceneNode : ModelSceneNode
             }
 
             Legs.UpdateHierarchy(context);
-
-            thirdpersonBody.Transform = PlayerTransform;
-            thirdpersonBody.UpdateHierarchy(context);
             UpdateThirdpersonItems(context);
         }
 

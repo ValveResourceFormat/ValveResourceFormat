@@ -73,9 +73,8 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         }
 
         /// <summary>
-        /// Bone merges this model onto another: from now on it stops animating itself and takes its pose
-        /// from <paramref name="parent"/> on every update, the way Source attaches one model to the
-        /// skeleton of another.
+        /// Bone merges this model onto another: from now on it is attached to <paramref name="parent"/>, stops
+        /// animating itself and takes its pose from it on every update.
         /// </summary>
         /// <remarks>
         /// <para>
@@ -85,14 +84,13 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         /// The pose is taken as it stood before <paramref name="parent"/> hid any bones for the first
         /// person view, so a model merged onto first person legs still has its upper body.
         /// </para>
-        /// <para>
-        /// Update <paramref name="parent"/> before this node each frame, or the pose trails it by a frame.
-        /// </para>
         /// </remarks>
-        /// <param name="parent">The node whose pose this one takes.</param>
-        internal void BoneMerge(ModelSceneNode parent)
+        /// <param name="parent">The node whose pose this one takes, or <see langword="null"/> to stand alone again.</param>
+        /// <param name="localTransform">The transform relative to the parent, or <see langword="null"/> to be placed right on it.</param>
+        public void BoneMerge(ModelSceneNode? parent, Matrix4x4? localTransform = null)
         {
-            AnimationController.SetBoneMergeParent(parent.AnimationController);
+            SetParent(parent, localTransform: localTransform ?? Matrix4x4.Identity);
+            AnimationController.SetBoneMergeParent(parent?.AnimationController);
 
             // A model with no animations of its own, such as clothing, is only skinned once it is merged
             SetupSkinning();
