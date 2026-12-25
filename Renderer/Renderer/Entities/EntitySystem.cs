@@ -407,7 +407,7 @@ public sealed class EntitySystem
 
             // Against the volume, not its surface, so a player deep inside a big trigger still touches it.
             // Rejects on world bounds first, so a distant trigger costs one box test.
-            var isOverlapping = volume.OverlapsVolume(center, halfExtents);
+            var isOverlapping = volume.OverlapsVolume(center, halfExtents, CollisionGroup.Player);
 
             entity.UpdateTouchLink(player, isOverlapping);
             player.UpdateTouchLink(entity, isOverlapping);
@@ -627,9 +627,9 @@ public sealed class EntitySystem
             // start). A move ending fully outside steps out freely, anything else stops where it stands.
             // So escape is always possible, crossing the interior never is, and a pusher never leaves the
             // player deep inside it.
-            if (entity.Collider.OverlapsVolume(from, insideExtents))
+            if (entity.Collider.OverlapsVolume(from, insideExtents, CollisionGroup.Player))
             {
-                if (!entity.Collider.OverlapsVolume(to, insideExtents))
+                if (!entity.Collider.OverlapsVolume(to, insideExtents, CollisionGroup.Player))
                 {
                     continue;
                 }
@@ -660,8 +660,8 @@ public sealed class EntitySystem
     /// <summary>Gets whether an axis-aligned box overlaps any solid entity where it stands.</summary>
     /// <param name="center">Center of the box.</param>
     /// <param name="halfExtents">Half-extents of the box.</param>
-    /// <param name="group">What to collide with, or <see langword="null"/> for <see cref="CollisionGroup.Player"/>.</param>
-    public bool OverlapsSolidEntity(Vector3 center, Vector3 halfExtents, CollisionGroup? group = null)
+    /// <param name="group">What to collide with.</param>
+    public bool OverlapsSolidEntity(Vector3 center, Vector3 halfExtents, CollisionGroup group)
     {
         foreach (var entity in entities)
         {
