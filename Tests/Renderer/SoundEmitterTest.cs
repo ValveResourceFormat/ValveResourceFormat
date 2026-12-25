@@ -97,6 +97,16 @@ namespace Tests.Renderer
         }
 
         [Test]
+        public async Task BlocksRepeatsNearbyByDefault()
+        {
+            AddSound();
+
+            await Assert.That(Sound.Play("test", Vector3.Zero).IsValid).IsTrue();
+            await Assert.That(Sound.Play("test", new Vector3(5f, 0f, 0f)).IsValid).IsFalse();
+            await Assert.That(Sound.Play("test", new Vector3(100f, 0f, 0f)).IsValid).IsTrue();
+        }
+
+        [Test]
         public async Task BlocksRepeatsPerEntity()
         {
             AddSound("block_matching_events", "block_match_entity");

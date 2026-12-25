@@ -66,6 +66,9 @@ public sealed class SoundEventDefinition
     /// <summary>Gets how long replays are blocked for, in seconds.</summary>
     public float BlockDuration { get; }
 
+    /// <summary>Gets how close to the earlier play a replay has to be to get blocked, or zero to block it anywhere ("block_distance").</summary>
+    public float BlockDistance { get; }
+
     /// <summary>
     /// Gets whether a replay is only blocked by an earlier play of the same entity ("block_match_entity"), as footsteps are.
     /// </summary>
@@ -94,13 +97,16 @@ public sealed class SoundEventDefinition
     /// </summary>
     internal int LastTrackIndex = -1;
 
-    /// <summary>Stopwatch timestamp of the last play, for <see cref="BlockMatchingEvents"/>.</summary>
-    internal long LastPlayedTimestamp;
+    /// <summary>Stopwatch timestamp and position of a play.</summary>
+    internal record struct PlayRecord(long Timestamp, Vector3 Position);
+
+    /// <summary>The last play, for <see cref="BlockMatchingEvents"/>.</summary>
+    internal PlayRecord LastPlayed;
 
     /// <summary>
-    /// Stopwatch timestamp of the last play by each entity, for <see cref="BlockMatchEntity"/>. Created on the first such play.
+    /// The last play by each entity, for <see cref="BlockMatchEntity"/>. Created on the first such play.
     /// </summary>
-    internal ConditionalWeakTable<BaseEntity, StrongBox<long>>? LastPlayedByEntity;
+    internal ConditionalWeakTable<BaseEntity, StrongBox<PlayRecord>>? LastPlayedByEntity;
 
     /// <summary>
     /// Child definitions, resolved through the bank on first play and cached for every instance and retrigger.
@@ -145,12 +151,12 @@ public sealed class SoundEventDefinition
             ? data.GetSoundFloat("occlusion_intensity")
             : data.GetSoundFloat("occlusion_scale");
 
-        // TODO: "csgo_mega" and "choreo_3d" default "block_matching_events" to on (for 0.01s and 1s), which is
-        // not applied: the block only matches the same entity or position, while a sound played without its entity
-        // is blocked per definition, which would drop the same event playing at two places at once
-        BlockMatchingEvents = data.GetSoundBool("block_matching_events") || data.GetSoundBool("block_match_this_event");
-        BlockDuration = data.GetSoundFloat("block_duration");
-        BlockMatchEntity = data.GetSoundBool("block_match_entity");
+        // TODO: "choreo_3d" defaults "block_matching_events" to on too, for 1s
+        var isMega = Type == "csgo_mega";
+        BlockMatchingEvents = data.GetSoundBool("block_matching_events", defaultValue: isMega) || data.GetSoundBool("block_match_this_event");
+        BlockDuration = data.GetSoundFloat("block_duration", isMega ? 0.01f : 0f);
+        BlockDistance = data.GetSoundFloat("block_distance", isMega ? 12f : 0f);
+        BlockMatchEntity = data.GetSoundBool("block_match_entity", defaultValue: isMega);
 
         UseWorldPosition = data.GetSoundBool("use_world_position");
         FollowsLocalPlayer = data.GetSoundBool("use_entity_position_if_local_player");

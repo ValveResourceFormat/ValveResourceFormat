@@ -474,7 +474,7 @@ public sealed class SoundEventPlayer : IDisposable
             return null;
         }
 
-        if (IsBlocked(definition, emitter))
+        if (IsBlocked(definition, position, emitter))
         {
             return null;
         }
@@ -617,10 +617,10 @@ public sealed class SoundEventPlayer : IDisposable
     }
 
     /// <summary>
-    /// Implements "block_matching_events": the same event cannot be played again within its "block_duration",
-    /// or not by the same entity with "block_match_entity".
+    /// Implements "block_matching_events": the same event cannot be played again within its "block_duration"
+    /// and "block_distance", or not by the same entity with "block_match_entity".
     /// </summary>
-    private static bool IsBlocked(SoundEventDefinition definition, BaseEntity? emitter)
+    private static bool IsBlocked(SoundEventDefinition definition, Vector3? position, BaseEntity? emitter)
     {
         if (!definition.BlockMatchingEvents || definition.BlockDuration <= 0f)
         {
@@ -629,19 +629,22 @@ public sealed class SoundEventPlayer : IDisposable
 
         var now = Stopwatch.GetTimestamp();
 
-        ref var lastPlayed = ref definition.LastPlayedTimestamp;
+        var origin = position ?? Vector3.Zero;
+        ref var lastPlayed = ref definition.LastPlayed;
 
         if (definition.BlockMatchEntity && emitter != null)
         {
             lastPlayed = ref (definition.LastPlayedByEntity ??= []).GetOrCreateValue(emitter).Value;
         }
 
-        if (lastPlayed != 0 && (now - lastPlayed) < (double)definition.BlockDuration * Stopwatch.Frequency)
+        if (lastPlayed.Timestamp != 0
+            && (now - lastPlayed.Timestamp) < (double)definition.BlockDuration * Stopwatch.Frequency
+            && (definition.BlockDistance <= 0f || Vector3.Distance(lastPlayed.Position, origin) <= definition.BlockDistance))
         {
             return true;
         }
 
-        lastPlayed = now;
+        lastPlayed = new(now, origin);
         return false;
     }
 
