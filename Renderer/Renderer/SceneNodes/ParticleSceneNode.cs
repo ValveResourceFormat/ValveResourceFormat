@@ -428,6 +428,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         /// <summary>
         /// Gives a control point of the effect and its children a model, for the functions that place particles on
         /// its bones, hitboxes or surface. They follow its animation. This does not move the control point.
+        /// It stays through a restart.
         /// </summary>
         /// <param name="index">The index of the control point.</param>
         /// <param name="modelNode">The node drawing the model.</param>
