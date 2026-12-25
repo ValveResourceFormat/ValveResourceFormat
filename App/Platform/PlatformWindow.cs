@@ -11,6 +11,8 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
 {
     private readonly Lock StateLock = new();
     private Size size;
+    private float scale = 1;
+    private TitleBar titleBar;
     private TimeSpan refreshInterval;
     private volatile bool isMinimized;
 
@@ -42,6 +44,30 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
         }
     }
 
+    /// <summary>Scale of the display that the window is on, 1 for 100%.</summary>
+    public float Scale
+    {
+        get
+        {
+            lock (StateLock)
+            {
+                return scale;
+            }
+        }
+    }
+
+    /// <summary>The title bar of the last frame that was presented, or an empty one before that.</summary>
+    public TitleBar TitleBar
+    {
+        get
+        {
+            lock (StateLock)
+            {
+                return titleBar;
+            }
+        }
+    }
+
     /// <summary>Time between two refreshes of the display that the window is on, or zero when it is not known.</summary>
     public TimeSpan RefreshInterval
     {
@@ -67,23 +93,26 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
         set => isMinimized = value;
     }
 
-    /// <summary>Sets the size and asks for a frame of it.</summary>
-    public void RequestFrame(Size newSize)
+    /// <summary>Sets the size and scale, and asks for a frame of them.</summary>
+    public void RequestFrame(Size newSize, float newScale)
     {
         lock (StateLock)
         {
             size = newSize;
+            scale = newScale;
             FramePresented.Reset();
         }
 
         FrameNeeded?.Invoke();
     }
 
-    /// <summary>Called by the UI thread after it presented a frame of this size.</summary>
-    public void OnPresented(Size presentedSize)
+    /// <summary>Called by the UI thread after it presented a frame of this size with this title bar.</summary>
+    public void OnPresented(Size presentedSize, TitleBar presentedTitleBar)
     {
         lock (StateLock)
         {
+            titleBar = presentedTitleBar;
+
             if (presentedSize == size)
             {
                 FramePresented.Set();

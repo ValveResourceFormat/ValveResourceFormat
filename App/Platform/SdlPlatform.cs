@@ -266,21 +266,6 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     {
         ErrorShown.TrySetResult();
 
-        if (!IsMainThread)
-        {
-            return ShowBox(title, text, buttons);
-        }
-
-        IsBoxOnMainThread = true;
-        var pressed = ShowBox(title, text, buttons);
-        IsBoxOnMainThread = false;
-        return pressed;
-    }
-
-    /// <summary>Shows an error in a box of the system, also before anything else of SDL was started.</summary>
-    /// <inheritdoc cref="IPlatform.ShowErrorBox"/>
-    public static int ShowBox(string title, string text, params ReadOnlySpan<string> buttons)
-    {
         // With a name in SDL_VIDEO_DRIVER, SDL asks only that driver for a box, which may be the one that failed
         SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, ""u8, SDL_HintPriority.SDL_HINT_OVERRIDE);
 
@@ -303,11 +288,21 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
             buttons = buttonData,
         };
 
+        if (IsMainThread)
+        {
+            IsBoxOnMainThread = true;
+        }
+
         var pressed = -1;
 
         if (!SDL_ShowMessageBox(&box, &pressed))
         {
             Log.Error(nameof(SdlPlatform), $"Failed to show a box: {SDL_GetError()}");
+        }
+
+        if (IsMainThread)
+        {
+            IsBoxOnMainThread = false;
         }
 
         Marshal.FreeCoTaskMem((nint)box.title);

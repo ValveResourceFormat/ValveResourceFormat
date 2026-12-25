@@ -58,7 +58,7 @@ namespace Tests.Viewer
             return ((IPEndPoint)listener.LocalEndpoint).Port;
         }
 
-        public void SetSize(Size size) => window.RequestFrame(size);
+        public void SetSize(Size size) => window.RequestFrame(size, 1);
 
         /// <summary>Waits until the app has closed.</summary>
         public void Join() => uiThread.Join();

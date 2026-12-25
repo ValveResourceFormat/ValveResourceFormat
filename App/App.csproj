@@ -18,6 +18,8 @@
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <IsAotCompatible Condition="'$(Configuration)' != 'Debug'">true</IsAotCompatible>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- SHAppBarMessage has another struct in 32 bit Windows -->
+    <CsWin32PlatformTarget>x64</CsWin32PlatformTarget>
     <!-- SDL3-CS has no strong name (CS8002) -->
     <NoWarn>$(NoWarn);NU1901;NU1902;NU1903;CS8002</NoWarn>
     <DefaultItemExcludes>$(DefaultItemExcludes);UI/**</DefaultItemExcludes>

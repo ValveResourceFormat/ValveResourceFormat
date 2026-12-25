@@ -1,10 +1,8 @@
 using System.Drawing;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
-using Source2Viewer.UI.Base;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Gdi;
@@ -15,16 +13,10 @@ using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Source2Viewer.Platform;
 
-/// <summary>First place and smallest size of the main window, waking the main thread and its waits for the UI thread, and the clipboard.</summary>
+/// <summary>First place of the main window, waking the main thread and its waits for the UI thread, and the clipboard.</summary>
 [SupportedOSPlatform("windows10.0.19041")]
 internal sealed unsafe class WindowsPlatform : SdlPlatform
 {
-    /// <summary>The main window as its window procedure needs it, which is static.</summary>
-    private static PlatformWindow? MainWindow;
-
-    /// <summary>Smallest size of the main window at 100% scale, frame included.</summary>
-    private static Size MainWindowMinimumSize;
-
     /// <summary>Longest time that the main thread waits for a frame, in milliseconds.</summary>
     private const uint FrameTimeout = 50;
 
@@ -42,7 +34,7 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
     protected override void WakeMain() => MessageWindow.Wake();
 
     /// <summary>Makes the hidden main window in the center of the monitor with the pointer.</summary>
-    /// <param name="title">Text of its title bar.</param>
+    /// <param name="title">Text of its taskbar button.</param>
     /// <param name="size">First size at 100% scale, frame included.</param>
     /// <param name="minimumSize">Smallest size at 100% scale, frame included.</param>
     /// <param name="isAutomated">Fills the primary monitor instead, and shows behind all other windows without the focus.</param>
@@ -51,13 +43,7 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
         var window = CreateHiddenWindow(title);
         var hwnd = (HWND)GetSystemHandle(window);
 
-        MainWindow = window;
-        MainWindowMinimumSize = minimumSize;
-
-        if (!PInvoke.SetWindowSubclass(hwnd, &MainWndProc, 0, 0))
-        {
-            throw new InvalidOperationException("Failed to put a window procedure in front of SDL");
-        }
+        MainWindowProcedure.Attach(window, hwnd, minimumSize);
 
         if (isAutomated)
         {
@@ -102,75 +88,20 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
 
     /// <summary>The monitor with this point without its taskbar, or the primary one.</summary>
     private static RECT GetWorkArea(Point point)
+        => GetMonitorInfo(PInvoke.MonitorFromPoint(point, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTOPRIMARY)).rcWork;
+
+    internal static MONITORINFO GetMonitorInfo(HMONITOR monitor)
     {
-        var monitor = PInvoke.MonitorFromPoint(point, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTOPRIMARY);
         var info = new MONITORINFO { cbSize = (uint)sizeof(MONITORINFO) };
         PInvoke.GetMonitorInfo(monitor, ref info);
-        return info.rcWork;
+        return info;
     }
 
     /// <summary>Multiplies a size at 100% with the scale of the monitor that the window is on.</summary>
-    private static Size Scale(Size size, HWND hwnd)
+    internal static Size Scale(Size size, HWND hwnd)
     {
         var dpi = (int)PInvoke.GetDpiForWindow(hwnd);
         return new Size(size.Width * dpi / 96, size.Height * dpi / 96);
-    }
-
-    /// <summary>Comes in front of the window procedure of SDL.</summary>
-    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
-    private static LRESULT MainWndProc(HWND hwnd, uint msg, WPARAM wParam, LPARAM lParam, nuint id, nuint data)
-    {
-        var result = PInvoke.DefSubclassProc(hwnd, msg, wParam, lParam);
-
-        // An exception ends the process, as it does on any other thread
-        try
-        {
-            if (msg == PInvoke.WM_GETMINMAXINFO)
-            {
-                var minimum = Scale(MainWindowMinimumSize, hwnd);
-                ((MINMAXINFO*)lParam.Value)->ptMinTrackSize = new Point(minimum);
-            }
-            else if (msg == PInvoke.WM_WINDOWPOSCHANGED)
-            {
-                OnWindowPosChanged(hwnd, ((WINDOWPOS*)lParam.Value)->flags);
-            }
-        }
-        catch (Exception e) when (IsBoxOnMainThread)
-        {
-            // It would take away the box of the error before
-            Log.Error(nameof(WindowsPlatform), $"Failed to handle window message {msg} while an error box is open: {e}");
-        }
-
-        return result;
-    }
-
-    /// <summary>Holds Windows until the window has a frame of its new size, or its first one after it was hidden or minimized.</summary>
-    private static void OnWindowPosChanged(HWND hwnd, SET_WINDOW_POS_FLAGS flags)
-    {
-        var window = MainWindow!;
-        var wasMinimized = window.IsMinimized;
-        window.IsMinimized = PInvoke.IsIconic(hwnd);
-
-        if (window.IsMinimized)
-        {
-            return;
-        }
-
-        PInvoke.GetClientRect(hwnd, out var client);
-        var size = new Size(client.Width, client.Height);
-        var isShown = wasMinimized || flags.HasFlag(SET_WINDOW_POS_FLAGS.SWP_SHOWWINDOW);
-
-        if (size == window.Size && !isShown)
-        {
-            return;
-        }
-
-        window.RequestFrame(size);
-
-        if (PInvoke.IsWindowVisible(hwnd))
-        {
-            WaitForFrame(window);
-        }
     }
 
     /// <summary>Waits until the requested frame was presented. A busy UI thread holds the main thread only for a moment.</summary>

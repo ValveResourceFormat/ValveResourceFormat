@@ -22,7 +22,7 @@ namespace Tests.Viewer
 
         public UiThreadTest()
         {
-            window.RequestFrame(new Size(765, 464));
+            window.RequestFrame(new Size(765, 464), 1);
             app = new App(platform);
             app.Windows.Add(new AppWindow(app, window));
             uiThread = new UiThread(app);
@@ -215,14 +215,14 @@ namespace Tests.Viewer
             uiThread.Start();
             await app.FirstFrame;
 
-            window.RequestFrame(new Size(900, 600));
+            window.RequestFrame(new Size(900, 600), 1);
             var isPresentedAtOnce = window.FramePresented.WaitOne(Timeout);
             var delaysOfFirstSize = platform.Delays.Count;
 
             // The next one comes in the middle of a wait
             app.UiQueue.Wake();
             var isPaced = SpinWait.SpinUntil(() => !platform.Delays.IsEmpty, Timeout);
-            window.RequestFrame(new Size(500, 400));
+            window.RequestFrame(new Size(500, 400), 1);
             var isPresentedDuringTheWait = window.FramePresented.WaitOne(Timeout);
             var presentedSize = platform.PresentedSize;
 
@@ -239,11 +239,11 @@ namespace Tests.Viewer
         [Test]
         public async Task FrameOfAnOldSizeDoesNotEndTheWait()
         {
-            window.RequestFrame(new Size(900, 600));
-            window.OnPresented(new Size(765, 464));
+            window.RequestFrame(new Size(900, 600), 1);
+            window.OnPresented(new Size(765, 464), default);
             await Assert.That(window.FramePresented.WaitOne(0)).IsFalse();
 
-            window.OnPresented(new Size(900, 600));
+            window.OnPresented(new Size(900, 600), default);
             await Assert.That(window.FramePresented.WaitOne(0)).IsTrue();
         }
 
@@ -256,7 +256,7 @@ namespace Tests.Viewer
                 return;
             }
 
-            window.RequestFrame(new Size(900, 600));
+            window.RequestFrame(new Size(900, 600), 1);
 
             var started = Stopwatch.GetTimestamp();
             WindowsPlatform.WaitForFrame(window);

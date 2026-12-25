@@ -13,7 +13,11 @@ namespace Source2Viewer.Drawing;
 /// <summary>Draws the frames of all windows with one OpenGL context. Belongs to the UI thread.</summary>
 internal sealed class UiRenderer : IDisposable
 {
-    private static readonly Color4 Background = new(218, 218, 218, 255);
+    private static readonly Color4 Background = new(236, 236, 236, 255);
+    private static readonly Color4 TitleBarBackground = new(218, 218, 218, 255);
+    private static readonly Color4 MinimizeBackground = new(170, 170, 170, 255);
+    private static readonly Color4 MaximizeBackground = new(99, 161, 255, 255);
+    private static readonly Color4 CloseBackground = new(240, 20, 20, 255);
 
     private readonly IPlatform Platform;
     private readonly GameFileLoader FileLoader;
@@ -52,25 +56,43 @@ internal sealed class UiRenderer : IDisposable
     public void Present(PlatformWindow window)
     {
         var size = window.Size;
+        var titleBar = TitleBar.Create(size.Width, window.Scale);
 
-        Draw(size);
+        Draw(size, titleBar);
         Presenter.Present(Backbuffer);
         Platform.SwapBuffers(window);
 
-        window.OnPresented(size);
+        window.OnPresented(size, titleBar);
     }
 
     /// <summary>Draws a frame into <see cref="Backbuffer"/>.</summary>
-    private void Draw(Size size)
+    private void Draw(Size size, TitleBar titleBar)
     {
         Backbuffer.Resize(size.Width, size.Height);
         Backbuffer.BindAndClear();
+
+        using (GraphicsContext.RenderState.ScopeDynamic(scissorTest: true))
+        {
+            Fill(new Rectangle(0, 0, size.Width, titleBar.Height), TitleBarBackground);
+            Fill(titleBar.Minimize, MinimizeBackground);
+            Fill(titleBar.Maximize, MaximizeBackground);
+            Fill(titleBar.Close, CloseBackground);
+        }
+    }
+
+    /// <summary>Fills a rectangle of the bound framebuffer. Needs the scissor test.</summary>
+    private static void Fill(Rectangle rectangle, Color4 color)
+    {
+        GraphicsContext.RenderState.SetScissor(rectangle.X, rectangle.Y, rectangle.Width, rectangle.Height);
+        GL.ClearColor(color);
+        GL.Clear(ClearBufferMask.ColorBufferBit);
     }
 
     /// <summary>Draws a frame and reads it back as the window shows it. Waits for the GPU, so only automation calls it.</summary>
     public SKBitmap ReadWindowPixels(PlatformWindow window)
     {
-        Draw(window.Size);
+        var size = window.Size;
+        Draw(size, TitleBar.Create(size.Width, window.Scale));
 
         var bitmap = new SKBitmap(Backbuffer.Width, Backbuffer.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
 

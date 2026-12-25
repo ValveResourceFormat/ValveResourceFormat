@@ -26,12 +26,7 @@ internal static class Program
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
         {
-            // Nothing handles an exception before the platform is there
-            const string Text = "Source 2 Viewer requires Windows 10 version 2004 or newer.";
-            Log.Error(nameof(Program), Text);
-            SdlPlatform.ShowBox("Source 2 Viewer", Text, "OK");
-            Environment.ExitCode = 1;
-            return;
+            throw new PlatformNotSupportedException();
         }
 
         WindowsPlatform.LimitDllFolders();
