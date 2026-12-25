@@ -1,5 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using SDL;
 using Source2Viewer.UI.Base;
 using ValveResourceFormat.Renderer;
@@ -7,33 +10,78 @@ using static SDL.SDL3;
 
 namespace Source2Viewer.Platform;
 
-/// <summary>Event loop, windows and OpenGL contexts of SDL. Made, run and disposed by the main thread.</summary>
+/// <summary>Event loop, windows, OpenGL contexts and message boxes of SDL, and the clipboard. Made, run and disposed by the main thread.</summary>
 internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
 {
+    /// <summary>How much of a skipped copy the log shows, in characters.</summary>
+    private const int LoggedCharacters = 200;
+
     /// <summary>Work for the main thread.</summary>
     protected ThreadQueue Queue { get; }
+
+    private bool IsMainThread => SynchronizationContext.Current == Queue;
+
+    /// <summary>Leaves out a change outside of the app, given as an imperative phrase, and returns whether it did.</summary>
+    private readonly Func<string, bool> SkipOutsideChange;
 
     private readonly Dictionary<SDL_WindowID, PlatformWindow> Windows = [];
 
     /// <summary>Hidden, and its context never draws. The main thread keeps it current, because SDL shares new contexts with that one.</summary>
     [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "Disposed with all other windows")]
-    private readonly PlatformWindow SharedWindow;
+    private PlatformWindow? SharedWindow;
+
+    /// <summary>Ends with the first error that ends the app.</summary>
+    private readonly TaskCompletionSource ErrorShown = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private bool IsQuitting;
 
-    protected SdlPlatform()
-    {
-        Queue = new ThreadQueue(WakeMain);
-        SynchronizationContext.SetSynchronizationContext(Queue);
+    private readonly AppClipboard Clipboard;
 
+    /// <summary>Whether an error box is open on the main thread. Its loop also runs the queue and the window procedures.</summary>
+    public static bool IsBoxOnMainThread { get; private set; }
+
+    /// <summary>The last text that was copied while changes outside of the app are left out.</summary>
+    public string? CopiedText { get; private set; }
+
+    /// <summary>Errors can show and be copied from now on, also one of <see cref="StartVideo"/>.</summary>
+    /// <param name="skipOutsideChange">Leaves out a change outside of the app, given as an imperative phrase, and returns whether it did.</param>
+    protected SdlPlatform(Func<string, bool> skipOutsideChange)
+    {
+        SkipOutsideChange = skipOutsideChange;
+        Queue = new ThreadQueue(WakeMain);
+        Clipboard = new AppClipboard(Queue, TryCopyText);
+        SynchronizationContext.SetSynchronizationContext(Queue);
+    }
+
+    /// <summary>Everything that shows a window needs this first.</summary>
+    public static void StartVideo()
+    {
         // SDL is made for games. It keeps the display awake, and it paints a new window black
         SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1"u8);
         SDL_SetHint(SDL_HINT_WINDOWS_ERASE_BACKGROUND_MODE, "0"u8);
 
         ThrowOnError(SDL_Init(SDL_InitFlags.SDL_INIT_VIDEO));
+    }
 
+    /// <summary>Makes the first OpenGL context, which all others share with.</summary>
+    /// <param name="error">Why there is none of the required version.</param>
+    public bool TryCreateSharedContext([NotNullWhen(false)] out string? error)
+    {
         SetContextAttributes();
-        SharedWindow = CreateHiddenWindow("Source 2 Viewer OpenGL");
+
+        try
+        {
+            SharedWindow = CreateHiddenWindow("Source 2 Viewer OpenGL");
+        }
+        catch (InvalidOperationException e)
+        {
+            error = e.Message;
+            return false;
+        }
+
+        // Without a driver, Windows has only OpenGL 1.1, and SDL returns a context of it although it sets an error
+        error = SDL_GL_GetProcAddress("glSpecializeShader"u8) == 0 ? SDL_GetError() : null;
+        return error == null;
     }
 
     /// <summary>Makes the main thread run its queue, also while the system holds it in a loop of its own.</summary>
@@ -100,6 +148,12 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     protected static nint GetSystemHandle(PlatformWindow window)
         => SDL_GetPointerProperty(SDL_GetWindowProperties((SDL_Window*)window.Handle), SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0);
 
+    /// <summary>
+    /// Holds the main thread until the task has ended. The system then offers to end the app when that takes long,
+    /// because its windows don't respond.
+    /// </summary>
+    protected abstract void WaitWithoutMessages(Task task);
+
     /// <summary>Handles the events of all windows, until <see cref="Quit"/>.</summary>
     public void RunLoop()
     {
@@ -109,6 +163,9 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
             ThrowOnError(SDL_WaitEvent(&e));
             OnEvent(e);
         }
+
+        // The app can close between two tries
+        Clipboard.Finish();
     }
 
     private void OnEvent(SDL_Event e)
@@ -116,7 +173,10 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         switch (e.Type)
         {
             case SDL_EventType.SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-                Windows[e.window.windowID].CloseRequested?.Invoke();
+                var begun = Windows[e.window.windowID].CloseRequested?.Invoke() ?? Task.CompletedTask;
+
+                // The box of an error needs this thread to copy the report
+                WaitWithoutMessages(Task.WhenAny(begun, ErrorShown.Task));
                 break;
 
             case SDL_EventType.SDL_EVENT_WINDOW_EXPOSED:
@@ -170,6 +230,96 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     public nint GetGLFunction(string name) => SDL_GL_GetProcAddress(name);
 
     public void SwapBuffers(PlatformWindow window) => ThrowOnError(SDL_GL_SwapWindow((SDL_Window*)window.Handle));
+
+    public Task SetClipboardText(string text)
+    {
+        if (!IsMainThread)
+        {
+            return Clipboard.SetText(text);
+        }
+
+        // The main thread can't wait for its own queue
+        Clipboard.SetTextNow(text);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Copies the text, or leaves that out.</summary>
+    /// <returns>Why it failed, or null.</returns>
+    private string? TryCopyText(string text)
+    {
+        var start = text[..Math.Min(text.Length, LoggedCharacters)];
+
+        if (SkipOutsideChange(string.Create(CultureInfo.InvariantCulture, $"copy {text.Length} characters of text: {start}")))
+        {
+            CopiedText = text;
+            return null;
+        }
+
+        return TrySetClipboardText(text);
+    }
+
+    /// <summary>Puts the text on the clipboard of the system, where it stays when the app ends.</summary>
+    /// <returns>Why it failed, or null.</returns>
+    protected abstract string? TrySetClipboardText(string text);
+
+    public int ShowErrorBox(string title, string text, params ReadOnlySpan<string> buttons)
+    {
+        ErrorShown.TrySetResult();
+
+        if (!IsMainThread)
+        {
+            return ShowBox(title, text, buttons);
+        }
+
+        IsBoxOnMainThread = true;
+        var pressed = ShowBox(title, text, buttons);
+        IsBoxOnMainThread = false;
+        return pressed;
+    }
+
+    /// <summary>Shows an error in a box of the system, also before anything else of SDL was started.</summary>
+    /// <inheritdoc cref="IPlatform.ShowErrorBox"/>
+    public static int ShowBox(string title, string text, params ReadOnlySpan<string> buttons)
+    {
+        // With a name in SDL_VIDEO_DRIVER, SDL asks only that driver for a box, which may be the one that failed
+        SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, ""u8, SDL_HintPriority.SDL_HINT_OVERRIDE);
+
+        var buttonData = stackalloc SDL_MessageBoxButtonData[buttons.Length];
+
+        for (var i = 0; i < buttons.Length; i++)
+        {
+            buttonData[i].buttonID = i;
+            buttonData[i].text = (byte*)Marshal.StringToCoTaskMemUTF8(buttons[i]);
+        }
+
+        buttonData[buttons.Length - 1].flags = SDL_MessageBoxButtonFlags.SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT | SDL_MessageBoxButtonFlags.SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT;
+
+        var box = new SDL_MessageBoxData
+        {
+            flags = SDL_MessageBoxFlags.SDL_MESSAGEBOX_ERROR | SDL_MessageBoxFlags.SDL_MESSAGEBOX_BUTTONS_LEFT_TO_RIGHT,
+            title = (byte*)Marshal.StringToCoTaskMemUTF8(title),
+            message = (byte*)Marshal.StringToCoTaskMemUTF8(text),
+            numbuttons = buttons.Length,
+            buttons = buttonData,
+        };
+
+        var pressed = -1;
+
+        if (!SDL_ShowMessageBox(&box, &pressed))
+        {
+            Log.Error(nameof(SdlPlatform), $"Failed to show a box: {SDL_GetError()}");
+        }
+
+        Marshal.FreeCoTaskMem((nint)box.title);
+        Marshal.FreeCoTaskMem((nint)box.message);
+
+        for (var i = 0; i < buttons.Length; i++)
+        {
+            Marshal.FreeCoTaskMem((nint)buttonData[i].text);
+        }
+
+        return pressed;
+    }
 
     public void Delay(TimeSpan time) => SDL_DelayPrecise((ulong)time.TotalNanoseconds);
 

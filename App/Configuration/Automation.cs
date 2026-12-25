@@ -15,15 +15,17 @@ internal static class Automation
     public static int? Port { get; private set; }
 
 #if DEBUG
-    /// <summary>Whether this process was started to be driven by an agent.</summary>
-    public static bool IsEnabled => Port != null;
+    private static readonly bool IsLikeUser = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("S2V_LIKE_USER"));
+
+    /// <summary>Whether this process was started to be driven by an agent. False with S2V_LIKE_USER, although the server runs.</summary>
+    public static bool IsEnabled => Port != null && !IsLikeUser;
 #else
     /// <summary>Always false, because only debug builds compile the server. It is a constant, so every check of it compiles away.</summary>
     public static bool IsEnabled => false;
 #endif
 
     /// <summary>Prepended to the window title, so a viewer driven by an agent stands out from the others.</summary>
-    public static string WindowTitlePrefix => Port == null ? string.Empty : string.Create(CultureInfo.InvariantCulture, $"[MCP:{Port}] ");
+    public static string WindowTitlePrefix => IsEnabled ? string.Create(CultureInfo.InvariantCulture, $"[MCP:{Port}] ") : string.Empty;
 
     /// <summary>
     /// Removes <c>--mcp</c> or <c>--mcp=port</c> from <paramref name="args"/> before anything else
@@ -59,7 +61,24 @@ internal static class Automation
 #endif
     }
 
-    /// <summary>Ends the process, because the server can't run as asked.</summary>
+    /// <summary>
+    /// Hands an error to the automation server in place of the error box. Returns false when no
+    /// agent is driving the viewer, so the caller shows the box as usual.
+    /// </summary>
+    public static bool TryReportError(string report)
+    {
+#if DEBUG
+        if (IsEnabled)
+        {
+            ReportedErrors.Report(report);
+            return true;
+        }
+#endif
+
+        return false;
+    }
+
+    /// <summary>Ends the process, because it can't run as asked.</summary>
     [DoesNotReturn]
     public static void Fail(string message)
     {

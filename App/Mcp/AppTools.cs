@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using Source2Viewer.Configuration;
 using Source2Viewer.Main;
 using Source2Viewer.UI.Base;
 
@@ -22,7 +23,7 @@ internal sealed class AppTools(App app)
 
     private readonly long StartedAt = Stopwatch.GetTimestamp();
 
-    [Tool("Return the viewer status. Answers while another call runs. 'ui_busy' is there when the UI thread is busy.", Concurrent = true)]
+    [Tool("Return the viewer status. 'last_error' would have shown a dialog. Answers while another call runs. 'ui_busy' is there when the UI thread is busy.", Concurrent = true)]
     private async Task<object> GetStatus(CancellationToken cancellationToken = default)
     {
         string? busy = null;
@@ -41,6 +42,8 @@ internal sealed class AppTools(App app)
             Pid = Environment.ProcessId,
             Version = Program.ProductVersion,
             UptimeSeconds = (int)Stopwatch.GetElapsedTime(StartedAt).TotalSeconds,
+            Errors = ReportedErrors.Count > 0 ? ReportedErrors.Count : (int?)null,
+            LastError = ReportedErrors.Latest,
             UiBusy = busy,
         };
     }

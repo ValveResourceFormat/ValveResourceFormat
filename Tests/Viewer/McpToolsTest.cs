@@ -10,6 +10,7 @@ using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using SkiaSharp;
+using Source2Viewer.Configuration;
 using Source2Viewer.Mcp;
 using Source2Viewer.UI.Base;
 
@@ -121,6 +122,20 @@ namespace Tests.Viewer
             await Assert.That(log).StartsWith("{\"cursor\":");
             await Assert.That(isWaiting).IsTrue();
             await Assert.That(await waiting).IsEqualTo("""{"closing":true}""");
+        }
+
+        [Test]
+        [NotInParallel(nameof(Automation))]
+        public async Task StatusHasTheReportedErrors()
+        {
+            using var app = new TestMcpApp();
+
+            ReportedErrors.Report("First");
+            ReportedErrors.Report("Second");
+            var status = JsonNode.Parse(await app.Call("get_status"))!;
+
+            await Assert.That((int)status["errors"]!).IsEqualTo(ReportedErrors.Count);
+            await Assert.That((string?)status["last_error"]).IsEqualTo("Second");
         }
 
         [Test]

@@ -61,8 +61,9 @@ namespace Tests.Viewer
         [Test]
         public async Task ClosingBeforeTheFirstFrameNeverShowsTheWindow()
         {
-            window.CloseRequested!();
+            var begun = window.CloseRequested!();
             uiThread.RunFrame(null);
+            await begun.WaitAsync(Timeout);
 
             await Assert.That(string.Join(' ', platform.Calls)).IsEqualTo("HideWindow");
             await Assert.That(app.FirstFrame.IsCompleted).IsFalse();
@@ -143,6 +144,40 @@ namespace Tests.Viewer
             CloseAndJoin();
 
             await Assert.That(string.Join(' ', platform.Calls)).IsEqualTo("MakeCurrent SwapBuffers ShowWindow HideWindow ReleaseContext Quit");
+        }
+
+        [Test]
+        public async Task ClosingTheWindowWaitsForAStuckThread()
+        {
+            using var free = new ManualResetEventSlim();
+
+            uiThread.Start();
+            await app.FirstFrame;
+            app.UiQueue.Post(_ => free.Wait(), null);
+
+            var begun = window.CloseRequested!();
+            await Task.Delay(100);
+            var isWaiting = !begun.IsCompleted;
+            free.Set();
+
+            // Cancelled when the thread has ended by then
+            await begun.WaitAsync(Timeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            uiThread.Join();
+
+            await Assert.That(isWaiting).IsTrue();
+            await Assert.That(begun.IsCompleted).IsTrue();
+        }
+
+        [Test]
+        public async Task ClosingTheWindowAgainDoesNotWaitForTheEndedThread()
+        {
+            uiThread.Start();
+            await app.FirstFrame;
+            CloseAndJoin();
+
+            var begun = window.CloseRequested!();
+
+            await Assert.That(async () => await begun.WaitAsync(Timeout)).Throws<OperationCanceledException>();
         }
 
         [Test]

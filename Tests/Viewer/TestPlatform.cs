@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Drawing;
 using System.Threading;
+using System.Threading.Tasks;
 using Source2Viewer.Platform;
 
 namespace Tests.Viewer
@@ -14,6 +15,14 @@ namespace Tests.Viewer
 
         /// <summary>Size of the window at the last frame that was presented.</summary>
         public Size PresentedSize { get; private set; }
+
+        /// <summary>Title and text of the last error box.</summary>
+        public string? BoxText { get; private set; }
+
+        /// <summary>Text of the button that is pressed in each box.</summary>
+        public string PressedButton { get; set; } = "Close";
+
+        public string? CopiedText { get; private set; }
 
         public void ShowWindow(PlatformWindow window) => Calls.Enqueue(nameof(ShowWindow));
 
@@ -31,6 +40,18 @@ namespace Tests.Viewer
         {
             PresentedSize = window.Size;
             Calls.Enqueue(nameof(SwapBuffers));
+        }
+
+        public Task SetClipboardText(string text)
+        {
+            CopiedText = text;
+            return Task.CompletedTask;
+        }
+
+        public int ShowErrorBox(string title, string text, params ReadOnlySpan<string> buttons)
+        {
+            BoxText = $"{title}\n{text}\n[{string.Join("] [", buttons)}]";
+            return buttons.IndexOf(PressedButton);
         }
 
         public void Delay(TimeSpan time)

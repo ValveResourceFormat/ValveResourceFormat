@@ -13,6 +13,11 @@ Lets an agent drive the viewer over MCP: `Source2Viewer.exe --mcp[=port]`, debug
 - It listens only on loopback, and rejects non-loopback hosts and origins.
 - `notifications/cancelled` cancels a running call through its token. Closing the app cancels all of them.
 
+### Errors
+
+- With `--mcp`, `ErrorReport` hands errors to `ReportedErrors` instead of showing a box, and `get_status` has them. With `S2V_LIKE_USER` in the environment, the server runs and everything else behaves as for a user, boxes included.
+- With `S2V_SETTINGS_FOLDER` in the environment, copied text does not reach the clipboard of the system. The log and `skipped.log` in that folder say what was copied.
+
 ### Tools
 
 - A tool is a `[Tool]` method of a class that `McpTools` adds, named in snake_case. Its parameters make the input schema: each needs a `[Description]`, `[Range]` sets bounds, and a default makes it optional and goes into the schema. The server also accepts camelCase argument names.
@@ -24,7 +29,7 @@ Lets an agent drive the viewer over MCP: `Source2Viewer.exe --mcp[=port]`, debug
 - `eval` compiles the script with Roslyn against every loaded assembly, with accessibility checks off, into a collectible load context that is unloaded after the call. Roslyn is a Debug-only package reference.
 - A script runs on the UI thread under `ControlledExecution`, and its result is serialized there. An abort cannot interrupt a loop inside a `catch` or `finally` block, so the call fails after a grace period and the process must be killed, because `quit` cannot close it.
 - Only loaded assemblies are referenced. A script reaches a type of another assembly after an earlier call ran `Assembly.Load` on it.
-- Work that the script posts to `App.UiQueue` runs after it, and an exception there is not caught by the tool.
+- Work that the script posts to `App.UiQueue` runs after it. The tool does not catch an exception there, and it ends the process.
 - A failed `Debug.Assert` in code a script calls ends the process.
 
 ### Keep it concise

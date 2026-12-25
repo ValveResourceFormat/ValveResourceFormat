@@ -24,7 +24,9 @@ internal sealed unsafe class MessageWindow : IDisposable
     private static ThreadQueue? Queue;
 
     private readonly HINSTANCE hInstance;
-    private readonly HWND hwnd;
+
+    /// <summary>Also owns the text that the app copies.</summary>
+    public HWND Handle { get; }
 
     public MessageWindow(ThreadQueue queue)
     {
@@ -48,31 +50,32 @@ internal sealed unsafe class MessageWindow : IDisposable
                 throw new Win32Exception(Marshal.GetLastPInvokeError());
             }
 
-            hwnd = PInvoke.CreateWindowEx(0, className, null, 0, 0, 0, 0, 0, HWND.HWND_MESSAGE, HMENU.Null, hInstance, null);
+            Handle = PInvoke.CreateWindowEx(0, className, null, 0, 0, 0, 0, 0, HWND.HWND_MESSAGE, HMENU.Null, hInstance, null);
         }
 
-        if (hwnd.IsNull)
+        if (Handle.IsNull)
         {
             throw new Win32Exception(Marshal.GetLastPInvokeError());
         }
     }
 
     /// <summary>Makes the main thread run its queue. Any thread may call it.</summary>
-    public void Wake() => PInvoke.PostMessage(hwnd, RunQueueMessage, 0, 0);
+    public void Wake() => PInvoke.PostMessage(Handle, RunQueueMessage, 0, 0);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static LRESULT WndProc(HWND hwnd, uint msg, WPARAM wParam, LPARAM lParam)
     {
         if (msg == RunQueueMessage)
         {
-            // An exception escaping a native callback would crash the process
+            // An exception ends the process, as it does on any other thread
             try
             {
                 Queue?.RunPending();
             }
-            catch (Exception e)
+            catch (Exception e) when (SdlPlatform.IsBoxOnMainThread)
             {
-                Log.Error(nameof(MessageWindow), $"Failed to run work on the main thread: {e}");
+                // It would take away the box of the error before
+                Log.Error(nameof(MessageWindow), $"Failed while an error box is open: {e}");
             }
 
             return default;
@@ -83,7 +86,7 @@ internal sealed unsafe class MessageWindow : IDisposable
 
     public void Dispose()
     {
-        PInvoke.DestroyWindow(hwnd);
+        PInvoke.DestroyWindow(Handle);
 
         fixed (char* className = ClassName)
         {

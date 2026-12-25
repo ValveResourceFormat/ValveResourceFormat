@@ -1,0 +1,198 @@
+using System.Diagnostics;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using SDL;
+using Source2Viewer.Platform;
+using Source2Viewer.UI.Base;
+
+namespace Tests.Viewer
+{
+    public class ClipboardTest
+    {
+        /// <summary>The platform without a system. The thread that makes it is the main thread.</summary>
+        private sealed class ClipboardPlatform(Func<string, bool> skipOutsideChange) : SdlPlatform(skipOutsideChange)
+        {
+            /// <summary>How many tries fail, as while another program holds the clipboard.</summary>
+            public int FailingAttempts { get; init; }
+
+            /// <summary>Thread and text of each try.</summary>
+            public List<(int Thread, string Text)> Attempts { get; } = [];
+
+            public string? SystemText { get; private set; }
+
+            protected override string? TrySetClipboardText(string text)
+            {
+                Attempts.Add((Environment.CurrentManagedThreadId, text));
+
+                if (Attempts.Count <= FailingAttempts)
+                {
+                    return "held by the test";
+                }
+
+                SystemText = text;
+                return null;
+            }
+
+            /// <summary>Handles the work of the main thread until the task has ended.</summary>
+            public void RunUntil(Task task) => RunUntil(() => task.IsCompleted);
+
+            public void RunUntil(Func<bool> condition)
+            {
+                while (!condition())
+                {
+                    Queue.RunPending();
+                    Thread.Sleep(1);
+                }
+            }
+
+            public void RunQueue() => Queue.RunPending();
+
+            protected override void WakeMain()
+            {
+            }
+
+            protected override void WaitWithoutMessages(Task task) => throw new NotSupportedException();
+        }
+
+        /// <summary>Makes the platform on a main thread of its own, and runs the action there.</summary>
+        private static async Task<(ClipboardPlatform Platform, int MainThread, TimeSpan Elapsed)> RunOnMain(Action<ClipboardPlatform> action, int failingAttempts = 0, Func<string, bool>? skip = null)
+        {
+            var done = new TaskCompletionSource<(ClipboardPlatform, int, TimeSpan)>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            void Run()
+            {
+#pragma warning disable CA2000 // Its Dispose is for the video of SDL, which never started
+                var platform = new ClipboardPlatform(skip ?? (_ => false)) { FailingAttempts = failingAttempts };
+#pragma warning restore CA2000
+                var started = Stopwatch.GetTimestamp();
+
+                try
+                {
+                    action(platform);
+                    done.SetResult((platform, Environment.CurrentManagedThreadId, Stopwatch.GetElapsedTime(started)));
+                }
+                catch (Exception e)
+                {
+                    done.SetException(e);
+                }
+            }
+
+            new Thread(Run) { IsBackground = true }.Start();
+            return await done.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+
+        /// <summary>Copies a text on the main thread, or from another one.</summary>
+        private static Task<(ClipboardPlatform Platform, int MainThread, TimeSpan Elapsed)> Copy(string text, bool fromMain, int failingAttempts = 0, Func<string, bool>? skip = null)
+        {
+            return RunOnMain(platform =>
+            {
+                if (fromMain)
+                {
+                    // Nobody handles the work of this thread meanwhile
+                    platform.SetClipboardText(text).Wait();
+                }
+                else
+                {
+                    platform.RunUntil(Task.Run(() => platform.SetClipboardText(text)));
+                }
+            }, failingAttempts, skip);
+        }
+
+        [Test]
+        [Arguments(true)]
+        [Arguments(false)]
+        public async Task MainThreadCopiesUntilItWorks(bool fromMain)
+        {
+            var (platform, mainThread, _) = await Copy("a text", fromMain, failingAttempts: 3);
+
+            await Assert.That(platform.SystemText).IsEqualTo("a text");
+            await Assert.That(platform.Attempts.SequenceEqual(Enumerable.Repeat((mainThread, "a text"), 4))).IsTrue();
+        }
+
+        [Test]
+        public async Task CopiesBeginInTheOrderOfTheirCalls()
+        {
+            var texts = Enumerable.Range(0, 100).Select(i => $"text {i}").ToList();
+
+            var (platform, _, _) = await RunOnMain(platform =>
+            {
+                platform.RunUntil(Task.Run(() => Task.WhenAll(texts.Select(platform.SetClipboardText).ToList())));
+            });
+
+            await Assert.That(platform.Attempts.Select(attempt => attempt.Text).SequenceEqual(texts)).IsTrue();
+        }
+
+        [Test]
+        [Arguments(true)]
+        [Arguments(false)]
+        public async Task NewerCopyEndsTheTriesOfAnOlderOne(bool newerIsFromMain)
+        {
+            var (platform, _, _) = await RunOnMain(platform =>
+            {
+                var older = Task.Run(() => platform.SetClipboardText("older"));
+                platform.RunUntil(() => platform.Attempts.Count == 1);
+
+                var newer = newerIsFromMain ? platform.SetClipboardText("newer") : Task.Run(() => platform.SetClipboardText("newer"));
+                platform.RunUntil(Task.WhenAll(older, newer));
+            }, failingAttempts: 1);
+
+            await Assert.That(string.Join(' ', platform.Attempts.Select(attempt => attempt.Text))).IsEqualTo("older newer");
+            await Assert.That(platform.SystemText).IsEqualTo("newer");
+        }
+
+        [Test]
+        public async Task LoopEndsAfterTheCopyThatIsStillTried()
+        {
+            var (platform, _, _) = await RunOnMain(platform =>
+            {
+                // Enough for the event that ends the loop, and needs no display
+                SDL3.SDL_Init(SDL_InitFlags.SDL_INIT_EVENTS);
+
+                _ = Task.Run(() => platform.SetClipboardText("a text"));
+                platform.RunUntil(() => platform.Attempts.Count == 1);
+
+                platform.Quit();
+                platform.RunQueue();
+                platform.RunLoop();
+                SDL3.SDL_Quit();
+            }, failingAttempts: 3);
+
+            await Assert.That(platform.SystemText).IsEqualTo("a text");
+            await Assert.That(platform.Attempts).Count().IsEqualTo(4);
+        }
+
+        [Test]
+        [NotInParallel(nameof(Log))]
+        [Arguments(true)]
+        [Arguments(false)]
+        public async Task CopyGivesUpAfterASecond(bool fromMain)
+        {
+            var first = Log.Count;
+
+            var (platform, _, elapsed) = await Copy("a text", fromMain, failingAttempts: int.MaxValue);
+
+            var warnings = Log.ReadFrom(first).Where(line => line.Message.Contains("clipboard", StringComparison.Ordinal)).Select(line => $"{line.Category} {line.Message}");
+            await Assert.That(string.Join('\n', warnings)).IsEqualTo("WARN Error after copying to clipboard: held by the test");
+            await Assert.That(platform.SystemText).IsNull();
+            await Assert.That(elapsed).IsBetween(TimeSpan.FromSeconds(0.8), TimeSpan.FromSeconds(5));
+        }
+
+        [Test]
+        public async Task SkippedCopyStaysInTheApp()
+        {
+            var changes = new List<string>();
+            var text = new string('a', 150) + new string('b', 150);
+
+            var (platform, _, _) = await Copy(text, fromMain: false, skip: change =>
+            {
+                changes.Add(change);
+                return true;
+            });
+
+            await Assert.That(platform.CopiedText).IsEqualTo(text);
+            await Assert.That(platform.Attempts).IsEmpty();
+            await Assert.That(changes.Single()).IsEqualTo($"copy 300 characters of text: {text[..200]}");
+        }
+    }
+}

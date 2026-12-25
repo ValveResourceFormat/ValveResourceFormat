@@ -11,6 +11,11 @@ internal sealed class AppWindow
     {
         PlatformWindow = window;
         window.FrameNeeded = app.UiQueue.Wake;
-        window.CloseRequested = () => app.UiQueue.Post(_ => app.Close(), null);
+        window.CloseRequested = () =>
+        {
+            // Not inside of Run, which would keep an error of Close for whoever awaits it
+            app.UiQueue.Post(_ => app.Close(), null);
+            return app.UiQueue.Run(static () => true);
+        };
     }
 }

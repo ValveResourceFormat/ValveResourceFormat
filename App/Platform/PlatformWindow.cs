@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Source2Viewer.Platform;
 
@@ -20,8 +21,11 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
     /// <summary>Called on the main thread when the window has to be drawn again.</summary>
     public Action? FrameNeeded { get; set; }
 
-    /// <summary>Called on the main thread when the user closes the window. It stays open until somebody hides it.</summary>
-    public Action? CloseRequested { get; set; }
+    /// <summary>
+    /// Called on the main thread when the user closes the window. It stays open until somebody hides it.
+    /// The task ends once the UI thread has begun with the request, and is cancelled when that thread runs no more work.
+    /// </summary>
+    public Func<Task>? CloseRequested { get; set; }
 
     /// <summary>Unset from <see cref="RequestFrame"/> until a frame of the current size was presented.</summary>
     public ManualResetEvent FramePresented { get; } = new(true);

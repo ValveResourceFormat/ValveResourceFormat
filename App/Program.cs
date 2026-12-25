@@ -1,32 +1,43 @@
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Threading.Tasks;
 using Source2Viewer.Configuration;
 using Source2Viewer.Main;
 using Source2Viewer.Platform;
 using Source2Viewer.Shell;
+using Source2Viewer.UI.Base;
+using ValveResourceFormat.Renderer;
 
 namespace Source2Viewer;
 
 internal static class Program
 {
-#nullable disable
-    public static string ProductVersion { get; private set; }
-    public static string DisplayVersion { get; private set; }
+    public static string ProductVersion { get; private set; } = string.Empty;
+    public static string DisplayVersion { get; private set; } = string.Empty;
     /// <summary>The numeric part of <see cref="ProductVersion"/>, without the git commit.</summary>
-    public static Version Version { get; private set; }
-#nullable enable
+    public static Version Version { get; private set; } = new();
 
     [STAThread]
     internal static void Main(string[] args)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
         {
-            throw new PlatformNotSupportedException();
+            // Nothing handles an exception before the platform is there
+            const string Text = "Source 2 Viewer requires Windows 10 version 2004 or newer.";
+            Log.Error(nameof(Program), Text);
+            SdlPlatform.ShowBox("Source 2 Viewer", Text, "OK");
+            Environment.ExitCode = 1;
+            return;
         }
 
         WindowsPlatform.LimitDllFolders();
+
+        using var platform = new WindowsPlatform(Settings.SkipOutsideChange);
+        HandleErrors(platform);
 
         LoadVersion();
 
@@ -36,7 +47,13 @@ internal static class Program
 
         Automation.TakeSwitch(ref args);
 
-        using var platform = new WindowsPlatform();
+        WindowsPlatform.StartVideo();
+
+        if (!platform.TryCreateSharedContext(out var error))
+        {
+            FailWithoutOpenGL(platform, error);
+        }
+
         var window = platform.CreateMainWindow(Automation.WindowTitlePrefix + "Source 2 Viewer", new Size(765, 464), new Size(347, 380), Automation.IsEnabled);
 
         var app = new App(platform);
@@ -49,6 +66,37 @@ internal static class Program
         uiThread.Start();
         platform.RunLoop();
         uiThread.Join();
+    }
+
+    private static void HandleErrors(WindowsPlatform platform)
+    {
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => ErrorReport.ShowError(platform, (Exception)e.ExceptionObject);
+        TaskScheduler.UnobservedTaskException += (_, e) => Log.Error(nameof(TaskScheduler), e.Exception.ToString());
+
+#if DEBUG
+        // Touching Trace.Listeners reroutes Debug.Assert through the listeners,
+        // which prevents the default behavior of Environment.FailFast when no debugger is attached
+#pragma warning disable RS0030 // Listeners are the only hook for assert failures
+        Trace.Listeners.Clear();
+        Trace.Listeners.Add(new AssertTraceListener(platform));
+#pragma warning restore RS0030
+#endif
+    }
+
+    /// <summary>Ends the process, because the UI is drawn with OpenGL too.</summary>
+    [DoesNotReturn]
+    private static void FailWithoutOpenGL(WindowsPlatform platform, string error)
+    {
+        var text = $"Source 2 Viewer requires OpenGL {GLEnvironment.RequiredVersion}.{Environment.NewLine}{error}";
+        Log.Error(nameof(Program), text);
+
+        if (Automation.IsEnabled)
+        {
+            Automation.Fail(text);
+        }
+
+        platform.ShowErrorBox("Source 2 Viewer", text, "OK");
+        Environment.Exit(1);
     }
 
 #if DEBUG
@@ -83,7 +131,7 @@ internal static class Program
             }
         }
 
-        if (ProductVersion is null || ProductVersion.Length == 0)
+        if (ProductVersion.Length == 0)
         {
             throw new InvalidDataException("Failed to find version number");
         }

@@ -2,16 +2,20 @@ using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Threading;
+using System.Threading.Tasks;
 using Source2Viewer.UI.Base;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Gdi;
 using Windows.Win32.System.LibraryLoader;
+using Windows.Win32.System.Memory;
+using Windows.Win32.System.Ole;
 using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Source2Viewer.Platform;
 
-/// <summary>First place and smallest size of the main window, its wait for a frame of a new size, and waking the main thread.</summary>
+/// <summary>First place and smallest size of the main window, waking the main thread and its waits for the UI thread, and the clipboard.</summary>
 [SupportedOSPlatform("windows10.0.19041")]
 internal sealed unsafe class WindowsPlatform : SdlPlatform
 {
@@ -22,11 +26,12 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
     private static Size MainWindowMinimumSize;
 
     /// <summary>Longest time that the main thread waits for a frame, in milliseconds.</summary>
-    private const int FrameTimeout = 50;
+    private const uint FrameTimeout = 50;
 
     private readonly MessageWindow MessageWindow;
 
-    public WindowsPlatform()
+    /// <inheritdoc cref="SdlPlatform(Func{string, bool})"/>
+    public WindowsPlatform(Func<string, bool> skipOutsideChange) : base(skipOutsideChange)
     {
         MessageWindow = new MessageWindow(Queue);
     }
@@ -117,7 +122,7 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
     {
         var result = PInvoke.DefSubclassProc(hwnd, msg, wParam, lParam);
 
-        // An exception escaping a native callback would crash the process
+        // An exception ends the process, as it does on any other thread
         try
         {
             if (msg == PInvoke.WM_GETMINMAXINFO)
@@ -130,9 +135,10 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
                 OnWindowPosChanged(hwnd, ((WINDOWPOS*)lParam.Value)->flags);
             }
         }
-        catch (Exception e)
+        catch (Exception e) when (IsBoxOnMainThread)
         {
-            Log.Error(nameof(WindowsPlatform), $"Failed to handle window message {msg}: {e}");
+            // It would take away the box of the error before
+            Log.Error(nameof(WindowsPlatform), $"Failed to handle window message {msg} while an error box is open: {e}");
         }
 
         return result;
@@ -168,10 +174,48 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
     }
 
     /// <summary>Waits until the requested frame was presented. A busy UI thread holds the main thread only for a moment.</summary>
-    internal static void WaitForFrame(PlatformWindow window)
+    internal static void WaitForFrame(PlatformWindow window) => WaitWithoutMessages(window.FramePresented, FrameTimeout);
+
+    protected override void WaitWithoutMessages(Task task) => WaitWithoutMessages(((IAsyncResult)task).AsyncWaitHandle, PInvoke.INFINITE);
+
+    private static void WaitWithoutMessages(WaitHandle handle, uint milliseconds)
     {
         // WaitOne would handle window messages meanwhile, such as the next size, and lose others, such as Alt+F4
-        PInvoke.WaitForSingleObject((HANDLE)window.FramePresented.SafeWaitHandle.DangerousGetHandle(), FrameTimeout);
+        PInvoke.WaitForSingleObject((HANDLE)handle.SafeWaitHandle.DangerousGetHandle(), milliseconds);
+        GC.KeepAlive(handle);
+    }
+
+    protected override string? TrySetClipboardText(string text)
+    {
+        // SDL could not copy the error of a start in which it fails
+        if (!PInvoke.OpenClipboard(MessageWindow.Handle))
+        {
+            return Marshal.GetLastPInvokeErrorMessage();
+        }
+
+        try
+        {
+            PInvoke.EmptyClipboard();
+
+            var terminated = text + '\0';
+            var memory = PInvoke.GlobalAlloc(GLOBAL_ALLOC_FLAGS.GMEM_MOVEABLE, (nuint)(terminated.Length * sizeof(char)));
+            terminated.CopyTo(new Span<char>(PInvoke.GlobalLock(memory), terminated.Length));
+            PInvoke.GlobalUnlock(memory);
+
+            // Windows owns the memory from here on, unless this fails
+            if (PInvoke.SetClipboardData((uint)CLIPBOARD_FORMAT.CF_UNICODETEXT, (HANDLE)memory.Value).IsNull)
+            {
+                var error = Marshal.GetLastPInvokeErrorMessage();
+                PInvoke.GlobalFree(memory);
+                return error;
+            }
+
+            return null;
+        }
+        finally
+        {
+            PInvoke.CloseClipboard();
+        }
     }
 
     public override void Dispose()
