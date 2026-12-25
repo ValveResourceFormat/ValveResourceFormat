@@ -46,10 +46,9 @@ public sealed class CollisionGroup
     /// <summary>Gets whether to pass through untagged geometry.</summary>
     public bool OnlyTagged { get; init; }
 
-#pragma warning disable CA1065, CA2225 // Only here so that code passing a name still compiles
+#pragma warning disable CA1065, CA2225 // An unknown name throws, and there is no named alternative
     /// <summary>Gets a built-in group by name.</summary>
     /// <param name="name">The name of the group.</param>
-    [Obsolete("Use CollisionGroup.Player and the other groups.")]
     public static implicit operator CollisionGroup(string name) => name switch
     {
         "default" => Default,

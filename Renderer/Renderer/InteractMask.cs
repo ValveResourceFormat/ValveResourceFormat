@@ -3,7 +3,7 @@ namespace ValveResourceFormat.Renderer;
 /// <summary>The interaction tags of a shape, with a bit for each tag.</summary>
 internal readonly record struct InteractMask(ulong As, ulong Exclude)
 {
-    // As many as CS2 has interaction layers. Tags past the last bit share it
+    // One bit each in a ulong. Tags past the last bit share it
     private const int MaxTags = 64;
     private const ulong Untagged = 1;
 

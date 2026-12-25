@@ -2326,7 +2326,7 @@ public class PlayerMovement : IPlayerController
     private Rubikon.TraceResult TraceBBoxRaw(Vector3 from, Vector3 to, Vector3 halfExtents, bool detectStartSolid)
     {
         var result = Physics != null
-            ? Physics.TraceAABB(from, to, halfExtents, CollisionGroup.Player, detectStartSolid)
+            ? Physics.TraceAABB(from, to, halfExtents, "player", detectStartSolid)
             : TraceInfiniteGroundPlane(from, to, halfExtents, detectStartSolid);
 
         foreach (var plane in DebugCollisionPlanes)
