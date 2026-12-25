@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using ValveResourceFormat.IO;
+using ValveResourceFormat.Renderer.Entities;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
 
@@ -454,14 +455,15 @@ public sealed class SoundEventPlayer : IDisposable
     /// <param name="channel">Optional channel name (e.g. "player"). Playing on a channel stops whatever was playing on that channel before.</param>
     /// <param name="volume">Optional programmatic volume, replacing the definition's volume property.</param>
     /// <param name="volumeScale">Multiplier applied on top of whatever volume the event ends up at, and to its children.</param>
+    /// <param name="emitter">The entity that makes the sound, which it follows and blocks repeats of when the event asks for it.</param>
     /// <returns>
     /// The playing instance, or null when the event is unknown, its type is unsupported, or it produced
     /// nothing (empty track list, dropped by its limiter). Instances return to their definition's pool
     /// once stopped; code that keeps a reference past this frame should wrap it in a
-    /// <see cref="SoundHandle"/>, which <see cref="Sound.Play"/> does.
+    /// <see cref="SoundHandle"/>, which <see cref="Sound"/> does.
     /// </returns>
     public SoundEvent? Play(string soundEventName, Vector3? position = null, string? channel = null, float? volume = null,
-        float volumeScale = 1f)
+        float volumeScale = 1f, BaseEntity? emitter = null)
     {
         ApplyLoadedBanks();
 
@@ -472,7 +474,7 @@ public sealed class SoundEventPlayer : IDisposable
             return null;
         }
 
-        if (IsBlocked(definition))
+        if (IsBlocked(definition, emitter))
         {
             return null;
         }
@@ -491,6 +493,7 @@ public sealed class SoundEventPlayer : IDisposable
 
         soundEvent.PlaybackId = ++nextPlaybackId;
         soundEvent.Position = position;
+        soundEvent.Emitter = emitter;
         soundEvent.VolumeOverride = volume;
         soundEvent.VolumeScale = volumeScale;
 
@@ -613,8 +616,11 @@ public sealed class SoundEventPlayer : IDisposable
         ReturnToPool(soundEvent);
     }
 
-    /// <summary>Implements "block_matching_events": the same event cannot be played again within its "block_duration".</summary>
-    private static bool IsBlocked(SoundEventDefinition definition)
+    /// <summary>
+    /// Implements "block_matching_events": the same event cannot be played again within its "block_duration",
+    /// or not by the same entity with "block_match_entity".
+    /// </summary>
+    private static bool IsBlocked(SoundEventDefinition definition, BaseEntity? emitter)
     {
         if (!definition.BlockMatchingEvents || definition.BlockDuration <= 0f)
         {
@@ -623,13 +629,19 @@ public sealed class SoundEventPlayer : IDisposable
 
         var now = Stopwatch.GetTimestamp();
 
-        if (definition.LastPlayedTimestamp != 0
-            && (now - definition.LastPlayedTimestamp) < (double)definition.BlockDuration * Stopwatch.Frequency)
+        ref var lastPlayed = ref definition.LastPlayedTimestamp;
+
+        if (definition.BlockMatchEntity && emitter != null)
+        {
+            lastPlayed = ref (definition.LastPlayedByEntity ??= []).GetOrCreateValue(emitter).Value;
+        }
+
+        if (lastPlayed != 0 && (now - lastPlayed) < (double)definition.BlockDuration * Stopwatch.Frequency)
         {
             return true;
         }
 
-        definition.LastPlayedTimestamp = now;
+        lastPlayed = now;
         return false;
     }
 

@@ -1,11 +1,12 @@
 using ValveResourceFormat.Renderer.Audio;
+using ValveResourceFormat.Renderer.Entities;
 
 namespace ValveResourceFormat.Renderer;
 
 /// <summary>
 /// Static entry point for sound event playback; safe to call when no <see cref="SoundEventPlayer"/> exists.
 /// </summary>
-internal static class Sound
+public static class Sound
 {
     /// <summary>Gets the active sound event player. Set when constructed, cleared when disposed.</summary>
     public static SoundEventPlayer? Player { get; internal set; }
@@ -20,6 +21,21 @@ internal static class Sound
     /// <returns>A handle to this play, or an inert one when no player exists or the event could not be played.</returns>
     public static SoundHandle Play(string soundEventName, Vector3? position = null, string? channel = null, float? volume = null)
         => Player?.Play(soundEventName, position, channel, volume) is { } soundEvent ? new SoundHandle(soundEvent) : default;
+
+    /// <summary>
+    /// Plays a sound event at an entity. The sound follows the entity unless the event asks to stay where it started, and
+    /// an event that blocks repeats only blocks those of the same entity.
+    /// </summary>
+    /// <param name="soundEventName">Name of the sound event, e.g. "Base.Footstep".</param>
+    /// <param name="emitter">The entity that makes the sound.</param>
+    /// <param name="volume">Optional programmatic volume, replacing the definition's volume property.</param>
+    /// <returns>A handle to this play, or an inert one when no player exists or the event could not be played.</returns>
+    public static SoundHandle Play(string soundEventName, BaseEntity emitter, float? volume = null)
+    {
+        ArgumentNullException.ThrowIfNull(emitter);
+
+        return Player?.Play(soundEventName, emitter.SoundOrigin, volume: volume, emitter: emitter) is { } soundEvent ? new SoundHandle(soundEvent) : default;
+    }
 
     /// <summary>
     /// Stops the sound currently playing on the given channel, if any.

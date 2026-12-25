@@ -407,7 +407,7 @@ public partial class FuncButton : BaseToggle
             case ThinkFunction.Spark:
                 // Only the sound; there is no particle effect for the sparks
                 SetNextThink(EntitySystem.CurrentTime + 0.1f + Random.Shared.NextSingle() * 1.5f);
-                Sound.Play("DoSpark", WorldOrigin);
+                Sound.Play("DoSpark", this);
                 break;
 
             case ThinkFunction.Return:
@@ -507,7 +507,7 @@ public partial class FuncButton : BaseToggle
     {
         if (useSound != null)
         {
-            Sound.Play(useSound, WorldOrigin);
+            Sound.Play(useSound, this);
         }
     }
 
@@ -525,7 +525,7 @@ public partial class FuncButton : BaseToggle
             return;
         }
 
-        Sound.Play(sound, WorldOrigin);
+        Sound.Play(sound, this);
         lockSoundNext = EntitySystem.CurrentTime + LockSoundWait;
     }
 }

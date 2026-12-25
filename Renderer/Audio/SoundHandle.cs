@@ -26,7 +26,10 @@ public readonly struct SoundHandle
     /// <summary>Gets whether the play is currently producing audible samples.</summary>
     public bool Playing => Live is { Playing: true };
 
-    /// <summary>Gets or sets the world position of the sound; null plays it unspatialized.</summary>
+    /// <summary>
+    /// Gets or sets the world position of the sound; null plays it unspatialized. Once set, the sound no longer
+    /// follows the entity that makes it.
+    /// </summary>
     public Vector3? Position
     {
         get => Live?.Position;
@@ -34,6 +37,7 @@ public readonly struct SoundHandle
         {
             if (Live is { } live)
             {
+                live.Emitter = null;
                 live.Position = value;
             }
         }

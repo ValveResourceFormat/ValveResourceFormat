@@ -58,7 +58,7 @@ public sealed partial class PointSoundEvent : BaseEntity
 
         StopSound();
 
-        playing = Sound.Play(SoundName, GetEmitPosition());
+        playing = PlayAtSource(SoundName);
     }
 
     /// <summary>Stops the sound, if it is playing.</summary>
@@ -82,27 +82,20 @@ public sealed partial class PointSoundEvent : BaseEntity
     [EntityInput("StopSound")]
     private void InputStopSound(EntityInputData data) => StopSound();
 
-    // The source entity's attachment or origin, else this entity's position;
-    // null plays flat on the listener (tolocalplayer)
-    private Vector3? GetEmitPosition()
+    // At the source entity or its attachment, else at this entity
+    private SoundHandle PlayAtSource(string soundName)
     {
         if (KeyValues.GetBooleanProperty("tolocalplayer"))
         {
-            return null;
+            return Sound.Play(soundName);
         }
 
         var sourceEntityName = KeyValues.GetStringProperty("sourceentityname");
-
-        if (string.IsNullOrEmpty(sourceEntityName))
-        {
-            return Transform.Translation;
-        }
-
-        var source = EntitySystem.FindByTargetName(sourceEntityName);
+        var source = string.IsNullOrEmpty(sourceEntityName) ? null : EntitySystem.FindByTargetName(sourceEntityName);
 
         if (source == null)
         {
-            return Transform.Translation;
+            return Sound.Play(soundName, this);
         }
 
         var attachmentName = KeyValues.GetStringProperty("sourceentityattachment");
@@ -111,15 +104,10 @@ public sealed partial class PointSoundEvent : BaseEntity
             && source.RootNode is ModelSceneNode sourceModel
             && sourceModel.Attachments.ContainsKey(attachmentName))
         {
-            return sourceModel.GetAttachmentTransform(attachmentName).Translation;
+            return Sound.Play(soundName, sourceModel.GetAttachmentTransform(attachmentName).Translation);
         }
 
         // The offset is relative to the source, and this entity is already placed at the source plus the offset
-        if (KeyValues.GetBooleanProperty("uselocaloffset"))
-        {
-            return Transform.Translation;
-        }
-
-        return source.Transform.Translation;
+        return Sound.Play(soundName, KeyValues.GetBooleanProperty("uselocaloffset") ? this : source);
     }
 }

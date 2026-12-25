@@ -263,9 +263,6 @@ public partial class FuncTrackTrain : BaseModelEntity
         {
             base.PhysicsSimulate(tickInterval);
         }
-
-        // The move sound travels with the train
-        moveSound.Position = WorldOrigin;
     }
 
     /// <inheritdoc/>
@@ -780,12 +777,12 @@ public partial class FuncTrackTrain : BaseModelEntity
             // Without a move sound nothing counts as started, so the start sound plays on every update
             if (soundStart != null)
             {
-                Sound.Play(soundStart, WorldOrigin);
+                Sound.Play(soundStart, this);
             }
 
             if (soundMove != null)
             {
-                moveSound = Sound.Play(soundMove, WorldOrigin);
+                moveSound = Sound.Play(soundMove, this);
                 isMoveSoundStarted = true;
             }
         }
@@ -796,7 +793,7 @@ public partial class FuncTrackTrain : BaseModelEntity
                 return;
             }
 
-            Sound.Play(soundMovePing, WorldOrigin);
+            Sound.Play(soundMovePing, this);
         }
 
         nextMoveSoundTime = now + (moveSoundMinDuration - moveSoundMaxDuration) * speedFraction + moveSoundMaxDuration;
@@ -810,7 +807,7 @@ public partial class FuncTrackTrain : BaseModelEntity
 
             if (soundStop != null)
             {
-                Sound.Play(soundStop, WorldOrigin);
+                Sound.Play(soundStop, this);
             }
         }
 
