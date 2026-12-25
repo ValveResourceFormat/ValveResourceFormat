@@ -1879,7 +1879,7 @@ public class PlayerMovement : IPlayerController
         var probe = HullHalfExtents - new Vector3(StuckProbeShrink);
 
         return TraceBBoxRaw(center, center + Vector3.UnitZ, probe, detectStartSolid: true).StartSolid
-            || Input.EntitySystem?.OverlapsSolidEntity(center, probe, CollisionGroup.Player) == true;
+            || Input.EntitySystem?.OverlapsSolidEntity(center, probe) == true;
     }
 
     /// <summary>

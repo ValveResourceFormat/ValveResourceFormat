@@ -26,7 +26,8 @@ public sealed class CollisionGroup
 
     internal static CollisionGroup Everything { get; } = new("everything") { collidesWithAll = true };
 
-    private readonly string[] tags;
+    private readonly ulong name;
+    private readonly ulong tags;
     private bool collidesWithAll;
 
     /// <summary>Creates a group.</summary>
@@ -35,46 +36,28 @@ public sealed class CollisionGroup
     public CollisionGroup(string name, params string[] tags)
     {
         Name = name;
-        this.tags = tags;
+        this.name = InteractMask.GetBits([name]);
+        this.tags = InteractMask.GetBits(tags);
     }
 
     /// <summary>Gets the name that shapes can exclude.</summary>
     public string Name { get; }
 
-    /// <summary>Gets the hashes of surface properties to pass through.</summary>
-    public IReadOnlySet<uint>? IgnoredSurfaces { get; init; }
-
     /// <summary>Gets whether to pass through untagged geometry.</summary>
     public bool OnlyTagged { get; init; }
 
-    internal bool Ignores(uint surfacePropertyHash) => IgnoredSurfaces != null && IgnoredSurfaces.Contains(surfacePropertyHash);
-
-    internal bool Collides(string[] interactAs, string[] interactExclude)
+    internal bool Collides(InteractMask shape)
     {
         if (collidesWithAll)
         {
             return true;
         }
 
-        if (interactExclude.AsSpan().Contains(Name))
+        if ((shape.Exclude & name) != 0)
         {
             return false;
         }
 
-        // Older assets tag plain solid geometry CONTENTS_SOLID, which counts as untagged
-        if (!OnlyTagged && (interactAs.Length == 0 || interactAs.AsSpan().Contains("CONTENTS_SOLID")))
-        {
-            return true;
-        }
-
-        foreach (var tag in tags)
-        {
-            if (interactAs.AsSpan().Contains(tag))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return (shape.As & tags) != 0 || (shape.IsUntagged && !OnlyTagged);
     }
 }

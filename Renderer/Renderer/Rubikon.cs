@@ -39,6 +39,8 @@ public class Rubikon
         Node[] PhysicsTree
     )
     {
+        internal InteractMask InteractMask { get; } = new(InteractAs, InteractExclude);
+
         /// <summary>Gets the hash of the surface property shared by triangles without their own.</summary>
         public uint SurfacePropertyHash { get; init; }
 
@@ -70,6 +72,8 @@ public class Rubikon
         Hull.Plane[] Planes
     )
     {
+        internal InteractMask InteractMask { get; } = new(InteractAs, InteractExclude);
+
         /// <summary>Gets the hash of the surface property of the hull.</summary>
         public uint SurfacePropertyHash { get; init; }
     }
@@ -84,7 +88,10 @@ public class Rubikon
         int MeshBaseIndex,
         PhysicsHullData[] Hulls,
         PhysicsMeshData[] Meshes
-    );
+    )
+    {
+        internal InteractMask InteractMask { get; } = new(InteractAs, InteractExclude);
+    }
 
     /// <summary>Gets the compound collision shapes, queried before the root shapes.</summary>
     public PhysicsCompoundData[] Compounds { get; }
@@ -309,11 +316,6 @@ public class Rubikon
         /// <summary>Gets the ray end position.</summary>
         public readonly Vector3 EndPosition => Origin + Direction * Length;
 
-        /// <summary>Gets the hashes of surface properties to pass through.</summary>
-        internal IReadOnlySet<uint>? IgnoredSurfaces { get; init; }
-
-        internal readonly bool Ignores(uint surfacePropertyHash) => IgnoredSurfaces != null && IgnoredSurfaces.Contains(surfacePropertyHash);
-
         /// <summary>Initializes a new ray trace context from start and end positions.</summary>
         /// <param name="start">Ray start position.</param>
         /// <param name="end">Ray end position.</param>
@@ -346,11 +348,11 @@ public class Rubikon
             return closestHit;
         }
 
-        RayTraceContext ray = new(from, to) { IgnoredSurfaces = group.IgnoredSurfaces };
+        RayTraceContext ray = new(from, to);
 
         foreach (var compound in Compounds)
         {
-            if (!group.Collides(compound.InteractAs, compound.InteractExclude))
+            if (!group.Collides(compound.InteractMask))
             {
                 continue;
             }
@@ -362,7 +364,7 @@ public class Rubikon
 
         foreach (var mesh in Meshes)
         {
-            if (!group.Collides(mesh.InteractAs, mesh.InteractExclude))
+            if (!group.Collides(mesh.InteractMask))
             {
                 continue;
             }
@@ -422,11 +424,6 @@ public class Rubikon
         /// <summary>Gets the total sweep length.</summary>
         public float Length => Ray.Length;
 
-        /// <summary>Gets the hashes of surface properties to pass through.</summary>
-        internal IReadOnlySet<uint>? IgnoredSurfaces { get; init; }
-
-        internal bool Ignores(uint surfacePropertyHash) => IgnoredSurfaces != null && IgnoredSurfaces.Contains(surfacePropertyHash);
-
         /// <summary>Initializes a new AABB trace context from start/end positions and box half-extents.</summary>
         /// <param name="start">Sweep start position.</param>
         /// <param name="end">Sweep end position.</param>
@@ -471,11 +468,11 @@ public class Rubikon
 
         var options = (detectStartSolid ? TraceOptions.DetectStartSolid : TraceOptions.None)
             | (computeContactPoint ? TraceOptions.ComputeContactPoint : TraceOptions.None);
-        var trace = new AABBTraceContext(from, to, halfExtents, options) { IgnoredSurfaces = group.IgnoredSurfaces };
+        var trace = new AABBTraceContext(from, to, halfExtents, options);
 
         foreach (var compound in Compounds)
         {
-            if (!group.Collides(compound.InteractAs, compound.InteractExclude))
+            if (!group.Collides(compound.InteractMask))
             {
                 continue;
             }
@@ -492,7 +489,7 @@ public class Rubikon
 
         foreach (var mesh in Meshes)
         {
-            if (!group.Collides(mesh.InteractAs, mesh.InteractExclude))
+            if (!group.Collides(mesh.InteractMask))
             {
                 continue;
             }
@@ -556,12 +553,12 @@ public class Rubikon
     {
         foreach (var mesh in Meshes)
         {
-            if (!group.Collides(mesh.InteractAs, mesh.InteractExclude))
+            if (!group.Collides(mesh.InteractMask))
             {
                 continue;
             }
 
-            var meshQuery = new OverlapMeshQuery(center, halfExtents, group, mesh);
+            var meshQuery = new OverlapMeshQuery(center, halfExtents, mesh);
             TraverseBvh(mesh.PhysicsTree, ref meshQuery);
 
             if (meshQuery.Overlaps)
@@ -680,7 +677,7 @@ public class Rubikon
         }
     }
 
-    private struct OverlapMeshQuery(Vector3 center, Vector3 halfExtents, CollisionGroup group, PhysicsMeshData mesh) : IBvhQuery
+    private struct OverlapMeshQuery(Vector3 center, Vector3 halfExtents, PhysicsMeshData mesh) : IBvhQuery
     {
         public bool Overlaps;
 
@@ -692,11 +689,6 @@ public class Rubikon
         {
             for (var i = start; i < start + count; i++)
             {
-                if (group.Ignores(mesh.GetSurfacePropertyHash(i)))
-                {
-                    continue;
-                }
-
                 var triangle = mesh.Triangles[i];
                 var v0 = mesh.VertexPositions[triangle.X];
                 var v1 = mesh.VertexPositions[triangle.Y];
@@ -727,12 +719,12 @@ public class Rubikon
             {
                 var hull = hulls[hullIndices[i]];
 
-                if (!group.Collides(hull.InteractAs, hull.InteractExclude))
+                if (!group.Collides(hull.InteractMask))
                 {
                     continue;
                 }
 
-                if (!group.Ignores(hull.SurfacePropertyHash) && HullVolumeOverlapsBox(hull, center, halfExtents))
+                if (HullVolumeOverlapsBox(hull, center, halfExtents))
                 {
                     Overlaps = true;
                     return true;
@@ -867,12 +859,12 @@ public class Rubikon
     {
         foreach (var compound in Compounds)
         {
-            if (!group.Collides(compound.InteractAs, compound.InteractExclude))
+            if (!group.Collides(compound.InteractMask))
             {
                 continue;
             }
 
-            var query = new CompoundOverlapQuery(center, halfExtents, group, compound, includeMeshes);
+            var query = new CompoundOverlapQuery(center, halfExtents, compound, includeMeshes);
             TraverseCompound(compound.Tree, ref query);
 
             if (query.Overlaps)
@@ -884,7 +876,7 @@ public class Rubikon
         return false;
     }
 
-    private struct CompoundOverlapQuery(Vector3 center, Vector3 halfExtents, CollisionGroup group, PhysicsCompoundData compound, bool includeMeshes) : ICompoundQuery
+    private struct CompoundOverlapQuery(Vector3 center, Vector3 halfExtents, PhysicsCompoundData compound, bool includeMeshes) : ICompoundQuery
     {
         public bool Overlaps;
 
@@ -899,7 +891,7 @@ public class Rubikon
                 if (includeMeshes)
                 {
                     var mesh = compound.Meshes[childId - compound.MeshBaseIndex];
-                    var meshQuery = new OverlapMeshQuery(center, halfExtents, group, mesh);
+                    var meshQuery = new OverlapMeshQuery(center, halfExtents, mesh);
                     TraverseBvh(mesh.PhysicsTree, ref meshQuery);
                     Overlaps = meshQuery.Overlaps;
                 }
@@ -907,7 +899,7 @@ public class Rubikon
             else if (childId >= compound.HullBaseIndex)
             {
                 var hull = compound.Hulls[childId - compound.HullBaseIndex];
-                Overlaps = !group.Ignores(hull.SurfacePropertyHash) && HullVolumeOverlapsBox(hull, center, halfExtents);
+                Overlaps = HullVolumeOverlapsBox(hull, center, halfExtents);
             }
 
             return Overlaps;
@@ -1050,11 +1042,6 @@ public class Rubikon
 
     private static void RayIntersectsWithHull(in RayTraceContext ray, PhysicsHullData hull, ref TraceResult closestHit)
     {
-        if (ray.Ignores(hull.SurfacePropertyHash))
-        {
-            return;
-        }
-
         // Skip hulls that cannot contain a hit closer than the best one found so far
         if (!RayIntersectsAABB(ray, hull.Min, hull.Max, out var entryDistance) || entryDistance > closestHit.Distance)
         {
@@ -1077,11 +1064,6 @@ public class Rubikon
 
     private static void AABBTraceHull(in AABBTraceContext trace, PhysicsHullData hull, ref TraceResult closestHit)
     {
-        if (trace.Ignores(hull.SurfacePropertyHash))
-        {
-            return;
-        }
-
         // Expand hull AABB by trace half extents for conservative culling, and skip
         // hulls that cannot contain a hit closer than the best one found so far
         if (!RayIntersectsAABB(trace.Ray, hull.Min - trace.HalfExtents, hull.Max + trace.HalfExtents, out var entryDistance) || entryDistance > closestHit.Distance)
@@ -1139,7 +1121,7 @@ public class Rubikon
             {
                 var hull = hulls[hullIndices[i]];
 
-                if (!group.Collides(hull.InteractAs, hull.InteractExclude))
+                if (!group.Collides(hull.InteractMask))
                 {
                     continue;
                 }
@@ -1173,7 +1155,7 @@ public class Rubikon
             {
                 var hull = hulls[hullIndices[i]];
 
-                if (!group.Collides(hull.InteractAs, hull.InteractExclude))
+                if (!group.Collides(hull.InteractMask))
                 {
                     continue;
                 }
@@ -1207,11 +1189,6 @@ public class Rubikon
         {
             for (var i = start; i < start + count; i++)
             {
-                if (ray.Ignores(mesh.GetSurfacePropertyHash(i)))
-                {
-                    continue;
-                }
-
                 var triangle = mesh.Triangles[i];
                 var v0 = mesh.VertexPositions[triangle.X];
                 var v1 = mesh.VertexPositions[triangle.Y];
@@ -1329,11 +1306,6 @@ public class Rubikon
         {
             for (var i = start; i < start + count; i++)
             {
-                if (trace.Ignores(mesh.GetSurfacePropertyHash(i)))
-                {
-                    continue;
-                }
-
                 var triangle = mesh.Triangles[i];
                 var v0 = mesh.VertexPositions[triangle.X];
                 var v1 = mesh.VertexPositions[triangle.Y];

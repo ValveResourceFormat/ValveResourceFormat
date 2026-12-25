@@ -44,7 +44,7 @@ public sealed class PhysicsWorld
     public float? GroundPlane { get; set; }
 
     private float? GetGroundPlane(CollisionGroup group)
-        => group.Collides([], []) ? GroundPlane : null;
+        => group.Collides(default) ? GroundPlane : null;
 
     /// <summary>Adds a shape, placed by a rigid transform.</summary>
     /// <param name="owner">The scene of the spawn group the shape belongs to, for <see cref="Remove"/>.</param>

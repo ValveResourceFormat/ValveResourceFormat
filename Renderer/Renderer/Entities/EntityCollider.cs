@@ -137,17 +137,14 @@ public sealed class EntityCollider
     }
 
     /// <summary>Tests a resting axis-aligned box against this shape's solid volume, containment included.</summary>
-    /// <param name="center">Center of the box.</param>
-    /// <param name="halfExtents">Half-extents of the box.</param>
-    /// <param name="group">What to collide with.</param>
-    public bool OverlapsVolume(Vector3 center, Vector3 halfExtents, CollisionGroup group)
+    public bool OverlapsVolume(Vector3 center, Vector3 halfExtents)
     {
         if (IsEmpty || !WorldBounds.Intersects(new AABB(center - halfExtents, center + halfExtents)))
         {
             return false;
         }
 
-        return Shape.IntersectsAABB(Vector3.Transform(center, inverseTransform), halfExtents, group);
+        return Shape.IntersectsAABB(Vector3.Transform(center, inverseTransform), halfExtents, CollisionGroup.Player);
     }
 
     /// <summary>Tests whether a world-space point is inside this shape's solid volume.</summary>
