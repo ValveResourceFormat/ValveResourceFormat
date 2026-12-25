@@ -229,7 +229,7 @@ public class ViewmodelSceneNode : ModelSceneNode
             var sweepTo = to - forward * radius;
             var halfExtents = new Vector3(radius);
 
-            var sweep = input.PhysicsWorld?.TraceAABB(from, sweepTo, halfExtents, string.Empty, computeContactPoint: true)
+            var sweep = input.PhysicsWorld?.TraceAABB(from, sweepTo, halfExtents, CollisionGroup.Everything, computeContactPoint: true)
                 ?? new Rubikon.TraceResult();
 
             input.EntitySystem?.TraceAABB(from, sweepTo, halfExtents, detectStartSolid: false, ref sweep);
@@ -345,10 +345,12 @@ public class ViewmodelSceneNode : ModelSceneNode
     }
 
     // Brush and prop entities carry their own colliders, which move with them, so the world alone misses doors
-    internal static Rubikon.TraceResult TraceWorldAndEntities(UserInput input, Vector3 from, Vector3 to, string collisionName = Rubikon.DecalGeometry)
+    internal static Rubikon.TraceResult TraceWorldAndEntities(UserInput input, Vector3 from, Vector3 to, CollisionGroup? group = null)
     {
-        var trace = input.PhysicsWorld?.TraceRay(from, to, collisionName) ?? new Rubikon.TraceResult();
-        input.EntitySystem?.TraceRay(from, to, collisionName, ref trace);
+        group ??= CollisionGroup.Decal;
+
+        var trace = input.PhysicsWorld?.TraceRay(from, to, group) ?? new Rubikon.TraceResult();
+        input.EntitySystem?.TraceRay(from, to, group, ref trace);
 
         return trace;
     }

@@ -40,7 +40,7 @@ namespace ValveResourceFormat.Renderer
 
                 // Sweep the hull down a bit and mark the ground contact point
                 var hullCenter = feet + new Vector3(0f, 0f, halfExtents.Z);
-                var groundTrace = physics.TraceAABB(hullCenter, hullCenter - Vector3.UnitZ * 2f, halfExtents, "player", computeContactPoint: true);
+                var groundTrace = physics.TraceAABB(hullCenter, hullCenter - Vector3.UnitZ * 2f, halfExtents, CollisionGroup.Player, computeContactPoint: true);
 
                 if (groundTrace.Hit)
                 {
@@ -51,7 +51,7 @@ namespace ValveResourceFormat.Renderer
             // Sweep a 16x16x16 box from the camera and mark where it ends up
             var from = camera.Location;
             var to = from + camera.Forward * CameraTraceRange;
-            var trace = physics.TraceAABB(from, to, CameraTraceHalfExtents, "player", computeContactPoint: true);
+            var trace = physics.TraceAABB(from, to, CameraTraceHalfExtents, CollisionGroup.Player, computeContactPoint: true);
 
             var end = trace.Hit ? trace.HitPosition : to;
             var endColor = trace.Hit ? new Color32(1f, 1f, 1f, 1f) : new Color32(1f, 0.25f, 0.25f, 1f);

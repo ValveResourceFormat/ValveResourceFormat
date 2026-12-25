@@ -138,7 +138,7 @@ namespace ValveResourceFormat.Renderer.Utils
                 var candidate = center + direction * distance;
                 var eye = center + direction * eyeOffset;
 
-                var trace = physics.TraceAABB(eye, candidate, halfExtents, Rubikon.DefaultGeometry, detectStartSolid: true);
+                var trace = physics.TraceAABB(eye, candidate, halfExtents, CollisionGroup.Default, detectStartSolid: true);
 
                 if (trace.StartSolid)
                 {
@@ -165,7 +165,7 @@ namespace ValveResourceFormat.Renderer.Utils
 
                 // Last resort for a target that cannot be seen from any angle: a spot that is at
                 // least not inside the map.
-                if (!foundFree && !physics.IntersectsAABB(candidate, halfExtents, Rubikon.DefaultGeometry))
+                if (!foundFree && !physics.IntersectsAABB(candidate, halfExtents, CollisionGroup.Default))
                 {
                     firstFree = candidate;
                     foundFree = true;

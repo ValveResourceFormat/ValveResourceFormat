@@ -96,7 +96,7 @@ public sealed class EntityCollider
         var localFrom = Vector3.Transform(from, inverseTransform);
         var localTo = Vector3.Transform(to, inverseTransform);
 
-        var result = Shape.TraceAABB(localFrom, localTo, halfExtents, "player", detectStartSolid);
+        var result = Shape.TraceAABB(localFrom, localTo, halfExtents, CollisionGroup.Player, detectStartSolid);
 
         if (!result.Hit)
         {
@@ -114,16 +114,16 @@ public sealed class EntityCollider
     /// <summary>Traces a ray against this shape, for point queries such as the player's reach test.</summary>
     /// <param name="from">Ray start in world space.</param>
     /// <param name="to">Ray end in world space.</param>
-    /// <param name="collisionName">Collision interaction name used to filter shapes.</param>
+    /// <param name="group">What to collide with.</param>
     /// <returns>The hit, in world space.</returns>
-    public Rubikon.TraceResult TraceRay(Vector3 from, Vector3 to, string collisionName)
+    public Rubikon.TraceResult TraceRay(Vector3 from, Vector3 to, CollisionGroup group)
     {
         if (IsEmpty || !MightHit(from, to, Vector3.Zero))
         {
             return new Rubikon.TraceResult();
         }
 
-        var result = Shape.TraceRay(Vector3.Transform(from, inverseTransform), Vector3.Transform(to, inverseTransform), collisionName);
+        var result = Shape.TraceRay(Vector3.Transform(from, inverseTransform), Vector3.Transform(to, inverseTransform), group);
 
         if (!result.Hit)
         {
@@ -137,14 +137,17 @@ public sealed class EntityCollider
     }
 
     /// <summary>Tests a resting axis-aligned box against this shape's solid volume, containment included.</summary>
-    public bool OverlapsVolume(Vector3 center, Vector3 halfExtents)
+    /// <param name="center">Center of the box.</param>
+    /// <param name="halfExtents">Half-extents of the box.</param>
+    /// <param name="group">What to collide with, or <see langword="null"/> for <see cref="CollisionGroup.Player"/>.</param>
+    public bool OverlapsVolume(Vector3 center, Vector3 halfExtents, CollisionGroup? group = null)
     {
         if (IsEmpty || !WorldBounds.Intersects(new AABB(center - halfExtents, center + halfExtents)))
         {
             return false;
         }
 
-        return Shape.IntersectsAABB(Vector3.Transform(center, inverseTransform), halfExtents, "player");
+        return Shape.IntersectsAABB(Vector3.Transform(center, inverseTransform), halfExtents, group ?? CollisionGroup.Player);
     }
 
     /// <summary>Tests whether a world-space point is inside this shape's solid volume.</summary>
