@@ -24,6 +24,18 @@ public static class Log
     private static readonly Lock LinesLock = new();
     private static readonly List<Line> Lines = [];
 
+    /// <summary>How many lines there are, which is the number of the next one.</summary>
+    public static int Count
+    {
+        get
+        {
+            lock (LinesLock)
+            {
+                return Lines.Count;
+            }
+        }
+    }
+
     public static void Debug(string component, string message)
     {
         Add(Category.DEBUG, component, message);

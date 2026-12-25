@@ -1,0 +1,152 @@
+#if DEBUG
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
+using Source2Viewer.Main;
+using Source2Viewer.UI.Base;
+
+namespace Source2Viewer.Mcp;
+
+/// <summary>Tools for the application and its log.</summary>
+internal sealed class AppTools(App app)
+{
+    /// <summary>How many of the newest log lines an agent can read.</summary>
+    private const int LogCapacity = 20_000;
+
+    private static readonly TimeSpan StatusTimeout = TimeSpan.FromSeconds(2);
+
+    private readonly long StartedAt = Stopwatch.GetTimestamp();
+
+    [Tool("Return the viewer status. Answers while another call runs. 'ui_busy' is there when the UI thread is busy.", Concurrent = true)]
+    private async Task<object> GetStatus(CancellationToken cancellationToken = default)
+    {
+        string? busy = null;
+
+        try
+        {
+            await app.OnUi(static () => true, cancellationToken, StatusTimeout).ConfigureAwait(false);
+        }
+        catch (ToolException e)
+        {
+            busy = e.Message;
+        }
+
+        return new
+        {
+            Pid = Environment.ProcessId,
+            Version = Program.ProductVersion,
+            UptimeSeconds = (int)Stopwatch.GetElapsedTime(StartedAt).TotalSeconds,
+            UiBusy = busy,
+        };
+    }
+
+    [Tool("Close the viewer. Do this before a rebuild, because a running viewer locks the build output.")]
+    private object Quit()
+    {
+        // Answer first, so the caller gets a reply rather than a dropped connection
+        Task.Delay(250).ContinueWith(_ => app.UiQueue.Post(_ => app.Close(), null), TaskScheduler.Default);
+
+        return new { Closing = true };
+    }
+
+    [Tool("Read the viewer log, oldest first. Each line is 'time L [component] message', where L is the first letter of the level. Repeats collapse into the last one with an (xN) count. Pass 'cursor' as 'since' to read only newer lines. 'dropped' counts the lines after 'since' that are too old to keep.", Concurrent = true)]
+    private static object GetLog(
+        [Description("Cursor from an earlier call.")] long since = 0,
+        [Description("Lowest level to include.")] Log.Category level = Log.Category.WARN,
+        [Description("Case insensitive regular expression that '[component] message' must match.")] string? include = null,
+        [Description("Case insensitive regular expression for lines to omit.")] string? exclude = null,
+        [Description("Maximum lines. Keeps the newest.")][Range(1, int.MaxValue)] int limit = 200)
+    {
+        var includePattern = Pattern(include, nameof(include));
+        var excludePattern = Pattern(exclude, nameof(exclude));
+
+        var cursor = Log.Count;
+        var firstNew = (int)Math.Clamp(since, 0, cursor);
+        var firstKept = Math.Max(firstNew, cursor - LogCapacity);
+        var dropped = firstKept - firstNew;
+        var matching = new List<Log.Line>();
+
+        // Lines logged since the cursor was read are for the next call
+        foreach (var line in Log.ReadFrom(firstKept).AsSpan(0, cursor - firstKept))
+        {
+            if (line.Category < level)
+            {
+                continue;
+            }
+
+            if (includePattern != null || excludePattern != null)
+            {
+                var text = $"[{line.Component}] {line.Message}";
+
+                if (includePattern != null && !includePattern.IsMatch(text))
+                {
+                    continue;
+                }
+
+                if (excludePattern != null && excludePattern.IsMatch(text))
+                {
+                    continue;
+                }
+            }
+
+            matching.Add(line);
+        }
+
+        var counts = matching.CountBy(line => (line.Category, line.Component, line.Message)).ToDictionary();
+
+        // Each line stands at its last repeat, so one that keeps coming back stays among the newest
+        var lines = new List<string>();
+        var written = new HashSet<(Log.Category, string, string)>();
+
+        for (var i = matching.Count - 1; i >= 0; i--)
+        {
+            var line = matching[i];
+            var key = (line.Category, line.Component, line.Message);
+
+            if (!written.Add(key))
+            {
+                continue;
+            }
+
+            var text = string.Create(CultureInfo.InvariantCulture, $"{line.Time:HH:mm:ss.fff} {"DIWE"[(int)line.Category]} [{line.Component}] {line.Message}");
+            var count = counts[key];
+            lines.Add(count > 1 ? $"{text} (x{count})" : text);
+        }
+
+        lines.Reverse();
+
+        return new
+        {
+            Cursor = cursor,
+            Lines = lines.Count > limit ? lines[^limit..] : lines,
+            Omitted = lines.Count > limit ? lines.Count - limit : (int?)null,
+            Dropped = dropped > 0 ? dropped : (int?)null,
+        };
+    }
+
+    /// <summary>A case insensitive regular expression, or null for no pattern.</summary>
+    /// <param name="pattern">Text of the expression.</param>
+    /// <param name="argument">The argument the pattern came from, for the error.</param>
+    private static Regex? Pattern(string? pattern, string argument)
+    {
+        if (pattern == null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        }
+        catch (RegexParseException e)
+        {
+            throw new ArgumentException($"'{argument}' is a regular expression, not a wildcard. {e.Message}");
+        }
+    }
+}
+#endif

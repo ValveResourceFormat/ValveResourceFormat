@@ -93,6 +93,9 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         return window;
     }
 
+    /// <summary>Windows that show from now on leave the focus where it is.</summary>
+    protected static void ShowWindowsWithoutFocus() => SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0"u8);
+
     /// <summary>The window handle of Windows, or 0 on other systems.</summary>
     protected static nint GetSystemHandle(PlatformWindow window)
         => SDL_GetPointerProperty(SDL_GetWindowProperties((SDL_Window*)window.Handle), SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0);

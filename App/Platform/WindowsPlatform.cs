@@ -40,7 +40,8 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
     /// <param name="title">Text of its title bar.</param>
     /// <param name="size">First size at 100% scale, frame included.</param>
     /// <param name="minimumSize">Smallest size at 100% scale, frame included.</param>
-    public PlatformWindow CreateMainWindow(string title, Size size, Size minimumSize)
+    /// <param name="isAutomated">Fills the primary monitor instead, and shows behind all other windows without the focus.</param>
+    public PlatformWindow CreateMainWindow(string title, Size size, Size minimumSize, bool isAutomated)
     {
         var window = CreateHiddenWindow(title);
         var hwnd = (HWND)GetSystemHandle(window);
@@ -53,17 +54,22 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
             throw new InvalidOperationException("Failed to put a window procedure in front of SDL");
         }
 
-        PlaceInCenter(hwnd, size);
+        if (isAutomated)
+        {
+            FillBehindOthers(hwnd);
+        }
+        else
+        {
+            PlaceInCenter(hwnd, size);
+        }
+
         return window;
     }
 
     private static void PlaceInCenter(HWND hwnd, Size size)
     {
         PInvoke.GetCursorPos(out var pointer);
-        var monitor = PInvoke.MonitorFromPoint(pointer, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTOPRIMARY);
-        var info = new MONITORINFO { cbSize = (uint)sizeof(MONITORINFO) };
-        PInvoke.GetMonitorInfo(monitor, ref info);
-        var workArea = info.rcWork;
+        var workArea = GetWorkArea(pointer);
 
         // It has the scale of that monitor only once it is there
         PInvoke.SetWindowPos(hwnd, HWND.Null, workArea.left, workArea.top, 0, 0,
@@ -77,6 +83,25 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
 
         PInvoke.SetWindowPos(hwnd, HWND.Null, left, top, scaled.Width, scaled.Height,
             SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+    }
+
+    /// <summary>Fills the work area of the primary monitor. It isn't maximized, because Windows activates a window that it shows maximized.</summary>
+    private static void FillBehindOthers(HWND hwnd)
+    {
+        // The primary monitor has the origin
+        var workArea = GetWorkArea(default);
+
+        PInvoke.SetWindowPos(hwnd, HWND.HWND_BOTTOM, workArea.left, workArea.top, workArea.Width, workArea.Height, SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+        ShowWindowsWithoutFocus();
+    }
+
+    /// <summary>The monitor with this point without its taskbar, or the primary one.</summary>
+    private static RECT GetWorkArea(Point point)
+    {
+        var monitor = PInvoke.MonitorFromPoint(point, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTOPRIMARY);
+        var info = new MONITORINFO { cbSize = (uint)sizeof(MONITORINFO) };
+        PInvoke.GetMonitorInfo(monitor, ref info);
+        return info.rcWork;
     }
 
     /// <summary>Multiplies a size at 100% with the scale of the monitor that the window is on.</summary>

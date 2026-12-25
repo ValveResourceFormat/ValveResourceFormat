@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using Source2Viewer.Configuration;
 using Source2Viewer.Main;
 using Source2Viewer.Platform;
 using Source2Viewer.Shell;
@@ -18,7 +19,7 @@ internal static class Program
 #nullable enable
 
     [STAThread]
-    internal static void Main()
+    internal static void Main(string[] args)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
         {
@@ -33,17 +34,42 @@ internal static class Program
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.InvariantCulture;
 
+        Automation.TakeSwitch(ref args);
+
         using var platform = new WindowsPlatform();
-        var window = platform.CreateMainWindow("Source 2 Viewer", new Size(765, 464), new Size(347, 380));
+        var window = platform.CreateMainWindow(Automation.WindowTitlePrefix + "Source 2 Viewer", new Size(765, 464), new Size(347, 380), Automation.IsEnabled);
 
         var app = new App(platform);
         app.Windows.Add(new AppWindow(app, window));
 
         var uiThread = new UiThread(app);
+#if DEBUG
+        StartAutomationServer(app, uiThread);
+#endif
         uiThread.Start();
         platform.RunLoop();
         uiThread.Join();
     }
+
+#if DEBUG
+    /// <summary>Starts the server when <c>--mcp</c> was given. It answers before the window shows.</summary>
+    private static void StartAutomationServer(App app, UiThread uiThread)
+    {
+        if (Automation.Port is not { } port)
+        {
+            return;
+        }
+
+        try
+        {
+            new Mcp.McpServer(app, uiThread, port).Start();
+        }
+        catch (System.Net.HttpListenerException e)
+        {
+            Automation.Fail($"Could not listen on port {port}: {e.Message}");
+        }
+    }
+#endif
 
     private static void LoadVersion()
     {

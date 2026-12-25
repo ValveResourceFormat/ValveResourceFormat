@@ -1,5 +1,7 @@
+using System.Drawing;
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
+using SkiaSharp;
 using Source2Viewer.Files;
 using Source2Viewer.Platform;
 using ValveResourceFormat.CompiledShader;
@@ -51,12 +53,31 @@ internal sealed class UiRenderer : IDisposable
     {
         var size = window.Size;
 
-        Backbuffer.Resize(size.Width, size.Height);
-        Backbuffer.BindAndClear();
+        Draw(size);
         Presenter.Present(Backbuffer);
         Platform.SwapBuffers(window);
 
         window.OnPresented(size);
+    }
+
+    /// <summary>Draws a frame into <see cref="Backbuffer"/>.</summary>
+    private void Draw(Size size)
+    {
+        Backbuffer.Resize(size.Width, size.Height);
+        Backbuffer.BindAndClear();
+    }
+
+    /// <summary>Draws a frame and reads it back as the window shows it. Waits for the GPU, so only automation calls it.</summary>
+    public SKBitmap ReadWindowPixels(PlatformWindow window)
+    {
+        Draw(window.Size);
+
+        var bitmap = new SKBitmap(Backbuffer.Width, Backbuffer.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
+
+        Backbuffer.Bind(FramebufferTarget.ReadFramebuffer);
+        GL.ReadPixels(0, 0, Backbuffer.Width, Backbuffer.Height, PixelFormat.Bgra, PixelType.UnsignedByte, bitmap.GetPixels());
+
+        return bitmap;
     }
 
     public void Dispose()

@@ -1,0 +1,42 @@
+## MCP automation server
+
+Lets an agent drive the viewer over MCP: `Source2Viewer.exe --mcp[=port]`, debug builds only.
+
+### Footprint
+
+- Everything here is `#if DEBUG`. Only `Program` starts the server, and all other code asks `Automation`, whose `IsEnabled` is a constant `false` in Release.
+- Do a job in the tool, from what the viewer already exposes, before you add a hook or state to viewer or renderer code. A hook needs a reason that only automation has, such as determinism or not blocking on a dialog. A bug fix that is not only for automation belongs in its own change.
+
+### Protocol
+
+- `McpServer` speaks only the MCP revision in `ProtocolVersion`, which is stateless. A request with a different version gets an error that names the supported one. A request without the version or the headers is taken to speak `ProtocolVersion`, so a plain HTTP script works, but a header that is sent must match the body.
+- It listens only on loopback, and rejects non-loopback hosts and origins.
+- `notifications/cancelled` cancels a running call through its token. Closing the app cancels all of them.
+
+### Tools
+
+- A tool is a `[Tool]` method of a class that `McpTools` adds, named in snake_case. Its parameters make the input schema: each needs a `[Description]`, `[Range]` sets bounds, and a default makes it optional and goes into the schema. The server also accepts camelCase argument names.
+- Threading: a method that returns `Task<object>`, or a `Concurrent` one, runs on the thread pool and reaches the state of the app only through `App.OnUi`. All other methods run on the UI thread. Calls run one at a time, unless the tool is `Concurrent`.
+- For failures that the caller can fix, throw `ToolException` or `ArgumentException`. Time limits and files that can't be read or written count as such too. The server logs all other exceptions as bugs.
+
+### Eval
+
+- `eval` compiles the script with Roslyn against every loaded assembly, with accessibility checks off, into a collectible load context that is unloaded after the call. Roslyn is a Debug-only package reference.
+- A script runs on the UI thread under `ControlledExecution`, and its result is serialized there. An abort cannot interrupt a loop inside a `catch` or `finally` block, so the call fails after a grace period and the process must be killed, because `quit` cannot close it.
+- Only loaded assemblies are referenced. A script reaches a type of another assembly after an earlier call ran `Assembly.Load` on it.
+- Work that the script posts to `App.UiQueue` runs after it, and an exception there is not caught by the tool.
+- A failed `Debug.Assert` in code a script calls ends the process.
+
+### Keep it concise
+
+An agent pays for every character of the tool list and of each reply.
+
+- Descriptions: say what the tool does and what prevents a wrong call (units, ranges, what must be true first, pitfalls). Do not list reply keys that explain themselves, repeat a fact that another tool or the schema states, or explain how the viewer works.
+- Replies: compact snake_case JSON with rounded floats. Nulls and empty collections drop out by themselves. Leave out defaults, but keep a false or a zero that is the answer.
+- Do not echo arguments back. Keep objects flat, keys short, and data structured instead of joined into text.
+- Bulk is opt-in: return ids or counts, and put the detail behind a parameter.
+- Errors: one or two short sentences that end with the next step.
+
+### Checking changes
+
+Run the Debug build with `--mcp=<port>` on a free port and drive it with a small script. Call `quit` before you rebuild, because a running viewer locks the build output.

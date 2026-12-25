@@ -1,0 +1,148 @@
+#if DEBUG
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+using Source2Viewer.Main;
+using Source2Viewer.Shell;
+using Source2Viewer.UI.Base;
+
+namespace Source2Viewer.Mcp;
+
+/// <summary>The tools exposed over <see cref="McpServer"/>, declared by <see cref="ToolAttribute"/>.</summary>
+internal sealed class McpTools : IDisposable
+{
+    private readonly App App;
+    private readonly Dictionary<string, Tool> Tools = [];
+
+    // The state the tools drive is global, so calls run one at a time unless marked concurrent
+    private readonly SemaphoreSlim CallLock = new(1, 1);
+
+    public McpTools(App app, UiThread uiThread)
+    {
+        App = app;
+
+        AddTools(new AppTools(app));
+        AddTools(new EvalTool(app));
+        AddTools(new WindowTools(app, uiThread));
+    }
+
+    private void AddTools(object owner)
+    {
+        foreach (var method in owner.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic))
+        {
+            if (method.GetCustomAttribute<ToolAttribute>() is { } info)
+            {
+                var tool = new Tool(owner, method, info);
+                Tools.Add(tool.Name, tool);
+            }
+        }
+    }
+
+    public bool Has(string name) => Tools.ContainsKey(name);
+
+    public IEnumerable<string> Names => Tools.Keys;
+
+    public void Dispose() => CallLock.Dispose();
+
+    public JsonObject List() => new()
+    {
+        ["tools"] = new JsonArray([.. Tools.Values.Select(static tool => new JsonObject
+        {
+            ["name"] = tool.Name,
+            ["description"] = tool.Info.Description,
+            ["inputSchema"] = tool.Schema.DeepClone(),
+        })]),
+    };
+
+    public async Task<JsonObject> Call(string name, JsonObject arguments, CancellationToken cancellationToken)
+    {
+        var tool = Tools[name];
+        var locked = false;
+
+        try
+        {
+            if (!tool.Info.Concurrent)
+            {
+                await CallLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+                locked = true;
+            }
+
+            var result = await Invoke(tool, arguments, cancellationToken).ConfigureAwait(false);
+
+            if (result is ImageReply image)
+            {
+                return Reply(JsonSerializer.Serialize(image.Result, McpJson.Options), image: image.Jpeg);
+            }
+
+            return Reply(JsonSerializer.Serialize(result ?? new { }, McpJson.Options));
+        }
+        catch (OperationCanceledException)
+        {
+            return Reply("The call was cancelled.", isError: true);
+        }
+        catch (Exception e) when (e is ToolException or ArgumentException or TimeoutException or IOException or UnauthorizedAccessException)
+        {
+            Log.Info(nameof(McpTools), $"{name} failed: {e.Message}");
+            return Reply(e.Message, isError: true);
+        }
+#pragma warning disable CA1031 // Any other failure is a bug, reported to the caller rather than thrown at the transport
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            Log.Error(nameof(McpTools), $"{name} failed unexpectedly: {e}");
+            return Reply($"Unexpected {e.GetType().Name}: {e.Message}", isError: true);
+        }
+        finally
+        {
+            if (locked)
+            {
+                CallLock.Release();
+            }
+        }
+    }
+
+    /// <summary>A tool result: one text item, with an image after it when there is one.</summary>
+    private static JsonObject Reply(string text, bool isError = false, byte[]? image = null)
+    {
+        var content = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text });
+
+        if (image != null)
+        {
+            content.Add(new JsonObject { ["type"] = "image", ["data"] = JsonValue.Create(image), ["mimeType"] = "image/jpeg" });
+        }
+
+        var result = new JsonObject { ["content"] = content };
+
+        if (isError)
+        {
+            result["isError"] = true;
+        }
+
+        return result;
+    }
+
+    /// <summary>Runs a tool on the thread it needs.</summary>
+    private async Task<object?> Invoke(Tool tool, JsonObject arguments, CancellationToken cancellationToken)
+    {
+        var values = tool.ReadArguments(arguments, cancellationToken);
+
+        if (!tool.RunsOnThreadPool)
+        {
+            return await App.OnUi(() => tool.Run(values), cancellationToken).ConfigureAwait(false);
+        }
+
+        var returned = tool.Run(values);
+
+        if (returned is Task<object> task)
+        {
+            return await task.ConfigureAwait(false);
+        }
+
+        return returned;
+    }
+}
+#endif

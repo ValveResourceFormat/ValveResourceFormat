@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Threading;
+using SkiaSharp;
 using Source2Viewer.Drawing;
 using Source2Viewer.Main;
 
@@ -18,6 +19,9 @@ internal sealed class UiThread
     private readonly Thread Thread;
 
     private long LastFrame;
+
+    /// <summary>Null until the thread runs, and in tests that don't start it.</summary>
+    private UiRenderer? Renderer;
 
     public UiThread(App app)
     {
@@ -39,6 +43,7 @@ internal sealed class UiThread
     {
         using (var renderer = new UiRenderer(App.Platform, App.Windows[0].PlatformWindow))
         {
+            Renderer = renderer;
             SynchronizationContext.SetSynchronizationContext(App.UiQueue);
 
             RunFrame(renderer);
@@ -55,6 +60,9 @@ internal sealed class UiThread
 
         App.Platform.Quit();
     }
+
+    /// <summary>Takes a picture of the main window. Call on this thread.</summary>
+    public SKBitmap ReadWindowPixels() => Renderer!.ReadWindowPixels(App.Windows[0].PlatformWindow);
 
     /// <summary>Waits until the display can show another frame, or until the main thread waits for one.</summary>
     private void Pace()
