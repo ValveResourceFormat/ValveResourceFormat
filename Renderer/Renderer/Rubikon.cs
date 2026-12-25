@@ -1036,22 +1036,26 @@ public class Rubikon
             && center.Z >= min.Z - halfExtents.Z && center.Z <= max.Z + halfExtents.Z;
     }
 
-    // Solid untagged geometry that closely resembles the render mesh
-    internal const string DefaultGeometry = "default";
+    /// <summary>Collision name of solid untagged geometry, which closely resembles the render mesh.</summary>
+    public const string DefaultGeometry = "default";
 
-    // Geometry that takes decals: default geometry, and the glass and fences that bullets pass through
-    internal const string DecalGeometry = "decal";
+    /// <summary>Collision name of geometry that takes decals: default geometry, and the glass and fences that bullets pass through.</summary>
+    public const string DecalGeometry = "decal";
 
-    internal const string GrenadeCollisionName = "grenade";
+    /// <summary>Collision name of geometry that stops grenades, their clips included.</summary>
+    public const string GrenadeCollisionName = "grenade";
 
-    internal const string LadderCollisionName = "ladder";
+    /// <summary>Collision name of ladders.</summary>
+    public const string LadderCollisionName = "ladder";
 
-    internal const string WaterCollisionName = "water";
+    /// <summary>Collision name of water.</summary>
+    public const string WaterCollisionName = "water";
 
-    internal const string Cs2PlayerCollisionFilter = "player";
+    /// <summary>Collision name of geometry that stops players, their clips included.</summary>
+    public const string Cs2PlayerCollisionFilter = "player";
 
-    // Geometry the player stands on, without the player clips, to find the surface underfoot
-    internal const string FootstepCollisionName = "footstep";
+    /// <summary>Collision name of geometry players stand on, without the player clips, to find the surface underfoot.</summary>
+    public const string FootstepCollisionName = "footstep";
 
     /// <summary>Which shapes a query collides with, decided from each shape's interaction tags.</summary>
     private readonly struct CollisionFilter
