@@ -11,7 +11,7 @@ internal static class Automation
 {
     private const int DefaultPort = 13338;
 
-    /// <summary>Port the server listens on, or null without <c>--mcp</c>.</summary>
+    /// <summary>Port that the automation server listens on, or null without <c>--mcp</c>.</summary>
     public static int? Port { get; private set; }
 
 #if DEBUG
@@ -20,11 +20,11 @@ internal static class Automation
     /// <summary>Whether this process was started to be driven by an agent. False with S2V_LIKE_USER, although the server runs.</summary>
     public static bool IsEnabled => Port != null && !IsLikeUser;
 #else
-    /// <summary>Always false, because only debug builds compile the server. It is a constant, so every check of it compiles away.</summary>
+    /// <summary>Whether an agent drives the app. Always false in release builds, which have no server, so every check compiles away.</summary>
     public static bool IsEnabled => false;
 #endif
 
-    /// <summary>Prepended to the window title, so a viewer driven by an agent stands out from the others.</summary>
+    /// <summary>Text in front of the window title, so that a viewer driven by an agent stands out from the others.</summary>
     public static string WindowTitlePrefix => IsEnabled ? string.Create(CultureInfo.InvariantCulture, $"[MCP:{Port}] ") : string.Empty;
 
     /// <summary>

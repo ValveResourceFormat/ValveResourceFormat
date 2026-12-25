@@ -16,7 +16,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     /// <summary>How much of a skipped copy the log shows, in characters.</summary>
     private const int LoggedCharacters = 200;
 
-    /// <summary>Hertz of a display that doesn't say it. Viewers would draw without a limit otherwise.</summary>
+    /// <summary>Refresh rate in hertz for a display that reports none. Viewers would draw without a limit otherwise.</summary>
     private const float UsualRefreshRate = 60;
 
     /// <summary>Work for the main thread.</summary>
@@ -178,7 +178,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
             OnEvent(e);
         }
 
-        // The app can close between two tries
+        // The app can close between two tries of a copy
         Clipboard.Finish();
     }
 
@@ -192,37 +192,18 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
                 // The box of an error needs this thread to copy the report
                 WaitWithoutMessages(Task.WhenAny(begun, ErrorShown.Task));
                 break;
-
-            case SDL_EventType.SDL_EVENT_WINDOW_EXPOSED:
-                FindWindow(e)?.FrameNeeded?.Invoke();
-                break;
-
-            case SDL_EventType.SDL_EVENT_WINDOW_DISPLAY_CHANGED:
-                if (FindWindow(e) is { } moved)
-                {
-                    UpdateRefreshInterval(moved);
-                }
-
-                break;
-
-            case SDL_EventType.SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
-                foreach (var window in Windows.Values)
-                {
-                    UpdateRefreshInterval(window);
-                }
-
-                break;
         }
     }
 
     /// <summary>The window of a window event, or null when it was destroyed after that.</summary>
     private PlatformWindow? FindWindow(SDL_Event e) => Windows.GetValueOrDefault(e.window.windowID);
 
-    private static void UpdateRefreshInterval(PlatformWindow window)
+    /// <summary>Takes over the refresh rate of the display that the window is on. Call on the main thread.</summary>
+    internal static void UpdateRefreshInterval(PlatformWindow window)
     {
         var mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow((SDL_Window*)window.Handle));
 
-        // Some displays don't say it, such as one of a remote desktop
+        // Some displays don't report a refresh rate, such as one of a remote desktop
         var isKnown = mode != null && mode->refresh_rate > 0;
         var rate = isKnown ? mode->refresh_rate : UsualRefreshRate;
         window.RefreshInterval = TimeSpan.FromSeconds(1 / rate);

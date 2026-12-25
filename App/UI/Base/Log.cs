@@ -14,17 +14,18 @@ public static class Log
         ERROR,
     }
 
-    /// <param name="Number">Counts from 0, without gaps.</param>
-    /// <param name="Time">Local time of the call.</param>
+    /// <summary>A message in the log.</summary>
+    /// <param name="Number">Number of the line, counted from 0 without gaps.</param>
+    /// <param name="Time">Local time at which the line was logged.</param>
     /// <param name="Category">Severity of the line.</param>
-    /// <param name="Component">Usually the name of the class that logs.</param>
-    /// <param name="Message">Can have line breaks.</param>
+    /// <param name="Component">Source of the line, usually the name of the class that logs.</param>
+    /// <param name="Message">Text of the line, which can have line breaks.</param>
     public readonly record struct Line(int Number, DateTime Time, Category Category, string Component, string Message);
 
     private static readonly Lock LinesLock = new();
     private static readonly List<Line> Lines = [];
 
-    /// <summary>How many lines there are, which is the number of the next one.</summary>
+    /// <summary>How many lines the log has, which is the number of the next one.</summary>
     public static int Count
     {
         get
@@ -53,7 +54,7 @@ public static class Log
 
     public static void Error(string component, string message) => Add(Category.ERROR, component, message);
 
-    /// <summary>The lines from this number on. A reader goes on with the number behind the last one that it got.</summary>
+    /// <summary>Copies the lines from this number on. A reader goes on with the number behind the last one that it got.</summary>
     public static Line[] ReadFrom(int number)
     {
         lock (LinesLock)

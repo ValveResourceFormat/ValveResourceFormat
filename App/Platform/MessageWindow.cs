@@ -74,7 +74,7 @@ internal sealed unsafe class MessageWindow : IDisposable
             }
             catch (Exception e) when (SdlPlatform.IsBoxOnMainThread)
             {
-                // It would take away the box of the error before
+                // The exception would take away the box of the error before
                 Log.Error(nameof(MessageWindow), $"Failed while an error box is open: {e}");
             }
 

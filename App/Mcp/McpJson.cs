@@ -11,8 +11,8 @@ namespace Source2Viewer.Mcp;
 internal static class McpJson
 {
     /// <summary>
-    /// Snake case names, no nulls or empty collections, and no escaping of text that only a model reads.
-    /// Floats round to three decimals.
+    /// Options for all arguments and replies: snake case names, no nulls or empty collections, and no escaping
+    /// of text that only a model reads. Floats round to three decimals.
     /// </summary>
     public static readonly JsonSerializerOptions Options = new()
     {

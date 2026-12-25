@@ -14,7 +14,7 @@ namespace Source2Viewer.Platform;
 
 /// <summary>
 /// Window procedure of the main window, in front of that of SDL. It gives the place of the title bar to the content,
-/// tells Windows which part of the bar is under the pointer, and holds Windows until a new size was drawn.
+/// tells Windows which part of the bar is under the pointer, and holds Windows until the screen shows a new size.
 /// </summary>
 [SupportedOSPlatform("windows10.0.19041")]
 internal static unsafe class MainWindowProcedure
@@ -31,7 +31,7 @@ internal static unsafe class MainWindowProcedure
     /// <summary>Takes over the frame of the window, from its next size on.</summary>
     /// <param name="window">The main window.</param>
     /// <param name="hwnd">Handle of the main window.</param>
-    /// <param name="minimumSize">Smallest size at 100% scale, frame included.</param>
+    /// <param name="minimumSize">Smallest size of the window at 100% scale, frame included.</param>
     public static void Attach(PlatformWindow window, HWND hwnd, Size minimumSize)
     {
         Window = window;
@@ -53,7 +53,7 @@ internal static unsafe class MainWindowProcedure
         }
         catch (Exception e) when (SdlPlatform.IsBoxOnMainThread)
         {
-            // It would take away the box of the error before
+            // The exception would take away the box of the error before
             Log.Error(nameof(MainWindowProcedure), $"Failed to handle window message {msg} while an error box is open: {e}");
             return default;
         }
@@ -108,18 +108,31 @@ internal static unsafe class MainWindowProcedure
             case PInvoke.WM_SHOWWINDOW when wParam == 0:
                 PInvoke.SendMessage(hwnd, PInvoke.WM_CANCELMODE, 0, 0);
                 break;
+
+            // RunLoop would get the event of SDL only after a drag. SDL still has to validate the window
+            case PInvoke.WM_PAINT:
+                Window!.FrameNeeded?.Invoke();
+                break;
         }
 
         var result = PInvoke.DefSubclassProc(hwnd, msg, wParam, lParam);
 
-        if (msg == PInvoke.WM_GETMINMAXINFO)
+        switch (msg)
         {
-            var minimum = WindowsPlatform.Scale(MinimumSize, hwnd);
-            ((MINMAXINFO*)lParam.Value)->ptMinTrackSize = new Point(minimum);
-        }
-        else if (msg == PInvoke.WM_WINDOWPOSCHANGED)
-        {
-            OnWindowPosChanged(hwnd, ((WINDOWPOS*)lParam.Value)->flags);
+            case PInvoke.WM_GETMINMAXINFO:
+                var minimum = WindowsPlatform.Scale(MinimumSize, hwnd);
+                ((MINMAXINFO*)lParam.Value)->ptMinTrackSize = new Point(minimum);
+                break;
+
+            // SDL knows the display and its mode by now, but RunLoop would get its events only after a drag
+            case PInvoke.WM_DISPLAYCHANGE:
+                SdlPlatform.UpdateRefreshInterval(Window!);
+                break;
+
+            case PInvoke.WM_WINDOWPOSCHANGED:
+                SdlPlatform.UpdateRefreshInterval(Window!);
+                OnWindowPosChanged(hwnd, ((WINDOWPOS*)lParam.Value)->flags);
+                break;
         }
 
         return result;
@@ -293,7 +306,7 @@ internal static unsafe class MainWindowProcedure
     private static void SetEnabled(HMENU menu, uint command, bool isEnabled)
         => PInvoke.EnableMenuItem(menu, command, isEnabled ? MENU_ITEM_FLAGS.MF_ENABLED : MENU_ITEM_FLAGS.MF_GRAYED);
 
-    /// <summary>Holds Windows until the window has a frame of its new size, or its first one after it was hidden or minimized.</summary>
+    /// <summary>Holds Windows until the screen shows a frame of the new size, or the first one after the window was hidden or minimized.</summary>
     private static void OnWindowPosChanged(HWND hwnd, SET_WINDOW_POS_FLAGS flags)
     {
         var window = Window!;
@@ -320,6 +333,9 @@ internal static unsafe class MainWindowProcedure
         if (PInvoke.IsWindowVisible(hwnd))
         {
             WindowsPlatform.WaitForFrame(window);
+
+            // Windows would move the window on before the compositor shows the frame
+            PInvoke.DwmFlush();
         }
     }
 }

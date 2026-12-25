@@ -11,7 +11,7 @@ namespace Source2Viewer.Main;
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Lives as long as the process")]
 internal sealed class App(IPlatform platform)
 {
-    // Code that awaits it must not run in the middle of the frame
+    // Code that awaits the first frame must not run in the middle of it
     private readonly TaskCompletionSource FirstFrameDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private readonly CancellationTokenSource StoppingSource = new();
@@ -53,7 +53,7 @@ internal sealed class App(IPlatform platform)
 
         IsClosed = true;
 
-        // Last, because the token aborts a script that called this method.
+        // Cancel the token last, because that aborts a script that called this method.
         // Cancel() would run code of others before it returns.
         StoppingSource.CancelAsync();
     }

@@ -65,7 +65,7 @@ internal static class Program
 
         if (!uiThread.Join())
         {
-            // Before the platform is disposed, because a stuck viewer still uses its window and context
+            // End the process before the platform is disposed, because a stuck viewer still uses its window and context
             Environment.Exit(0);
         }
     }

@@ -13,10 +13,10 @@ namespace Tests.Viewer
         /// <summary>The platform without a system. The thread that makes it is the main thread.</summary>
         private sealed class ClipboardPlatform(Func<string, bool> skipOutsideChange) : SdlPlatform(skipOutsideChange)
         {
-            /// <summary>How many tries fail, as while another program holds the clipboard.</summary>
+            /// <summary>How many tries of a copy fail, as while another program holds the clipboard.</summary>
             public int FailingAttempts { get; init; }
 
-            /// <summary>Thread and text of each try.</summary>
+            /// <summary>Thread and text of each try to copy.</summary>
             public List<(int Thread, string Text)> Attempts { get; } = [];
 
             public string? SystemText { get; private set; }
@@ -62,7 +62,7 @@ namespace Tests.Viewer
 
             void Run()
             {
-#pragma warning disable CA2000 // Its Dispose is for the video of SDL, which never started
+#pragma warning disable CA2000 // The Dispose of the platform is for the video of SDL, which never started
                 var platform = new ClipboardPlatform(skip ?? (_ => false)) { FailingAttempts = failingAttempts };
 #pragma warning restore CA2000
                 var started = Stopwatch.GetTimestamp();
@@ -146,7 +146,7 @@ namespace Tests.Viewer
         {
             var (platform, _, _) = await RunOnMain(platform =>
             {
-                // Enough for the event that ends the loop, and needs no display
+                // The events of SDL are enough to end the loop, and need no display
                 SDL3.SDL_Init(SDL_InitFlags.SDL_INIT_EVENTS);
 
                 _ = Task.Run(() => platform.SetClipboardText("a text"));

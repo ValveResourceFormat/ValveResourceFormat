@@ -24,7 +24,7 @@ internal sealed class UiRenderer : IDisposable
     private readonly RendererContext RendererContext;
     private readonly GraphicsContext GraphicsContext;
 
-    /// <summary>The frame, with the top row first.</summary>
+    /// <summary>Framebuffer that each frame is drawn into, with the top row first.</summary>
     private readonly Framebuffer Backbuffer;
     private readonly FlippedPresenter Presenter;
 

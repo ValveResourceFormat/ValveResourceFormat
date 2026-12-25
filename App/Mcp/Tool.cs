@@ -34,7 +34,7 @@ internal sealed class Tool
     public JsonObject Schema { get; }
 
     /// <param name="owner">The object that has the method.</param>
-    /// <param name="method">Does the work of the tool.</param>
+    /// <param name="method">The method that does the work of the tool.</param>
     /// <param name="info">The attribute of the method.</param>
     public Tool(object owner, MethodInfo method, ToolAttribute info)
     {
@@ -50,7 +50,7 @@ internal sealed class Tool
     public bool RunsOnThreadPool => Info.Concurrent || Method.ReturnType.IsAssignableTo(typeof(System.Threading.Tasks.Task));
 
     /// <summary>Runs the method on the calling thread.</summary>
-    /// <param name="values">What <see cref="ReadArguments"/> returned.</param>
+    /// <param name="values">A value for each parameter of the method, from <see cref="ReadArguments"/>.</param>
     public object? Run(object?[] values) => Method.Invoke(Owner, BindingFlags.DoNotWrapExceptions, null, values, null);
 
     private JsonObject CreateSchema()
@@ -104,7 +104,7 @@ internal sealed class Tool
 
             if (defaultValue is float number)
             {
-                // Not through the reply converter, which rounds floats
+                // Write the default without the reply converter, which rounds floats
                 schema["default"] = JsonValue.Create((decimal)number);
             }
             else

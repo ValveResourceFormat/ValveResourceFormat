@@ -48,7 +48,7 @@ internal sealed class McpServer : IDisposable
         Listener.Prefixes.Add($"http://127.0.0.1:{port}/");
     }
 
-    /// <summary>Answers from now on, until the app closes. Throws a <see cref="HttpListenerException"/> when the port is taken.</summary>
+    /// <summary>Answers requests from now on, until the app closes. Throws a <see cref="HttpListenerException"/> when the port is taken.</summary>
     public void Start()
     {
         Listener.Start();
@@ -83,7 +83,7 @@ internal sealed class McpServer : IDisposable
         }
     }
 
-    /// <summary>Lets the next request in at once. Nobody awaits <see cref="Respond"/>, because it logs its own failure.</summary>
+    /// <summary>Begins to answer a request, without holding up the next one. Nobody awaits <see cref="Respond"/>, because it logs its own failure.</summary>
     private void StartResponse(HttpListenerContext context) => Task.Run(() => Respond(context));
 
     private async Task Respond(HttpListenerContext context)
@@ -164,7 +164,7 @@ internal sealed class McpServer : IDisposable
         }
         catch (InvalidOperationException e)
         {
-            // A member of the wrong JSON type
+            // A member of the request has the wrong JSON type
             return (400, Error(id, -32600, $"Invalid request: {e.Message}"));
         }
     }
@@ -251,10 +251,11 @@ internal sealed class McpServer : IDisposable
     }
 
     /// <summary>
-    /// The transport copies the version, method and tool name into headers. A header that is sent must
-    /// match the body, so that an intermediary that routes on a header and this server that acts on the
+    /// Compares the version, method and tool name in the body with their copies in the headers. A header that
+    /// is sent must match, so that an intermediary that routes on a header and this server that acts on the
     /// body agree. Without the header, nothing routes on it.
     /// </summary>
+    /// <returns>Error that names the header that differs, or null.</returns>
     private static string? CheckHeaders(HttpListenerRequest request, string method, string version, string? toolName)
     {
         if (request.Headers["MCP-Protocol-Version"] is { } headerVersion && headerVersion != version)
@@ -288,7 +289,7 @@ internal sealed class McpServer : IDisposable
         }
         catch (ObjectDisposedException)
         {
-            // It finished in the meantime
+            // The call finished in the meantime
         }
     }
 

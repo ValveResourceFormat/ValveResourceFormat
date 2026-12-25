@@ -15,7 +15,7 @@ using ValveResourceFormat.Renderer;
 
 namespace Tests.Viewer
 {
-    // Counts the fences of all threads
+    // These tests count the fences of all threads
     [NotInParallel(nameof(ViewerPicturesTest))]
     public sealed class ViewerPicturesTest : IDisposable
     {
@@ -118,7 +118,7 @@ namespace Tests.Viewer
             await Assert.That(tooEarlyAgain).IsEqualTo(Size.Empty);
             await Assert.That(secondShown).IsNotEqualTo(firstShown);
 
-            // There are only two
+            // There are only two pictures
             await Assert.That(thirdShown).IsEqualTo(firstShown);
         }
 
@@ -363,7 +363,7 @@ namespace Tests.Viewer
                 pictures.Delete();
             }
 
-            // Below the title bar
+            // The view is below the title bar
             await Assert.That(shown).IsEqualTo(new Size(765, 416));
             await Assert.That(hasPicture).IsTrue();
             await Assert.That(hasPictureWhileMinimized).IsFalse();
@@ -450,7 +450,7 @@ namespace Tests.Viewer
                     }
                 }
 
-                // The first ones start the app, make the pictures and compile their methods
+                // The first frames start the app, make the pictures and compile their methods
                 for (var i = 0; i < 5; i++)
                 {
                     RunFrame();
@@ -556,7 +556,7 @@ namespace Tests.Viewer
             uiThread.Start();
             await app.FirstFrame.WaitAsync(Timeout);
 
-            // Both run before the UI thread sees that the app is closed
+            // The close and the new viewer both come before the UI thread sees that the app is closed
             app.UiQueue.Post(_ =>
             {
                 app.Close();

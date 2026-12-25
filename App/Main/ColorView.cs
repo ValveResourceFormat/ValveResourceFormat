@@ -53,7 +53,7 @@ internal sealed class ColorView
 
         if (Viewer.Error != null)
         {
-            // No box, because that one is for errors that end the app
+            // Show no box, because boxes are for errors that end the app
             Log.Error(nameof(ColorView), $"The viewer failed: {Viewer.Error}");
             Automation.TryReportError(Viewer.Error.ToString());
         }

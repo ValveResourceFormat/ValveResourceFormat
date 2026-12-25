@@ -61,7 +61,7 @@ internal static class ScriptCompiler
         {
             var errors = result.Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToList();
 
-            // Only the first few, because one mistake often fails every line after it
+            // Show only the first few errors, because one mistake often fails every line after it
             var shown = string.Join('\n', errors.Take(EvalErrorLimit));
 
             throw new ToolException(string.Create(CultureInfo.InvariantCulture, $"The script does not compile, with {errors.Count} errors:\n{shown}"));

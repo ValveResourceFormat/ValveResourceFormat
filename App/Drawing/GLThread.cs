@@ -14,15 +14,15 @@ namespace Source2Viewer.Drawing;
 /// </summary>
 internal abstract class GLThread
 {
-    /// <summary>How many instances were started and have not ended yet.</summary>
+    /// <summary>How many viewers were started and have not ended yet.</summary>
     private static int Instances;
 
-    /// <summary>Number of the next instance.</summary>
+    /// <summary>Number that the next viewer gets in the log.</summary>
     private static int NextNumber;
 
     private readonly IPlatform Platform;
 
-    /// <summary>Number of this instance in the log, a new one also when <see cref="ReusedThreads"/> runs it on an older thread.</summary>
+    /// <summary>Number of this viewer in the log, a new one also when <see cref="ReusedThreads"/> runs it on an older thread.</summary>
     private readonly int Number;
 
     private readonly TaskCompletionSource EndedSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -56,7 +56,7 @@ internal abstract class GLThread
     }
 
     /// <summary>Drops the work that has not begun, also a load, and ends the thread after the frame that it draws.</summary>
-    /// <returns><see cref="Ended"/></returns>
+    /// <returns><see cref="Ended"/>, the task that ends when the thread has freed everything.</returns>
     public Task CloseAsync()
     {
         Queue.Close();
@@ -108,7 +108,7 @@ internal abstract class GLThread
         }
         catch (OperationCanceledException) when (Queue.ClosingToken.IsCancellationRequested)
         {
-            // Closed while it was loading
+            // The viewer was closed while it loaded
         }
         catch (Exception e)
         {

@@ -109,7 +109,7 @@ namespace Tests.Viewer
             var idleStatus = JsonNode.Parse(await app.Call("get_status"))!;
             app.App.UiQueue.Post(_ => free.Wait(), null);
 
-            // It runs on the UI thread
+            // The tool quit runs on the UI thread, which is busy
             var waiting = app.Call("quit");
             var status = JsonNode.Parse(await app.Call("get_status"))!;
             var log = await app.Call("get_log");
@@ -231,7 +231,7 @@ namespace Tests.Viewer
             var rest = JsonNode.Parse(await app.Call("get_log", new() { ["since"] = (int)limited["cursor"]!, ["include"] = Component, ["level"] = "debug" }))!;
             await Assert.That(rest["lines"]).IsNull();
 
-            // Without the time in front. Other tests may log too
+            // Returns the lines of this test without the time in front. Other tests may log too
             async Task<string> Read(JsonObject arguments)
             {
                 arguments["since"] = since;

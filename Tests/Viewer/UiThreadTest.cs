@@ -94,7 +94,7 @@ namespace Tests.Viewer
 
             uiThread.Start();
 
-            // Not with ThreadQueue.Run, whose scheduler brings the code behind the await back without a context
+            // Post the work without ThreadQueue.Run, whose scheduler brings the code behind the await back without a context
             app.UiQueue.Post(_ => started.SetResult(GetThreadNameAfterAwait()), null);
 
             var threadName = await await started.Task;
@@ -108,7 +108,7 @@ namespace Tests.Viewer
         {
             using var renderer = new UiRenderer(platform, window);
 
-            // The first ones start the app and compile their methods
+            // The first frames start the app and compile their methods
             for (var i = 0; i < 3; i++)
             {
                 uiThread.RunFrame(renderer);
@@ -160,7 +160,7 @@ namespace Tests.Viewer
             var isWaiting = !begun.IsCompleted;
             free.Set();
 
-            // Cancelled when the thread has ended by then
+            // The task is cancelled when the thread has ended by then
             await begun.WaitAsync(Timeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             uiThread.Join();
 
@@ -187,7 +187,7 @@ namespace Tests.Viewer
             uiThread.Start();
             await app.FirstFrame;
 
-            // Well past the refresh of the first frame, because a timer can end early
+            // Wait well past the refresh of the first frame, because a timer can end early
             await Task.Delay(window.RefreshInterval * 2);
             var started = Stopwatch.GetTimestamp();
             app.UiQueue.Wake();
@@ -219,7 +219,7 @@ namespace Tests.Viewer
             var isPresentedAtOnce = window.FramePresented.WaitOne(Timeout);
             var delaysOfFirstSize = platform.Delays.Count;
 
-            // The next one comes in the middle of a wait
+            // The next size comes in the middle of a wait
             app.UiQueue.Wake();
             var isPaced = SpinWait.SpinUntil(() => !platform.Delays.IsEmpty, Timeout);
             window.RequestFrame(new Size(500, 400), 1);

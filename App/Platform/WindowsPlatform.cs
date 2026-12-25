@@ -35,8 +35,8 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
 
     /// <summary>Makes the hidden main window in the center of the monitor with the pointer.</summary>
     /// <param name="title">Title of the window, which its taskbar button shows.</param>
-    /// <param name="size">First size at 100% scale, frame included.</param>
-    /// <param name="minimumSize">Smallest size at 100% scale, frame included.</param>
+    /// <param name="size">First size of the window at 100% scale, frame included.</param>
+    /// <param name="minimumSize">Smallest size of the window at 100% scale, frame included.</param>
     /// <param name="isAutomated">Whether an agent drives the app. The window then fills the primary monitor, and shows behind all others without the focus.</param>
     public PlatformWindow CreateMainWindow(string title, Size size, Size minimumSize, bool isAutomated)
     {
@@ -62,7 +62,7 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
         PInvoke.GetCursorPos(out var pointer);
         var workArea = GetWorkArea(pointer);
 
-        // It has the scale of that monitor only once it is there
+        // The window has the scale of that monitor only once it is there
         PInvoke.SetWindowPos(hwnd, HWND.Null, workArea.left, workArea.top, 0, 0,
             SET_WINDOW_POS_FLAGS.SWP_NOSIZE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
 
@@ -86,7 +86,7 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
         ShowWindowsWithoutFocus();
     }
 
-    /// <summary>The monitor with this point without its taskbar, or the primary one.</summary>
+    /// <summary>Finds the area without the taskbar on the monitor with this point, or on the primary one.</summary>
     private static RECT GetWorkArea(Point point)
         => GetMonitorInfo(PInvoke.MonitorFromPoint(point, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTOPRIMARY)).rcWork;
 

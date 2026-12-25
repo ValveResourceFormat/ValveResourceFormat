@@ -11,7 +11,7 @@ namespace Source2Viewer.Drawing;
 /// </summary>
 internal static class ReusedThreads
 {
-    /// <summary>Name of each thread.</summary>
+    /// <summary>Name of each thread that draws with OpenGL.</summary>
     public const string Name = "RenderLoop";
 
     private static readonly BlockingCollection<Action> Work = [];

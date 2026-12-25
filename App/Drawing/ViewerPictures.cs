@@ -20,7 +20,7 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
     /// <summary>Time between two looks at a fence.</summary>
     private static readonly TimeSpan FenceStep = TimeSpan.FromMilliseconds(0.2);
 
-    /// <summary>Guards <see cref="Empty"/>, <see cref="Filling"/> and <see cref="Finished"/>. Only the UI thread uses all else.</summary>
+    /// <summary>Lock for <see cref="Empty"/>, <see cref="Filling"/> and <see cref="Finished"/>. Only the UI thread uses all other fields.</summary>
     private readonly Lock PicturesLock = new();
 
     /// <summary>Pictures that the viewer can fill once the GPU has reached their fence, or at once when that is 0.</summary>
@@ -65,7 +65,7 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
             Finished = null;
         }
 
-        // After the frame would be too late, because the viewer may need the picture while the UI presents
+        // Giving the picture back after the frame would be too late, because the viewer may need it while the UI presents
         if (!HasVerticalSync)
         {
             GiveBack(Size);
@@ -186,7 +186,7 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
         picture.Delete();
         PictureCount--;
 
-        // Ignores 0
+        // OpenGL ignores a fence of 0
         GL.DeleteSync(fence);
     }
 
@@ -255,7 +255,7 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
 
     private void WaitAndDelete(nint fence)
     {
-        // Only asks, because a driver that waits by itself can keep a processor core busy for all of that time
+        // Ask for the fence without waiting, because a driver that waits by itself can keep a processor core busy
         while (GL.ClientWaitSync(fence, ClientWaitSyncFlags.SyncFlushCommandsBit, 0) == WaitSyncStatus.TimeoutExpired)
         {
             platform.Delay(FenceStep);

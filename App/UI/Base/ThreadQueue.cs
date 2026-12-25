@@ -120,7 +120,7 @@ public sealed class ThreadQueue : SynchronizationContext
 
         lock (QueueLock)
         {
-            // Closed by the work before
+            // The work before may have closed the queue
             if (!Work.TryDequeue(out next))
             {
                 return;

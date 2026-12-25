@@ -21,7 +21,7 @@ internal sealed class AppClipboard(ThreadQueue mainQueue, Func<string, string?> 
     {
         var copy = new ClipboardCopy(text);
 
-        // Posted before this method returns, so copies begin in the order of their calls
+        // Post the copy before this method returns, so copies begin in the order of their calls
         var hasEnded = await mainQueue.Run(() =>
         {
             Pending = copy;

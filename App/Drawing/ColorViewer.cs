@@ -9,7 +9,7 @@ using ValveResourceFormat.Renderer;
 
 namespace Source2Viewer.Drawing;
 
-/// <summary>Clears its picture in a color that changes all the time, to try the thread and the pictures of a viewer.</summary>
+/// <summary>A viewer that only clears its picture in a changing color, to try the thread and the pictures of a viewer.</summary>
 internal sealed class ColorViewer : GLThread
 {
     /// <summary>Seconds until the first color comes again.</summary>
@@ -22,7 +22,7 @@ internal sealed class ColorViewer : GLThread
 
     public ViewerPictures Pictures { get; }
 
-    /// <summary>How many frames were drawn.</summary>
+    /// <summary>How many frames the viewer has drawn.</summary>
     public long PaintedFrames { get; private set; }
 
     /// <param name="platform">The platform that makes the hidden window of the context.</param>

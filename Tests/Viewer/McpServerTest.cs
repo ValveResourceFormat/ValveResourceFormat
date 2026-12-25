@@ -169,7 +169,7 @@ namespace Tests.Viewer
 
             app.App.UiQueue.Post(_ => free.Wait(), null);
 
-            // One waits for the UI thread, and the other one for its turn
+            // One call waits for the UI thread, and the other one for its turn
             var first = app.Eval("State[\"First\"] = true;", id: 1);
             var second = app.Eval("State[\"Second\"] = true;", id: 2);
             await app.Cancel(second, 2);

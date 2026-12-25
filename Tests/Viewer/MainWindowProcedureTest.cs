@@ -65,6 +65,9 @@ namespace Tests.Viewer
             /// <summary>Asks what is at a point on the screen.</summary>
             public nint HitTest(Point point) => PInvoke.SendMessage(Handle, PInvoke.WM_NCHITTEST, 0, (point.Y << 16) | (point.X & 0xFFFF));
 
+            /// <summary>Sends a message without parameters to the window.</summary>
+            public void Send(uint message) => PInvoke.SendMessage(Handle, message, 0, 0);
+
             public void Dispose()
             {
                 PInvoke.DestroyWindow(Handle);
@@ -172,6 +175,55 @@ namespace Tests.Viewer
 
             await Assert.That(restoredScale).IsEqualTo(scale);
             await Assert.That(isWaiting).IsTrue();
+        }
+
+        [Test]
+        public async Task PaintMessageNeedsAFrame()
+        {
+            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+            {
+                Skip.Test("Only Windows sends it");
+                return;
+            }
+
+            var frames = 0;
+
+            using (var window = new HiddenWindow(Bounds, isMaximized: false))
+            {
+                window.Window.FrameNeeded = () => frames++;
+                window.Send(PInvoke.WM_PAINT);
+            }
+
+            await Assert.That(frames).IsEqualTo(1);
+        }
+
+        [Test]
+        public async Task RefreshIntervalFollowsTheDisplay()
+        {
+            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+            {
+                Skip.Test("Only Windows sends these messages");
+                return;
+            }
+
+            TimeSpan afterDisplayChange;
+            TimeSpan afterMove;
+
+            using (var window = new HiddenWindow(Bounds, isMaximized: false))
+            {
+                window.Window.RefreshInterval = TimeSpan.Zero;
+                window.Send(PInvoke.WM_DISPLAYCHANGE);
+                afterDisplayChange = window.Window.RefreshInterval;
+
+                window.Window.RefreshInterval = TimeSpan.Zero;
+                window.UpdateFrame();
+                afterMove = window.Window.RefreshInterval;
+            }
+
+            // Without the video of SDL, every display has the usual refresh rate
+            var usual = TimeSpan.FromSeconds(1 / 60f);
+            await Assert.That(afterDisplayChange).IsEqualTo(usual);
+            await Assert.That(afterMove).IsEqualTo(usual);
         }
     }
 }
