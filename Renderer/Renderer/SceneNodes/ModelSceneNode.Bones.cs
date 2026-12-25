@@ -85,7 +85,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         /// person view, so a model merged onto first person legs still has its upper body.
         /// </para>
         /// </remarks>
-        /// <param name="parent">The node whose pose this one takes, or <see langword="null"/> to stand alone again.</param>
+        /// <param name="parent">The node whose pose this one takes, or <see langword="null"/> to clear it.</param>
         /// <param name="localTransform">The transform relative to the parent, or <see langword="null"/> to be placed right on it.</param>
         public void BoneMerge(ModelSceneNode? parent, Matrix4x4? localTransform = null)
         {
