@@ -205,8 +205,8 @@ public sealed class EntitySystem
 
     /// <summary>
     /// Creates an entity from keyvalues, then spawns and activates it at once in a loaded spawn group. The entity
-    /// is removed with the group. As in game, the origin and angles are in the world, while the entities of a map
-    /// are moved by the placement of their group.
+    /// is removed with the group. The origin and angles are in the world, while the entities of a map are moved by the
+    /// placement of their group.
     /// </summary>
     /// <param name="data">The entity's keyvalues.</param>
     /// <param name="spawnGroup">

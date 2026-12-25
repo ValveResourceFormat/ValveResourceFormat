@@ -283,7 +283,7 @@ namespace ValveResourceFormat.ResourceTypes
             /// </summary>
             public required float Delay { get; init; }
             /// <summary>
-            /// Gets the number of times this connection may fire, or -1 for infinite (m_nTimesToFire). The game treats 0 as infinite too.
+            /// Gets the number of times this connection may fire, or -1 for infinite (m_nTimesToFire). We treat 0 as infinite too.
             /// </summary>
             public required int TimesToFire { get; init; }
             /// <summary>

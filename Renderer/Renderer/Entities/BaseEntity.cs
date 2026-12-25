@@ -378,7 +378,7 @@ public abstract partial class BaseEntity
 
     private readonly HashSet<BaseEntity> touching = [];
 
-    // Per entity as in game, as several entities may spawn from the same keyvalues
+    // Per entity, as several entities may spawn from the same keyvalues
     private Dictionary<EntityLump.Connection, int>? firedCounts;
 
     internal int FiredCount(EntityLump.Connection connection) => firedCounts?.GetValueOrDefault(connection) ?? 0;

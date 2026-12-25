@@ -113,8 +113,8 @@ public sealed class SpawnGroupManager
 
     /// <summary>
     /// Gets the group for entities spawned in code: the active one, or a default group in the main scene when none
-    /// is active. The engine always has an active group, that of the map. The default one goes with the entities
-    /// of the map, and the next map to load becomes the active group in its place.
+    /// is active. We remove the default one with the entities of the map, and the next map to load becomes the
+    /// active group in its place.
     /// </summary>
     internal SpawnGroup GetActiveOrDefaultGroup()
     {
