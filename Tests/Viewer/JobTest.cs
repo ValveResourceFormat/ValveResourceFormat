@@ -11,33 +11,35 @@ namespace Tests.Viewer
     {
         private sealed class Resource : IDisposable
         {
-            private volatile bool isDisposed;
+            public bool IsDisposed
+            {
+                get => Volatile.Read(ref field);
+                private set => Volatile.Write(ref field, value);
+            }
 
-            public bool IsDisposed => isDisposed;
-
-            public void Dispose() => isDisposed = true;
+            public void Dispose() => IsDisposed = true;
 
             /// <summary>Waits until a late result was disposed on the thread pool.</summary>
-            public bool WaitUntilDisposed() => SpinWait.SpinUntil(() => isDisposed, Timeout);
+            public bool WaitUntilDisposed() => SpinWait.SpinUntil(() => IsDisposed, Timeout);
         }
 
         private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
-        private readonly QueueThread ui = new();
-        private readonly TestTimeProvider time = new();
-        private readonly JobOwner owner;
+        private readonly QueueThread UiThread = new();
+        private readonly TestTimeProvider Time = new();
+        private readonly JobOwner Owner;
 
         public JobTest()
         {
-            owner = new JobOwner(time);
+            Owner = new JobOwner(Time);
         }
 
-        public void Dispose() => ui.Dispose();
+        public void Dispose() => UiThread.Dispose();
 
         /// <summary>Starts a job and waits until the method has reached the first await.</summary>
         private async Task<Job> Start(Func<Job, Task> work, [CallerMemberName] string title = "")
         {
-            var job = await ui.Queue.Run(() => owner.Start(title, work));
+            var job = await UiThread.Queue.Run(() => Owner.Start(title, work));
             await RunPosted();
             return job;
         }
@@ -45,7 +47,7 @@ namespace Tests.Viewer
         /// <summary>Runs an action on the UI thread, before any work that the action posts.</summary>
         private async Task Do(Action action)
         {
-            await ui.Queue.Run(() =>
+            await UiThread.Queue.Run(() =>
             {
                 action();
                 return true;
@@ -67,7 +69,7 @@ namespace Tests.Viewer
 
             await Do(() =>
             {
-                job = owner.Start(nameof(BeginsOnTheUiThreadBehindTheCodeThatStartsIt), async job =>
+                job = Owner.Start(nameof(BeginsOnTheUiThreadBehindTheCodeThatStartsIt), async job =>
                 {
                     threads.Add(Environment.CurrentManagedThreadId);
                     threads.Add(await job.Run(() => Environment.CurrentManagedThreadId));
@@ -78,9 +80,9 @@ namespace Tests.Viewer
             await job!.Ended.WaitAsync(Timeout);
 
             await Assert.That(hadBegun).IsFalse();
-            await Assert.That(threads[0]).IsEqualTo(ui.Id);
-            await Assert.That(threads[1]).IsNotEqualTo(ui.Id);
-            await Assert.That(threads[2]).IsEqualTo(ui.Id);
+            await Assert.That(threads[0]).IsEqualTo(UiThread.Id);
+            await Assert.That(threads[1]).IsNotEqualTo(UiThread.Id);
+            await Assert.That(threads[2]).IsEqualTo(UiThread.Id);
         }
 
         [Test]
@@ -91,7 +93,7 @@ namespace Tests.Viewer
 
             await Do(() =>
             {
-                job = owner.Start(nameof(CancelledBeforeItBeginsItNeverRuns), async _ => hasRun = true);
+                job = Owner.Start(nameof(CancelledBeforeItBeginsItNeverRuns), async _ => hasRun = true);
                 job.Cancel();
             });
             await job!.Ended.WaitAsync(Timeout);
@@ -107,7 +109,8 @@ namespace Tests.Viewer
             var job = await Start(async _ => { });
             await job.Ended.WaitAsync(Timeout);
 
-            await Do(drops ? job.Drop : job.Cancel);
+            Action end = drops ? job.Drop : job.Cancel;
+            await Do(end);
 
             await Assert.That(job.IsCancelled).IsFalse();
         }
@@ -121,7 +124,17 @@ namespace Tests.Viewer
             using var result = new Resource();
             Resource? shown = null;
 
-            var job = await Start(async job => shown = waits ? await job.Wait(source.Task) : await job.Run(() => source.Task));
+            var job = await Start(async job =>
+            {
+                if (waits)
+                {
+                    shown = await job.Wait(source.Task);
+                }
+                else
+                {
+                    shown = await job.Run(() => source.Task);
+                }
+            });
 
             // The result is ready before the cancel, but the UI thread is busy until then
             using var isResultThere = new ManualResetEventSlim();
@@ -227,11 +240,11 @@ namespace Tests.Viewer
                 steps++;
             });
 
-            time.Advance(TimeSpan.FromMilliseconds(199));
+            Time.Advance(TimeSpan.FromMilliseconds(199));
             await RunPosted();
             await Assert.That(steps).IsEqualTo(0);
 
-            time.Advance(TimeSpan.FromMilliseconds(1));
+            Time.Advance(TimeSpan.FromMilliseconds(1));
             await RunPosted();
             await Assert.That(steps).IsEqualTo(1);
 
@@ -278,7 +291,8 @@ namespace Tests.Viewer
                 return true;
             }
 
-            await Do(drops ? job.Drop : job.Cancel);
+            Action end = drops ? job.Drop : job.Cancel;
+            await Do(end);
             readers.SetResult();
             writing.SetResult();
             await job.Ended.WaitAsync(Timeout);
@@ -402,22 +416,14 @@ namespace Tests.Viewer
 
             static Task Export() => ExportWithResult();
 
-            Func<Job, Task>[] works =
-            [
-                job => job.Run(() => Export()),
-                job => job.Run(() => ExportWithResult()),
-                job => job.Wait(Export()),
-                job => job.Wait(ExportWithResult()),
-            ];
-
-            foreach (var work in works)
-            {
-                var job = await Start(work);
-                await job.Ended.WaitAsync(Timeout);
-            }
+            var run = await Start(job => job.Run(() => Export()));
+            var runWithResult = await Start(job => job.Run(() => ExportWithResult()));
+            var wait = await Start(job => job.Wait(Export()));
+            var waitWithResult = await Start(job => job.Wait(ExportWithResult()));
+            await Task.WhenAll(run.Ended, runWithResult.Ended, wait.Ended, waitWithResult.Ended).WaitAsync(Timeout);
 
             var errors = GetErrors();
-            await Assert.That(errors).Count().IsEqualTo(works.Length);
+            await Assert.That(errors).Count().IsEqualTo(4);
             await Assert.That(errors.All(error => error.Contains(nameof(TimeZoneNotFoundException), StringComparison.Ordinal))).IsTrue();
             await Assert.That(errors.All(error => error.Contains(nameof(InvalidDataException), StringComparison.Ordinal))).IsTrue();
         }
@@ -439,7 +445,17 @@ namespace Tests.Viewer
             var title = $"{nameof(ErrorAfterCancelIsLogged)} {waits}";
             var source = new TaskCompletionSource();
 
-            var job = await Start(job => waits ? job.Wait(source.Task) : job.Run(() => source.Task), title);
+            var job = await Start(async job =>
+            {
+                if (waits)
+                {
+                    await job.Wait(source.Task);
+                }
+                else
+                {
+                    await job.Run(() => source.Task);
+                }
+            }, title);
             await Do(job.Cancel);
             job.Token.WaitHandle.WaitOne(Timeout);
             await Assert.That(GetErrors(title)).IsEmpty();

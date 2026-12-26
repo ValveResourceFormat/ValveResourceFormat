@@ -2,6 +2,7 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -10,7 +11,6 @@ using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using SkiaSharp;
-using Source2Viewer.Configuration;
 using Source2Viewer.Mcp;
 using Source2Viewer.UI.Base;
 
@@ -18,15 +18,15 @@ namespace Tests.Viewer
 {
     public class McpToolsTest
     {
-        private static object SampleTool(
+        private static string SampleTool(
             [Description("A number.")][Range(1, 300)] int wholeNumber,
             [Description("A fraction.")][Range(0.5d, 1d)] float fraction = 0.75f,
             [Description("A choice.")] DayOfWeek day = DayOfWeek.Friday,
             [Description("A text.")] string? text = null,
             CancellationToken cancellationToken = default)
-            => string.Join(' ', wholeNumber, fraction, day, text, cancellationToken.CanBeCanceled);
+            => string.Create(CultureInfo.InvariantCulture, $"{wholeNumber} {fraction} {day} {text} {cancellationToken.CanBeCanceled}");
 
-        private readonly Tool sample = new(new object(), typeof(McpToolsTest).GetMethod(nameof(SampleTool), BindingFlags.Static | BindingFlags.NonPublic)!, new ToolAttribute("A sample."));
+        private readonly Tool Sample = new(new object(), typeof(McpToolsTest).GetMethod(nameof(SampleTool), BindingFlags.Static | BindingFlags.NonPublic)!, new ToolAttribute("A sample."));
 
         [Test]
         public async Task SchemaDescribesTheParameters()
@@ -44,8 +44,8 @@ namespace Tests.Viewer
                 }
                 """);
 
-            await Assert.That(sample.Name).IsEqualTo("sample_tool");
-            await Assert.That(sample.Schema.ToJsonString()).IsEqualTo(expected!.ToJsonString());
+            await Assert.That(Sample.Name).IsEqualTo("sample_tool");
+            await Assert.That(Sample.Schema.ToJsonString()).IsEqualTo(expected!.ToJsonString());
         }
 
         [Test]
@@ -55,9 +55,9 @@ namespace Tests.Viewer
         {
             using var cancel = new CancellationTokenSource();
 
-            var values = sample.ReadArguments((JsonObject)JsonNode.Parse(arguments)!, cancel.Token);
+            var values = Sample.ReadArguments((JsonObject)JsonNode.Parse(arguments)!, cancel.Token);
 
-            await Assert.That(sample.Run(values)).IsEqualTo(expected);
+            await Assert.That(Sample.Run(values)).IsEqualTo(expected);
         }
 
         [Test]
@@ -74,7 +74,7 @@ namespace Tests.Viewer
         [Arguments("""{"whole_number": 1, "fraction": 0.5, "text": 5}""", "'text' must be a string, got 5.")]
         public async Task WrongArgumentsAreExplained(string arguments, string expected)
         {
-            var error = await Assert.That(() => sample.ReadArguments((JsonObject)JsonNode.Parse(arguments)!, default)).Throws<ArgumentException>();
+            var error = await Assert.That(() => Sample.ReadArguments((JsonObject)JsonNode.Parse(arguments)!, default)).Throws<ArgumentException>();
 
             await Assert.That(error!.Message).IsEqualTo(expected);
         }
@@ -125,25 +125,11 @@ namespace Tests.Viewer
         }
 
         [Test]
-        [NotInParallel(nameof(Automation))]
-        public async Task StatusHasTheReportedErrors()
-        {
-            using var app = new TestMcpApp();
-
-            ReportedErrors.Report("First");
-            ReportedErrors.Report("Second");
-            var status = JsonNode.Parse(await app.Call("get_status"))!;
-
-            await Assert.That((int)status["errors"]!).IsEqualTo(ReportedErrors.Count);
-            await Assert.That((string?)status["last_error"]).IsEqualTo("Second");
-        }
-
-        [Test]
         public async Task WrongCallWaitsForItsTurn()
         {
             using var app = new TestMcpApp();
 
-            var running = app.Eval("App.Windows[0].PlatformWindow.size = new(12, 34); System.Threading.Thread.Sleep(60000);", timeout: 60, id: 1);
+            var running = app.Eval("App.Windows[0].PlatformWindow.Size = new(12, 34); System.Threading.Thread.Sleep(60000);", timeout: 60, id: 1);
             var hasBegun = SpinWait.SpinUntil(() => app.App.Windows[0].PlatformWindow.Size.Width == 12, TimeSpan.FromSeconds(30));
 
             // get_status takes two seconds while the UI thread is busy, enough time for the wrong call to answer

@@ -171,14 +171,16 @@ internal sealed class TextShaper(FontFace mainFont, FallbackFonts fallbackFonts)
         foreach (var character in text[start..end].EnumerateRunes())
         {
             // A font has no glyphs for control characters, such as a tab
-            Buffer.Add(Rune.IsControl(character) ? ' ' : character.Value, position);
+            var shapedCharacter = Rune.IsControl(character) ? ' ' : character.Value;
+            Buffer.Add(shapedCharacter, position);
             position += character.Utf16SequenceLength;
         }
 
         Buffer.GuessSegmentProperties();
 
         // Other fonts need these features to join letters and emoji parts
-        font.Font.Shape(Buffer, font == mainFont ? DisabledFeatures : []);
+        Feature[] features = font == mainFont ? DisabledFeatures : [];
+        font.Font.Shape(Buffer, features);
 
         var infos = Buffer.GetGlyphInfoSpan();
         var positions = Buffer.GetGlyphPositionSpan();
@@ -193,7 +195,8 @@ internal sealed class TextShaper(FontFace mainFont, FallbackFonts fallbackFonts)
             Glyphs.Add(new ShapedGlyph(font, (ushort)infos[i].Codepoint, cluster, origin, End));
 
             // In right-to-left text, the glyph on the left comes later in the text
-            BreakIndexes.Add(i == 0 ? start : Math.Max(cluster, previousCluster));
+            var breakIndex = i == 0 ? start : Math.Max(cluster, previousCluster);
+            BreakIndexes.Add(breakIndex);
             previousCluster = cluster;
         }
     }

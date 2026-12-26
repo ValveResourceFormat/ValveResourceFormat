@@ -36,7 +36,7 @@ namespace Tests.Viewer
         /// <summary>Error to throw in <see cref="ReleaseContext"/>, or null.</summary>
         public Exception? ReleaseError { get; set; }
 
-        public Task<PlatformWindow> CreateContextWindow(string title)
+        public Task<PlatformWindow> CreateContextWindow()
         {
             Calls.Enqueue(nameof(CreateContextWindow));
             return MakeContextWindow();

@@ -199,7 +199,7 @@ internal sealed class McpServer : IDisposable
             return (202, null);
         }
 
-        // A plain script may leave out the protocol metadata and headers, and then speaks this server's revision
+        // Requests without a version, such as those of a plain script, use ProtocolVersion
         var metaVersion = (string?)parameters?["_meta"]?[Meta + "protocolVersion"];
         var version = metaVersion ?? request.Headers["MCP-Protocol-Version"] ?? ProtocolVersion;
         var toolName = method == "tools/call" ? (string?)parameters?["name"] : null;

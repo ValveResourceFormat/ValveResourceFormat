@@ -7,18 +7,18 @@ namespace Source2Viewer.UI.Text;
 /// <param name="font">Font for the line height.</param>
 internal sealed class ShapedText(FontFace font)
 {
-    private readonly List<char> characters = [];
-    private readonly List<ShapedGlyph> glyphs = [];
-    private readonly List<TextPiece> pieces = [];
+    private readonly List<char> Characters = [];
+    private readonly List<ShapedGlyph> AllGlyphs = [];
+    private readonly List<TextPiece> Pieces = [];
 
-    public ReadOnlySpan<char> Text => CollectionsMarshal.AsSpan(characters);
+    public ReadOnlySpan<char> Text => CollectionsMarshal.AsSpan(Characters);
 
     public FontFace Font { get; } = font;
 
     /// <summary>Glyphs from left to right, line after line.</summary>
-    public ReadOnlySpan<ShapedGlyph> Glyphs => CollectionsMarshal.AsSpan(glyphs);
+    public ReadOnlySpan<ShapedGlyph> Glyphs => CollectionsMarshal.AsSpan(AllGlyphs);
 
-    public int PieceCount => pieces.Count;
+    public int PieceCount => Pieces.Count;
 
     /// <summary>Whether every glyph has a font, so that no lookup is pending. False before the first <see cref="Set"/>.</summary>
     public bool IsComplete { get; private set; }
@@ -27,19 +27,19 @@ internal sealed class ShapedText(FontFace font)
     public long LastBuild { get; set; }
 
     /// <summary>Replaces the whole content.</summary>
-    /// <param name="newText">Text as given.</param>
-    /// <param name="newGlyphs">Glyphs from left to right, line after line.</param>
-    /// <param name="newPieces">Pieces that cover all glyphs, at least one.</param>
-    public void Set(ReadOnlySpan<char> newText, List<ShapedGlyph> newGlyphs, List<TextPiece> newPieces)
+    /// <param name="text">Text as given.</param>
+    /// <param name="glyphs">Glyphs from left to right, line after line.</param>
+    /// <param name="pieces">Pieces that cover all glyphs, at least one.</param>
+    public void Set(ReadOnlySpan<char> text, List<ShapedGlyph> glyphs, List<TextPiece> pieces)
     {
-        characters.Clear();
-        characters.AddRange(newText);
-        glyphs.Clear();
-        glyphs.AddRange(newGlyphs);
-        pieces.Clear();
-        pieces.AddRange(newPieces);
+        Characters.Clear();
+        Characters.AddRange(text);
+        AllGlyphs.Clear();
+        AllGlyphs.AddRange(glyphs);
+        Pieces.Clear();
+        Pieces.AddRange(pieces);
 
-        IsComplete = glyphs.TrueForAll(static glyph => glyph.Font != null);
+        IsComplete = AllGlyphs.TrueForAll(static glyph => glyph.Font != null);
     }
 
     /// <param name="fontSize">Font size in pixels per em.</param>
@@ -48,17 +48,19 @@ internal sealed class ShapedText(FontFace font)
     {
         var widestLine = 0;
         var lineCount = 0;
+        var nextPiece = 0;
 
-        for (var piece = 0; piece < pieces.Count; lineCount++)
+        while (nextPiece < Pieces.Count)
         {
-            var line = GetLine(piece, fontSize, width);
+            var line = GetLine(nextPiece, fontSize, width);
             widestLine = Math.Max(widestLine, line.Width);
-            piece = line.EndPiece;
+            lineCount++;
+            nextPiece = line.EndPiece;
         }
 
         var widestPiece = 0;
 
-        foreach (var piece in pieces)
+        foreach (var piece in Pieces)
         {
             widestPiece = Math.Max(widestPiece, GetWidth(piece.Start, piece.End, fontSize));
         }
@@ -72,13 +74,13 @@ internal sealed class ShapedText(FontFace font)
     /// <param name="width">Width of the line in pixels, or <see cref="int.MaxValue"/> without a limit.</param>
     public TextLine GetLine(int firstPiece, int fontSize, int width)
     {
-        var first = pieces[firstPiece];
+        var first = Pieces[firstPiece];
         var last = first;
         var next = firstPiece + 1;
 
-        while (!last.EndsLine && GetWidth(first.Start, pieces[next].End, fontSize) <= width)
+        while (!last.EndsLine && GetWidth(first.Start, Pieces[next].End, fontSize) <= width)
         {
-            last = pieces[next];
+            last = Pieces[next];
             next++;
         }
 
@@ -91,9 +93,9 @@ internal sealed class ShapedText(FontFace font)
     {
         var end = line.FirstGlyph;
 
-        for (var i = line.FirstGlyph; i < line.EndGlyph && GetWidth(line.Start, glyphs[i].End, fontSize) <= width; i++)
+        for (var i = line.FirstGlyph; i < line.EndGlyph && GetWidth(line.Start, AllGlyphs[i].End, fontSize) <= width; i++)
         {
-            if (i + 1 == line.EndGlyph || glyphs[i + 1].Cluster != glyphs[i].Cluster)
+            if (i + 1 == line.EndGlyph || AllGlyphs[i + 1].Cluster != AllGlyphs[i].Cluster)
             {
                 end = i + 1;
             }

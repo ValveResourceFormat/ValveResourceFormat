@@ -25,9 +25,9 @@ namespace Tests.Viewer
         {
             using var app = new TestMcpApp();
 
-            await app.Eval("App.Windows[0].PlatformWindow.size = new(12, 34); State[\"Thread\"] = System.Threading.Thread.CurrentThread.Name;");
+            await app.Eval("App.Windows[0].PlatformWindow.RefreshTicks = 12; State[\"Thread\"] = System.Threading.Thread.CurrentThread.Name;");
 
-            await Assert.That(app.App.Windows[0].PlatformWindow.Size.Width).IsEqualTo(12);
+            await Assert.That(app.App.Windows[0].PlatformWindow.RefreshInterval.Ticks).IsEqualTo(12);
             await Assert.That(await app.Eval("return State[\"Thread\"];")).IsEqualTo("\"UiThread\"");
         }
 

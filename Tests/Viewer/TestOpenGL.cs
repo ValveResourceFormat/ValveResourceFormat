@@ -3,34 +3,30 @@ using System.Drawing;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
+using OpenTK.Graphics.OpenGL;
 
 namespace Tests.Viewer
 {
     /// <summary>Fake OpenGL functions that draw nothing and always report success.</summary>
     internal static unsafe class TestOpenGL
     {
-        private const int MajorVersion = 0x821B;
-        private const int MinorVersion = 0x821C;
-        private const int ExtensionCount = 0x821D;
-        private const int LinkStatus = 0x8B82;
-        private const int ActiveUniforms = 0x8B86;
-        private const int ActiveUniformMaxLength = 0x8B87;
-        private const int Sampler2D = 0x8B5E;
-        private const int FramebufferComplete = 0x8CD5;
-        private const int AlreadySignaled = 0x911A;
-        private const int TimeoutExpired = 0x911B;
-        private const int UpperLeft = 0x8CA2;
-        private const int DebugSourceApi = 0x8246;
-        private const int DebugTypeError = 0x824C;
-        private const int DebugSeverityHigh = 0x9146;
-
         private static ReadOnlySpan<byte> PictureUniform => "g_tPicture"u8;
 
         private static readonly nint Text = Marshal.StringToCoTaskMemUTF8("Test");
-        private static int lastObject;
+        private static int LastObject;
 
         /// <summary>Size of each texture that was not deleted.</summary>
         private static readonly ConcurrentDictionary<int, Size> Textures = [];
+
+        [ThreadStatic]
+        private static int BoundTexture;
+
+        [ThreadStatic]
+        private static nint DebugCallback;
+
+        /// <summary>Creating thread of each fence that was not deleted, or 0 once the thread has flushed.</summary>
+        private static readonly Dictionary<nint, int> Fences = [];
+        private static readonly Lock FencesLock = new();
 
         /// <summary>Instanced draw call for rectangles.</summary>
         /// <param name="Texture">Last bound texture, or 0 for a deleted one.</param>
@@ -38,56 +34,26 @@ namespace Tests.Viewer
         /// <param name="Count">Number of rectangles.</param>
         public readonly record struct RectDraw(int Texture, int First, int Count);
 
-        [ThreadStatic]
-        private static List<RectDraw>? rectDraws;
-
         /// <summary>List that collects the draw calls of the calling thread, or null to collect none.</summary>
-        public static List<RectDraw>? RectDraws
-        {
-            get => rectDraws;
-            set => rectDraws = value;
-        }
+        [field: ThreadStatic]
+        public static List<RectDraw>? RectDraws { get; set; }
 
         /// <summary>Upload of pixels into a part of a texture.</summary>
         /// <param name="TextureSize">Size of the whole texture.</param>
         /// <param name="Place">Part of the texture.</param>
         public readonly record struct TextureUpload(Size TextureSize, Rectangle Place);
 
-        [ThreadStatic]
-        private static List<TextureUpload>? textureUploads;
-
         /// <summary>List that collects the texture uploads of the calling thread, or null to collect none.</summary>
-        public static List<TextureUpload>? TextureUploads
-        {
-            get => textureUploads;
-            set => textureUploads = value;
-        }
-
-        [ThreadStatic]
-        private static int boundTexture;
-
-        [ThreadStatic]
-        private static int lastCopyTarget;
-
-        [ThreadStatic]
-        private static nint debugCallback;
-
-        [ThreadStatic]
-        private static bool isTopRowFirst;
+        [field: ThreadStatic]
+        public static List<TextureUpload>? TextureUploads { get; set; }
 
         /// <summary>Whether the context of the calling thread has the clip origin at the upper left.</summary>
-        public static bool IsTopRowFirst => isTopRowFirst;
-
-        [ThreadStatic]
-        private static int timestampCount;
+        [field: ThreadStatic]
+        public static bool IsTopRowFirst { get; private set; }
 
         /// <summary>Number of timestamp queries of the calling thread.</summary>
-        public static int TimestampCount => timestampCount;
-
-        /// <summary>Creating thread of each fence that was not deleted, or 0 once the thread has flushed.</summary>
-        private static readonly Dictionary<nint, int> Fences = [];
-        private static readonly Lock FencesLock = new();
-        private static int unflushedWaits;
+        [field: ThreadStatic]
+        public static int TimestampCount { get; private set; }
 
         public static int FenceCount
         {
@@ -101,39 +67,35 @@ namespace Tests.Viewer
         }
 
         /// <summary>Number of waits for an unflushed fence of another thread, which may never end with a real driver.</summary>
-        public static int UnflushedWaits => unflushedWaits;
-
-        [ThreadStatic]
-        private static int busyLooks;
+        public static int UnflushedWaits { get; private set; }
 
         /// <summary>Number of fence polls of the calling thread that still report a busy GPU.</summary>
-        public static int BusyLooks
-        {
-            get => busyLooks;
-            set => busyLooks = value;
-        }
+        [field: ThreadStatic]
+        public static int BusyPolls { get; set; }
 
         /// <summary>Target texture of the last copy on the calling thread.</summary>
-        public static int LastCopyTarget => lastCopyTarget;
+        [field: ThreadStatic]
+        public static int LastCopyTarget { get; private set; }
 
         /// <summary>Resets the context state of the calling thread.</summary>
         public static void StartContext()
         {
-            debugCallback = 0;
-            isTopRowFirst = false;
-            boundTexture = 0;
+            DebugCallback = 0;
+            IsTopRowFirst = false;
+            BoundTexture = 0;
         }
 
         /// <summary>Reports a driver error to the debug callback of the current context, if there is one.</summary>
         public static void SendError(string message)
         {
-            if (debugCallback == 0)
+            if (DebugCallback == 0)
             {
                 return;
             }
 
+            var callback = (delegate* unmanaged<DebugSource, DebugType, int, DebugSeverity, int, nint, nint, void>)DebugCallback;
             var text = Marshal.StringToCoTaskMemUTF8(message);
-            ((delegate* unmanaged<int, int, int, int, int, nint, nint, void>)debugCallback)(DebugSourceApi, DebugTypeError, 0, DebugSeverityHigh, message.Length, text, 0);
+            callback(DebugSource.DebugSourceApi, DebugType.DebugTypeError, 0, DebugSeverity.DebugSeverityHigh, message.Length, text, 0);
             Marshal.FreeCoTaskMem(text);
         }
 
@@ -145,19 +107,19 @@ namespace Tests.Viewer
 
         public static nint GetFunction(string name) => name switch
         {
-            "glGetIntegerv" => (nint)(delegate* unmanaged<int, int*, void>)&GetInteger,
+            "glGetIntegerv" => (nint)(delegate* unmanaged<GetPName, int*, void>)&GetInteger,
             "glGetString" or "glGetStringi" => (nint)(delegate* unmanaged<nint>)&GetText,
-            "glGetProgramiv" => (nint)(delegate* unmanaged<int, int, int*, void>)&GetProgram,
-            "glCheckFramebufferStatus" => (nint)(delegate* unmanaged<int>)&CheckFramebufferStatus,
+            "glGetProgramiv" => (nint)(delegate* unmanaged<int, GetProgramParameterName, int*, void>)&GetProgram,
+            "glCheckFramebufferStatus" => (nint)(delegate* unmanaged<FramebufferStatus>)&CheckFramebufferStatus,
             "glCreateProgram" or "glCreateShader" => (nint)(delegate* unmanaged<int>)&CreateObject,
-            "glGetActiveUniform" => (nint)(delegate* unmanaged<int, int, int, int*, int*, int*, byte*, void>)&GetActiveUniform,
+            "glGetActiveUniform" => (nint)(delegate* unmanaged<int, int, int, int*, int*, ActiveUniformType*, byte*, void>)&GetActiveUniform,
             "glBindTextureUnit" => (nint)(delegate* unmanaged<int, int, void>)&BindTexture,
             "glDrawArraysInstancedBaseInstance" => (nint)(delegate* unmanaged<int, int, int, int, int, void>)&DrawRects,
             "glCreateFramebuffers" or "glCreateVertexArrays" or "glCreateBuffers" => (nint)(delegate* unmanaged<int, int*, void>)&CreateObjects,
             "glCreateQueries" => (nint)(delegate* unmanaged<int, int, int*, void>)&CreateQueries,
             "glQueryCounter" => (nint)(delegate* unmanaged<int, int, void>)&CountTimestamp,
             "glDebugMessageCallback" => (nint)(delegate* unmanaged<nint, nint, void>)&SetDebugCallback,
-            "glClipControl" => (nint)(delegate* unmanaged<int, int, void>)&SetClipControl,
+            "glClipControl" => (nint)(delegate* unmanaged<ClipOrigin, int, void>)&SetClipControl,
             "glCreateTextures" => (nint)(delegate* unmanaged<int, int, int*, void>)&CreateTextures,
             "glTextureStorage2D" => (nint)(delegate* unmanaged<int, int, int, int, int, void>)&SetTextureSize,
             "glTextureSubImage2D" => (nint)(delegate* unmanaged<int, int, int, int, int, int, int, int, nint, void>)&UploadPixels,
@@ -165,7 +127,7 @@ namespace Tests.Viewer
             "glCopyImageSubData" => (nint)(delegate* unmanaged<int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, void>)&CopyTexture,
             "glFenceSync" => (nint)(delegate* unmanaged<int, int, nint>)&CreateFence,
             "glFlush" => (nint)(delegate* unmanaged<void>)&Flush,
-            "glClientWaitSync" => (nint)(delegate* unmanaged<nint, int, ulong, int>)&WaitForFence,
+            "glClientWaitSync" => (nint)(delegate* unmanaged<nint, int, ulong, WaitSyncStatus>)&WaitForFence,
             "glDeleteSync" => (nint)(delegate* unmanaged<nint, void>)&DeleteFence,
 
             // The caller cleans up the arguments, so one function fits all others
@@ -176,11 +138,11 @@ namespace Tests.Viewer
         private static int DoNothing() => 0;
 
         [UnmanagedCallersOnly]
-        private static void GetInteger(int name, int* value) => *value = name switch
+        private static void GetInteger(GetPName name, int* value) => *value = name switch
         {
-            MajorVersion => 4,
-            MinorVersion => 6,
-            ExtensionCount => 0,
+            GetPName.MajorVersion => 4,
+            GetPName.MinorVersion => 6,
+            GetPName.NumExtensions => 0,
 
             // A limit, such as the number of texture units
             _ => 32,
@@ -190,36 +152,39 @@ namespace Tests.Viewer
         private static nint GetText() => Text;
 
         [UnmanagedCallersOnly]
-        private static void GetProgram(int program, int name, int* value) => *value = name switch
+        private static void GetProgram(int program, GetProgramParameterName name, int* value) => *value = name switch
         {
-            LinkStatus or ActiveUniforms => 1,
-            ActiveUniformMaxLength => PictureUniform.Length + 1,
+            GetProgramParameterName.LinkStatus or GetProgramParameterName.ActiveUniforms => 1,
+            GetProgramParameterName.ActiveUniformMaxLength => PictureUniform.Length + 1,
             _ => 0,
         };
 
         /// <summary>Reports the sampler of the UI shader for every program.</summary>
         [UnmanagedCallersOnly]
-        private static void GetActiveUniform(int program, int index, int bufferSize, int* length, int* size, int* type, byte* name)
+        private static void GetActiveUniform(int program, int index, int bufferSize, int* length, int* size, ActiveUniformType* type, byte* name)
         {
             PictureUniform.CopyTo(new Span<byte>(name, bufferSize));
             name[PictureUniform.Length] = 0;
             *length = PictureUniform.Length;
             *size = 1;
-            *type = Sampler2D;
+            *type = ActiveUniformType.Sampler2D;
         }
 
         [UnmanagedCallersOnly]
-        private static void BindTexture(int unit, int texture) => boundTexture = texture;
+        private static void BindTexture(int unit, int texture) => BoundTexture = texture;
 
         [UnmanagedCallersOnly]
         private static void DrawRects(int mode, int firstVertex, int vertexCount, int count, int first)
-            => rectDraws?.Add(new RectDraw(Textures.ContainsKey(boundTexture) ? boundTexture : 0, first, count));
+        {
+            var texture = Textures.ContainsKey(BoundTexture) ? BoundTexture : 0;
+            RectDraws?.Add(new RectDraw(texture, first, count));
+        }
 
         [UnmanagedCallersOnly]
-        private static int CheckFramebufferStatus() => FramebufferComplete;
+        private static FramebufferStatus CheckFramebufferStatus() => FramebufferStatus.FramebufferComplete;
 
         [UnmanagedCallersOnly]
-        private static int CreateObject() => Interlocked.Increment(ref lastObject);
+        private static int CreateObject() => Interlocked.Increment(ref LastObject);
 
         [UnmanagedCallersOnly]
         private static void CreateObjects(int count, int* objects) => FillObjects(count, objects);
@@ -228,13 +193,13 @@ namespace Tests.Viewer
         private static void CreateQueries(int target, int count, int* objects) => FillObjects(count, objects);
 
         [UnmanagedCallersOnly]
-        private static void CountTimestamp(int query, int target) => timestampCount++;
+        private static void CountTimestamp(int query, int target) => TimestampCount++;
 
         [UnmanagedCallersOnly]
-        private static void SetDebugCallback(nint callback, nint parameter) => debugCallback = callback;
+        private static void SetDebugCallback(nint callback, nint parameter) => DebugCallback = callback;
 
         [UnmanagedCallersOnly]
-        private static void SetClipControl(int origin, int depth) => isTopRowFirst = origin == UpperLeft;
+        private static void SetClipControl(ClipOrigin origin, int depth) => IsTopRowFirst = origin == ClipOrigin.UpperLeft;
 
         [UnmanagedCallersOnly]
         private static void CreateTextures(int target, int count, int* objects)
@@ -252,7 +217,7 @@ namespace Tests.Viewer
 
         [UnmanagedCallersOnly]
         private static void UploadPixels(int texture, int level, int x, int y, int width, int height, int format, int type, nint pixels)
-            => textureUploads?.Add(new TextureUpload(Textures[texture], new Rectangle(x, y, width, height)));
+            => TextureUploads?.Add(new TextureUpload(Textures[texture], new Rectangle(x, y, width, height)));
 
         [UnmanagedCallersOnly]
         private static void DeleteTextures(int count, int* objects)
@@ -266,12 +231,12 @@ namespace Tests.Viewer
         [UnmanagedCallersOnly]
         private static void CopyTexture(int source, int sourceKind, int sourceLevel, int sourceX, int sourceY, int sourceZ,
             int target, int targetKind, int targetLevel, int targetX, int targetY, int targetZ, int width, int height, int depth)
-            => lastCopyTarget = target;
+            => LastCopyTarget = target;
 
         [UnmanagedCallersOnly]
         private static nint CreateFence(int condition, int flags)
         {
-            var fence = Interlocked.Increment(ref lastObject);
+            var fence = Interlocked.Increment(ref LastObject);
 
             lock (FencesLock)
             {
@@ -297,7 +262,7 @@ namespace Tests.Viewer
         }
 
         [UnmanagedCallersOnly]
-        private static int WaitForFence(nint fence, int flags, ulong timeout)
+        private static WaitSyncStatus WaitForFence(nint fence, int flags, ulong timeout)
         {
             lock (FencesLock)
             {
@@ -305,17 +270,17 @@ namespace Tests.Viewer
 
                 if (thread != 0 && thread != Environment.CurrentManagedThreadId)
                 {
-                    unflushedWaits++;
+                    UnflushedWaits++;
                 }
             }
 
-            if (busyLooks > 0)
+            if (BusyPolls > 0)
             {
-                busyLooks--;
-                return TimeoutExpired;
+                BusyPolls--;
+                return WaitSyncStatus.TimeoutExpired;
             }
 
-            return AlreadySignaled;
+            return WaitSyncStatus.AlreadySignaled;
         }
 
         [UnmanagedCallersOnly]
@@ -331,7 +296,7 @@ namespace Tests.Viewer
         {
             for (var i = 0; i < count; i++)
             {
-                objects[i] = Interlocked.Increment(ref lastObject);
+                objects[i] = Interlocked.Increment(ref LastObject);
             }
         }
     }

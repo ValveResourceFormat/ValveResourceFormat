@@ -9,28 +9,28 @@ namespace Tests.Viewer
     {
         private static readonly LayoutStyle Growing = new() { Width = Sizing.Grow, Height = Sizing.Grow };
 
-        private readonly Layout layout = new();
-        private readonly List<TestBox> boxes = [];
+        private readonly Layout Layout = new();
+        private readonly List<TestBox> Boxes = [];
 
-        public LayoutTest() => layout.Begin(new Scale(1));
+        public LayoutTest() => Layout.Begin(new Scale(1));
 
         /// <summary>Adds a box whose content is on one line.</summary>
         private TestBox AddBox(int width, int height = 10, int smallestWidth = 0, LayoutStyle style = default)
         {
             var box = new TestBox { ContentWidth = width, LineHeight = height, SmallestWidth = smallestWidth };
-            layout.Add(style, box);
-            boxes.Add(box);
+            Layout.Add(style, box);
+            Boxes.Add(box);
             return box;
         }
 
-        private void Enter(LayoutStyle style, Control? control = null) => layout.Enter(layout.Add(style, control));
+        private void Enter(LayoutStyle style, Control? control = null) => Layout.Enter(Layout.Add(style, control));
 
-        private string GetWidths() => string.Join(' ', boxes.Select(box => box.Place.Width));
+        private string GetWidths() => string.Join(' ', Boxes.Select(box => box.Place.Width));
 
-        private string GetHeights() => string.Join(' ', boxes.Select(box => box.Place.Height));
+        private string GetHeights() => string.Join(' ', Boxes.Select(box => box.Place.Height));
 
-        /// <summary>Upper left corners of the boxes.</summary>
-        private string GetCorners() => string.Join(' ', boxes.Select(box => $"{box.Place.X},{box.Place.Y}"));
+        /// <summary>Joins the upper left corners of the boxes.</summary>
+        private string GetCorners() => string.Join(' ', Boxes.Select(box => $"{box.Place.X},{box.Place.Y}"));
 
         [Test]
         [Arguments(130, "100 30")]
@@ -41,7 +41,7 @@ namespace Tests.Viewer
             Enter(new() { Arrangement = Arrangement.Row });
             AddBox(100, style: Growing);
             AddBox(20, style: Growing);
-            layout.Calculate(new Size(width, 100));
+            Layout.Calculate(new Size(width, 100));
 
             await Assert.That(GetWidths()).IsEqualTo(expected);
         }
@@ -58,7 +58,7 @@ namespace Tests.Viewer
             AddBox(300, smallestWidth: 50);
             AddBox(100, smallestWidth: 50);
             AddBox(50);
-            layout.Calculate(new Size(width, 100));
+            Layout.Calculate(new Size(width, 100));
 
             await Assert.That(GetWidths()).IsEqualTo(expected);
         }
@@ -73,10 +73,10 @@ namespace Tests.Viewer
                 AddBox(0, style: Growing);
             }
 
-            layout.Calculate(new Size(1000, 100));
-            var sizes = boxes.Select(box => box.Place.Width).ToHashSet();
+            Layout.Calculate(new Size(1000, 100));
+            var sizes = Boxes.Select(box => box.Place.Width).ToHashSet();
 
-            await Assert.That(boxes.Sum(box => box.Place.Width)).IsEqualTo(1000);
+            await Assert.That(Boxes.Sum(box => box.Place.Width)).IsEqualTo(1000);
             await Assert.That(sizes.SetEquals([1, 2])).IsTrue();
         }
 
@@ -87,7 +87,7 @@ namespace Tests.Viewer
             AddBox(10, style: new() { Width = new Sizing(Grows: true, Largest: 40) });
             AddBox(10, style: Growing);
             AddBox(10, style: new() { Width = Sizing.Fixed(25) });
-            layout.Calculate(new Size(200, 100));
+            Layout.Calculate(new Size(200, 100));
 
             await Assert.That(GetWidths()).IsEqualTo("40 135 25");
         }
@@ -98,7 +98,7 @@ namespace Tests.Viewer
             Enter(new() { Arrangement = Arrangement.Row });
             AddBox(10, style: new() { Width = Sizing.Fixed(0) });
             AddBox(10);
-            layout.Calculate(new Size(200, 100));
+            Layout.Calculate(new Size(200, 100));
 
             await Assert.That(GetWidths()).IsEqualTo("0 10");
         }
@@ -122,11 +122,11 @@ namespace Tests.Viewer
             });
             AddBox(60, 90, smallestWidth: 60);
             AddBox(80, 10, smallestWidth: 80);
-            layout.Calculate(new Size(100, 50));
+            Layout.Calculate(new Size(100, 50));
 
             await Assert.That(GetWidths()).IsEqualTo("60 80");
-            await Assert.That(boxes[0].Place.Location).IsEqualTo(new Point(7, 7));
-            await Assert.That(boxes[1].Place.X).IsEqualTo(72);
+            await Assert.That(Boxes[0].Place.Location).IsEqualTo(new Point(7, 7));
+            await Assert.That(Boxes[1].Place.X).IsEqualTo(72);
         }
 
         [Test]
@@ -148,7 +148,7 @@ namespace Tests.Viewer
             });
             AddBox(25, 20);
             AddBox(25, 15);
-            layout.Calculate(new Size(200, 100));
+            Layout.Calculate(new Size(200, 100));
 
             await Assert.That(GetCorners()).IsEqualTo(expected);
         }
@@ -160,7 +160,7 @@ namespace Tests.Viewer
             AddBox(300, 10, smallestWidth: 40);
             AddBox(90, 10);
             AddBox(0, 0, style: Growing);
-            layout.Calculate(new Size(100, 35));
+            Layout.Calculate(new Size(100, 35));
 
             // The first box needs three lines, which leaves no height for the last one
             await Assert.That(GetWidths()).IsEqualTo("100 90 100");
@@ -171,13 +171,14 @@ namespace Tests.Viewer
         [Test]
         public async Task ContentIsMeasuredTwiceHoweverDeepItIs()
         {
-            for (var i = 0; i < 20; i++)
+            for (var i = 0; i < 10; i++)
             {
-                Enter(new() { Arrangement = i % 2 == 0 ? Arrangement.Row : Arrangement.Form });
+                Enter(new() { Arrangement = Arrangement.Row });
+                Enter(new() { Arrangement = Arrangement.Form });
             }
 
             var box = AddBox(300);
-            layout.Calculate(new Size(100, 100));
+            Layout.Calculate(new Size(100, 100));
 
             await Assert.That(box.MeasureCount).IsEqualTo(2);
             await Assert.That(box.Place).IsEqualTo(new Rectangle(0, 0, 100, 30));
@@ -191,9 +192,9 @@ namespace Tests.Viewer
             Enter(default);
             Enter(new() { Arrangement = Arrangement.Row });
             AddBox(0, style: Growing);
-            layout.Calculate(new Size(200, 100));
+            Layout.Calculate(new Size(200, 100));
 
-            await Assert.That(boxes[1].Place).IsEqualTo(new Rectangle(30, 0, 170, 100));
+            await Assert.That(Boxes[1].Place).IsEqualTo(new Rectangle(30, 0, 170, 100));
         }
 
         [Test]
@@ -204,25 +205,25 @@ namespace Tests.Viewer
             Enter(new() { Arrangement = Arrangement.Row });
             AddBox(50);
             AddBox(0, style: new() { Width = new Sizing(Grows: true, Largest: 100) });
-            layout.Leave();
+            Layout.Leave();
             AddBox(40);
-            layout.Leave();
+            Layout.Leave();
 
             // The same row, followed by a field that takes the rest
             Enter(new() { Arrangement = Arrangement.Row });
             Enter(new() { Arrangement = Arrangement.Row });
             AddBox(50);
             AddBox(0, style: new() { Width = new Sizing(Grows: true, Largest: 100) });
-            layout.Leave();
+            Layout.Leave();
             AddBox(0, style: new() { Width = Sizing.Grow });
-            layout.Leave();
+            Layout.Leave();
 
             // A column with a list, followed by a button
             Enter(default);
             AddBox(30, 0, style: new() { Height = new Sizing(Grows: true, Largest: 70) });
-            layout.Leave();
+            Layout.Leave();
             AddBox(30);
-            layout.Calculate(new Size(600, 500));
+            Layout.Calculate(new Size(600, 500));
 
             await Assert.That(GetWidths()).IsEqualTo("50 100 40 50 100 450 30 30");
             await Assert.That(GetCorners()).IsEqualTo("0,0 50,0 150,0 0,10 50,10 150,10 0,20 0,90");
@@ -234,33 +235,30 @@ namespace Tests.Viewer
             var container = new TestBox();
             Enter(new() { Padding = new Edges(1, 2, 4, 8) }, container);
             AddBox(10, 20);
-            layout.Calculate(new Size(100, 100));
+            Layout.Calculate(new Size(100, 100));
 
             await Assert.That(container.Place).IsEqualTo(new Rectangle(0, 0, 15, 30));
-            await Assert.That(boxes[0].Place).IsEqualTo(new Rectangle(1, 2, 10, 20));
+            await Assert.That(Boxes[0].Place).IsEqualTo(new Rectangle(1, 2, 10, 20));
         }
 
         [Test]
-        [Arguments(200, "0,0 60,0 120,0", "50 50 50")]
-        [Arguments(169, "0,0 60,0 0,30", "50 50 50")]
-        [Arguments(100, "0,0 0,20 0,50", "50 50 50")]
-        [Arguments(30, "0,0 0,30 0,60", "30 30 30")]
+        [Arguments(200, "0,0 60,0 120,0 0,20", "50 50 50 5")]
+        [Arguments(169, "0,0 60,0 0,30 0,40", "50 50 50 5")]
+        [Arguments(100, "0,0 0,20 0,50 0,60", "50 50 50 5")]
+        // At a width of 30, the content of each wide box has two lines
+        [Arguments(30, "0,0 0,30 0,80 0,100", "30 30 30 5")]
         public async Task RowGoesOnInANextLine(int width, string corners, string widths)
         {
             Enter(new() { Arrangement = Arrangement.WrappingRow, Gap = 10 });
             AddBox(50, 10);
             AddBox(50, 20);
             AddBox(50, 10);
-            layout.Leave();
-            var below = AddBox(5);
-            layout.Calculate(new Size(width, 300));
-            boxes.RemoveAt(3);
+            Layout.Leave();
+            AddBox(5);
+            Layout.Calculate(new Size(width, 300));
 
             await Assert.That(GetWidths()).IsEqualTo(widths);
-
-            // At a width of 30, each box has two lines
-            await Assert.That(GetCorners()).IsEqualTo(width == 30 ? "0,0 0,30 0,80" : corners);
-            await Assert.That(below.Place.Top).IsEqualTo(boxes[2].Place.Bottom + (width == 200 ? 10 : 0));
+            await Assert.That(GetCorners()).IsEqualTo(corners);
         }
 
         [Test]
@@ -271,7 +269,7 @@ namespace Tests.Viewer
             AddBox(40, style: new() { Width = Sizing.Grow });
             AddBox(60);
             AddBox(20, 30, style: new() { Width = Sizing.Grow });
-            layout.Calculate(new Size(120, 100));
+            Layout.Calculate(new Size(120, 100));
 
             await Assert.That(GetWidths()).IsEqualTo("50 60 60 50");
             await Assert.That(GetCorners()).IsEqualTo("0,0 60,0 0,20 70,20");
@@ -283,19 +281,19 @@ namespace Tests.Viewer
             Enter(new() { Arrangement = Arrangement.WrappingRow });
             AddBox(20, 30);
             AddBox(0, 0, style: Growing);
-            layout.Leave();
+            Layout.Leave();
 
             Enter(new() { Arrangement = Arrangement.WrappingRow });
             Enter(new() { ClipsY = true });
             AddBox(20, 50);
-            layout.Leave();
-            layout.Leave();
+            Layout.Leave();
+            Layout.Leave();
             AddBox(20);
 
             // Once with free height, and once with too little height
-            layout.Calculate(new Size(100, 200));
+            Layout.Calculate(new Size(100, 200));
             var highWindow = $"{GetHeights()}, {GetCorners()}";
-            layout.Calculate(new Size(100, 60));
+            Layout.Calculate(new Size(100, 60));
             var lowWindow = $"{GetHeights()}, {GetCorners()}";
 
             await Assert.That(highWindow).IsEqualTo("30 30 50 10, 0,0 20,0 0,30 0,80");
@@ -316,21 +314,21 @@ namespace Tests.Viewer
             Enter(row);
             AddBox(35, style: label);
             AddBox(0, style: field);
-            layout.Leave();
+            Layout.Leave();
             Enter(row);
             AddBox(80, style: label);
             AddBox(0, style: field);
-            layout.Leave();
+            Layout.Leave();
 
             // Rows without content or without a label don't affect the others
             Enter(row);
-            layout.Leave();
+            Layout.Leave();
             Enter(row);
             AddBox(30);
-            layout.Calculate(new Size(width, 100));
+            Layout.Calculate(new Size(width, 100));
 
             await Assert.That(GetWidths()).IsEqualTo(expected);
-            await Assert.That(boxes[1].Place.X).IsEqualTo(boxes[3].Place.X);
+            await Assert.That(Boxes[1].Place.X).IsEqualTo(Boxes[3].Place.X);
         }
 
         [Test]
@@ -343,13 +341,13 @@ namespace Tests.Viewer
             Enter(new() { ClipsX = true, ClipsY = true, Height = Sizing.Fixed(15) });
             AddBox(50, 40);
             AddBox(10, style: new() { Width = Sizing.Grow });
-            layout.Calculate(new Size(120, 100));
+            Layout.Calculate(new Size(120, 100));
 
             await Assert.That(GetWidths()).IsEqualTo("30 80 50 50");
             await Assert.That(GetHeights()).IsEqualTo("10 10 40 10");
-            await Assert.That(boxes[0].Clip).IsEqualTo(new Rectangle(0, 0, 120, 100));
-            await Assert.That(boxes[1].Clip).IsEqualTo(new Rectangle(30, 0, 90, 100));
-            await Assert.That(boxes[2].Clip).IsEqualTo(new Rectangle(110, 0, 10, 15));
+            await Assert.That(Boxes[0].Clip).IsEqualTo(new Rectangle(0, 0, 120, 100));
+            await Assert.That(Boxes[1].Clip).IsEqualTo(new Rectangle(30, 0, 90, 100));
+            await Assert.That(Boxes[2].Clip).IsEqualTo(new Rectangle(110, 0, 10, 15));
         }
 
         [Test]
@@ -361,15 +359,15 @@ namespace Tests.Viewer
         [Arguments(6f, 90, 60, 120, 210, 0)]
         public async Task SizesFollowTheScaleInWholePixels(float scale, int windowWidth, int padding, int fixedSize, int restX, int restWidth)
         {
-            layout.Begin(new Scale(scale));
+            Layout.Begin(new Scale(scale));
             Enter(new() { Arrangement = Arrangement.Row, Padding = new Edges(10), Gap = 5 });
             AddBox(1, style: new() { Width = Sizing.Fixed(20), Height = Sizing.Fixed(20) });
             AddBox(0, style: Growing);
-            layout.Calculate(new Size(windowWidth, 1000));
+            Layout.Calculate(new Size(windowWidth, 1000));
 
-            await Assert.That(boxes[0].Place).IsEqualTo(new Rectangle(padding, padding, fixedSize, fixedSize));
-            await Assert.That(boxes[1].Place.X).IsEqualTo(restX);
-            await Assert.That(boxes[1].Place.Width).IsEqualTo(restWidth);
+            await Assert.That(Boxes[0].Place).IsEqualTo(new Rectangle(padding, padding, fixedSize, fixedSize));
+            await Assert.That(Boxes[1].Place.X).IsEqualTo(restX);
+            await Assert.That(Boxes[1].Place.Width).IsEqualTo(restWidth);
         }
 
         /// <summary>Lays out a screen with every kind of container at shrinking window widths.</summary>
@@ -385,8 +383,8 @@ namespace Tests.Viewer
 
             for (var width = 800; width >= 0; width -= 7)
             {
-                layout.Begin(new Scale(scale));
-                boxes.Clear();
+                Layout.Begin(new Scale(scale));
+                Boxes.Clear();
 
                 var side = new TestBox();
                 var view = new TestBox();
@@ -401,12 +399,12 @@ namespace Tests.Viewer
                     Enter(new() { Arrangement = Arrangement.Row, Gap = 4, AlignY = Alignment.Center });
                     AddBox(20 + 15 * i, 14, style: new() { IsLabel = true });
                     AddBox(0, 20, style: new() { Width = new Sizing(Grows: true, Smallest: 30) });
-                    layout.Leave();
+                    Layout.Leave();
                 }
 
-                layout.Leave();
+                Layout.Leave();
                 AddBox(400, 14, smallestWidth: 35);
-                layout.Leave();
+                Layout.Leave();
 
                 Enter(new() { Width = Sizing.Grow, Height = Sizing.Grow, ClipsX = true }, view);
                 Enter(new() { Arrangement = Arrangement.WrappingRow, Gap = 2, Padding = new Edges(1) }, toolbar);
@@ -416,26 +414,26 @@ namespace Tests.Viewer
                     AddBox(30 + 9 * i, 20, smallestWidth: 25);
                 }
 
-                layout.Leave();
+                Layout.Leave();
                 AddBox(0, style: Growing);
 
-                layout.Calculate(new Size(width, 600));
+                Layout.Calculate(new Size(width, 600));
 
-                for (var i = 0; i < boxes.Count; i++)
+                for (var i = 0; i < Boxes.Count; i++)
                 {
                     for (var j = 0; j < i; j++)
                     {
-                        var shared = Rectangle.Intersect(boxes[i].Place, boxes[j].Place);
+                        var shared = Rectangle.Intersect(Boxes[i].Place, Boxes[j].Place);
 
                         if (shared.Width > 0 && shared.Height > 0)
                         {
-                            problems.Add($"{width}: {boxes[i].Place} covers {boxes[j].Place}");
+                            problems.Add($"{width}: {Boxes[i].Place} covers {Boxes[j].Place}");
                         }
                     }
 
-                    if (boxes[i].Place.Width < 0 || boxes[i].Place.Height < 0 || boxes[i].Place.Width < boxes[i].SmallestWidth)
+                    if (Boxes[i].Place.Width < 0 || Boxes[i].Place.Height < 0 || Boxes[i].Place.Width < Boxes[i].SmallestWidth)
                     {
-                        problems.Add($"{width}: {boxes[i].Place} is too small");
+                        problems.Add($"{width}: {Boxes[i].Place} is too small");
                     }
                 }
 

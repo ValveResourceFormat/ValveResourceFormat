@@ -26,7 +26,7 @@ internal sealed class EvalTool(App app)
     /// <summary>Values that scripts keep between calls.</summary>
     private readonly Dictionary<string, object> EvalState = [];
 
-    /// <summary>Reply options for a returned object. Cached options would keep the script assembly loaded.</summary>
+    /// <summary>Creates the JSON options for a returned object. Cached options would keep the script assembly loaded.</summary>
     private static JsonSerializerOptions CreateEvalJson() => new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -75,7 +75,7 @@ internal sealed class EvalTool(App app)
         }
     }
 
-    /// <summary>Runs a script and serializes its result on the calling thread, so the timeout covers both.</summary>
+    /// <summary>Runs a script and serializes the result on the calling thread, so the timeout covers both.</summary>
     private JsonElement ExecuteScript(MethodInfo method, int timeout, CancellationToken cancellationToken)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -139,7 +139,7 @@ internal sealed class EvalTool(App app)
         return element;
     }
 
-    /// <summary>The exception with its stack trace cut below the script, where the frames of this tool begin.</summary>
+    /// <summary>Formats the exception, with the stack trace cut below the script.</summary>
     private static string DescribeScriptFailure(Exception exception)
     {
         var text = exception.ToString();

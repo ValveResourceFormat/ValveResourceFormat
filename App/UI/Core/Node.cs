@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Source2Viewer.UI.Core;
 
 /// <summary>
@@ -36,7 +38,7 @@ internal class Node
 
         if (child.LastBuild == build)
         {
-            throw new InvalidOperationException($"{file}:{line} is built twice under the same parent. Put each of them into a \"using (ui.Item(...))\" with an object of its own.");
+            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"{file}:{line} is built twice under the same parent. Put each of them into a \"using (ui.Item(...))\" with an object of its own."));
         }
 
         child.LastBuild = build;

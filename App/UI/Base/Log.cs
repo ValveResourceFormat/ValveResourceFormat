@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -15,12 +16,11 @@ public static class Log
     }
 
     /// <summary>A message in the log.</summary>
-    /// <param name="Number">Number of the line, counted from 0 without gaps.</param>
     /// <param name="Time">Local time at which the line was logged.</param>
     /// <param name="Category">Severity of the line.</param>
     /// <param name="Component">Source of the line, usually the name of the class that logs.</param>
     /// <param name="Message">Text of the line, which can have line breaks.</param>
-    public readonly record struct Line(int Number, DateTime Time, Category Category, string Component, string Message);
+    public readonly record struct Line(DateTime Time, Category Category, string Component, string Message);
 
     private static readonly Lock LinesLock = new();
     private static readonly List<Line> Lines = [];
@@ -70,11 +70,11 @@ public static class Log
         lock (LinesLock)
         {
             time = DateTime.Now;
-            Lines.Add(new Line(Lines.Count, time, category, component, message));
+            Lines.Add(new Line(time, category, component, message));
         }
 
 #pragma warning disable RS0030 // Mirrors all lines to the standard output
-        Console.WriteLine($"[{time:HH:mm:ss.fff}] [{component}] {message}");
+        Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"[{time:HH:mm:ss.fff}] [{component}] {message}"));
 #pragma warning restore RS0030
     }
 }

@@ -87,7 +87,7 @@ internal abstract class GLThread
         {
             using var cancelLoading = Queue.ClosingToken.Register(RendererContext.CancelLoading);
 
-            window = Platform.CreateContextWindow("Source 2 Viewer OpenGL").GetAwaiter().GetResult();
+            window = Platform.CreateContextWindow().GetAwaiter().GetResult();
             Queue.ClosingToken.ThrowIfCancellationRequested();
 
             Platform.MakeCurrent(window);

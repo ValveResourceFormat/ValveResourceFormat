@@ -4,11 +4,11 @@ namespace Source2Viewer.Files;
 
 internal sealed class GuiLoggerAdapter : ILogger
 {
-    private readonly string categoryName;
+    private readonly string CategoryName;
 
     public GuiLoggerAdapter(string categoryName)
     {
-        this.categoryName = categoryName;
+        CategoryName = categoryName;
     }
 
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
@@ -38,20 +38,20 @@ internal sealed class GuiLoggerAdapter : ILogger
         {
             case LogLevel.Trace:
             case LogLevel.Debug:
-                UI.Base.Log.Debug(categoryName, message);
+                UI.Base.Log.Debug(CategoryName, message);
                 break;
 
             case LogLevel.Information:
-                UI.Base.Log.Info(categoryName, message);
+                UI.Base.Log.Info(CategoryName, message);
                 break;
 
             case LogLevel.Warning:
-                UI.Base.Log.Warn(categoryName, message);
+                UI.Base.Log.Warn(CategoryName, message);
                 break;
 
             case LogLevel.Error:
             case LogLevel.Critical:
-                UI.Base.Log.Error(categoryName, message);
+                UI.Base.Log.Error(CategoryName, message);
                 break;
 
             case LogLevel.None:

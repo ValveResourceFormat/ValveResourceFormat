@@ -12,15 +12,15 @@ namespace Tests.Viewer
     {
         private const string Text = "Reads all files of the package";
 
-        private readonly Fonts fonts = new();
+        private readonly Fonts Fonts = new();
 
-        /// <summary>Glyphs that a window has painted, from left to right.</summary>
+        /// <summary>Gets the glyphs that a window has painted, from left to right.</summary>
         private static DrawRect[] GetGlyphs(UiWindow window)
             => [.. window.DrawList.Rects.ToArray().Where(rect => rect.Texture == TextureKind.Glyph)];
 
         private DrawRect[] Draw(Action<Ui> build, int width, float scale = 1)
         {
-            var window = new UiWindow(fonts, build);
+            var window = new UiWindow(Fonts, build);
             window.Build(new Size(width, 500), scale, TimeSpan.Zero);
             return GetGlyphs(window);
         }
@@ -74,7 +74,10 @@ namespace Tests.Viewer
         }
 
         [Test]
-        public async Task TextFollowsTheScale()
+        [Arguments(1f, 9, 9)]
+        [Arguments(1.5f, 15, 13)]
+        [Arguments(2f, 20, 17)]
+        public async Task TextFollowsTheScale(float scale, int normalHeight, int smallHeight)
         {
             static void Build(Ui ui)
             {
@@ -82,24 +85,25 @@ namespace Tests.Viewer
                 ui.Label("H", TextSize.Small);
             }
 
-            // Capitals always end at whole pixels
-            var heights = new[] { 1, 1.5f, 2 }.Select(scale => Draw(Build, 500, scale)).Select(glyphs => string.Join(' ', glyphs.Select(glyph => glyph.Place.W - glyph.Place.Y)));
+            var glyphs = Draw(Build, 500, scale);
 
-            await Assert.That(string.Join(", ", heights)).IsEqualTo("9 9, 15 13, 20 17");
+            // Capitals always end at whole pixels
+            await Assert.That(glyphs[0].Place.W - glyphs[0].Place.Y).IsEqualTo(normalHeight);
+            await Assert.That(glyphs[1].Place.W - glyphs[1].Place.Y).IsEqualTo(smallHeight);
         }
 
         [Test]
         public async Task EmojiKeepsItsOwnColors()
         {
-            var window = new UiWindow(fonts, ui => ui.Label("H 😀"));
+            var window = new UiWindow(Fonts, ui => ui.Label("H 😀"));
 
-            using (var queue = new TestTextQueue(fonts))
+            using (var queue = new TestTextQueue(Fonts))
             {
                 queue.BuildUntilComplete(window, new Size(500, 500));
             }
 
             var emoji = window.DrawList.Rects[^1];
-            var upload = fonts.ColorAtlas.Uploads.ToArray().Single();
+            var upload = Fonts.ColorAtlas.Uploads.ToArray().Single();
 
             await Assert.That(GetGlyphs(window).Length).IsEqualTo(1);
             await Assert.That(emoji.Texture).IsEqualTo(TextureKind.ColorGlyph);
@@ -113,8 +117,8 @@ namespace Tests.Viewer
         [Test]
         public async Task GlyphsAreDrawnAgainAfterTheyMovedInTheAtlas()
         {
-            var window = new UiWindow(fonts, ui => ui.Label(Text));
-            var otherWindow = new UiWindow(fonts, ui => ui.Label("ABCDEFGHIJKLMNOPQRSTUVWXYZ"));
+            var window = new UiWindow(Fonts, ui => ui.Label(Text));
+            var otherWindow = new UiWindow(Fonts, ui => ui.Label("ABCDEFGHIJKLMNOPQRSTUVWXYZ"));
             var size = new Size(5000, 500);
 
             window.Build(size, 1, TimeSpan.Zero);
@@ -137,7 +141,7 @@ namespace Tests.Viewer
         [Test]
         public void RepeatedTextAllocatesNothing()
         {
-            var window = new UiWindow(fonts, ui =>
+            var window = new UiWindow(Fonts, ui =>
             {
                 ui.Label(Text);
                 ui.Label("Sphinx of black quartz, judge my vow", wraps: true);
@@ -153,7 +157,7 @@ namespace Tests.Viewer
         {
             var number = 1000.0;
             var size = new Size(500, 500);
-            var window = new UiWindow(fonts, ui => ui.Label($"Größe: {number:0.00} (日本)"));
+            var window = new UiWindow(Fonts, ui => ui.Label($"Größe: {number:0.00} (日本)"));
 
             void BuildNext()
             {
@@ -161,7 +165,7 @@ namespace Tests.Viewer
                 window.Build(size, 1, TimeSpan.Zero);
             }
 
-            using var queue = new TestTextQueue(fonts);
+            using var queue = new TestTextQueue(Fonts);
 
             // Every digit needs its glyphs at each pixel offset
             for (var i = 0; i < 1000; i++)
@@ -173,13 +177,11 @@ namespace Tests.Viewer
             RepeatedFrame.AllocatesNothing(BuildNext);
         }
 
-        // The theme must not change between the builds, because the rectangles are compared with their colors
         [Test]
-        [NotInParallel(nameof(Theme))]
         public async Task FormattedTextFollowsItsValue()
         {
             var number = 1;
-            var window = new UiWindow(fonts, ui => ui.Label($"{number}"));
+            var window = new UiWindow(Fonts, ui => ui.Label($"{number}"));
             var expected = Draw(ui => ui.Label("23"), 500);
 
             window.Build(new Size(500, 500), 1, TimeSpan.Zero);

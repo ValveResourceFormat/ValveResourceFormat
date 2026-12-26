@@ -1,5 +1,7 @@
 #version 460
 
+#include "common/utils.slang"
+
 // Values of nTexture, 0 is none
 const uint TEXTURE_PICTURE = 1u;
 const uint TEXTURE_GLYPH = 2u;
@@ -38,7 +40,7 @@ float GetEdgeDistance(vec2 position)
 float GetGlyphCoverage(ivec2 texel, vec4 color)
 {
     float coverage = texelFetch(g_tGlyphs, texel, 0).r;
-    float brightness = dot(color.rgb, vec3(0.2126, 0.7152, 0.0722)) / max(color.a, 0.001);
+    float brightness = GetLuma(color.rgb) / max(color.a, 0.001);
 
     return coverage + coverage * (1.0 - coverage) * brightness * LIGHT_TEXT_CONTRAST;
 }
@@ -68,11 +70,11 @@ void main()
     }
 
     float distance = GetEdgeDistance(gl_FragCoord.xy);
-    float coverage = clamp(0.5 - distance, 0.0, 1.0);
+    float coverage = saturate(0.5 - distance);
 
     if (flLineWidth > 0.0)
     {
-        coverage = min(coverage, clamp(0.5 + distance + flLineWidth, 0.0, 1.0));
+        coverage = min(coverage, saturate(0.5 + distance + flLineWidth));
     }
 
     outputColor = color * coverage;

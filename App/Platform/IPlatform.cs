@@ -19,8 +19,7 @@ internal interface IPlatform
     /// Creates a hidden window with an OpenGL context that shares objects with all others.
     /// The context is not current on any thread.
     /// </summary>
-    /// <param name="title">Title of the window, which only system tools show.</param>
-    Task<PlatformWindow> CreateContextWindow(string title);
+    Task<PlatformWindow> CreateContextWindow();
 
     /// <summary>Destroys a window and its OpenGL context, which must not be current on any thread.</summary>
     void DestroyWindow(PlatformWindow window);

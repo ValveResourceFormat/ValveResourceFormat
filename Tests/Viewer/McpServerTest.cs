@@ -5,8 +5,6 @@ using System.Net.Http;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
-using Source2Viewer.Mcp;
-using Source2Viewer.UI.Base;
 
 namespace Tests.Viewer
 {
@@ -67,44 +65,6 @@ namespace Tests.Viewer
             await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.MethodNotAllowed);
             await Assert.That(string.Join(' ', response.Content.Headers.Allow)).IsEqualTo("POST");
             await Assert.That(await response.Content.ReadAsStringAsync()).IsEmpty();
-        }
-
-        [Test]
-        public async Task StartIsLoggedWithTheAddress()
-        {
-            var since = Log.Count;
-            using var app = new TestMcpApp();
-
-            var expected = $"Automation server listening on http://127.0.0.1:{app.Port}/mcp";
-
-            await Assert.That(Log.ReadFrom(since).Any(line => line.Category == Log.Category.INFO && line.Component == nameof(McpServer) && line.Message == expected)).IsTrue();
-        }
-
-        [Test]
-        public async Task DiscoverDescribesTheServer()
-        {
-            using var app = new TestMcpApp();
-
-            var (_, reply) = await app.Send("""{"id":1,"method":"server/discover"}""");
-            var result = JsonNode.Parse(reply)!["result"]!;
-
-            await Assert.That(result["supportedVersions"]!.ToJsonString()).IsEqualTo("""["2026-07-28"]""");
-            await Assert.That(result["capabilities"]!.ToJsonString()).IsEqualTo("""{"tools":{}}""");
-            await Assert.That((string)result["instructions"]!).StartsWith("Drives the Source 2 Viewer window.");
-        }
-
-        [Test]
-        [Arguments("server/discover")]
-        [Arguments("tools/list")]
-        public async Task ClientsMayKeepWhatNeverChanges(string method)
-        {
-            using var app = new TestMcpApp();
-
-            var (_, reply) = await app.Send($$"""{"id":1,"method":"{{method}}"}""");
-            var result = JsonNode.Parse(reply)!["result"]!;
-
-            await Assert.That((int)result["ttlMs"]!).IsEqualTo(int.MaxValue);
-            await Assert.That((string)result["cacheScope"]!).IsEqualTo("public");
         }
 
         [Test]

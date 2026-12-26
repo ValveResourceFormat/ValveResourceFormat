@@ -73,10 +73,7 @@ internal static class ScriptCompiler
         return context.LoadFromStream(assemblyStream, symbolStream).GetType("EvalScript")!.GetMethod("Run", BindingFlags.Static | BindingFlags.NonPublic)!;
     }
 
-    /// <summary>
-    /// The script as a static method. Its leading using directives go above the class, and the type
-    /// declarations after its statements go below it.
-    /// </summary>
+    /// <summary>Wraps the script in a static method. Using directives go above the class, and type declarations below.</summary>
     private static string CreateScriptSource(string code, string fileName, List<string> assemblyNames)
     {
         var root = CSharpSyntaxTree.ParseText(code).GetCompilationUnitRoot();

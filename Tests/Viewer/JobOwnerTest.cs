@@ -7,10 +7,10 @@ namespace Tests.Viewer
     {
         private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
-        private readonly QueueThread ui = new();
-        private readonly JobOwner owner = new();
+        private readonly QueueThread UiThread = new();
+        private readonly JobOwner Owner = new();
 
-        public void Dispose() => ui.Dispose();
+        public void Dispose() => UiThread.Dispose();
 
         [Test]
         [Arguments(true)]
@@ -24,13 +24,22 @@ namespace Tests.Viewer
 
             Job Restart(Task<string> title)
             {
-                owner.Restart(ref request, nameof(NewestJobWins), async job =>
-                    shown.Add(keeps ? await job.RunAndKeep(() => title.Result) : await job.Run(() => title)));
+                Owner.Restart(ref request, nameof(NewestJobWins), async job =>
+                {
+                    if (keeps)
+                    {
+                        shown.Add(await job.RunAndKeep(() => title.Result));
+                    }
+                    else
+                    {
+                        shown.Add(await job.Run(() => title));
+                    }
+                });
                 return request!;
             }
 
-            var older = await ui.Queue.Run(() => Restart(first.Task));
-            var newer = await ui.Queue.Run(() => Restart(second.Task));
+            var older = await UiThread.Queue.Run(() => Restart(first.Task));
+            var newer = await UiThread.Queue.Run(() => Restart(second.Task));
 
             second.SetResult("second");
             await newer.Ended.WaitAsync(Timeout);
@@ -47,13 +56,13 @@ namespace Tests.Viewer
 
             Job Restart()
             {
-                owner.Restart(ref layout, nameof(RestartDoesNotCancelAJobThatHasEnded), async _ => { });
+                Owner.Restart(ref layout, nameof(RestartDoesNotCancelAJobThatHasEnded), async _ => { });
                 return layout!;
             }
 
-            var older = await ui.Queue.Run(Restart);
+            var older = await UiThread.Queue.Run(Restart);
             await older.Ended.WaitAsync(Timeout);
-            await ui.Queue.Run(Restart);
+            await UiThread.Queue.Run(Restart);
 
             await Assert.That(older.IsCancelled).IsFalse();
         }
@@ -65,13 +74,13 @@ namespace Tests.Viewer
             var writing = new TaskCompletionSource();
             var steps = new List<string>();
 
-            await ui.Queue.Run(() => owner.Start("Search", async job =>
+            await UiThread.Queue.Run(() => Owner.Start("Search", async job =>
             {
                 // Continues after a cancel, but not after a drop
                 await job.RunAndKeep(() => reading.Task.Wait(Timeout));
                 steps.Add("showed the result");
             }));
-            var save = await ui.Queue.Run(() => owner.Start("Save", async job =>
+            var save = await UiThread.Queue.Run(() => Owner.Start("Save", async job =>
             {
                 job.CanCancel = false;
                 await job.Run(() => writing.Task);
@@ -79,7 +88,7 @@ namespace Tests.Viewer
             }));
 
             // Both jobs have begun before CloseAsync runs
-            var closed = await ui.Queue.Run(owner.CloseAsync);
+            var closed = await UiThread.Queue.Run(Owner.CloseAsync);
 
             writing.SetResult();
             await save.Ended.WaitAsync(Timeout);
@@ -95,10 +104,10 @@ namespace Tests.Viewer
         {
             var hasRun = false;
 
-            var job = await ui.Queue.Run(() =>
+            var job = await UiThread.Queue.Run(() =>
             {
-                owner.CloseAsync();
-                return owner.Start(nameof(ClosedOwnerStartsNothing), async _ => hasRun = true);
+                Owner.CloseAsync();
+                return Owner.Start(nameof(ClosedOwnerStartsNothing), async _ => hasRun = true);
             });
             await job.Ended.WaitAsync(Timeout);
 

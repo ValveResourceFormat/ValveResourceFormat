@@ -105,7 +105,7 @@ internal sealed class McpTools : IDisposable
         }
     }
 
-    /// <summary>A tool result: one text item, with an image after it when there is one.</summary>
+    /// <summary>Creates a tool result with a text item, followed by the image if there is one.</summary>
     private static JsonObject Reply(string text, bool isError = false, byte[]? image = null)
     {
         var content = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text });

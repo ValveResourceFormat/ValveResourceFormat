@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -6,8 +7,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 using OpenTK.Graphics.OpenGL;
 using Source2Viewer.Drawing;
 using Source2Viewer.Main;
-using Source2Viewer.Platform;
-using Source2Viewer.Shell;
 using Source2Viewer.UI.Base;
 using Source2Viewer.UI.Drawing;
 using ValveResourceFormat.CompiledShader;
@@ -23,37 +22,37 @@ namespace Tests.Viewer
         private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
         private static readonly Size ViewSize = new(300, 200);
 
-        private readonly TestPlatform platform = new();
-        private readonly GameFileLoader fileLoader = new(null, null);
-        private readonly RendererContext rendererContext;
-        private int uiWakes;
-        private int viewerWakes;
-        private readonly ViewerPictures pictures;
+        private readonly TestPlatform Platform = new();
+        private readonly GameFileLoader FileLoader = new(null, null);
+        private readonly RendererContext RendererContext;
+        private int UiWakes;
+        private int ViewerWakes;
+        private readonly ViewerPictures Pictures;
 
         public ViewerPicturesTest()
         {
-            rendererContext = new RendererContext(fileLoader, NullLogger.Instance);
-            pictures = new ViewerPictures(platform, new ThreadQueue(() => uiWakes++), new ThreadQueue(() => viewerWakes++));
+            RendererContext = new RendererContext(FileLoader, NullLogger.Instance);
+            Pictures = new ViewerPictures(Platform, new ThreadQueue(() => UiWakes++), new ThreadQueue(() => ViewerWakes++));
         }
 
         public void Dispose()
         {
-            rendererContext.Dispose();
-            fileLoader.Dispose();
+            RendererContext.Dispose();
+            FileLoader.Dispose();
         }
 
         /// <summary>Makes a context current on the calling thread, for both the UI and the viewer. Don't await before <see cref="GraphicsContext.End"/>.</summary>
         private GraphicsContext Begin()
         {
-            GL.LoadBindings(new PlatformBindings(platform));
-            var context = rendererContext.Device.CreateContext();
+            GL.LoadBindings(new PlatformBindings(Platform));
+            var context = RendererContext.Device.CreateContext();
             context.Begin();
             return context;
         }
 
         /// <summary>Draws a frame like a viewer.</summary>
         /// <returns>Size of the picture, or empty without a picture to fill.</returns>
-        private Size DrawFrame() => DrawFrame(pictures);
+        private Size DrawFrame() => DrawFrame(Pictures);
 
         private static Size DrawFrame(ViewerPictures viewerPictures)
         {
@@ -66,7 +65,7 @@ namespace Tests.Viewer
             return size;
         }
 
-        private void Finish(Size size) => Finish(pictures, size);
+        private void Finish(Size size) => Finish(Pictures, size);
 
         private static void Finish(ViewerPictures viewerPictures, Size size)
         {
@@ -80,9 +79,9 @@ namespace Tests.Viewer
         /// <returns>Texture that the frame shows, or 0.</returns>
         private int ShowFrame(Size size)
         {
-            pictures.TakeNewest();
-            var shown = pictures.Shown?.Handle ?? 0;
-            pictures.GiveBack(size);
+            Pictures.TakeNewest();
+            var shown = Pictures.Shown?.Handle ?? 0;
+            Pictures.GiveBack(size);
             return shown;
         }
 
@@ -93,10 +92,10 @@ namespace Tests.Viewer
 
             var beforeTheView = DrawFrame();
             var empty = ShowFrame(ViewSize);
-            var wakesForTheFirst = viewerWakes;
+            var wakesForTheFirst = ViewerWakes;
 
             var first = DrawFrame();
-            var uiWakesAfterTheFirst = uiWakes;
+            var uiWakesAfterTheFirst = UiWakes;
             var tooEarly = DrawFrame();
 
             var firstShown = ShowFrame(ViewSize);
@@ -129,13 +128,13 @@ namespace Tests.Viewer
             var context = Begin();
             ShowFrame(ViewSize);
 
-            TestOpenGL.BusyLooks = 3;
-            pictures.TryBegin(out var size);
-            var delaysOfEmptyPicture = platform.Delays.Count;
+            TestOpenGL.BusyPolls = 3;
+            Pictures.TryBegin(out var size);
+            var delaysOfEmptyPicture = Platform.Delays.Count;
 
-            TestOpenGL.BusyLooks = 5;
+            TestOpenGL.BusyPolls = 5;
             Finish(size);
-            var delaysOfFrame = platform.Delays.Count - delaysOfEmptyPicture;
+            var delaysOfFrame = Platform.Delays.Count - delaysOfEmptyPicture;
             context.End();
 
             await Assert.That(delaysOfEmptyPicture).IsEqualTo(3);
@@ -146,7 +145,7 @@ namespace Tests.Viewer
         public async Task WithoutVerticalSyncTheNewestPictureShows()
         {
             var context = Begin();
-            pictures.HasVerticalSync = false;
+            Pictures.HasVerticalSync = false;
             ShowFrame(ViewSize);
 
             var handles = new HashSet<int>();
@@ -159,13 +158,13 @@ namespace Tests.Viewer
                 frames += CountFrames();
                 var newest = TestOpenGL.LastCopyTarget;
 
-                pictures.TakeNewest();
-                var shown = pictures.Shown!.Handle;
+                Pictures.TakeNewest();
+                var shown = Pictures.Shown!.Handle;
                 isNewest &= shown == newest;
                 handles.Add(shown);
 
                 framesWhilePresenting += CountFrames();
-                pictures.GiveBack(ViewSize);
+                Pictures.GiveBack(ViewSize);
             }
 
             context.End();
@@ -184,11 +183,11 @@ namespace Tests.Viewer
             DrawFrame();
             ShowFrame(ViewSize);
 
-            pictures.HasVerticalSync = false;
+            Pictures.HasVerticalSync = false;
             ShowFrame(ViewSize);
             var framesWithout = CountFrames();
 
-            pictures.HasVerticalSync = true;
+            Pictures.HasVerticalSync = true;
             ShowFrame(ViewSize);
             ShowFrame(ViewSize);
             var framesWith = CountFrames();
@@ -225,7 +224,7 @@ namespace Tests.Viewer
             var old = ShowFrame(ViewSize);
 
             // Change the size while the viewer draws a frame of the old size
-            pictures.TryBegin(out var oldSize);
+            Pictures.TryBegin(out var oldSize);
             var whileChanging = ShowFrame(newSize);
             Finish(oldSize);
             var lastOfOldSize = ShowFrame(newSize);
@@ -233,7 +232,7 @@ namespace Tests.Viewer
 
             var drawn = DrawFrame();
             var shown = ShowFrame(newSize);
-            var shownSize = new Size(pictures.Shown!.Width, pictures.Shown.Height);
+            var shownSize = new Size(Pictures.Shown!.Width, Pictures.Shown.Height);
             var isLastOldDeleted = !TestOpenGL.Exists(lastOfOldSize);
             context.End();
 
@@ -258,15 +257,15 @@ namespace Tests.Viewer
             ShowFrame(size);
             DrawFrame();
             ShowFrame(size);
-            pictures.TryBegin(out _);
+            Pictures.TryBegin(out _);
             var countWhileShown = TestOpenGL.CountTextures(size);
 
-            pictures.Hide();
+            Pictures.Hide();
             var countWhileFilling = TestOpenGL.CountTextures(size);
-            var shownWhileHidden = pictures.Shown;
+            var shownWhileHidden = Pictures.Shown;
 
             Finish(size);
-            pictures.Hide();
+            Pictures.Hide();
             var countWhileHidden = TestOpenGL.CountTextures(size);
             var hiddenFrame = DrawFrame();
 
@@ -274,7 +273,7 @@ namespace Tests.Viewer
             var frameAfterwards = DrawFrame();
             var shownAfterwards = ShowFrame(size);
 
-            pictures.Delete();
+            Pictures.Delete();
             var fencesLeft = TestOpenGL.FenceCount - fences;
             context.End();
 
@@ -296,12 +295,12 @@ namespace Tests.Viewer
             var fences = TestOpenGL.FenceCount;
             var context = Begin();
 
-            pictures.HasVerticalSync = false;
+            Pictures.HasVerticalSync = false;
             ShowFrame(size);
-            pictures.TryBegin(out _);
+            Pictures.TryBegin(out _);
             var countBefore = TestOpenGL.CountTextures(size);
 
-            pictures.Delete();
+            Pictures.Delete();
             var countAfterwards = TestOpenGL.CountTextures(size);
             var fencesLeft = TestOpenGL.FenceCount - fences;
             context.End();
@@ -314,34 +313,29 @@ namespace Tests.Viewer
         [Test]
         public async Task MinimizedWindowKeepsNoPicture()
         {
-            using var window = new PlatformWindow(1, 1);
-            window.RequestFrame(new Size(765, 464), 1);
-
-            var app = new App(platform);
-            app.Windows.Add(new AppWindow(app, window));
-            app.Windows[0].Pictures.Add(pictures);
+            using var app = new TestApp(Platform, new Size(765, 464));
+            app.App.Windows[0].Pictures.Add(Pictures);
 
             Size shown, minimized, restored;
             bool hasPicture, hasPictureWhileMinimized;
 
-            using (var renderer = new UiRenderer(platform, window, app.Fonts))
+            using (app.CreateRenderer())
             {
-                var uiThread = new UiThread(app);
-                uiThread.RunFrame(renderer, TimeSpan.Zero);
+                app.UiThread.RunFrame(TimeSpan.Zero);
                 shown = DrawFrame();
-                uiThread.RunFrame(renderer, TimeSpan.Zero);
-                hasPicture = pictures.Shown != null;
+                app.UiThread.RunFrame(TimeSpan.Zero);
+                hasPicture = Pictures.Shown != null;
 
-                window.IsMinimized = true;
-                uiThread.RunFrame(renderer, TimeSpan.Zero);
-                hasPictureWhileMinimized = pictures.Shown != null;
+                app.Window.IsMinimized = true;
+                app.UiThread.RunFrame(TimeSpan.Zero);
+                hasPictureWhileMinimized = Pictures.Shown != null;
                 minimized = DrawFrame();
 
-                window.IsMinimized = false;
-                uiThread.RunFrame(renderer, TimeSpan.Zero);
+                app.Window.IsMinimized = false;
+                app.UiThread.RunFrame(TimeSpan.Zero);
                 restored = DrawFrame();
 
-                pictures.Delete();
+                Pictures.Delete();
             }
 
             // The view is below the title bar
@@ -353,35 +347,68 @@ namespace Tests.Viewer
         }
 
         [Test]
+        public async Task ViewWithoutSpaceKeepsNoPicture()
+        {
+            using var app = new TestApp(Platform, new Size(765, 464));
+            app.App.Windows[0].Pictures.Add(Pictures);
+
+            Size withoutSpace, shownAgain;
+            bool hasPictureWithoutSpace;
+
+            using (app.CreateRenderer())
+            {
+                // Without vertical sync, only a hidden view stops the viewer
+                Pictures.HasVerticalSync = false;
+                app.UiThread.RunFrame(TimeSpan.Zero);
+                DrawFrame();
+                app.UiThread.RunFrame(TimeSpan.Zero);
+                DrawFrame();
+
+                // The title bar takes the whole height
+                app.Window.RequestFrame(new Size(765, 48), 1);
+                app.UiThread.RunFrame(TimeSpan.Zero);
+                hasPictureWithoutSpace = Pictures.Shown != null;
+                withoutSpace = DrawFrame();
+
+                app.Window.RequestFrame(new Size(765, 464), 1);
+                app.UiThread.RunFrame(TimeSpan.Zero);
+                shownAgain = DrawFrame();
+
+                Pictures.Delete();
+            }
+
+            await Assert.That(hasPictureWithoutSpace).IsFalse();
+            await Assert.That(withoutSpace).IsEqualTo(Size.Empty);
+            await Assert.That(shownAgain).IsEqualTo(new Size(765, 416));
+        }
+
+        [Test]
         public async Task PicturesAreBesideEachOtherAndNeverStretched()
         {
             var firstSize = new Size(765, 464);
-            using var window = new PlatformWindow(1, 1);
-            window.RequestFrame(firstSize, 1);
-
-            var second = new ViewerPictures(platform, new ThreadQueue(), new ThreadQueue());
-            var app = new App(platform);
-            var appWindow = new AppWindow(app, window);
-            app.Windows.Add(appWindow);
-            appWindow.Pictures.AddRange([pictures, second]);
+            using var app = new TestApp(Platform, firstSize);
+            var appWindow = app.App.Windows[0];
+            var second = new ViewerPictures(Platform, new ThreadQueue(), new ThreadQueue());
+            appWindow.Pictures.AddRange([Pictures, second]);
 
             var places = new List<string>();
 
-            using (var renderer = new UiRenderer(platform, window, app.Fonts))
+            using (app.CreateRenderer())
             {
-                var uiThread = new UiThread(app);
-
                 void RunFrame(Size size)
                 {
-                    window.RequestFrame(size, 1);
-                    uiThread.RunFrame(renderer, TimeSpan.Zero);
+                    app.Window.RequestFrame(size, 1);
+                    app.UiThread.RunFrame(TimeSpan.Zero);
 
                     var shown = appWindow.Content.DrawList.Rects.ToArray().Where(rect => rect.Texture == TextureKind.Picture);
-                    places.Add(string.Join(' ', shown.Select(rect => $"{rect.Place.X},{rect.Place.Y},{rect.Place.Z - rect.Place.X}x{rect.Place.W - rect.Place.Y}")));
+                    places.Add(string.Join(' ', shown.Select(rect => Describe(rect.Place))));
                 }
 
+                static string Describe(Vector4 edges)
+                    => string.Create(CultureInfo.InvariantCulture, $"{edges.X},{edges.Y},{edges.Z - edges.X}x{edges.W - edges.Y}");
+
                 RunFrame(firstSize);
-                DrawFrame(pictures);
+                DrawFrame(Pictures);
                 DrawFrame(second);
 
                 // Views with the size of the pictures, then larger views, then smaller views
@@ -389,7 +416,7 @@ namespace Tests.Viewer
                 RunFrame(new Size(1000, 600));
                 RunFrame(new Size(401, 300));
 
-                pictures.Delete();
+                Pictures.Delete();
                 second.Delete();
             }
 
@@ -402,33 +429,26 @@ namespace Tests.Viewer
         [Test]
         public async Task NewPictureOfTheSameSizeIsDrawnWithoutABuild()
         {
-            using var window = new PlatformWindow(1, 1);
-            window.RequestFrame(new Size(765, 464), 1);
+            using var app = new TestApp(Platform, new Size(765, 464));
+            app.App.Windows[0].Pictures.Add(Pictures);
 
-            var app = new App(platform);
-            var appWindow = new AppWindow(app, window);
-            app.Windows.Add(appWindow);
-            appWindow.Pictures.Add(pictures);
-
-            var drawList = appWindow.Content.DrawList;
+            var drawList = app.App.Windows[0].Content.DrawList;
             var draws = new List<TestOpenGL.RectDraw>();
             var drawn = new List<int>();
             var shown = new List<int>();
             var rectCounts = new List<int>();
 
-            using (var renderer = new UiRenderer(platform, window, app.Fonts))
+            using (app.CreateRenderer())
             {
-                var uiThread = new UiThread(app);
-
                 for (var frame = 0; frame < 4; frame++)
                 {
                     draws.Clear();
                     TestOpenGL.RectDraws = draws;
-                    uiThread.RunFrame(renderer, TimeSpan.Zero);
+                    app.UiThread.RunFrame(TimeSpan.Zero);
                     TestOpenGL.RectDraws = null;
 
                     drawn.Add(draws[^1].Texture);
-                    shown.Add(pictures.Shown?.Handle ?? 0);
+                    shown.Add(Pictures.Shown?.Handle ?? 0);
                     rectCounts.Add(drawList.Rects.Length);
 
                     // Add a rectangle that only the next build removes
@@ -436,7 +456,7 @@ namespace Tests.Viewer
                     DrawFrame();
                 }
 
-                pictures.Delete();
+                Pictures.Delete();
             }
 
             await Assert.That(shown[0]).IsEqualTo(0);
@@ -452,30 +472,25 @@ namespace Tests.Viewer
         [Test]
         public void FrameWithPicturesAllocatesNothing()
         {
-            using var window = new PlatformWindow(1, 1);
-            window.RequestFrame(new Size(765, 464), 1);
+            using var app = new TestApp(Platform, new Size(765, 464));
+            app.App.Windows[0].Pictures.Add(Pictures);
 
-            var app = new App(platform);
-            app.Windows.Add(new AppWindow(app, window));
-            app.Windows[0].Pictures.Add(pictures);
-
-            using var renderer = new UiRenderer(platform, window, app.Fonts);
-            var uiThread = new UiThread(app);
+            using var renderer = app.CreateRenderer();
             var frame = Framebuffer.Prepare("Test", 765, 416, 0, ImageFormat.RGBA8888, null);
             frame.Initialize();
 
             RepeatedFrame.AllocatesNothing(() =>
             {
-                uiThread.RunFrame(renderer, TimeSpan.Zero);
+                app.UiThread.RunFrame(TimeSpan.Zero);
 
-                if (pictures.TryBegin(out _))
+                if (Pictures.TryBegin(out _))
                 {
-                    pictures.Finish(frame);
+                    Pictures.Finish(frame);
                 }
             });
 
             frame.Delete();
-            pictures.Delete();
+            Pictures.Delete();
         }
 
         /// <summary>Adds a viewer with a separate thread to the first window of the app.</summary>
@@ -486,7 +501,7 @@ namespace Tests.Viewer
             var count = 0;
 
             var viewer = TestViewer.Create(
-                platform,
+                Platform,
                 load: () =>
                 {
                     frame = Framebuffer.Prepare("Test", 4, 4, 0, ImageFormat.RGBA8888, null);
@@ -503,7 +518,7 @@ namespace Tests.Viewer
                 },
                 disposeGraphics: () => frame?.Delete());
 
-            viewerPictures = new ViewerPictures(platform, app.UiQueue, viewer.Queue);
+            viewerPictures = new ViewerPictures(Platform, app.UiQueue, viewer.Queue);
             app.Viewers.Add(viewer);
             app.Windows[0].Pictures.Add(viewerPictures);
             return viewer;
@@ -514,11 +529,7 @@ namespace Tests.Viewer
         {
             const int FrameCount = 20;
 
-            using var window = new PlatformWindow(1, 1);
-            window.RequestFrame(new Size(765, 464), 1);
-
-            var app = new App(platform);
-            app.Windows.Add(new AppWindow(app, window));
+            using var app = new TestApp(Platform, new Size(765, 464));
 
             var fences = TestOpenGL.FenceCount;
             var waits = TestOpenGL.UnflushedWaits;
@@ -532,17 +543,16 @@ namespace Tests.Viewer
                 }
             }
 
-            var first = AddViewer(app, OnDrawn);
-            var second = AddViewer(app, OnDrawn);
-            var uiThread = new UiThread(app);
-            uiThread.Start();
-            await app.FirstFrame.WaitAsync(Timeout);
+            var first = AddViewer(app.App, OnDrawn);
+            var second = AddViewer(app.App, OnDrawn);
+            app.UiThread.Start();
+            await app.App.FirstFrame.WaitAsync(Timeout);
             first.Start();
             second.Start();
 
             var hasDrawn = drawn.Wait(Timeout);
-            await window.CloseRequested!().WaitAsync(Timeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            var haveViewersEnded = uiThread.Join();
+            await app.Window.CloseRequested!().WaitAsync(Timeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            var haveViewersEnded = app.UiThread.Join();
 
             await Assert.That(hasDrawn).IsTrue();
             await Assert.That(haveViewersEnded).IsTrue();
@@ -555,26 +565,21 @@ namespace Tests.Viewer
         [Test]
         public async Task ViewerThatOpensWhileTheAppClosesEndsWithIt()
         {
-            using var window = new PlatformWindow(1, 1);
-            window.RequestFrame(new Size(765, 464), 1);
+            using var app = new TestApp(Platform, new Size(765, 464));
+            var viewer = TestViewer.Create(Platform);
 
-            var app = new App(platform);
-            app.Windows.Add(new AppWindow(app, window));
-            var viewer = TestViewer.Create(platform);
-
-            var uiThread = new UiThread(app);
-            uiThread.Start();
-            await app.FirstFrame.WaitAsync(Timeout);
+            app.UiThread.Start();
+            await app.App.FirstFrame.WaitAsync(Timeout);
 
             // Close the app and add a viewer before the UI thread checks IsClosed
-            app.UiQueue.Post(_ =>
+            app.App.UiQueue.Post(_ =>
             {
-                app.Close();
-                app.Viewers.Add(viewer);
+                app.App.Close();
+                app.App.Viewers.Add(viewer);
                 viewer.Start();
             }, null);
 
-            var haveViewersEnded = uiThread.Join();
+            var haveViewersEnded = app.UiThread.Join();
 
             await Assert.That(haveViewersEnded).IsTrue();
             await Assert.That(viewer.Ended.IsCompleted).IsTrue();
@@ -588,14 +593,10 @@ namespace Tests.Viewer
 
             using var drawing = new ManualResetEventSlim();
             using var free = new ManualResetEventSlim();
-            using var window = new PlatformWindow(1, 1);
-            window.RequestFrame(new Size(777, 464), 1);
-
-            var app = new App(platform);
-            app.Windows.Add(new AppWindow(app, window));
+            using var app = new TestApp(Platform, new Size(777, 464));
 
             ViewerPictures? viewerPictures = null;
-            var viewer = TestViewer.Create(platform, draw: () =>
+            var viewer = TestViewer.Create(Platform, draw: () =>
             {
                 if (viewerPictures!.TryBegin(out _))
                 {
@@ -603,18 +604,17 @@ namespace Tests.Viewer
                     free.Wait(Timeout * 2);
                 }
             });
-            viewerPictures = new ViewerPictures(platform, app.UiQueue, viewer.Queue);
-            app.Viewers.Add(viewer);
-            app.Windows[0].Pictures.Add(viewerPictures);
+            viewerPictures = new ViewerPictures(Platform, app.App.UiQueue, viewer.Queue);
+            app.App.Viewers.Add(viewer);
+            app.App.Windows[0].Pictures.Add(viewerPictures);
 
-            var uiThread = new UiThread(app);
-            uiThread.Start();
-            await app.FirstFrame.WaitAsync(Timeout);
+            app.UiThread.Start();
+            await app.App.FirstFrame.WaitAsync(Timeout);
             viewer.Start();
             drawing.Wait(Timeout);
 
-            await window.CloseRequested!().WaitAsync(Timeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            var join = Task.Run(uiThread.Join);
+            await app.Window.CloseRequested!().WaitAsync(Timeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            var join = Task.Run(app.UiThread.Join);
             var hasEnded = SpinWait.SpinUntil(() => join.IsCompleted, Timeout);
             var isStuck = !viewer.Ended.IsCompleted;
             var picturesInUse = TestOpenGL.CountTextures(pictureSize);

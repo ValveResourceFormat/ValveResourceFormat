@@ -223,7 +223,7 @@ internal sealed class Tool
         }
     }
 
-    /// <summary>What a value of this schema looks like, for an error message.</summary>
+    /// <summary>Describes the values that a schema allows, for an error message.</summary>
     private static string Expected(JsonObject schema)
     {
         if (schema["enum"] is JsonArray values)

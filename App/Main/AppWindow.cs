@@ -10,8 +10,8 @@ internal sealed class AppWindow
 {
     public PlatformWindow PlatformWindow { get; }
 
-    /// <summary>Content of the window, by default the title bar above the page and the viewers.</summary>
-    public UiWindow Content { get; init; }
+    /// <summary>Title bar above the page and the viewers.</summary>
+    public UiWindow Content { get; }
 
     /// <summary>Title bar in the last build of <see cref="Content"/>.</summary>
     public TitleBar TitleBar { get; private set; }
@@ -35,7 +35,7 @@ internal sealed class AppWindow
         };
     }
 
-    /// <summary>Takes the newest pictures of the viewers, and builds outdated content again.</summary>
+    /// <summary>Takes the newest pictures of the viewers, builds outdated content again, and deletes the pictures of hidden viewers.</summary>
     /// <param name="time">Time of the frame.</param>
     /// <param name="hasRunCode">Whether any code ran on the UI thread since the last frame, which may have changed the content.</param>
     /// <param name="isMinimized">Whether the window is minimized, which hides the viewers.</param>
@@ -57,6 +57,28 @@ internal sealed class AppWindow
         {
             Build(time);
         }
+
+        foreach (var pictures in Pictures)
+        {
+            if (!IsPainted(pictures))
+            {
+                pictures.Hide();
+            }
+        }
+    }
+
+    /// <summary>Whether the last build has painted the viewer, which needs a visible place in the window.</summary>
+    private bool IsPainted(ViewerPictures pictures)
+    {
+        foreach (var place in Content.DrawList.Viewports)
+        {
+            if (place.Viewport == pictures)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Builds the content for the current size and scale of the window.</summary>

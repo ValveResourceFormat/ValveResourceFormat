@@ -9,22 +9,6 @@ namespace Source2Viewer.UI.Core;
 /// Computes the place of each control: all widths, then the heights at the final widths, then the positions.
 /// Keeps no state between builds.
 /// </summary>
-/// <remarks>
-/// Differs from Clay in these points:
-/// <list type="bullet">
-/// <item>All sizes are whole pixels. Pixels that can't be shared equally are spread over the children.</item>
-/// <item>Children of the same size grow or shrink together in one step, which ends exactly when no space is left.</item>
-/// <item>Heights and smallest heights are added up after the widths are final, so wrapped text keeps all lines.</item>
-/// <item>A container also grows when any content can grow, up to the largest size of the content.</item>
-/// <item>Content that doesn't fit begins at the start edge with any alignment.</item>
-/// <item>Padding always counts in both directions, also without children and while clipping.</item>
-/// <item>A size limit of 0 is applied, and doesn't mean unlimited.</item>
-/// <item>Rows can wrap. A wrapping row always has the total height of the lines.</item>
-/// <item>All labels in a form have the same width.</item>
-/// <item>Controls measure and wrap text in <see cref="Control.Measure"/>.</item>
-/// <item>Elements have no ids. Percentages, aspect ratios, floating elements, scroll offsets and transitions are left out.</item>
-/// </list>
-/// </remarks>
 internal sealed class Layout
 {
     /// <summary>All elements in the order of adding, so parents come before children.</summary>
@@ -487,7 +471,7 @@ internal sealed class Layout
         }
     }
 
-    /// <summary>Pixels for one of several equal children. All shares add up to exactly <paramref name="shared"/>.</summary>
+    /// <summary>Gets the pixels for one of several equal children. All shares add up to exactly <paramref name="shared"/>.</summary>
     private static int GetShare(int shared, int position, int count)
         => (int)((long)shared * (position + 1) / count - (long)shared * position / count);
 

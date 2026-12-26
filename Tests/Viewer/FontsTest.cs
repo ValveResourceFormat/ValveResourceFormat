@@ -11,18 +11,19 @@ namespace Tests.Viewer
     {
         private const int FontSize = 13;
 
-        private readonly Fonts fonts = new();
+        private readonly Fonts Fonts = new();
 
-        private int GetWidth(string text) => fonts.Shape(text).Measure(FontSize, int.MaxValue).Width;
+        private int GetWidth(string text) => Fonts.Shape(text).Measure(FontSize, int.MaxValue).Width;
 
         private static ushort[] GetIds(ShapedText text) => [.. text.Glyphs.ToArray().Select(glyph => glyph.Id)];
 
-        /// <summary>Texts of the lines at a width, with the widths of the lines.</summary>
+        /// <summary>Gets the text and width of each line at a width.</summary>
         private static List<(string Text, int Width)> GetLines(ShapedText text, int width)
         {
             var lines = new List<(string Text, int Width)>();
+            var piece = 0;
 
-            for (var piece = 0; piece < text.PieceCount;)
+            while (piece < text.PieceCount)
             {
                 var line = text.GetLine(piece, FontSize, width);
                 var characters = text.Glyphs[line.FirstGlyph..line.EndGlyph].ToArray().Select(glyph => text.Text[glyph.Cluster]);
@@ -50,9 +51,9 @@ namespace Tests.Viewer
         [Arguments("!=")]
         public async Task NoLigatureChangesTheText(string text)
         {
-            var expected = text.SelectMany(character => GetIds(fonts.Shape(character.ToString(CultureInfo.InvariantCulture))));
+            var expected = text.SelectMany(character => GetIds(Fonts.Shape(character.ToString(CultureInfo.InvariantCulture))));
 
-            await Assert.That(GetIds(fonts.Shape(text)).SequenceEqual(expected)).IsTrue();
+            await Assert.That(GetIds(Fonts.Shape(text)).SequenceEqual(expected)).IsTrue();
         }
 
         [Test]
@@ -64,7 +65,7 @@ namespace Tests.Viewer
         {
             const string Text = "Reads materials/de_inferno/brick_01.vmat_c and twenty-one others";
 
-            var shaped = fonts.Shape(Text);
+            var shaped = Fonts.Shape(Text);
             var measured = shaped.Measure(FontSize, int.MaxValue);
             var lineHeight = measured.Height;
             var previousCount = int.MaxValue;
@@ -88,7 +89,7 @@ namespace Tests.Viewer
         [Test]
         public async Task LineBreaksOfTheTextStay()
         {
-            var lines = GetLines(fonts.Shape("First\r\n\nThird\n"), int.MaxValue);
+            var lines = GetLines(Fonts.Shape("First\r\n\nThird\n"), int.MaxValue);
 
             await Assert.That(lines.Select(line => line.Text.TrimEnd()).SequenceEqual(["First", "", "Third", ""])).IsTrue();
             await Assert.That(lines[0].Width).IsEqualTo(GetWidth("First"));
@@ -98,7 +99,7 @@ namespace Tests.Viewer
 
         [Test]
         public async Task ControlCharactersShowAsSpaces()
-            => await Assert.That(GetIds(fonts.Shape("a\tb\r")).SequenceEqual(GetIds(fonts.Shape("a b ")))).IsTrue();
+            => await Assert.That(GetIds(Fonts.Shape("a\tb\r")).SequenceEqual(GetIds(Fonts.Shape("a b ")))).IsTrue();
 
         [Test]
         [Arguments("שלום עולם טוב")]
@@ -106,13 +107,13 @@ namespace Tests.Viewer
         [Arguments("abc שלום العالم def")]
         public async Task RightToLeftTextWrapsAtEachWord(string text)
         {
-            using (var queue = new TestTextQueue(fonts))
+            using (var queue = new TestTextQueue(Fonts))
             {
-                fonts.Shape(text);
+                Fonts.Shape(text);
                 queue.RunUntilIdle();
             }
 
-            var shaped = fonts.Shape(text);
+            var shaped = Fonts.Shape(text);
             var words = text.Split(' ');
             var lines = GetLines(shaped, width: 0);
 
@@ -128,7 +129,7 @@ namespace Tests.Viewer
         [Test]
         public async Task CutTextKeepsWholeCharacters()
         {
-            var font = fonts.Shape("a").Font;
+            var font = Fonts.Shape("a").Font;
 
             // Some emoji have several glyphs beside each other, such as a family
             List<ShapedGlyph> glyphs =
@@ -150,25 +151,25 @@ namespace Tests.Viewer
         [Test]
         public async Task ShapedTextStaysInTheCacheWhileItShows()
         {
-            var changingBuild = fonts.BeginBuild(0);
-            var hidden = fonts.Shape("Hidden");
+            var changingBuild = Fonts.BeginBuild(0);
+            var hidden = Fonts.Shape("Hidden");
 
             // Another window builds once, and stands still afterwards
-            fonts.BeginBuild(0);
-            var shown = fonts.Shape("Shown");
+            Fonts.BeginBuild(0);
+            var shown = Fonts.Shape("Shown");
 
             for (var i = 0; i < 5000; i++)
             {
                 if (i % 100 == 0)
                 {
-                    changingBuild = fonts.BeginBuild(changingBuild);
+                    changingBuild = Fonts.BeginBuild(changingBuild);
                 }
 
-                fonts.Shape(i.ToString(CultureInfo.InvariantCulture));
+                Fonts.Shape(i.ToString(CultureInfo.InvariantCulture));
             }
 
-            await Assert.That(fonts.Shape("Shown")).IsSameReferenceAs(shown);
-            await Assert.That(fonts.Shape("Hidden")).IsNotSameReferenceAs(hidden);
+            await Assert.That(Fonts.Shape("Shown")).IsSameReferenceAs(shown);
+            await Assert.That(Fonts.Shape("Hidden")).IsNotSameReferenceAs(hidden);
         }
 
         [Test]
@@ -177,9 +178,9 @@ namespace Tests.Viewer
             const string Text = "a 日本語 😀 b";
 
             ShapedText? first = null, last = null;
-            var window = new UiWindow(fonts, _ => last = fonts.Shape(Text));
+            var window = new UiWindow(Fonts, _ => last = Fonts.Shape(Text));
 
-            using (var queue = new TestTextQueue(fonts))
+            using (var queue = new TestTextQueue(Fonts))
             {
                 window.Build(new Size(100, 100), 1, TimeSpan.Zero);
                 first = last;
@@ -202,35 +203,35 @@ namespace Tests.Viewer
         [Arguments("\u2764\uFE0F")]
         public async Task EmojiOfOurOwnCharactersHasTheFontOfOtherEmoji(string emoji)
         {
-            using (var queue = new TestTextQueue(fonts))
+            using (var queue = new TestTextQueue(Fonts))
             {
-                fonts.Shape(emoji);
-                fonts.Shape("😀");
+                Fonts.Shape(emoji);
+                Fonts.Shape("😀");
                 queue.RunUntilIdle();
             }
 
-            var font = fonts.Shape("😀").Glyphs[0].Font;
+            var font = Fonts.Shape("😀").Glyphs[0].Font;
 
-            await Assert.That(font).IsNotSameReferenceAs(fonts.Shape("a").Font);
-            await Assert.That(fonts.Shape(emoji).Glyphs[0].Font).IsSameReferenceAs(font);
+            await Assert.That(font).IsNotSameReferenceAs(Fonts.Shape("a").Font);
+            await Assert.That(Fonts.Shape(emoji).Glyphs[0].Font).IsSameReferenceAs(font);
         }
 
         [Test]
         public async Task GlyphsOfPassedSizesAreNotRasterized()
         {
-            var shaped = fonts.Shape("é").Glyphs[0];
-            Glyph[] glyphs;
+            var shaped = Fonts.Shape("é").Glyphs[0];
+            var glyphs = new List<Glyph>();
 
-            using (var queue = new TestTextQueue(fonts))
+            using (var queue = new TestTextQueue(Fonts))
             {
                 var build = 0L;
 
                 // A fast zoom requests a new size in each build
-                glyphs = [.. Enumerable.Range(20, 50).Select(size =>
+                for (var size = 20; size < 70; size++)
                 {
-                    build = fonts.BeginBuild(build);
-                    return fonts.GetGlyph(new GlyphKey(shaped.Font!, shaped.Id, size, 0), isUrgent: false);
-                })];
+                    build = Fonts.BeginBuild(build);
+                    glyphs.Add(Fonts.GetGlyph(new GlyphKey(shaped.Font!, shaped.Id, size, 0), isUrgent: false));
+                }
 
                 queue.RunUntilIdle();
             }
@@ -242,32 +243,43 @@ namespace Tests.Viewer
         [Test]
         public async Task FullAtlasDropsOnlyOldGlyphs()
         {
-            var ids = GetIds(fonts.Shape("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"));
-            var font = fonts.Shape("A").Font;
+            var ids = GetIds(Fonts.Shape("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"));
+            var font = Fonts.Shape("A").Font;
             var hasMoved = false;
 
-            Glyph[] GetGlyphs(int size) => [.. ids.Select(id => fonts.GetGlyph(new GlyphKey(font, id, size, 0), isUrgent: true))];
+            Glyph[] GetGlyphs(int size) => [.. ids.Select(id => Fonts.GetGlyph(new GlyphKey(font, id, size, 0), isUrgent: true))];
 
-            var zoomingBuild = fonts.BeginBuild(0);
+            var zoomingBuild = Fonts.BeginBuild(0);
             var first = GetGlyphs(60);
 
             // Another window builds once, and stands still afterwards
-            fonts.BeginBuild(0);
+            Fonts.BeginBuild(0);
             var still = GetGlyphs(65);
 
             // Each build zooms in further, as in a view that zooms its text
             for (var size = 70; size < 200; size += 5)
             {
-                zoomingBuild = fonts.BeginBuild(zoomingBuild);
+                zoomingBuild = Fonts.BeginBuild(zoomingBuild);
                 var glyphs = GetGlyphs(size);
-                hasMoved |= fonts.MakeRoom();
+                hasMoved |= Fonts.MakeRoom();
 
                 var places = still.Concat(glyphs).Select(glyph => new Rectangle(glyph.AtlasPlace!.Value, glyph.Image!.Bounds.Size)).ToArray();
-                var texture = new Rectangle(0, 0, fonts.CoverageAtlas.Size, fonts.CoverageAtlas.Size);
-                var overlaps = places.Where((place, i) => places.Skip(i + 1).Any(place.IntersectsWith));
+                var texture = new Rectangle(0, 0, Fonts.CoverageAtlas.Size, Fonts.CoverageAtlas.Size);
+                var overlapCount = 0;
+
+                for (var i = 0; i < places.Length; i++)
+                {
+                    for (var j = 0; j < i; j++)
+                    {
+                        if (places[i].IntersectsWith(places[j]))
+                        {
+                            overlapCount++;
+                        }
+                    }
+                }
 
                 await Assert.That(places.All(texture.Contains)).IsTrue();
-                await Assert.That(overlaps).IsEmpty();
+                await Assert.That(overlapCount).IsEqualTo(0);
             }
 
             await Assert.That(hasMoved).IsTrue();

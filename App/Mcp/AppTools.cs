@@ -104,7 +104,7 @@ internal sealed class AppTools(App app)
 
         var counts = matching.CountBy(line => (line.Category, line.Component, line.Message)).ToDictionary();
 
-        // Each line stands at its last repeat, so one that keeps coming back stays among the newest
+        // Keep the last repeat of each line, so that frequent lines stay among the newest
         var lines = new List<string>();
         var written = new HashSet<(Log.Category, string, string)>();
 
@@ -120,7 +120,15 @@ internal sealed class AppTools(App app)
 
             var text = string.Create(CultureInfo.InvariantCulture, $"{line.Time:HH:mm:ss.fff} {"DIWE"[(int)line.Category]} [{line.Component}] {line.Message}");
             var count = counts[key];
-            lines.Add(count > 1 ? $"{text} (x{count})" : text);
+
+            if (count > 1)
+            {
+                lines.Add($"{text} (x{count})");
+            }
+            else
+            {
+                lines.Add(text);
+            }
         }
 
         lines.Reverse();
@@ -134,8 +142,8 @@ internal sealed class AppTools(App app)
         };
     }
 
-    /// <summary>A case insensitive regular expression, or null for no pattern.</summary>
-    /// <param name="argument">The argument the pattern came from, for the error.</param>
+    /// <summary>Compiles a case insensitive regular expression, or returns null without a pattern.</summary>
+    /// <param name="argument">Name of the tool argument, for the error message.</param>
     private static Regex? Pattern(string? pattern, string argument)
     {
         if (pattern == null)

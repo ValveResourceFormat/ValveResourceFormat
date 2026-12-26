@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -54,7 +55,7 @@ internal static unsafe class MainWindowProcedure
         catch (Exception e) when (SdlPlatform.IsBoxOnMainThread)
         {
             // Ending the process would close the box of the first error
-            Log.Error(nameof(MainWindowProcedure), $"Failed to handle window message {msg} while an error box is open: {e}");
+            Log.Error(nameof(MainWindowProcedure), string.Create(CultureInfo.InvariantCulture, $"Failed to handle window message {msg} while an error box is open: {e}"));
             return default;
         }
     }
@@ -140,7 +141,7 @@ internal static unsafe class MainWindowProcedure
         return result;
     }
 
-    /// <summary>Screen position in a mouse message, negative left of and above the primary monitor.</summary>
+    /// <summary>Reads the screen position of a mouse message, negative left of and above the primary monitor.</summary>
     private static Point ToPoint(LPARAM lParam) => new(unchecked((int)lParam.Value));
 
     /// <summary>Shrinks the window bounds to the content, which starts at the top edge.</summary>
@@ -276,7 +277,8 @@ internal static unsafe class MainWindowProcedure
                 break;
 
             case PInvoke.HTMAXBUTTON:
-                PInvoke.ShowWindow(hwnd, PInvoke.IsZoomed(hwnd) ? SHOW_WINDOW_CMD.SW_NORMAL : SHOW_WINDOW_CMD.SW_MAXIMIZE);
+                var mode = PInvoke.IsZoomed(hwnd) ? SHOW_WINDOW_CMD.SW_NORMAL : SHOW_WINDOW_CMD.SW_MAXIMIZE;
+                PInvoke.ShowWindow(hwnd, mode);
                 break;
 
             case PInvoke.HTCLOSE:
@@ -306,7 +308,10 @@ internal static unsafe class MainWindowProcedure
     }
 
     private static void SetEnabled(HMENU menu, uint command, bool isEnabled)
-        => PInvoke.EnableMenuItem(menu, command, isEnabled ? MENU_ITEM_FLAGS.MF_ENABLED : MENU_ITEM_FLAGS.MF_GRAYED);
+    {
+        var state = isEnabled ? MENU_ITEM_FLAGS.MF_ENABLED : MENU_ITEM_FLAGS.MF_GRAYED;
+        PInvoke.EnableMenuItem(menu, command, state);
+    }
 
     /// <summary>Blocks until the screen shows a new frame, after the window was resized, shown or restored.</summary>
     private static void OnWindowPosChanged(HWND hwnd, SET_WINDOW_POS_FLAGS flags)
@@ -317,6 +322,12 @@ internal static unsafe class MainWindowProcedure
 
         if (window.IsMinimized)
         {
+            if (!wasMinimized)
+            {
+                // The UI thread deletes the pictures of hidden viewers in the next frame
+                window.FrameNeeded?.Invoke();
+            }
+
             return;
         }
 

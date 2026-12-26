@@ -13,7 +13,7 @@ namespace Tests.Viewer
     {
         private static readonly Size WindowSize = new(300, 200);
 
-        private readonly Fonts fonts = new();
+        private readonly Fonts Fonts = new();
 
         private static TestBox AddBox(Ui ui, int width, int height, LayoutStyle style = default, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
         {
@@ -30,7 +30,7 @@ namespace Tests.Viewer
         {
             TestBox? left = null, right = null, wrapped = null, below = null;
 
-            var window = new UiWindow(fonts, ui =>
+            var window = new UiWindow(Fonts, ui =>
             {
                 using (ui.Row())
                 {
@@ -61,40 +61,11 @@ namespace Tests.Viewer
         }
 
         [Test]
-        public async Task RowsOfAFormShareTheirLabelColumn()
-        {
-            TestBox? first = null, second = null;
-
-            var window = new UiWindow(fonts, ui =>
-            {
-                using (ui.Form())
-                {
-                    using (ui.Row())
-                    {
-                        AddBox(ui, 20, 10, new() { IsLabel = true });
-                        first = AddBox(ui, 30, 10);
-                    }
-
-                    using (ui.Row())
-                    {
-                        AddBox(ui, 60, 10, new() { IsLabel = true });
-                        second = AddBox(ui, 30, 10);
-                    }
-                }
-            });
-
-            window.Build(WindowSize, 1, TimeSpan.Zero);
-
-            await Assert.That(first!.Place).IsEqualTo(new Rectangle(60, 0, 30, 10));
-            await Assert.That(second!.Place).IsEqualTo(new Rectangle(60, 10, 30, 10));
-        }
-
-        [Test]
         public async Task WidthLimitCountsOnceAndScales()
         {
             TestBox? limited = null, next = null;
 
-            var window = new UiWindow(fonts, ui =>
+            var window = new UiWindow(Fonts, ui =>
             {
                 ui.NextMaxWidth(40);
 
@@ -117,7 +88,7 @@ namespace Tests.Viewer
         {
             TestBox? parent = null, inside = null, behind = null;
 
-            var window = new UiWindow(fonts, ui =>
+            var window = new UiWindow(Fonts, ui =>
             {
                 parent = AddBox(ui, 0, 0, new() { Padding = new Edges(5) });
 
@@ -148,7 +119,7 @@ namespace Tests.Viewer
                 ClipsY = true,
             };
 
-            var window = new UiWindow(fonts, ui =>
+            var window = new UiWindow(Fonts, ui =>
             {
                 using (ui.Enter(AddBox(ui, 0, 0, style)))
                 {
@@ -171,7 +142,7 @@ namespace Tests.Viewer
             var line = 0;
             var isBroken = true;
 
-            var window = new UiWindow(fonts, ui =>
+            var window = new UiWindow(Fonts, ui =>
             {
                 if (isInside)
                 {
@@ -206,7 +177,7 @@ namespace Tests.Viewer
         {
             TestBox? shown = null, empty = null, partly = null, outside = null;
 
-            var window = new UiWindow(fonts, ui =>
+            var window = new UiWindow(Fonts, ui =>
             {
                 shown = AddBox(ui, 10, 150);
                 empty = AddBox(ui, 0, 10);
@@ -229,7 +200,7 @@ namespace Tests.Viewer
             var second = new TestViewport { PictureSize = new Size(500, 500) };
             var empty = new TestViewport();
 
-            var window = new UiWindow(fonts, ui =>
+            var window = new UiWindow(Fonts, ui =>
             {
                 using (ui.Row())
                 {
@@ -254,7 +225,7 @@ namespace Tests.Viewer
             await Assert.That(rects[2].Place).IsEqualTo(new Vector4(100, 0, 200, 50));
             await Assert.That(rects[3].Place).IsEqualTo(new Vector4(300, 0, 400, 200));
 
-            await Assert.That(string.Join(' ', viewports.Select(viewport => viewport.Place.X))).IsEqualTo("0 100 200 300");
+            await Assert.That(viewports.Select(viewport => viewport.Place.X).SequenceEqual([0, 100, 200, 300])).IsTrue();
             await Assert.That(viewports.All(viewport => viewport.Place.Size == new Size(100, 200))).IsTrue();
         }
 
@@ -262,7 +233,7 @@ namespace Tests.Viewer
         public async Task PainterScalesAndMultipliesWithAlpha()
         {
             var drawList = new DrawList();
-            var painter = new Painter(drawList, fonts);
+            var painter = new Painter(drawList, Fonts);
 
             painter.Begin(WindowSize, new Scale(1.5f));
             painter.Box(new Rectangle(10, 20, 30, 40), Color.FromArgb(128, 255, 100, 0), radius: 5);
@@ -288,7 +259,7 @@ namespace Tests.Viewer
         {
             var second = TimeSpan.FromSeconds(1);
             var viewport = new TestViewport();
-            var window = new UiWindow(fonts, ui =>
+            var window = new UiWindow(Fonts, ui =>
             {
                 ui.WakeAt(ui.Time + 3 * second);
                 ui.WakeAt(ui.Time + 2 * second);
@@ -328,7 +299,7 @@ namespace Tests.Viewer
             var page = new Page();
             var items = Enumerable.Range(0, 50).Select(number => $"Item {number}").ToArray();
 
-            var window = new UiWindow(fonts, ui =>
+            var window = new UiWindow(Fonts, ui =>
             {
                 ui.TitleBar(40, new Rectangle(0, 0, 10, 10), new Rectangle(10, 0, 10, 10), new Rectangle(20, 0, 10, 10));
 

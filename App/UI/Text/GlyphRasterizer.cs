@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Runtime.InteropServices;
 using SkiaSharp;
 
 namespace Source2Viewer.UI.Text;
@@ -34,16 +35,13 @@ internal static class GlyphRasterizer
 
     private static GlyphImage RasterizeColors(SKFont font, ushort glyph, float offset)
     {
-        var widths = new float[1];
-        var bounds = new SKRect[1];
-        font.GetGlyphWidths([glyph], widths, bounds);
+        ReadOnlySpan<ushort> glyphs = [glyph];
+        font.MeasureText(glyphs, out var bounds);
 
-        using var builder = new SKTextBlobBuilder();
-        builder.AddRun([glyph], font, SKPoint.Empty);
-        using var text = builder.Build();
+        using var text = SKTextBlob.Create(MemoryMarshal.AsBytes(glyphs), SKTextEncoding.GlyphId, font);
         using var paint = new SKPaint { IsAntialias = true };
 
-        return Draw(bounds[0], offset, SKColorType.Rgba8888, canvas => canvas.DrawText(text, 0, 0, paint));
+        return Draw(bounds, offset, SKColorType.Rgba8888, canvas => canvas.DrawText(text, 0, 0, paint));
     }
 
     /// <param name="bounds">Bounds of the drawing relative to the origin.</param>

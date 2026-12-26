@@ -10,11 +10,11 @@ namespace Tests.Viewer
         private sealed class TestTimer(TimerCallback callback, object? state, TimeSpan due) : ITimer
         {
             public TimeSpan Due { get; } = due;
-            private bool isDisposed;
+            private bool IsDisposed;
 
             public void Fire()
             {
-                if (!isDisposed)
+                if (!IsDisposed)
                 {
                     callback(state);
                 }
@@ -22,7 +22,7 @@ namespace Tests.Viewer
 
             public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
 
-            public void Dispose() => isDisposed = true;
+            public void Dispose() => IsDisposed = true;
 
             public ValueTask DisposeAsync()
             {
@@ -31,16 +31,16 @@ namespace Tests.Viewer
             }
         }
 
-        private readonly Lock timersLock = new();
-        private readonly List<TestTimer> timers = [];
-        private TimeSpan now;
+        private readonly Lock TimersLock = new();
+        private readonly List<TestTimer> Timers = [];
+        private TimeSpan Now;
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
-            lock (timersLock)
+            lock (TimersLock)
             {
-                var timer = new TestTimer(callback, state, now + dueTime);
-                timers.Add(timer);
+                var timer = new TestTimer(callback, state, Now + dueTime);
+                Timers.Add(timer);
                 return timer;
             }
         }
@@ -49,11 +49,11 @@ namespace Tests.Viewer
         {
             List<TestTimer> dueTimers;
 
-            lock (timersLock)
+            lock (TimersLock)
             {
-                now += time;
-                dueTimers = [.. timers.Where(timer => timer.Due <= now)];
-                timers.RemoveAll(dueTimers.Contains);
+                Now += time;
+                dueTimers = [.. Timers.Where(timer => timer.Due <= Now)];
+                Timers.RemoveAll(dueTimers.Contains);
             }
 
             dueTimers.ForEach(timer => timer.Fire());

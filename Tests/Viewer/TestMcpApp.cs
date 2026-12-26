@@ -8,29 +8,23 @@ using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Source2Viewer.Main;
 using Source2Viewer.Mcp;
-using Source2Viewer.Platform;
-using Source2Viewer.Shell;
 
 namespace Tests.Viewer
 {
     /// <summary>App without a native window, with a running UI thread and MCP server.</summary>
     internal sealed class TestMcpApp : IDisposable
     {
-        private readonly PlatformWindow window = new(1, 1);
-        private readonly UiThread uiThread;
-        private readonly HttpClient client = new();
+        private readonly TestApp TestApp = new(new TestPlatform(), new Size(765, 464));
+        private readonly HttpClient Client = new();
 
-        public App App { get; } = new(new TestPlatform());
+        public App App => TestApp.App;
 
         public int Port { get; }
 
         public TestMcpApp()
         {
-            SetSize(new Size(765, 464));
-            App.Windows.Add(new AppWindow(App, window));
-            uiThread = new UiThread(App);
             Port = StartServer();
-            uiThread.Start();
+            TestApp.UiThread.Start();
         }
 
         private int StartServer()
@@ -41,7 +35,7 @@ namespace Tests.Viewer
 
                 try
                 {
-                    new McpServer(App, uiThread, port).Start();
+                    new McpServer(App, TestApp.UiThread, port).Start();
                     return port;
                 }
                 catch (HttpListenerException)
@@ -58,10 +52,10 @@ namespace Tests.Viewer
             return ((IPEndPoint)listener.LocalEndpoint).Port;
         }
 
-        public void SetSize(Size size) => window.RequestFrame(size, 1);
+        public void SetSize(Size size) => TestApp.Window.RequestFrame(size, 1);
 
         /// <summary>Waits until the app has closed.</summary>
-        public void Join() => uiThread.Join();
+        public void Join() => TestApp.UiThread.Join();
 
         /// <summary>Sends a raw request, with headers such as <c>Origin: null</c>.</summary>
         public async Task<(HttpStatusCode Status, string Body)> Send(string body, string method = "POST", string path = "/mcp", params string[] headers)
@@ -77,7 +71,7 @@ namespace Tests.Viewer
                 request.Headers.Add(header[..colon], header[(colon + 1)..].Trim());
             }
 
-            using var response = await client.SendAsync(request);
+            using var response = await Client.SendAsync(request);
             return (response.StatusCode, await response.Content.ReadAsStringAsync());
         }
 
@@ -122,8 +116,8 @@ namespace Tests.Viewer
         {
             App.UiQueue.Post(_ => App.Close(), null);
             Join();
-            client.Dispose();
-            window.Dispose();
+            Client.Dispose();
+            TestApp.Dispose();
         }
     }
 }

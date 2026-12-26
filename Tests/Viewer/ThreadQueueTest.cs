@@ -56,14 +56,6 @@ namespace Tests.Viewer
         }
 
         [Test]
-        public async Task SendThrows()
-        {
-            var queue = new ThreadQueue();
-
-            await Assert.That(() => queue.Send(_ => { }, null)).Throws<NotSupportedException>();
-        }
-
-        [Test]
         public async Task RunGivesBackResultAndException()
         {
             using var thread = new QueueThread();

@@ -22,7 +22,7 @@ internal sealed unsafe class MessageWindow : IDisposable
     // Static for WndProc, because there is only one MessageWindow per process
     private static ThreadQueue? Queue;
 
-    private readonly HINSTANCE hInstance;
+    private readonly HINSTANCE Instance;
 
     /// <summary>Handle of the window, which is also the clipboard owner of copied text.</summary>
     public HWND Handle { get; }
@@ -32,7 +32,7 @@ internal sealed unsafe class MessageWindow : IDisposable
         Queue = queue;
 
         // Marshal.GetHINSTANCE is not single file publish compatible
-        hInstance = (HINSTANCE)PInvoke.GetModuleHandle(default(PCWSTR)).Value;
+        Instance = (HINSTANCE)PInvoke.GetModuleHandle(default(PCWSTR)).Value;
 
         fixed (char* className = ClassName)
         {
@@ -40,7 +40,7 @@ internal sealed unsafe class MessageWindow : IDisposable
             {
                 cbSize = (uint)sizeof(WNDCLASSEXW),
                 lpfnWndProc = &WndProc,
-                hInstance = hInstance,
+                hInstance = Instance,
                 lpszClassName = className,
             };
 
@@ -49,7 +49,7 @@ internal sealed unsafe class MessageWindow : IDisposable
                 throw new Win32Exception(Marshal.GetLastPInvokeError());
             }
 
-            Handle = PInvoke.CreateWindowEx(0, className, null, 0, 0, 0, 0, 0, HWND.HWND_MESSAGE, HMENU.Null, hInstance, null);
+            Handle = PInvoke.CreateWindowEx(0, className, null, 0, 0, 0, 0, 0, HWND.HWND_MESSAGE, HMENU.Null, Instance, null);
         }
 
         if (Handle.IsNull)
@@ -89,7 +89,7 @@ internal sealed unsafe class MessageWindow : IDisposable
 
         fixed (char* className = ClassName)
         {
-            PInvoke.UnregisterClass(className, hInstance);
+            PInvoke.UnregisterClass(className, Instance);
         }
 
         Queue = null;

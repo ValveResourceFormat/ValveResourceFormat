@@ -1,5 +1,7 @@
 #version 460
 
+#include "common/utils.slang"
+
 // One rectangle per instance, in pixels from the upper left corner of the window
 in vec4 vPLACE; // left, top, right, bottom
 in vec4 vCLIP; // left, top, right, bottom
@@ -31,7 +33,7 @@ void main()
     vec2 corner = vec2(float(gl_VertexID % 2), float(gl_VertexID / 2));
     vec2 position = mix(leftTop, rightBottom, corner) / g_vWindowSize;
 
-    gl_Position = vec4(position.x * 2.0 - 1.0, 1.0 - position.y * 2.0, 0.0, 1.0);
+    gl_Position = vec4(ScreenUvToNdc(position), 0.0, 1.0);
 
     vPlace = vPLACE;
     vColorTopLeft = vCOLOR_TOP_LEFT;

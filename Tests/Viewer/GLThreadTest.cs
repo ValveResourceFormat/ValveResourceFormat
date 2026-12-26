@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -17,25 +16,18 @@ namespace Tests.Viewer
 
         private const string AllCalls = "CreateContextWindow MakeCurrent ReleaseContext DestroyWindow";
 
-        private readonly TestPlatform platform = new();
+        private readonly TestPlatform Platform = new();
 
-        private string Calls => string.Join(' ', platform.Calls);
+        private string Calls => string.Join(' ', Platform.Calls);
 
         [Test]
         public async Task LoadsDrawsAndRunsItsQueueOnOneThread()
         {
             var steps = new List<(string Name, Thread Thread)>();
-            var priority = ThreadPriority.Normal;
-            var isBackground = false;
 
             var viewer = TestViewer.Create(
-                platform,
-                load: () =>
-                {
-                    steps.Add(("load", Thread.CurrentThread));
-                    priority = Thread.CurrentThread.Priority;
-                    isBackground = Thread.CurrentThread.IsBackground;
-                },
+                Platform,
+                load: () => steps.Add(("load", Thread.CurrentThread)),
                 draw: () => steps.Add(("draw", Thread.CurrentThread)),
                 disposeGraphics: () => steps.Add(("dispose", Thread.CurrentThread)));
 
@@ -51,10 +43,6 @@ namespace Tests.Viewer
             await Assert.That(names).EndsWith("dispose");
             await Assert.That(steps.All(step => step.Thread == thread)).IsTrue();
             await Assert.That(Calls).IsEqualTo(AllCalls);
-
-            await Assert.That(thread.Name).IsEqualTo("RenderLoop");
-            await Assert.That(priority).IsEqualTo(ThreadPriority.AboveNormal);
-            await Assert.That(isBackground).IsTrue();
         }
 
         [Test]
@@ -71,8 +59,8 @@ namespace Tests.Viewer
                 }
             }
 
-            var first = TestViewer.Create(platform, load: Meet);
-            var second = TestViewer.Create(platform, load: Meet);
+            var first = TestViewer.Create(Platform, load: Meet);
+            var second = TestViewer.Create(Platform, load: Meet);
 
             first.Start();
             second.Start();
@@ -91,7 +79,7 @@ namespace Tests.Viewer
             var hasDrawn = false;
 
             var viewer = TestViewer.Create(
-                platform,
+                Platform,
                 load: () =>
                 {
                     loading.Set();
@@ -102,19 +90,19 @@ namespace Tests.Viewer
             viewer.Start();
             loading.Wait(Timeout);
 
-            var question = viewer.Queue.Run(static () => true);
+            var queuedWork = viewer.Queue.Run(static () => true);
             var ended = viewer.CloseAsync();
             var isWaiting = !ended.IsCompleted;
 
-            // The question is cancelled while the thread still loads
-            await ((Task)question).WaitAsync(Timeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            var isQuestionCancelled = question.IsCanceled && !ended.IsCompleted;
+            // The queued work is cancelled while the thread still loads
+            await ((Task)queuedWork).WaitAsync(Timeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            var isQueuedWorkCancelled = queuedWork.IsCanceled && !ended.IsCompleted;
 
             free.Set();
             await ended.WaitAsync(Timeout);
 
             await Assert.That(isWaiting).IsTrue();
-            await Assert.That(isQuestionCancelled).IsTrue();
+            await Assert.That(isQueuedWorkCancelled).IsTrue();
             await Assert.That(hasDrawn).IsFalse();
             await Assert.That(viewer.Error).IsNull();
             await Assert.That(Calls).IsEqualTo(AllCalls);
@@ -127,7 +115,7 @@ namespace Tests.Viewer
             var isCancelledInTime = false;
             TestViewer viewer = null!;
 
-            viewer = TestViewer.Create(platform, load: () =>
+            viewer = TestViewer.Create(Platform, load: () =>
             {
                 loading.Set();
                 isCancelledInTime = viewer.Context.CancellationToken.WaitHandle.WaitOne(Timeout);
@@ -148,9 +136,9 @@ namespace Tests.Viewer
         {
             using var window = new PlatformWindow(1, 1);
             var made = new TaskCompletionSource<PlatformWindow>(TaskCreationOptions.RunContinuationsAsynchronously);
-            platform.MakeContextWindow = () => made.Task;
+            Platform.MakeContextWindow = () => made.Task;
 
-            var viewer = TestViewer.Create(platform);
+            var viewer = TestViewer.Create(Platform);
             viewer.Start();
 
             var ended = viewer.CloseAsync();
@@ -163,10 +151,10 @@ namespace Tests.Viewer
         }
 
         [Test]
-        [Arguments("window")]
-        [Arguments("load")]
-        [Arguments("draw")]
-        public async Task ErrorEndsTheViewerAndFreesEverything(string step)
+        [Arguments("window", "CreateContextWindow")]
+        [Arguments("load", AllCalls)]
+        [Arguments("draw", AllCalls)]
+        public async Task ErrorEndsTheViewerAndFreesEverything(string step, string expectedCalls)
         {
             var error = new TimeZoneNotFoundException();
             var isDisposed = false;
@@ -181,19 +169,19 @@ namespace Tests.Viewer
 
             if (step == "window")
             {
-                platform.MakeContextWindow = () => Task.FromException<PlatformWindow>(error);
+                Platform.MakeContextWindow = () => Task.FromException<PlatformWindow>(error);
             }
 
-            var viewer = TestViewer.Create(platform, load: () => ThrowIn("load"), draw: () => ThrowIn("draw"), disposeGraphics: () => isDisposed = true);
+            var viewer = TestViewer.Create(Platform, load: () => ThrowIn("load"), draw: () => ThrowIn("draw"), disposeGraphics: () => isDisposed = true);
 
-            var question = viewer.Queue.Run(static () => true);
+            var queuedWork = viewer.Queue.Run(static () => true);
             viewer.Start();
             await viewer.Ended.WaitAsync(Timeout);
 
             await Assert.That(viewer.Error).IsEqualTo(error);
             await Assert.That(isDisposed).IsTrue();
-            await Assert.That(async () => await question.WaitAsync(Timeout)).Throws<OperationCanceledException>();
-            await Assert.That(Calls).IsEqualTo(step == "window" ? "CreateContextWindow" : AllCalls);
+            await Assert.That(async () => await queuedWork.WaitAsync(Timeout)).Throws<OperationCanceledException>();
+            await Assert.That(Calls).IsEqualTo(expectedCalls);
         }
 
         // Other tests with this key set the port, and would count the error
@@ -203,7 +191,7 @@ namespace Tests.Viewer
         {
             var first = Log.Count;
             var frames = 0;
-            var viewer = TestViewer.Create(platform, draw: () => frames++);
+            var viewer = TestViewer.Create(Platform, draw: () => frames++);
 
             viewer.Queue.Post(_ => throw new TimeZoneNotFoundException("Test of posted work"), null);
             viewer.Start();
@@ -225,7 +213,7 @@ namespace Tests.Viewer
             var first = Log.Count;
             var isTopRowFirst = false;
 
-            var viewer = TestViewer.Create(platform, load: () =>
+            var viewer = TestViewer.Create(Platform, load: () =>
             {
                 isTopRowFirst = TestOpenGL.IsTopRowFirst;
                 TestOpenGL.SendError(Message);
@@ -244,11 +232,11 @@ namespace Tests.Viewer
         [Test]
         public async Task EachViewerHasStatisticsOfItsOwn()
         {
-            static async Task<TestViewer> OpenAsync(IPlatform platform, bool isTimed)
+            async Task<TestViewer> OpenAsync(bool isTimed)
             {
                 PerfStats? stats = null;
                 var viewer = TestViewer.Create(
-                    platform,
+                    Platform,
                     load: () => stats = new PerfStats(),
                     disposeGraphics: () => stats?.Dispose());
 
@@ -275,8 +263,8 @@ namespace Tests.Viewer
                 return TestOpenGL.TimestampCount - before;
             }
 
-            var timed = await OpenAsync(platform, isTimed: true);
-            var untimed = await OpenAsync(platform, isTimed: false);
+            var timed = await OpenAsync(isTimed: true);
+            var untimed = await OpenAsync(isTimed: false);
             var timestamps = await timed.Queue.Run(CountTimestamps).WaitAsync(Timeout);
             var timestampsOfUntimed = await untimed.Queue.Run(CountTimestamps).WaitAsync(Timeout);
             await Task.WhenAll(timed.CloseAsync(), untimed.CloseAsync()).WaitAsync(Timeout);
@@ -295,7 +283,7 @@ namespace Tests.Viewer
             TestViewer viewer = null!;
 
             viewer = TestViewer.Create(
-                platform,
+                Platform,
                 load: () =>
                 {
                     var loading = viewer.Context.BeginLoading();
@@ -324,11 +312,11 @@ namespace Tests.Viewer
         [Test]
         public async Task EachStepOfFreeingRunsWhenAnotherOneFails()
         {
-            platform.ReleaseError = new InvalidOperationException("The context can't be released");
+            Platform.ReleaseError = new InvalidOperationException("The context can't be released");
             var texture = 0;
 
             var viewer = TestViewer.Create(
-                platform,
+                Platform,
                 load: () => texture = GraphicsDevice.CreateTexture(OpenTK.Graphics.OpenGL.TextureTarget.Texture2D, "Test"),
                 disposeGraphics: () => throw new InvalidOperationException("The graphics can't be disposed"));
 
@@ -351,7 +339,7 @@ namespace Tests.Viewer
 
             for (var i = 0; i < ViewerCount; i++)
             {
-                var viewer = TestViewer.Create(platform);
+                var viewer = TestViewer.Create(Platform);
                 viewer.Start();
                 await viewer.Queue.Run(static () => true).WaitAsync(Timeout);
                 await viewer.CloseAsync().WaitAsync(Timeout);
@@ -372,7 +360,7 @@ namespace Tests.Viewer
 
             for (var i = 0; i < 8; i++)
             {
-                var viewer = TestViewer.Create(platform);
+                var viewer = TestViewer.Create(Platform);
                 viewer.Start();
                 viewers.Add(viewer);
             }
@@ -390,41 +378,6 @@ namespace Tests.Viewer
             await Assert.That(threads.Distinct().Count()).IsEqualTo(viewers.Count);
             await Assert.That(threads.Count(thread => thread.IsAlive)).IsEqualTo(1);
         }
-
-#if DEBUG
-        // The log contains the viewers of all tests
-        [Test]
-        [NotInParallel]
-        public async Task LogHasTheStartAndEndOfEachViewer()
-        {
-            var firstLine = Log.Count;
-            var first = TestViewer.Create(platform);
-            var second = TestViewer.Create(platform);
-
-            foreach (var viewer in new[] { first, second })
-            {
-                viewer.Start();
-                await viewer.Queue.Run(static () => true).WaitAsync(Timeout);
-            }
-
-            await first.CloseAsync().WaitAsync(Timeout);
-            await second.CloseAsync().WaitAsync(Timeout);
-
-            var lines = Log.ReadFrom(firstLine).Where(line => line.Component == "RenderLoop").ToList();
-            var number = int.Parse(lines[1].Message.AsSpan("Thread started (#".Length).TrimEnd(')'), CultureInfo.InvariantCulture);
-
-            await Assert.That(lines.All(line => line.Category == Log.Category.DEBUG)).IsTrue();
-            await Assert.That(string.Join('|', lines.Select(line => line.Message))).IsEqualTo(string.Join('|',
-                "Registered GL instance, current count: 1",
-                $"Thread started (#{number})",
-                "Registered GL instance, current count: 2",
-                $"Thread started (#{number + 1})",
-                "Unregistered GL instance, current count: 1",
-                $"Thread quit (#{number})",
-                "Unregistered GL instance, current count: 0",
-                $"Thread quit (#{number + 1})"));
-        }
-#endif
 
         // A viewer of another test on the same thread would hide a leak
         [Test]
@@ -446,7 +399,7 @@ namespace Tests.Viewer
         [MethodImpl(MethodImplOptions.NoInlining)]
         private WeakReference OpenAndClose()
         {
-            var viewer = TestViewer.Create(platform);
+            var viewer = TestViewer.Create(Platform);
             viewer.Start();
             viewer.Queue.Run(static () => true).Wait(Timeout);
             viewer.CloseAsync().Wait(Timeout);

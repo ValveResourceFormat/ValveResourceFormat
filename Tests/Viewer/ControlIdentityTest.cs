@@ -15,18 +15,18 @@ namespace Tests.Viewer
             public override int GetHashCode() => 1;
         }
 
-        private readonly Fonts fonts = new();
-        private readonly List<Control> built = [];
+        private readonly Fonts Fonts = new();
+        private readonly List<Control> Built = [];
 
         private void Add(Ui ui, string name = "", [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
-            => built.Add(ui.Add<Control>(Role.Viewport, name, file, line));
+            => Built.Add(ui.Add<Control>(Role.Viewport, name, file, line));
 
         /// <summary>Builds the content, and returns the controls in build order.</summary>
         private Control[] Build(UiWindow window)
         {
-            built.Clear();
+            Built.Clear();
             window.Build(new Size(100, 100), 1, TimeSpan.Zero);
-            return [.. built];
+            return [.. Built];
         }
 
         [Test]
@@ -35,7 +35,7 @@ namespace Tests.Viewer
             var shows = true;
             var name = "First";
 
-            var window = new UiWindow(fonts, ui =>
+            var window = new UiWindow(Fonts, ui =>
             {
                 if (shows)
                 {
@@ -69,7 +69,7 @@ namespace Tests.Viewer
         {
             List<object> entries = [new Entry("Same"), new Entry("Same"), "text", new Entry("Other")];
 
-            var window = new UiWindow(fonts, ui =>
+            var window = new UiWindow(Fonts, ui =>
             {
                 foreach (var entry in entries)
                 {
@@ -97,7 +97,7 @@ namespace Tests.Viewer
             var showsList = true;
             var showsEntry = true;
 
-            var window = new UiWindow(fonts, ui =>
+            var window = new UiWindow(Fonts, ui =>
             {
                 if (!showsList)
                 {
@@ -136,7 +136,7 @@ namespace Tests.Viewer
         public async Task ClosedItemIsNotKeptInMemory()
         {
             var entries = new List<object>();
-            var window = new UiWindow(fonts, ui =>
+            var window = new UiWindow(Fonts, ui =>
             {
                 foreach (var entry in entries)
                 {
@@ -178,7 +178,7 @@ namespace Tests.Viewer
                 Add(ui);
             }
 
-            var window = new UiWindow(fonts, ui =>
+            var window = new UiWindow(Fonts, ui =>
             {
                 using (ui.Row())
                 {
@@ -202,7 +202,7 @@ namespace Tests.Viewer
             var onlyRight = Build(window);
 
             // A page keeps the controls when moved to another window
-            var secondWindow = new UiWindow(fonts, ui =>
+            var secondWindow = new UiWindow(Fonts, ui =>
             {
                 using (ui.Page(left))
                 {
@@ -220,7 +220,7 @@ namespace Tests.Viewer
         public async Task SamePlaceTwiceThrowsInEveryBuildAndNamesTheLine()
         {
             var line = 0;
-            var window = new UiWindow(fonts, ui =>
+            var window = new UiWindow(Fonts, ui =>
             {
                 for (var i = 0; i < 2; i++)
                 {
@@ -241,16 +241,17 @@ namespace Tests.Viewer
         [Test]
         public async Task SamePlaceIsAnotherControlUnderAnotherParent()
         {
-            var window = new UiWindow(fonts, ui =>
+            var window = new UiWindow(Fonts, ui =>
             {
-                Control? parent = null;
+                Add(ui, file: "List.cs", line: 1);
 
-                for (var i = 0; i < 3; i++)
+                using (ui.Enter(Built[0]))
                 {
-                    using (parent == null ? ui.Column() : ui.Enter(parent))
+                    Add(ui, file: "List.cs", line: 1);
+
+                    using (ui.Enter(Built[1]))
                     {
-                        parent = ui.Add<Control>(Role.Viewport, "", "List.cs", 1);
-                        built.Add(parent);
+                        Add(ui, file: "List.cs", line: 1);
                     }
                 }
             });
@@ -266,15 +267,15 @@ namespace Tests.Viewer
         public async Task SamePlaceIsAnotherControlWithAnotherType()
         {
             var isBox = true;
-            var window = new UiWindow(fonts, ui =>
+            var window = new UiWindow(Fonts, ui =>
             {
                 if (isBox)
                 {
-                    built.Add(ui.Add<TestBox>(Role.Viewport, "", "List.cs", 1));
+                    Built.Add(ui.Add<TestBox>(Role.Viewport, "", "List.cs", 1));
                 }
                 else
                 {
-                    built.Add(ui.Add<Control>(Role.Viewport, "", "List.cs", 1));
+                    Built.Add(ui.Add<Control>(Role.Viewport, "", "List.cs", 1));
                 }
             });
 

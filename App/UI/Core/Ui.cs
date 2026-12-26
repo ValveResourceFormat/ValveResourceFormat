@@ -1,6 +1,6 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Threading;
 using Source2Viewer.UI.Drawing;
 using Source2Viewer.UI.Text;
 
@@ -16,9 +16,6 @@ public sealed class Ui
     /// <param name="IsContainer">Whether the scope has an element in the layout.</param>
     private readonly record struct OpenScope(string File, int Line, Node Parent, bool IsContainer);
 
-    /// <summary>Number of the last build. Unique across all windows, because a page can move to another window.</summary>
-    private static long LastBuild;
-
     private readonly Layout Layout;
     private readonly List<OpenScope> OpenScopes = [];
     private readonly List<Node> BuiltNodes = [];
@@ -26,6 +23,7 @@ public sealed class Ui
     /// <summary>Parent of the controls that are built next.</summary>
     private Node Parent = new();
 
+    /// <summary>Number of the current build. Unique across all windows, because a page can move to another window.</summary>
     private long Build;
 
     /// <summary>Limit from <see cref="NextMaxWidth"/>, or null.</summary>
@@ -36,7 +34,6 @@ public sealed class Ui
 
     internal Fonts Fonts { get; }
 
-    /// <summary>Scale of the window.</summary>
     internal Scale Scale { get; private set; }
 
     /// <summary>Earliest time passed to <see cref="WakeAt"/> in the last build, or null.</summary>
@@ -51,9 +48,9 @@ public sealed class Ui
         Fonts = fonts;
     }
 
-    internal void Begin(Page page, Scale scale, TimeSpan time)
+    internal void Begin(Page page, Scale scale, TimeSpan time, long build)
     {
-        Build = Interlocked.Increment(ref LastBuild);
+        Build = build;
         Scale = scale;
         Time = time;
         WakeTime = null;
@@ -77,7 +74,10 @@ public sealed class Ui
     /// <summary>Arranges the content from left to right.</summary>
     /// <param name="wraps">Whether content that doesn't fit wraps to the next line. The lines are only as high as the content, without free height to grow into.</param>
     public Scope Row(bool wraps = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
-        => OpenContainer(new LayoutStyle { Arrangement = wraps ? Arrangement.WrappingRow : Arrangement.Row }, file, line);
+    {
+        var arrangement = wraps ? Arrangement.WrappingRow : Arrangement.Row;
+        return OpenContainer(new LayoutStyle { Arrangement = arrangement }, file, line);
+    }
 
     /// <summary>Arranges the content from top to bottom.</summary>
     /// <param name="hasSpacing">Whether there is space around and between the content.</param>
@@ -198,7 +198,7 @@ public sealed class Ui
         if (OpenScopes.Count > depth)
         {
             var scope = OpenScopes[^1];
-            throw new InvalidOperationException($"The scope of {scope.File}:{scope.Line} was not closed. Put a \"using\" with braces around what belongs into it.");
+            throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"The scope of {scope.File}:{scope.Line} was not closed. Put a \"using\" with braces around what belongs into it."));
         }
     }
 

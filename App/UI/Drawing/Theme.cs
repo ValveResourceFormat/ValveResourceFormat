@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Threading;
 
 namespace Source2Viewer.UI.Drawing;
 
@@ -32,14 +33,12 @@ public sealed class Theme
     };
 
     // Declared after Light, because static members are initialized in this order
-    private static volatile Theme current = Light;
-
     /// <summary>Theme of all windows, read from any thread. Set on the UI thread once that thread runs.</summary>
     public static Theme Current
     {
-        get => current;
-        set => current = value;
-    }
+        get => Volatile.Read(ref field);
+        set => Volatile.Write(ref field, value);
+    } = Light;
 
     /// <summary>For background elements like the window itself and titlebars.</summary>
     public required Color App { get; init; }
@@ -62,7 +61,7 @@ public sealed class Theme
     /// <summary>Space around and between the controls of a page, in pixels at 100% scale.</summary>
     internal const int Spacing = 8;
 
-    /// <summary>Font size in points.</summary>
+    /// <summary>Gets the font size in points.</summary>
     internal static float GetFontSize(TextSize size) => size switch
     {
         TextSize.Small => 9,

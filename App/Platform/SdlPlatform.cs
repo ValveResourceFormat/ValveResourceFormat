@@ -19,6 +19,9 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     /// <summary>Refresh rate in hertz for a display that reports none, or viewers would draw without a limit.</summary>
     private const float UsualRefreshRate = 60;
 
+    /// <summary>Title of the hidden windows, which only system tools show.</summary>
+    private const string ContextWindowTitle = "Source 2 Viewer OpenGL";
+
     /// <summary>Work posted to the main thread.</summary>
     protected ThreadQueue Queue { get; }
 
@@ -32,7 +35,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "Disposed with all other windows")]
     private PlatformWindow? SharedWindow;
 
-    /// <summary>Completed by the first fatal error, before the error box opens.</summary>
+    /// <summary>Task source that the first fatal error completes, before the error box opens.</summary>
     private readonly TaskCompletionSource ErrorShown = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private bool IsQuitting;
@@ -43,7 +46,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     public static bool IsBoxOnMainThread { get; private set; }
 
     /// <summary>Last text that was not copied because of <see cref="SkipOutsideChange"/>.</summary>
-    public string? CopiedText { get; private set; }
+    public string? SkippedText { get; private set; }
 
     /// <summary>Creates a platform that can already show and copy errors, such as a failure of <see cref="StartVideo"/>.</summary>
     /// <param name="skipOutsideChange">Callback that returns whether to skip a change outside of the app, given as an imperative phrase.</param>
@@ -76,7 +79,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
 
         try
         {
-            SharedWindow = CreateHiddenWindow("Source 2 Viewer OpenGL");
+            SharedWindow = CreateHiddenWindow(ContextWindowTitle);
         }
         catch (InvalidOperationException e)
         {
@@ -160,7 +163,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     /// <summary>Makes SDL show windows without activating them.</summary>
     protected static void ShowWindowsWithoutFocus() => SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0"u8);
 
-    /// <summary>HWND of the window, or 0 on systems other than Windows.</summary>
+    /// <summary>Gets the HWND of the window, or 0 on systems other than Windows.</summary>
     protected static nint GetSystemHandle(PlatformWindow window)
         => SDL_GetPointerProperty(SDL_GetWindowProperties((SDL_Window*)window.Handle), SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0);
 
@@ -205,8 +208,8 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     {
         var mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow((SDL_Window*)window.Handle));
 
-        // Some displays don't report a refresh rate, such as one of a remote desktop
-        var isKnown = mode != null && mode->refresh_rate > 0;
+        // Windows reports 0 or 1 for the default rate of a display, such as one of a remote desktop
+        var isKnown = mode != null && mode->refresh_rate > 1;
         var rate = isKnown ? mode->refresh_rate : UsualRefreshRate;
         window.RefreshInterval = TimeSpan.FromSeconds(1 / rate);
     }
@@ -215,7 +218,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
 
     public void HideWindow(PlatformWindow window) => Queue.Post(_ => ThrowOnError(SDL_HideWindow((SDL_Window*)window.Handle)), null);
 
-    public Task<PlatformWindow> CreateContextWindow(string title) => Queue.Run(() => CreateHiddenWindow(title));
+    public Task<PlatformWindow> CreateContextWindow() => Queue.Run(() => CreateHiddenWindow(ContextWindowTitle));
 
     public void DestroyWindow(PlatformWindow window) => Queue.Post(_ =>
     {
@@ -271,7 +274,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
 
         if (SkipOutsideChange(string.Create(CultureInfo.InvariantCulture, $"copy {text.Length} characters of text: {start}")))
         {
-            CopiedText = text;
+            SkippedText = text;
             return null;
         }
 

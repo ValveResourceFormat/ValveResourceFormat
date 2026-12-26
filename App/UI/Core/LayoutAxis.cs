@@ -53,7 +53,8 @@ internal struct LayoutAxis
         Size = Limit(size + Padding);
 
         // Clipped content doesn't have to fit
-        SmallestSize = Limit(Clips ? Padding : smallestSize + Padding);
+        var smallestContent = Clips ? 0 : smallestSize;
+        SmallestSize = Limit(smallestContent + Padding);
         LargestSize = Grows ? UpperLimit : Limit(largestSize + Padding);
     }
 

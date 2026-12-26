@@ -190,7 +190,7 @@ namespace Tests.Viewer
                 return true;
             });
 
-            await Assert.That(platform.CopiedText).IsEqualTo(text);
+            await Assert.That(platform.SkippedText).IsEqualTo(text);
             await Assert.That(platform.Attempts).IsEmpty();
             await Assert.That(changes.Single()).IsEqualTo($"copy 300 characters of text: {text[..200]}");
         }

@@ -46,11 +46,11 @@ internal sealed class FontFace
         CapitalHeight = metrics.CapHeight;
     }
 
-    /// <summary>Distance in pixels from the top of a line to the baseline.</summary>
+    /// <summary>Gets the distance in pixels from the top of a line to the baseline.</summary>
     /// <param name="fontSize">Font size in pixels per em.</param>
     public int GetBaseline(int fontSize) => (int)MathF.Round(Ascent * fontSize);
 
-    /// <summary>Height of a line in pixels.</summary>
+    /// <summary>Gets the height of a line in pixels.</summary>
     /// <param name="fontSize">Font size in pixels per em.</param>
     public int GetLineHeight(int fontSize) => GetBaseline(fontSize) + (int)MathF.Round(Descent * fontSize);
 

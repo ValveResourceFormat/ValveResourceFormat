@@ -7,22 +7,22 @@ namespace Tests.Viewer
     internal sealed class QueueThread : IDisposable
     {
         public ThreadQueue Queue { get; } = new();
-        public int Id => thread.ManagedThreadId;
+        public int Id => Thread.ManagedThreadId;
 
-        private readonly Thread thread;
-        private bool isEnding;
+        private readonly Thread Thread;
+        private bool IsEnding;
 
         public QueueThread()
         {
-            thread = new Thread(Run) { IsBackground = true };
-            thread.Start();
+            Thread = new Thread(Run) { IsBackground = true };
+            Thread.Start();
         }
 
         private void Run()
         {
             SynchronizationContext.SetSynchronizationContext(Queue);
 
-            while (!isEnding)
+            while (!IsEnding)
             {
                 Queue.Sleep();
                 Queue.RunPending();
@@ -31,8 +31,8 @@ namespace Tests.Viewer
 
         public void Dispose()
         {
-            Queue.Post(_ => isEnding = true, null);
-            thread.Join();
+            Queue.Post(_ => IsEnding = true, null);
+            Thread.Join();
             Queue.Close();
         }
     }

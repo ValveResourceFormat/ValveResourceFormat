@@ -78,7 +78,7 @@ public sealed class UiWindow
 
         LastBuild = Fonts.BeginBuild(LastBuild);
         Layout.Begin(windowScale);
-        Ui.Begin(Page, windowScale, time);
+        Ui.Begin(Page, windowScale, time, LastBuild);
         BuildContent(Ui);
         Ui.End();
 

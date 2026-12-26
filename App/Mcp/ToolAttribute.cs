@@ -16,7 +16,7 @@ internal sealed class ToolAttribute(string description) : Attribute
 {
     public string Description => description;
 
-    /// <summary>The tool answers while another call runs, instead of waiting for it.</summary>
+    /// <summary>Whether the tool runs beside other calls instead of waiting for them.</summary>
     public bool Concurrent { get; init; }
 }
 #endif

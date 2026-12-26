@@ -10,21 +10,17 @@ namespace Source2Viewer.Platform;
 internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
 {
     private readonly Lock StateLock = new();
-    private Size size;
-    private float scale = 1;
-    private TitleBar titleBar;
-    private TimeSpan refreshInterval;
-    private volatile bool isMinimized;
+    private long RefreshTicks;
 
     public nint Handle { get; } = handle;
 
     public nint Context { get; } = context;
 
-    /// <summary>Called on the main thread when the window needs a new frame.</summary>
+    /// <summary>Callback for when the window needs a new frame, called on the main thread.</summary>
     public Action? FrameNeeded { get; set; }
 
     /// <summary>
-    /// Called on the main thread when the user closes the window, which stays open until hidden.
+    /// Callback for when the user closes the window, called on the main thread. The window stays open until hidden.
     /// The task ends when the UI thread has handled the request, or is cancelled when the UI thread ends.
     /// </summary>
     public Func<Task>? CloseRequested { get; set; }
@@ -39,9 +35,10 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
         {
             lock (StateLock)
             {
-                return size;
+                return field;
             }
         }
+        private set;
     }
 
     /// <summary>Scale of the display that the window is on, 1 for 100%.</summary>
@@ -51,10 +48,11 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
         {
             lock (StateLock)
             {
-                return scale;
+                return field;
             }
         }
-    }
+        private set;
+    } = 1;
 
     /// <summary>Title bar of the last presented frame, or empty before the first one.</summary>
     public TitleBar TitleBar
@@ -63,34 +61,23 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
         {
             lock (StateLock)
             {
-                return titleBar;
+                return field;
             }
         }
+        private set;
     }
 
     /// <summary>Time between two refreshes of the display that the window is on.</summary>
     public TimeSpan RefreshInterval
     {
-        get
-        {
-            lock (StateLock)
-            {
-                return refreshInterval;
-            }
-        }
-        set
-        {
-            lock (StateLock)
-            {
-                refreshInterval = value;
-            }
-        }
+        get => TimeSpan.FromTicks(Volatile.Read(ref RefreshTicks));
+        set => Volatile.Write(ref RefreshTicks, value.Ticks);
     }
 
     public bool IsMinimized
     {
-        get => isMinimized;
-        set => isMinimized = value;
+        get => Volatile.Read(ref field);
+        set => Volatile.Write(ref field, value);
     }
 
     /// <summary>Sets the size and scale, and requests a new frame.</summary>
@@ -98,8 +85,8 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
     {
         lock (StateLock)
         {
-            size = newSize;
-            scale = newScale;
+            Size = newSize;
+            Scale = newScale;
             FramePresented.Reset();
         }
 
@@ -111,9 +98,9 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
     {
         lock (StateLock)
         {
-            titleBar = presentedTitleBar;
+            TitleBar = presentedTitleBar;
 
-            if (presentedSize == size)
+            if (presentedSize == Size)
             {
                 FramePresented.Set();
             }

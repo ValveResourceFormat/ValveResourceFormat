@@ -7,20 +7,20 @@ using Source2Viewer.UI.Text;
 
 namespace Tests.Viewer
 {
-    /// <summary>Makes the calling thread a UI thread, on which <see cref="Fonts"/> can start background work.</summary>
+    /// <summary>Makes the calling thread a UI thread, on which <see cref="Source2Viewer.UI.Text.Fonts"/> can start background work.</summary>
     internal sealed class TestTextQueue : IDisposable
     {
         /// <summary>Time after which the background work counts as stuck.</summary>
         private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
-        private readonly Fonts fonts;
-        private readonly SynchronizationContext? previous = SynchronizationContext.Current;
-        private readonly ThreadQueue queue = new();
+        private readonly Fonts Fonts;
+        private readonly SynchronizationContext? Previous = SynchronizationContext.Current;
+        private readonly ThreadQueue Queue = new();
 
         public TestTextQueue(Fonts fonts)
         {
-            this.fonts = fonts;
-            SynchronizationContext.SetSynchronizationContext(queue);
+            Fonts = fonts;
+            SynchronizationContext.SetSynchronizationContext(Queue);
         }
 
         /// <summary>Waits until all requested fonts and glyphs are there.</summary>
@@ -28,10 +28,10 @@ namespace Tests.Viewer
         {
             var started = Stopwatch.GetTimestamp();
 
-            while (!fonts.IsIdle)
+            while (!Fonts.IsIdle)
             {
-                queue.Sleep(Timeout);
-                queue.RunPending();
+                Queue.Sleep(Timeout);
+                Queue.RunPending();
 
                 if (Stopwatch.GetElapsedTime(started) > Timeout)
                 {
@@ -45,7 +45,7 @@ namespace Tests.Viewer
         {
             window.Build(size, 1, TimeSpan.Zero);
 
-            while (!fonts.IsIdle)
+            while (!Fonts.IsIdle)
             {
                 RunUntilIdle();
                 window.Build(size, 1, TimeSpan.Zero);
@@ -54,8 +54,8 @@ namespace Tests.Viewer
 
         public void Dispose()
         {
-            SynchronizationContext.SetSynchronizationContext(previous);
-            queue.Close();
+            SynchronizationContext.SetSynchronizationContext(Previous);
+            Queue.Close();
         }
     }
 }

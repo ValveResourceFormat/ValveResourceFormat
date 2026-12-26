@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading.Tasks;
 using Source2Viewer.Platform;
+using TUnit.Core.Enums;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Gdi;
@@ -12,10 +13,11 @@ using Windows.Win32.UI.WindowsAndMessaging;
 namespace Tests.Viewer
 {
     [NotInParallel(nameof(MainWindowProcedure))]
+    [RunOn(OS.Windows)]
+    [SupportedOSPlatform("windows10.0.19041")]
     public class MainWindowProcedureTest
     {
         /// <summary>Hidden native window with <see cref="MainWindowProcedure"/> attached.</summary>
-        [SupportedOSPlatform("windows10.0.19041")]
         private sealed unsafe class HiddenWindow : IDisposable
         {
             private readonly HWND Handle;
@@ -80,12 +82,6 @@ namespace Tests.Viewer
         [Test]
         public async Task ContentStartsAtTheTopEdge()
         {
-            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
-            {
-                Skip.Test("Other systems have their own frame");
-                return;
-            }
-
             Rectangle content;
 
             using (var window = new HiddenWindow(Bounds, isMaximized: false))
@@ -99,12 +95,6 @@ namespace Tests.Viewer
         [Test]
         public async Task MaximizedContentFillsTheWorkArea()
         {
-            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
-            {
-                Skip.Test("Other systems have their own frame");
-                return;
-            }
-
             Rectangle content;
             Rectangle workArea;
 
@@ -125,12 +115,6 @@ namespace Tests.Viewer
         [Test]
         public async Task HitsWorkLeftOfAndAboveThePrimaryMonitor()
         {
-            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
-            {
-                Skip.Test("Only Windows asks for it");
-                return;
-            }
-
             nint bar;
             nint close;
 
@@ -150,12 +134,6 @@ namespace Tests.Viewer
         [Test]
         public async Task NewScaleWithTheSameSizeNeedsAFrame()
         {
-            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
-            {
-                Skip.Test("Other systems have their own frame");
-                return;
-            }
-
             float scale;
             float restoredScale;
             bool isWaiting;
@@ -180,12 +158,6 @@ namespace Tests.Viewer
         [Test]
         public async Task PaintMessageNeedsAFrame()
         {
-            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
-            {
-                Skip.Test("Only Windows sends it");
-                return;
-            }
-
             var frames = 0;
 
             using (var window = new HiddenWindow(Bounds, isMaximized: false))
@@ -200,12 +172,6 @@ namespace Tests.Viewer
         [Test]
         public async Task RefreshIntervalFollowsTheDisplay()
         {
-            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
-            {
-                Skip.Test("Only Windows sends these messages");
-                return;
-            }
-
             TimeSpan afterDisplayChange;
             TimeSpan afterMove;
 

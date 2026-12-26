@@ -29,11 +29,11 @@ internal sealed class UiThread
     /// <summary>Whether all viewers ended within <see cref="ViewerTimeout"/>.</summary>
     private bool HaveViewersEnded;
 
-    /// <summary>Renderer of all windows, or null until the thread runs.</summary>
-    private UiRenderer? Renderer;
-
     /// <summary>Monotonic time since an arbitrary fixed point.</summary>
     private static TimeSpan Now => Stopwatch.GetElapsedTime(0);
+
+    /// <summary>Renderer of all windows, or null until the thread runs and in tests that draw nothing.</summary>
+    public UiRenderer? Renderer { get; set; }
 
     public UiThread(App app)
     {
@@ -60,17 +60,16 @@ internal sealed class UiThread
 
     private void Run()
     {
-        var renderer = new UiRenderer(App.Platform, App.Windows[0].PlatformWindow, App.Fonts);
-        Renderer = renderer;
+        Renderer = new UiRenderer(App.Platform, App.Windows[0].PlatformWindow, App.Fonts);
         SynchronizationContext.SetSynchronizationContext(App.UiQueue);
 
-        RunFrame(renderer, Now);
+        RunFrame(Now);
 
         while (!App.IsClosed)
         {
             App.UiQueue.Sleep(GetTimeToSleep());
             Pace();
-            RunFrame(renderer, Now);
+            RunFrame(Now);
         }
 
         HaveViewersEnded = EndViewers();
@@ -79,7 +78,7 @@ internal sealed class UiThread
         // Dispose would delete the pictures too, and a stuck viewer may still fill one
         if (HaveViewersEnded)
         {
-            renderer.Dispose();
+            Renderer.Dispose();
         }
 
         App.Platform.Quit();
@@ -152,14 +151,14 @@ internal sealed class UiThread
                 return;
             }
 
-            App.Platform.Delay(rest > LastPaceStep ? PaceStep : rest);
+            var step = rest > LastPaceStep ? PaceStep : rest;
+            App.Platform.Delay(step);
         }
     }
 
     /// <summary>Runs the posted work, then updates, draws and presents all windows.</summary>
-    /// <param name="renderer">Renderer of all windows, or null in tests that draw nothing.</param>
     /// <param name="time">Start time of the frame.</param>
-    public void RunFrame(UiRenderer? renderer, TimeSpan time)
+    public void RunFrame(TimeSpan time)
     {
         LastFrame = time;
 
@@ -177,7 +176,7 @@ internal sealed class UiThread
 
             if (!isMinimized)
             {
-                renderer?.Present(window.PlatformWindow, window.Content.DrawList, window.TitleBar);
+                Renderer?.Present(window.PlatformWindow, window.Content.DrawList, window.TitleBar);
             }
         }
 

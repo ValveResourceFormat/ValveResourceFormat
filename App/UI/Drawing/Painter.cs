@@ -70,8 +70,9 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     {
         var wrapWidth = wraps ? place.Width : int.MaxValue;
         var baseline = place.Y + text.Font.GetBaseline(fontSize);
+        var piece = 0;
 
-        for (var piece = 0; piece < text.PieceCount;)
+        while (piece < text.PieceCount)
         {
             var line = text.GetLine(piece, fontSize, wrapWidth);
 
