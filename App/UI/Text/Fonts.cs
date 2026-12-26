@@ -50,6 +50,9 @@ public sealed class Fonts
         return Glyphs.BeginBuild(lastBuild);
     }
 
+    /// <inheritdoc cref="GlyphCache.BeginUnpaintedBuild"/>
+    internal long BeginUnpaintedBuild() => Glyphs.BeginUnpaintedBuild();
+
     /// <inheritdoc cref="GlyphCache.MakeRoom"/>
     internal bool MakeRoom() => Glyphs.MakeRoom();
 

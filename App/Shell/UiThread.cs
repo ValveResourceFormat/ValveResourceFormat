@@ -156,7 +156,7 @@ internal sealed class UiThread
         }
     }
 
-    /// <summary>Runs the posted work, then updates, draws and presents all windows.</summary>
+    /// <summary>Runs the posted work, then handles the input of all windows, and updates, draws and presents them.</summary>
     /// <param name="time">Start time of the frame.</param>
     public void RunFrame(TimeSpan time)
     {
@@ -173,6 +173,11 @@ internal sealed class UiThread
         {
             var isMinimized = window.PlatformWindow.IsMinimized;
             window.Update(time, hasRunCode, isMinimized);
+
+            if (App.IsClosed)
+            {
+                return;
+            }
 
             if (!isMinimized)
             {

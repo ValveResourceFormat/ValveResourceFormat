@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Threading;
 using System.Threading.Tasks;
 using Source2Viewer.Platform;
+using Source2Viewer.UI.Core;
 
 namespace Tests.Viewer
 {
@@ -23,6 +24,8 @@ namespace Tests.Viewer
         public string PressedButton { get; set; } = "Close";
 
         public string? CopiedText { get; private set; }
+
+        public PointerShape PointerShape { get; private set; }
 
         public void ShowWindow(PlatformWindow window) => Calls.Enqueue(nameof(ShowWindow));
 
@@ -71,6 +74,8 @@ namespace Tests.Viewer
             PresentedSize = window.Size;
             Calls.Enqueue(nameof(SwapBuffers));
         }
+
+        public void SetPointerShape(PointerShape shape) => PointerShape = shape;
 
         public Task SetClipboardText(string text)
         {

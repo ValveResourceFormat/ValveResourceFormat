@@ -12,7 +12,7 @@ internal sealed class GlyphCache(JobOwner jobs)
 
     private readonly Dictionary<GlyphKey, Glyph> Glyphs = [];
 
-    /// <summary>Number of the last build of each window, oldest first.</summary>
+    /// <summary>Number of the last painted build of each window, oldest first.</summary>
     private readonly List<long> WindowBuilds = [];
 
     /// <summary>Glyphs to rasterize in the background.</summary>
@@ -35,8 +35,8 @@ internal sealed class GlyphCache(JobOwner jobs)
     /// <summary>Number of the current or last build, counted over all windows.</summary>
     public long Build { get; private set; }
 
-    /// <summary>Starts a build of a window.</summary>
-    /// <param name="lastBuild">Number of the last build of the window, or 0 before the first one.</param>
+    /// <summary>Starts a build of a window that is painted.</summary>
+    /// <param name="lastBuild">Number of the last painted build of the window, or 0 before the first one.</param>
     /// <returns>Number of the new build.</returns>
     public long BeginBuild(long lastBuild)
     {
@@ -45,6 +45,10 @@ internal sealed class GlyphCache(JobOwner jobs)
         WindowBuilds.Add(Build);
         return Build;
     }
+
+    /// <summary>Starts a build that is not painted. The window still shows the glyphs of the last painted one.</summary>
+    /// <returns>Number of the new build.</returns>
+    public long BeginUnpaintedBuild() => ++Build;
 
     /// <summary>Whether a window may still show a glyph or text.</summary>
     /// <param name="lastBuild">Number of the last build that contained the glyph or text.</param>

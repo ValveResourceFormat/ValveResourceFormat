@@ -17,6 +17,12 @@ internal class Node
     private int Line;
     private object? Item;
 
+    /// <summary>
+    /// Control, item or page root that contains the node, or null for the page of a window.
+    /// Changes only for a page root, because a page can move.
+    /// </summary>
+    public Node? Parent { get; set; }
+
     /// <summary>Number of the last build that contained the node.</summary>
     public long LastBuild { get; set; }
 
@@ -31,7 +37,7 @@ internal class Node
 
         if (child == null)
         {
-            child = new T { File = file, Line = line, Item = item };
+            child = new T { File = file, Line = line, Item = item, Parent = this };
             Children.Add(child);
             NextChild = Children.Count;
         }

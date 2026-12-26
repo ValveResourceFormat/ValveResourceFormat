@@ -6,4 +6,5 @@ internal enum Role
     TitleBar,
     Viewport,
     Label,
+    Button,
 }

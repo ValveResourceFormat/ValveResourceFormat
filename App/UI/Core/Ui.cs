@@ -13,21 +13,36 @@ public sealed class Ui
     /// <param name="File">Source file that opened the scope.</param>
     /// <param name="Line">Source line that opened the scope.</param>
     /// <param name="Parent">Parent of the controls after the scope.</param>
+    /// <param name="Page">Page of the controls after the scope.</param>
+    /// <param name="IsDisabled">Whether the controls after the scope are disabled.</param>
     /// <param name="IsContainer">Whether the scope has an element in the layout.</param>
-    private readonly record struct OpenScope(string File, int Line, Node Parent, bool IsContainer);
+    private readonly record struct OpenScope(string File, int Line, Node Parent, Page Page, bool IsDisabled, bool IsContainer);
 
     private readonly Layout Layout;
     private readonly List<OpenScope> OpenScopes = [];
     private readonly List<Node> BuiltNodes = [];
+    private readonly List<Page> BuiltPages = [];
 
     /// <summary>Parent of the controls that are built next.</summary>
     private Node Parent = new();
+
+    /// <summary>Page of the controls that are built next.</summary>
+    private Page CurrentPage = new();
+
+    /// <summary>Whether the controls that are built next are disabled.</summary>
+    private bool IsDisabled;
 
     /// <summary>Number of the current build. Unique across all windows, because a page can move to another window.</summary>
     private long Build;
 
     /// <summary>Limit from <see cref="NextMaxWidth"/>, or null.</summary>
     private int? MaxWidth;
+
+    /// <summary>Whether <see cref="NextIsMain"/> was called for the next control.</summary>
+    private bool IsMainNext;
+
+    /// <summary>Look from <see cref="NextLooks"/>, or null.</summary>
+    private ControlLook? FixedLook;
 
     /// <summary>Time of the frame, for delays and animations. Only the difference between two times is meaningful.</summary>
     public TimeSpan Time { get; private set; }
@@ -39,8 +54,11 @@ public sealed class Ui
     /// <summary>Earliest time passed to <see cref="WakeAt"/> in the last build, or null.</summary>
     internal TimeSpan? WakeTime { get; private set; }
 
-    /// <summary>All controls and items of the last build, in build order.</summary>
+    /// <summary>All controls, items and page roots of the last build, in build order. The first one is the page of the window.</summary>
     internal ReadOnlySpan<Node> Nodes => CollectionsMarshal.AsSpan(BuiltNodes);
+
+    /// <summary>All pages of the last build, in build order.</summary>
+    internal ReadOnlySpan<Page> Pages => CollectionsMarshal.AsSpan(BuiltPages);
 
     internal Ui(Layout layout, Fonts fonts)
     {
@@ -55,21 +73,32 @@ public sealed class Ui
         Time = time;
         WakeTime = null;
         MaxWidth = null;
+        IsMainNext = false;
+        FixedLook = null;
+        IsDisabled = false;
         OpenScopes.Clear();
         BuiltNodes.Clear();
+        BuiltPages.Clear();
         EnterPage(page);
     }
 
-    /// <summary>Checks that all scopes were closed, and removes the items that the build left out.</summary>
-    internal void End()
-    {
-        ThrowIfOpen(0);
+    /// <summary>Checks that all scopes were closed.</summary>
+    internal void End() => ThrowIfOpen(0);
 
+    /// <summary>Removes the items that the build left out. Only for shown builds, because a view may return early after an input.</summary>
+    internal void RemoveOldItems()
+    {
         foreach (var node in BuiltNodes)
         {
             node.RemoveOldItems(Build);
         }
     }
+
+    /// <summary>Whether the last build contained a node.</summary>
+    internal bool IsBuilt(Node node) => node.LastBuild == Build;
+
+    /// <summary>Whether the last build contained a control and left the control enabled.</summary>
+    internal bool CanTakeInput(Control control) => control.IsEnabled && IsBuilt(control);
 
     /// <summary>Arranges the content from left to right.</summary>
     /// <param name="wraps">Whether content that doesn't fit wraps to the next line. The lines are only as high as the content, without free height to grow into.</param>
@@ -97,6 +126,21 @@ public sealed class Ui
     /// <summary>Limits the width of the next control or container, in pixels at 100% scale.</summary>
     public void NextMaxWidth(int width) => MaxWidth = width;
 
+    /// <summary>Makes the next control the main one of its page, for <see cref="Page.FocusMain"/>.</summary>
+    public void NextIsMain() => IsMainNext = true;
+
+    /// <summary>Draws the next control with a fixed look, to compare all looks side by side. The control still takes input.</summary>
+    public void NextLooks(ControlLook look) => FixedLook = look;
+
+    /// <summary>Disables all controls inside, which stay visible but take no input.</summary>
+    /// <param name="isDisabled">Whether to disable the controls. False changes nothing, also inside of a disabled scope.</param>
+    public Scope Disable(bool isDisabled, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    {
+        var scope = Open(file, line, isContainer: false);
+        IsDisabled |= isDisabled;
+        return scope;
+    }
+
     /// <summary>
     /// Identifies the controls inside by an object, which is required for controls that are built in a loop.
     /// The state of the controls is lost once a build leaves the object out.
@@ -115,6 +159,7 @@ public sealed class Ui
     public Scope Page(Page page, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var scope = Open(file, line, isContainer: false);
+        page.Root.Parent = Parent;
         EnterPage(page);
         return scope;
     }
@@ -140,7 +185,17 @@ public sealed class Ui
 
         control.Role = role;
         control.Name = name;
+        control.IsEnabled = !IsDisabled;
+        control.FixedLook = FixedLook;
         control.Element = AddElement(style, control);
+        FixedLook = null;
+
+        if (IsMainNext)
+        {
+            CurrentPage.Main = control;
+            IsMainNext = false;
+        }
+
         return control;
     }
 
@@ -173,7 +228,7 @@ public sealed class Ui
 
     private Scope Open(string file, int line, bool isContainer)
     {
-        OpenScopes.Add(new OpenScope(file, line, Parent, isContainer));
+        OpenScopes.Add(new OpenScope(file, line, Parent, CurrentPage, IsDisabled, isContainer));
         return new Scope(this, OpenScopes.Count);
     }
 
@@ -186,6 +241,8 @@ public sealed class Ui
         var scope = OpenScopes[^1];
         OpenScopes.RemoveAt(OpenScopes.Count - 1);
         Parent = scope.Parent;
+        CurrentPage = scope.Page;
+        IsDisabled = scope.IsDisabled;
 
         if (scope.IsContainer)
         {
@@ -211,7 +268,12 @@ public sealed class Ui
 
     private void EnterPage(Page page)
     {
+        // Page roots have no parent that counts the builds
+        page.Root.LastBuild = Build;
+
         BuiltNodes.Add(page.Root);
+        BuiltPages.Add(page);
         Parent = page.Root;
+        CurrentPage = page;
     }
 }

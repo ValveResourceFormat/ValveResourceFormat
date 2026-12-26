@@ -14,10 +14,24 @@ internal class Control : Node
     /// <summary>Index of the control in the <see cref="Layout"/> of the current build.</summary>
     public int Element { get; set; }
 
-    /// <summary>Place in pixels of the window, from the last build.</summary>
+    public bool IsEnabled { get; set; }
+
+    /// <summary>Whether the control takes the pointer and the focus.</summary>
+    public bool IsInteractive => Role == Role.Button;
+
+    /// <summary>Whether a click or a key pressed the control. True only in the build with that input.</summary>
+    public bool IsClicked { get; set; }
+
+    /// <summary>Look for <see cref="Draw"/>.</summary>
+    public ControlLook Look { get; set; }
+
+    /// <summary>Look from <see cref="Ui.NextLooks"/>, or null to follow the input.</summary>
+    public ControlLook? FixedLook { get; set; }
+
+    /// <summary>Place in pixels of the window, from the last painted build.</summary>
     public Rectangle Place { get; private set; }
 
-    /// <summary>Clip rectangle in pixels of the window.</summary>
+    /// <summary>Clip rectangle in pixels of the window, from the last painted build.</summary>
     public Rectangle Clip { get; private set; }
 
     /// <summary>
@@ -31,6 +45,10 @@ internal class Control : Node
     public virtual void Draw(Painter painter)
     {
     }
+
+    /// <summary>Handles a pressed key while the control has the focus.</summary>
+    /// <returns>Whether the control used the key, so that nothing else does.</returns>
+    public virtual bool OnInput(in InputEvent input) => false;
 
     public void SetPlace(Rectangle place, Rectangle clip)
     {

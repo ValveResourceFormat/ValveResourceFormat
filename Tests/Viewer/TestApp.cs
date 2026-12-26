@@ -15,6 +15,9 @@ namespace Tests.Viewer
 
         public UiThread UiThread { get; }
 
+        /// <summary>Mouse and keyboard of <see cref="Window"/>.</summary>
+        public TestInput Input { get; }
+
         /// <param name="platform">Platform that records the calls.</param>
         /// <param name="size">Size of the window in pixels.</param>
         public TestApp(IPlatform platform, Size size)
@@ -23,6 +26,7 @@ namespace Tests.Viewer
             App = new App(platform);
             App.Windows.Add(new AppWindow(App, Window));
             UiThread = new UiThread(App);
+            Input = new TestInput(Window);
         }
 
         /// <summary>Makes <see cref="UiThread"/> draw the frames that a test runs. The caller disposes the renderer.</summary>

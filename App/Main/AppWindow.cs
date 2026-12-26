@@ -8,6 +8,14 @@ namespace Source2Viewer.Main;
 /// <summary>Window of the app with title bar, page and viewers, owned by the UI thread.</summary>
 internal sealed class AppWindow
 {
+    private readonly App App;
+
+    /// <summary>Inputs of the current frame, in a list that every frame uses again.</summary>
+    private readonly List<InputEvent> Inputs = [];
+
+    /// <summary>Last shape passed to <see cref="IPlatform.SetPointerShape"/>.</summary>
+    private PointerShape PointerShape;
+
     public PlatformWindow PlatformWindow { get; }
 
     /// <summary>Title bar above the page and the viewers.</summary>
@@ -24,6 +32,7 @@ internal sealed class AppWindow
 
     public AppWindow(App app, PlatformWindow window)
     {
+        App = app;
         PlatformWindow = window;
         Content = new UiWindow(app.Fonts, BuildContent);
         window.FrameNeeded = app.UiQueue.Wake;
@@ -35,7 +44,10 @@ internal sealed class AppWindow
         };
     }
 
-    /// <summary>Takes the newest pictures of the viewers, builds outdated content again, and deletes the pictures of hidden viewers.</summary>
+    /// <summary>
+    /// Takes the newest pictures of the viewers, handles the input, and builds outdated content again.
+    /// Then sets the shape of the pointer, and deletes the pictures of hidden viewers. An input can close the app.
+    /// </summary>
     /// <param name="time">Time of the frame.</param>
     /// <param name="hasRunCode">Whether any code ran on the UI thread since the last frame, which may have changed the content.</param>
     /// <param name="isMinimized">Whether the window is minimized, which hides the viewers.</param>
@@ -53,9 +65,28 @@ internal sealed class AppWindow
             }
         }
 
-        if (hasRunCode || Content.NeedsBuild(PlatformWindow.Size, PlatformWindow.Scale, time))
+        if (hasRunCode)
+        {
+            Content.SetOutdated();
+        }
+
+        PlatformWindow.TakeInputs(Inputs);
+        HandleInputs(time);
+
+        if (App.IsClosed)
+        {
+            return;
+        }
+
+        if (hasRunCode || Inputs.Count > 0 || Content.NeedsBuild(PlatformWindow.Size, PlatformWindow.Scale, time))
         {
             Build(time);
+        }
+
+        if (Content.PointerShape != PointerShape)
+        {
+            PointerShape = Content.PointerShape;
+            App.Platform.SetPointerShape(PointerShape);
         }
 
         foreach (var pictures in Pictures)
@@ -63,6 +94,23 @@ internal sealed class AppWindow
             if (!IsPainted(pictures))
             {
                 pictures.Hide();
+            }
+        }
+    }
+
+    /// <summary>Handles the inputs in order. Work that an input posts, such as the start of a job, runs before the next input.</summary>
+    private void HandleInputs(TimeSpan time)
+    {
+        foreach (var input in Inputs)
+        {
+            if (Content.HandleInput(input, time))
+            {
+                App.UiQueue.RunPending();
+            }
+
+            if (App.IsClosed)
+            {
+                return;
             }
         }
     }

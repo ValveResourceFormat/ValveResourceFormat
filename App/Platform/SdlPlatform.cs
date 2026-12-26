@@ -5,12 +5,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using SDL;
 using Source2Viewer.UI.Base;
+using Source2Viewer.UI.Core;
 using ValveResourceFormat.Renderer;
 using static SDL.SDL3;
 
 namespace Source2Viewer.Platform;
 
-/// <summary>SDL event loop, windows, OpenGL contexts and message boxes, and the clipboard. Created, run and disposed by the main thread.</summary>
+/// <summary>SDL event loop, windows, input, pointer, OpenGL contexts and message boxes, and the clipboard. Created, run and disposed by the main thread.</summary>
 internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
 {
     /// <summary>Maximum length of a skipped copy in the log, in characters.</summary>
@@ -34,6 +35,9 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     /// <summary>Hidden window whose context never draws. Stays current on the main thread, because SDL shares new contexts with the current one.</summary>
     [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "Disposed with all other windows")]
     private PlatformWindow? SharedWindow;
+
+    /// <summary>Hand cursor of the system, or null until the first use. Freed by <c>SDL_Quit</c>.</summary>
+    private SDL_Cursor* HandCursor;
 
     /// <summary>Task source that the first fatal error completes, before the error box opens.</summary>
     private readonly TaskCompletionSource ErrorShown = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -64,6 +68,9 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         // By default, SDL keeps the display awake and paints a new window black
         SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1"u8);
         SDL_SetHint(SDL_HINT_WINDOWS_ERASE_BACKGROUND_MODE, "0"u8);
+
+        // By default, a click that activates the window does nothing else
+        SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1"u8);
 
         ThrowOnError(SDL_Init(SDL_InitFlags.SDL_INIT_VIDEO));
     }
@@ -197,11 +204,19 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
                 // Stop waiting for an error box, which needs the main thread to copy the report
                 WaitWithoutMessages(Task.WhenAny(begun, ErrorShown.Task));
                 break;
+
+            default:
+                if (SdlInput.Convert(e) is { } input)
+                {
+                    FindWindow(e)?.AddInput(input);
+                }
+
+                break;
         }
     }
 
-    /// <summary>Finds the window of a window event, or returns null for a destroyed window.</summary>
-    private PlatformWindow? FindWindow(SDL_Event e) => Windows.GetValueOrDefault(e.window.windowID);
+    /// <summary>Finds the window of an event, or returns null for a destroyed window.</summary>
+    private PlatformWindow? FindWindow(SDL_Event e) => Windows.GetValueOrDefault(SDL_GetWindowID(SDL_GetWindowFromEvent(&e)));
 
     /// <summary>Reads the refresh rate of the display that the window is on. Main thread only.</summary>
     internal static void UpdateRefreshInterval(PlatformWindow window)
@@ -253,6 +268,24 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     public nint GetGLFunction(string name) => SDL_GL_GetProcAddress(name);
 
     public void SwapBuffers(PlatformWindow window) => ThrowOnError(SDL_GL_SwapWindow((SDL_Window*)window.Handle));
+
+    public void SetPointerShape(PointerShape shape) => Queue.Post(_ => ThrowOnError(SDL_SetCursor(GetCursor(shape))), null);
+
+    private SDL_Cursor* GetCursor(PointerShape shape)
+    {
+        if (shape == PointerShape.Arrow)
+        {
+            return SDL_GetDefaultCursor();
+        }
+
+        if (HandCursor == null)
+        {
+            HandCursor = SDL_CreateSystemCursor(SDL_SystemCursor.SDL_SYSTEM_CURSOR_POINTER);
+            ThrowOnError(HandCursor != null);
+        }
+
+        return HandCursor;
+    }
 
     public Task SetClipboardText(string text)
     {

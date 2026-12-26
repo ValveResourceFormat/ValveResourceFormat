@@ -262,6 +262,19 @@ namespace Tests.Viewer
         }
 
         [Test]
+        public async Task InputWakesTheThread()
+        {
+            UiThread.Start();
+            await App.FirstFrame;
+
+            TestApp.Input.MoveTo(new Point(10, 10));
+            var isHandled = WaitForFrames(2);
+            CloseAndJoin();
+
+            await Assert.That(isHandled).IsTrue();
+        }
+
+        [Test]
         public async Task ThreadWakesByItselfWhenTheContentAsksForIt()
         {
             var interval = TimeSpan.FromMilliseconds(30);

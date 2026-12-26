@@ -10,7 +10,52 @@ internal static class Gallery
 {
     private const string LongText = "Long text breaks after spaces, dashes-and-hyphens and slashes, as in materials/de_inferno/brick/inferno_brick_01.vmat_c, and 日本語の文章は、どの文字の後でも改行できます。";
 
+    /// <summary>Number of clicks on the first button.</summary>
+    private static int Clicks;
+
     public static void Build(Ui ui)
+    {
+        using (ui.Row())
+        {
+            BuildButtons(ui);
+            BuildTexts(ui);
+        }
+    }
+
+    private static void BuildButtons(Ui ui)
+    {
+        using (ui.Column(hasSpacing: true))
+        {
+            if (ui.Button("Click me"))
+            {
+                Clicks++;
+            }
+
+            ui.Label($"Clicked {Clicks} times");
+
+            ui.NextLooks(new ControlLook(ControlState.Hovered));
+            ui.Button("Hovered");
+            ui.NextLooks(new ControlLook(ControlState.Pressed));
+            ui.Button("Pressed");
+            ui.NextLooks(new ControlLook(ControlState.Normal, HasFocusRing: true));
+            ui.Button("Focused");
+            ui.NextLooks(new ControlLook(ControlState.Pressed, HasFocusRing: true));
+            ui.Button("Pressed by key");
+
+            using (ui.Disable(true))
+            {
+                ui.Button("Disabled");
+            }
+
+            ui.Button("Small size", TextSize.Small);
+            ui.Button("rock&roll_01.vfx");
+
+            ui.NextMaxWidth(80);
+            ui.Button("Reload shaders");
+        }
+    }
+
+    private static void BuildTexts(Ui ui)
     {
         ui.NextMaxWidth(440);
 

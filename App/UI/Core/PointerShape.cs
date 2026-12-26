@@ -1,0 +1,8 @@
+namespace Source2Viewer.UI.Core;
+
+/// <summary>Shape of the pointer over the content of a window.</summary>
+public enum PointerShape
+{
+    Arrow,
+    Hand,
+}

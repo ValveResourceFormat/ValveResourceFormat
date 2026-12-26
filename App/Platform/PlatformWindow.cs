@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Threading;
 using System.Threading.Tasks;
+using Source2Viewer.UI.Core;
 
 namespace Source2Viewer.Platform;
 
@@ -11,6 +12,9 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
 {
     private readonly Lock StateLock = new();
     private long RefreshTicks;
+
+    /// <summary>Inputs that the UI thread has not taken yet, oldest first.</summary>
+    private readonly List<InputEvent> Inputs = [];
 
     public nint Handle { get; } = handle;
 
@@ -91,6 +95,35 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
         }
 
         FrameNeeded?.Invoke();
+    }
+
+    /// <summary>Queues an input for the UI thread, and requests a new frame. A move replaces the move right before.</summary>
+    public void AddInput(in InputEvent input)
+    {
+        lock (StateLock)
+        {
+            if (input.Kind == InputKind.PointerMoved && Inputs.Count > 0 && Inputs[^1].Kind == InputKind.PointerMoved)
+            {
+                Inputs[^1] = input;
+            }
+            else
+            {
+                Inputs.Add(input);
+            }
+        }
+
+        FrameNeeded?.Invoke();
+    }
+
+    /// <summary>Replaces the content of a list with the queued inputs, and empties the queue.</summary>
+    public void TakeInputs(List<InputEvent> inputs)
+    {
+        lock (StateLock)
+        {
+            inputs.Clear();
+            inputs.AddRange(Inputs);
+            Inputs.Clear();
+        }
     }
 
     /// <summary>Stores the title bar of a presented frame, and sets <see cref="FramePresented"/> if the size is current. UI thread only.</summary>

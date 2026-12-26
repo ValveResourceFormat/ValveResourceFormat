@@ -42,6 +42,43 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     /// <param name="radius">Radius of all four corners.</param>
     public void Border(Rectangle place, Color color, int width = 1, int radius = 0) => Add(place, color, radius, width);
 
+    /// <summary>Draws the rounded frame that buttons and fields share.</summary>
+    /// <param name="place">Place of the control in the window.</param>
+    /// <param name="fill">Color inside the line.</param>
+    /// <param name="state">State that decides the color of the line.</param>
+    /// <returns>Place of the content, inside <see cref="Theme.FramePadding"/>.</returns>
+    public Rectangle Frame(Rectangle place, Color fill, ControlState state)
+    {
+        var theme = Theme.Current;
+
+        var line = state switch
+        {
+            ControlState.Hovered => theme.HoveredFrameLine,
+            ControlState.Pressed => theme.PressedFrameLine,
+            ControlState.Disabled => theme.DisabledFrameLine,
+            _ => theme.FrameLine,
+        };
+
+        Box(place, fill, Theme.FrameRadius);
+        Border(place, line, radius: Theme.FrameRadius);
+
+        var padding = Theme.FramePadding;
+        var left = place.Left + Scale.ToPixels(padding.Left);
+        var top = place.Top + Scale.ToPixels(padding.Top);
+        var right = place.Right - Scale.ToPixels(padding.Right);
+        var bottom = place.Bottom - Scale.ToPixels(padding.Bottom);
+
+        return Rectangle.FromLTRB(left, top, right, bottom);
+    }
+
+    /// <summary>Draws the line that shows the keyboard focus, inside the line of <see cref="Frame"/>.</summary>
+    /// <param name="place">Place of the control in the window.</param>
+    public void FocusRing(Rectangle place)
+    {
+        var inset = Scale.ToPixels(Theme.FocusRingInset);
+        Border(Rectangle.Inflate(place, -inset, -inset), Theme.Current.Contrast, radius: Theme.FrameRadius - Theme.FocusRingInset);
+    }
+
     /// <summary>
     /// Draws the picture of a viewport at the upper left corner of the place, without scaling.
     /// A larger picture is cut, and a smaller one leaves the rest free.
@@ -88,6 +125,29 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
             baseline += text.Font.GetLineHeight(fontSize);
             piece = line.EndPiece;
         }
+    }
+
+    /// <summary>Draws a text of one line, centered in the place. A text that is too wide is cut with "...".</summary>
+    /// <inheritdoc cref="Text"/>
+    public void CenteredText(Rectangle place, ShapedText text, int fontSize, Color color)
+    {
+        var line = text.GetLine(0, fontSize, int.MaxValue);
+        var width = line.Width <= place.Width ? line.Width : GetCutWidth(text, line, fontSize, place.Width);
+        var height = text.Font.GetLineHeight(fontSize);
+
+        var left = place.X + (place.Width - width) / 2;
+        var top = place.Y + (place.Height - height) / 2;
+
+        Text(new Rectangle(left, top, width, height), text, fontSize, color);
+    }
+
+    /// <summary>Gets the width of a line in pixels after <see cref="DrawCutLine"/> has cut the line to a width.</summary>
+    private int GetCutWidth(ShapedText text, TextLine line, int fontSize, int width)
+    {
+        var dotsWidth = fonts.Shape("...").GetLine(0, fontSize, int.MaxValue).Width;
+        var end = text.GetFittingEnd(line, fontSize, width - dotsWidth);
+
+        return Math.Min(text.GetWidth(line, end, fontSize) + dotsWidth, width);
     }
 
     private void DrawCutLine(ShapedText text, TextLine line, Rectangle place, int baseline, int fontSize, Color color)

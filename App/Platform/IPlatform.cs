@@ -1,4 +1,5 @@
 using System.Threading.Tasks;
+using Source2Viewer.UI.Core;
 
 namespace Source2Viewer.Platform;
 
@@ -38,6 +39,9 @@ internal interface IPlatform
     /// The context of the window must be current on the calling thread.
     /// </summary>
     void SwapBuffers(PlatformWindow window);
+
+    /// <summary>Changes the shape of the pointer over the content of all windows.</summary>
+    void SetPointerShape(PointerShape shape);
 
     /// <summary>
     /// Copies the text to the clipboard. Retries for about a second, also while the app closes.

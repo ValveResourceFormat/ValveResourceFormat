@@ -104,6 +104,10 @@ internal sealed class ShapedText(FontFace font)
         return end;
     }
 
+    /// <summary>Gets the width in pixels of the glyphs of a line until <paramref name="end"/>, which is excluded.</summary>
+    public int GetWidth(TextLine line, int end, int fontSize)
+        => end == line.FirstGlyph ? 0 : GetWidth(line.Start, AllGlyphs[end - 1].End, fontSize);
+
     /// <summary>Converts a distance in em to pixels, rounded up.</summary>
     private static int GetWidth(float start, float end, int fontSize) => (int)MathF.Ceiling((end - start) * fontSize);
 }
