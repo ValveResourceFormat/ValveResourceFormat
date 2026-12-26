@@ -267,7 +267,8 @@ public sealed class Ui
         return scope;
     }
 
-    private Scope OpenContainer(LayoutStyle style, string file, int line)
+    /// <summary>Adds a container with any layout, for containers that belong to a control.</summary>
+    internal Scope OpenContainer(LayoutStyle style, string file, int line)
     {
         Layout.Enter(AddElement(style));
         return Open(file, line, isContainer: true);

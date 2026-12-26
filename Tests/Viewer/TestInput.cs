@@ -16,6 +16,9 @@ namespace Tests.Viewer
 
         private Point Pointer;
 
+        /// <summary>Mouse buttons that are held.</summary>
+        private SDL_MouseButtonFlags Buttons;
+
         /// <summary>Time of the next events.</summary>
         public TimeSpan Time { get; set; }
 
@@ -53,15 +56,24 @@ namespace Tests.Viewer
             e.motion.y = point.Y + 0.5f;
             e.motion.xrel = distance.X;
             e.motion.yrel = distance.Y;
+            e.motion.state = Buttons;
             Send(e);
         }
 
         /// <summary>Moves the pointer to the middle of a control in the last frame.</summary>
         public void MoveTo(Control control) => MoveTo(control.Place.Location + control.Place.Size / 2);
 
-        public void Press(SDLButton button = SDLButton.SDL_BUTTON_LEFT) => SendButton(SDL_EventType.SDL_EVENT_MOUSE_BUTTON_DOWN, button);
+        public void Press(SDLButton button = SDLButton.SDL_BUTTON_LEFT)
+        {
+            Buttons |= SDL3.SDL_BUTTON(button);
+            SendButton(SDL_EventType.SDL_EVENT_MOUSE_BUTTON_DOWN, button);
+        }
 
-        public void Release(SDLButton button = SDLButton.SDL_BUTTON_LEFT) => SendButton(SDL_EventType.SDL_EVENT_MOUSE_BUTTON_UP, button);
+        public void Release(SDLButton button = SDLButton.SDL_BUTTON_LEFT)
+        {
+            Buttons &= ~SDL3.SDL_BUTTON(button);
+            SendButton(SDL_EventType.SDL_EVENT_MOUSE_BUTTON_UP, button);
+        }
 
         public void Click(Control control)
         {

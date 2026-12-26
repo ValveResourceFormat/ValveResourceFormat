@@ -315,35 +315,36 @@ namespace Tests.Viewer
         {
             using var app = new TestApp(Platform, new Size(765, 464));
             app.App.Windows[0].Pictures.Add(Pictures);
+            app.ShowMainPage();
 
             Size shown, minimized, restored;
             bool hasPicture, hasPictureWhileMinimized;
 
             using (app.CreateRenderer())
             {
-                app.UiThread.RunFrame(TimeSpan.Zero);
+                app.RunFrame();
                 shown = DrawFrame();
-                app.UiThread.RunFrame(TimeSpan.Zero);
+                app.RunFrame();
                 hasPicture = Pictures.Shown != null;
 
                 app.Window.IsMinimized = true;
-                app.UiThread.RunFrame(TimeSpan.Zero);
+                app.RunFrame();
                 hasPictureWhileMinimized = Pictures.Shown != null;
                 minimized = DrawFrame();
 
                 app.Window.IsMinimized = false;
-                app.UiThread.RunFrame(TimeSpan.Zero);
+                app.RunFrame();
                 restored = DrawFrame();
 
                 Pictures.Delete();
             }
 
             // The view is below the title bar
-            await Assert.That(shown).IsEqualTo(new Size(765, 416));
+            await Assert.That(shown).IsEqualTo(new Size(765, 412));
             await Assert.That(hasPicture).IsTrue();
             await Assert.That(hasPictureWhileMinimized).IsFalse();
             await Assert.That(minimized).IsEqualTo(Size.Empty);
-            await Assert.That(restored).IsEqualTo(new Size(765, 416));
+            await Assert.That(restored).IsEqualTo(new Size(765, 412));
         }
 
         [Test]
@@ -351,6 +352,7 @@ namespace Tests.Viewer
         {
             using var app = new TestApp(Platform, new Size(765, 464));
             app.App.Windows[0].Pictures.Add(Pictures);
+            app.ShowMainPage();
 
             Size withoutSpace, shownAgain;
             bool hasPictureWithoutSpace;
@@ -359,19 +361,19 @@ namespace Tests.Viewer
             {
                 // Without vertical sync, only a hidden view stops the viewer
                 Pictures.HasVerticalSync = false;
-                app.UiThread.RunFrame(TimeSpan.Zero);
+                app.RunFrame();
                 DrawFrame();
-                app.UiThread.RunFrame(TimeSpan.Zero);
+                app.RunFrame();
                 DrawFrame();
 
                 // The title bar takes the whole height
-                app.Window.RequestFrame(new Size(765, 48), 1);
-                app.UiThread.RunFrame(TimeSpan.Zero);
+                app.Window.RequestFrame(new Size(765, 52), 1);
+                app.RunFrame();
                 hasPictureWithoutSpace = Pictures.Shown != null;
                 withoutSpace = DrawFrame();
 
                 app.Window.RequestFrame(new Size(765, 464), 1);
-                app.UiThread.RunFrame(TimeSpan.Zero);
+                app.RunFrame();
                 shownAgain = DrawFrame();
 
                 Pictures.Delete();
@@ -379,7 +381,7 @@ namespace Tests.Viewer
 
             await Assert.That(hasPictureWithoutSpace).IsFalse();
             await Assert.That(withoutSpace).IsEqualTo(Size.Empty);
-            await Assert.That(shownAgain).IsEqualTo(new Size(765, 416));
+            await Assert.That(shownAgain).IsEqualTo(new Size(765, 412));
         }
 
         [Test]
@@ -390,6 +392,7 @@ namespace Tests.Viewer
             var appWindow = app.App.Windows[0];
             var second = new ViewerPictures(Platform, new ThreadQueue(), new ThreadQueue());
             appWindow.Pictures.AddRange([Pictures, second]);
+            app.ShowMainPage();
 
             var places = new List<string>();
 
@@ -398,7 +401,7 @@ namespace Tests.Viewer
                 void RunFrame(Size size)
                 {
                     app.Window.RequestFrame(size, 1);
-                    app.UiThread.RunFrame(TimeSpan.Zero);
+                    app.RunFrame();
 
                     var shown = appWindow.Content.DrawList.Rects.ToArray().Where(rect => rect.Texture == TextureKind.Picture);
                     places.Add(string.Join(' ', shown.Select(rect => Describe(rect.Place))));
@@ -421,9 +424,9 @@ namespace Tests.Viewer
             }
 
             await Assert.That(places[0]).IsEmpty();
-            await Assert.That(places[1]).IsEqualTo("0,48,382x416 382,48,383x416");
-            await Assert.That(places[2]).IsEqualTo("0,48,382x416 500,48,383x416");
-            await Assert.That(places[3]).IsEqualTo("0,48,200x252 200,48,201x252");
+            await Assert.That(places[1]).IsEqualTo("0,52,382x412 382,52,383x412");
+            await Assert.That(places[2]).IsEqualTo("0,52,382x412 500,52,383x412");
+            await Assert.That(places[3]).IsEqualTo("0,52,200x248 200,52,201x248");
         }
 
         [Test]
@@ -431,6 +434,7 @@ namespace Tests.Viewer
         {
             using var app = new TestApp(Platform, new Size(765, 464));
             app.App.Windows[0].Pictures.Add(Pictures);
+            app.ShowMainPage();
 
             var drawList = app.App.Windows[0].Content.DrawList;
             var draws = new List<TestOpenGL.RectDraw>();
@@ -444,7 +448,7 @@ namespace Tests.Viewer
                 {
                     draws.Clear();
                     TestOpenGL.RectDraws = draws;
-                    app.UiThread.RunFrame(TimeSpan.Zero);
+                    app.RunFrame();
                     TestOpenGL.RectDraws = null;
 
                     drawn.Add(draws[^1].Texture);
@@ -465,8 +469,9 @@ namespace Tests.Viewer
             await Assert.That(shown[3]).IsEqualTo(shown[1]);
             await Assert.That(string.Join(' ', drawn.Skip(1))).IsEqualTo(string.Join(' ', shown.Skip(1)));
 
-            // Only the size of the window and the first picture need a build. The window has a background, a bar and three buttons
-            await Assert.That(string.Join(' ', rectCounts)).IsEqualTo("5 6 7 8");
+            // Only the first picture needs a build, which removes the rectangle of the first frame
+            var first = rectCounts[0];
+            await Assert.That(string.Join(' ', rectCounts)).IsEqualTo(string.Join(' ', first, first + 1, first + 2, first + 3));
         }
 
         [Test]
@@ -474,14 +479,15 @@ namespace Tests.Viewer
         {
             using var app = new TestApp(Platform, new Size(765, 464));
             app.App.Windows[0].Pictures.Add(Pictures);
+            app.ShowMainPage();
 
             using var renderer = app.CreateRenderer();
-            var frame = Framebuffer.Prepare("Test", 765, 416, 0, ImageFormat.RGBA8888, null);
+            var frame = Framebuffer.Prepare("Test", 765, 412, 0, ImageFormat.RGBA8888, null);
             frame.Initialize();
 
             RepeatedFrame.AllocatesNothing(() =>
             {
-                app.UiThread.RunFrame(TimeSpan.Zero);
+                app.RunFrame();
 
                 if (Pictures.TryBegin(out _))
                 {
@@ -545,6 +551,7 @@ namespace Tests.Viewer
 
             var first = AddViewer(app.App, OnDrawn);
             var second = AddViewer(app.App, OnDrawn);
+            app.ShowMainPage();
             app.UiThread.Start();
             await app.App.FirstFrame.WaitAsync(Timeout);
             first.Start();
@@ -589,7 +596,7 @@ namespace Tests.Viewer
         public async Task StuckViewerHoldsTheAppOnlyForAMoment()
         {
             // Size of the view below the title bar, which no other test uses for textures
-            var pictureSize = new Size(777, 416);
+            var pictureSize = new Size(777, 412);
 
             using var drawing = new ManualResetEventSlim();
             using var free = new ManualResetEventSlim();
@@ -608,6 +615,7 @@ namespace Tests.Viewer
             app.App.Viewers.Add(viewer);
             app.App.Windows[0].Pictures.Add(viewerPictures);
 
+            app.ShowMainPage();
             app.UiThread.Start();
             await app.App.FirstFrame.WaitAsync(Timeout);
             viewer.Start();

@@ -31,13 +31,22 @@ internal class Control : Node
     /// <summary>Value for automation and screen readers, or null for a control without one.</summary>
     public virtual string? Value => null;
 
-    /// <summary>Whether the control takes the pointer and the focus.</summary>
+    /// <summary>Whether the control takes the pointer.</summary>
     public bool IsInteractive => Role is Role.Button or Role.TextField;
+
+    /// <summary>Whether Tab and automation can move the focus to the control.</summary>
+    public virtual bool TakesFocus => IsInteractive;
+
+    /// <summary>Whether a mouse press moves the focus to the control.</summary>
+    public virtual bool TakesFocusOnPress => TakesFocus;
+
+    /// <summary>Whether a click with the right mouse button counts like one with the left button.</summary>
+    public virtual bool TakesRightButton => false;
 
     /// <summary>Whether the control has the focus, also while the window is inactive.</summary>
     public bool IsFocused { get; set; }
 
-    /// <summary>Whether the left mouse button was pressed on the control and is still held.</summary>
+    /// <summary>Whether a mouse button was pressed on the control and is still held.</summary>
     public bool IsHeld { get; set; }
 
     /// <summary>Whether a click or a key pressed the control. True only in the build with that input.</summary>
@@ -77,7 +86,7 @@ internal class Control : Node
     }
 
     /// <summary>
-    /// Handles keys and texts for the focused control, and presses and drags with the left mouse button.
+    /// Handles keys and texts for the focused control, and presses and drags with a mouse button that the control takes.
     /// Also called when the control gains or loses the focus.
     /// </summary>
     /// <returns>Whether the control used the input, which then has no other effect.</returns>

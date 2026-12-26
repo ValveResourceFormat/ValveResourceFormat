@@ -1,7 +1,6 @@
 using System.Drawing;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Threading;
 using System.Threading.Tasks;
 using SDL;
 using Source2Viewer.UI.Controls;
@@ -42,14 +41,7 @@ namespace Tests.Viewer
 
         public void Dispose() => TestApp.Dispose();
 
-        private void RunFrame()
-        {
-            // Fallback fonts are looked up by jobs, which need the queue of the UI thread
-            var previous = SynchronizationContext.Current;
-            SynchronizationContext.SetSynchronizationContext(TestApp.App.UiQueue);
-            TestApp.UiThread.RunFrame(Time);
-            SynchronizationContext.SetSynchronizationContext(previous);
-        }
+        private void RunFrame() => TestApp.RunFrame(Time);
 
         private void Post(Action change) => TestApp.App.UiQueue.Post(_ => change(), null);
 
@@ -62,7 +54,7 @@ namespace Tests.Viewer
         /// <summary>Shows a page in a first frame.</summary>
         private void Show(Action<Ui> build)
         {
-            TestApp.App.Windows[0].BuildPage = ui =>
+            TestApp.App.Windows[0].BuildContent = ui =>
             {
                 ui.NextMaxWidth(FieldWidth);
 
@@ -158,11 +150,11 @@ namespace Tests.Viewer
 
         private async Task AssertResults(string expected) => await Assert.That(string.Join(", ", Results)).IsEqualTo(expected);
 
-        /// <summary>Gets the filled boxes and lines of a color below the title bar.</summary>
+        /// <summary>Gets the filled boxes and lines of a color.</summary>
         private DrawRect[] GetBoxes(Color color)
         {
             var pixel = color.R | (uint)color.G << 8 | (uint)color.B << 16 | 0xFF000000;
-            return [.. TestApp.App.Windows[0].Content.DrawList.Rects.ToArray().Where(rect => rect.Texture == TextureKind.None && rect.TopLeftColor == pixel && rect.Place.Y > 40)];
+            return [.. TestApp.App.Windows[0].Content.DrawList.Rects.ToArray().Where(rect => rect.Texture == TextureKind.None && rect.TopLeftColor == pixel)];
         }
 
         /// <summary>Gets the places of all painted glyphs in the window.</summary>

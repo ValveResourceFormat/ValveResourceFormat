@@ -31,7 +31,7 @@ namespace Tests.Viewer
 
         public void Dispose() => TestApp.Dispose();
 
-        private void Show(Action<Ui> build) => TestApp.App.Windows[0].BuildPage = build;
+        private void Show(Action<Ui> build) => TestApp.App.Windows[0].BuildContent = build;
 
         /// <summary>Runs frames until the task has ended.</summary>
         private async Task<T> Finish<T>(Task<T> task)
@@ -39,7 +39,7 @@ namespace Tests.Viewer
             while (!task.IsCompleted)
             {
                 TestApp.App.UiQueue.Sleep(TimeSpan.FromMilliseconds(1));
-                TestApp.UiThread.RunFrame(TimeSpan.Zero);
+                TestApp.RunFrame();
             }
 
             return await task;
@@ -131,7 +131,7 @@ namespace Tests.Viewer
             });
 
             var controls = await Finish(Controls.Find());
-            var described = controls.Skip(1).Select(control => $"{control.Group}/{control.Role}/{control.Name}");
+            var described = controls.Select(control => $"{control.Group}/{control.Role}/{control.Name}");
 
             await Assert.That(string.Join('|', described)).IsEqualTo(
                 "/Label/Two, lines, |Outer/TextField/Volume|Outer/Button/Volume Reset|Outer/Button/Volume|Outer/Label/percent|Outer/Button/Volume Nested|Inner/Button/Inside|Outer/Button/Behind|/Button/Outside");
@@ -165,9 +165,9 @@ namespace Tests.Viewer
         }
 
         [Test]
-        [Arguments("Nope", null, null, ControlAction.Press, null, "No control named 'Nope'. This tab has: Title bar, Run, Stop, Gone, Twice, Same, Field.")]
-        [Arguments("Run", "Nope", null, ControlAction.Press, null, "No control named 'Run' in group 'Nope'. This tab has: Title bar, Run, Stop, Gone, Twice, Same, Field.")]
-        [Arguments("Run", null, Role.TextField, ControlAction.Press, null, "No control of that kind named 'Run'. This tab has: Title bar, Run, Stop, Gone, Twice, Same, Field.")]
+        [Arguments("Nope", null, null, ControlAction.Press, null, "No control named 'Nope'. This tab has: Run, Stop, Gone, Twice, Same, Field.")]
+        [Arguments("Run", "Nope", null, ControlAction.Press, null, "No control named 'Run' in group 'Nope'. This tab has: Run, Stop, Gone, Twice, Same, Field.")]
+        [Arguments("Run", null, Role.TextField, ControlAction.Press, null, "No control of that kind named 'Run'. This tab has: Run, Stop, Gone, Twice, Same, Field.")]
         [Arguments("TWICE", null, null, ControlAction.Press, null, "'TWICE' is in more than one group: none, World. Pass 'group'.")]
         [Arguments("Same", null, null, ControlAction.Press, null, "'index' must be from 0 to 1 for 'Same', in the order of find_controls.")]
         [Arguments("STOP", null, null, ControlAction.Press, null, "'STOP' is disabled, so a user cannot change it.")]
@@ -177,7 +177,6 @@ namespace Tests.Viewer
         [Arguments("Run", null, null, ControlAction.Set, "x", "'Run' has no action 'set'.")]
         [Arguments("Field", null, null, ControlAction.Press, null, "'Field' has no action 'press'.")]
         [Arguments("Field", null, null, ControlAction.Submit, null, "'Field' has no action 'submit'.")]
-        [Arguments("Title bar", null, null, ControlAction.Focus, null, "'Title bar' has no action 'focus'.")]
         [Arguments("Field", null, null, ControlAction.Set, null, "'value' must be a string for 'Field'.")]
         public async Task ActionThatAUserCannotDoFails(string name, string? group, Role? role, ControlAction action, string? value, string expected)
         {
@@ -307,12 +306,12 @@ namespace Tests.Viewer
             isHidden = true;
             var hidden = await Finish(Controls.Find());
 
-            await Assert.That(string.Join(' ', hidden.Select(control => $"{control.Name}:{control.IsHidden}"))).IsEqualTo("Title bar:False First:False Second:True Third:False");
-            await Assert.That(hidden[2].IsFocused).IsFalse();
+            await Assert.That(string.Join(' ', hidden.Select(control => $"{control.Name}:{control.IsHidden}"))).IsEqualTo("First:False Second:True Third:False");
+            await Assert.That(hidden[1].IsFocused).IsFalse();
 
             // The third button takes the place, and the limit for the width goes away with the second one
-            await Assert.That(hidden[3].Bounds.Y - hidden[1].Bounds.Bottom).IsEqualTo(Theme.Spacing);
-            await Assert.That(hidden[3].Bounds.Size).IsEqualTo(shown[3].Bounds.Size);
+            await Assert.That(hidden[2].Bounds.Y - hidden[0].Bounds.Bottom).IsEqualTo(Theme.Spacing);
+            await Assert.That(hidden[2].Bounds.Size).IsEqualTo(shown[2].Bounds.Size);
 
             // Tab goes on behind the first button, then to the start
             await Finish(Controls.Use("First", ControlAction.Focus));
@@ -455,7 +454,7 @@ namespace Tests.Viewer
             var error = await FinishWithError(Controls.Use("Second", ControlAction.Focus));
 
             // The next frame shows the change, although no other code runs
-            TestApp.UiThread.RunFrame(TimeSpan.Zero);
+            TestApp.RunFrame();
             var content = TestApp.App.Windows[0].Content;
             var shown = content.DrawList.Rects.ToArray();
             await Finish(Controls.Find());
@@ -586,7 +585,7 @@ namespace Tests.Viewer
             });
 
             await Assert.That(async () => await Finish(Controls.Use("Run", ControlAction.Press, cancellationToken: cancel.Token))).Throws<OperationCanceledException>();
-            TestApp.UiThread.RunFrame(TimeSpan.Zero);
+            TestApp.RunFrame();
 
             var controls = TestApp.App.Windows[0].Content.Describe();
             await Assert.That(controls.Exists(control => control.Name == "Pressed 1 times")).IsTrue();
@@ -603,7 +602,7 @@ namespace Tests.Viewer
 
             // Runs behind the start of the call, in the same frame
             TestApp.App.UiQueue.Post(_ => cancel.Cancel(), null);
-            TestApp.UiThread.RunFrame(TimeSpan.Zero);
+            TestApp.RunFrame();
 
             await Assert.That(async () => await Finish(call)).Throws<OperationCanceledException>();
             await Finish(Controls.Find());

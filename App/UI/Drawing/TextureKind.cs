@@ -9,9 +9,9 @@ public enum TextureKind : uint
     /// <summary>Picture of the viewport in the batch, with alpha ignored.</summary>
     Picture = 1,
 
-    /// <summary>Glyph in <see cref="Text.Fonts.CoverageAtlas"/>, in the color of the rectangle.</summary>
+    /// <summary>Glyph or icon in <see cref="Text.Fonts.CoverageAtlas"/>, in the color of the rectangle.</summary>
     Glyph = 2,
 
-    /// <summary>Glyph in <see cref="Text.Fonts.ColorAtlas"/>, multiplied with the color of the rectangle.</summary>
+    /// <summary>Glyph or icon in <see cref="Text.Fonts.ColorAtlas"/>, multiplied with the color of the rectangle.</summary>
     ColorGlyph = 3,
 }

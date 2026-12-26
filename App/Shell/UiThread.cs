@@ -184,11 +184,11 @@ internal sealed class UiThread
 
             if (!isMinimized)
             {
-                Renderer?.Present(window.PlatformWindow, window.Content.DrawList, window.TitleBar);
+                Renderer?.Present(window.PlatformWindow, window.Content.DrawList);
             }
         }
 
-        if (!App.FirstFrame.IsCompleted)
+        if (!App.FirstFrame.IsCompleted && !App.Windows[0].Content.LacksIcons)
         {
             App.OnFirstFrame();
         }

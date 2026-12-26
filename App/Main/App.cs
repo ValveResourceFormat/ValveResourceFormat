@@ -22,6 +22,9 @@ internal sealed class App(IPlatform platform)
     /// <summary>Work posted to the UI thread, from any thread.</summary>
     public ThreadQueue UiQueue { get; } = new();
 
+    /// <summary>Background work that belongs to no tab.</summary>
+    public JobOwner Jobs { get; } = new();
+
     public Fonts Fonts { get; } = new();
 
     /// <summary>All windows, with the main window first.</summary>
@@ -30,7 +33,7 @@ internal sealed class App(IPlatform platform)
     /// <summary>Viewers that have not ended yet, including those of closed views.</summary>
     public List<GLThread> Viewers { get; } = [];
 
-    /// <summary>Task that ends when the first frame was presented. Never ends when the app closes earlier.</summary>
+    /// <summary>Task that ends when the first frame with all icons was presented. Never ends when the app closes earlier.</summary>
     public Task FirstFrame => FirstFrameDone.Task;
 
     /// <summary>Token that is cancelled when the app closes, for work outside of the UI thread.</summary>
@@ -39,7 +42,7 @@ internal sealed class App(IPlatform platform)
     /// <summary>Whether the windows are hidden for good. The UI thread draws no more frames and ends.</summary>
     public bool IsClosed { get; private set; }
 
-    /// <summary>Shows the main window, which stays hidden until the first frame was presented.</summary>
+    /// <summary>Shows the main window, which stays hidden until a frame with all icons was presented.</summary>
     public void OnFirstFrame()
     {
         Platform.ShowWindow(Windows[0].PlatformWindow);

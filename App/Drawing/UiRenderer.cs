@@ -83,14 +83,13 @@ internal sealed class UiRenderer : IDisposable
     /// <summary>Draws and presents a frame, then returns replaced pictures to the viewers.</summary>
     /// <param name="window">Window that shows the frame.</param>
     /// <param name="drawList">Content of the window.</param>
-    /// <param name="titleBar">Title bar drawn by <paramref name="drawList"/>.</param>
-    public void Present(PlatformWindow window, DrawList drawList, TitleBar titleBar)
+    public void Present(PlatformWindow window, DrawList drawList)
     {
         Draw(drawList);
         Presenter.Present(Backbuffer);
         Platform.SwapBuffers(window);
 
-        window.OnPresented(drawList.Size, titleBar);
+        window.OnPresented(drawList.Size, drawList.TitleBar);
 
         foreach (var shown in drawList.Viewports)
         {

@@ -7,7 +7,7 @@ namespace Source2Viewer.UI.Text;
 
 /// <summary>Font for shaping with HarfBuzz on the UI thread and rasterizing with Skia on any thread. All sizes are in em.</summary>
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Lives as long as the process")]
-internal sealed class FontFace
+internal sealed class FontFace : GlyphSource
 {
     /// <summary>Height above the baseline.</summary>
     private readonly float Ascent;
@@ -53,6 +53,8 @@ internal sealed class FontFace
     /// <summary>Gets the height of a line in pixels.</summary>
     /// <param name="fontSize">Font size in pixels per em.</param>
     public int GetLineHeight(int fontSize) => GetBaseline(fontSize) + (int)MathF.Round(Descent * fontSize);
+
+    public override GlyphImage Rasterize(GlyphKey key) => GlyphRasterizer.Rasterize(this, key);
 
     public bool HasGlyph(int character) => Font.TryGetNominalGlyph(character, out _);
 

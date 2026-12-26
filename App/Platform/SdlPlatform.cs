@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
 using System.Globalization;
@@ -363,6 +364,21 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     /// <summary>Copies the text to the system clipboard. The text must stay there when the app ends.</summary>
     /// <returns>Reason why the copy failed, or null.</returns>
     protected abstract string? TrySetClipboardText(string text);
+
+    public abstract void OpenSystemMenu(PlatformWindow window);
+
+    public void OpenUrl(string url)
+    {
+        if (SkipOutsideChange($"open {url}"))
+        {
+            return;
+        }
+
+        Process.Start(new ProcessStartInfo(url)
+        {
+            UseShellExecute = true,
+        });
+    }
 
     public int ShowErrorBox(string title, string text, params ReadOnlySpan<string> buttons)
     {

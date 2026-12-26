@@ -6,6 +6,7 @@ using System.IO;
 using System.Reflection;
 using System.Threading.Tasks;
 using Source2Viewer.Configuration;
+using Source2Viewer.Files;
 using Source2Viewer.Main;
 using Source2Viewer.Platform;
 using Source2Viewer.Shell;
@@ -44,6 +45,7 @@ internal static class Program
         Automation.TakeSwitch(ref args);
 
         Settings.Load();
+        AppIcons.StartParsing();
 
         WindowsPlatform.StartVideo();
         Theme.Current = GetTheme();
@@ -53,15 +55,18 @@ internal static class Program
             FailWithoutOpenGL(platform, error);
         }
 
-        var window = platform.CreateMainWindow(Automation.WindowTitlePrefix + "Source 2 Viewer", new Size(765, 464), new Size(347, 380), Automation.IsEnabled);
+        var platformWindow = platform.CreateMainWindow(Automation.WindowTitlePrefix + "Source 2 Viewer", new Size(765, 464), new Size(347, 380), Automation.IsEnabled);
 
         var app = new App(platform);
-        app.Windows.Add(new AppWindow(app, window));
+        var window = new AppWindow(app, platformWindow);
+        var page = new MainPage(app, window);
+        window.BuildContent = page.Build;
+        app.Windows.Add(window);
 
         var uiThread = new UiThread(app);
 #if DEBUG
-        app.Windows[0].BuildPage = Gallery.Build;
-        app.UiQueue.Post(_ => ColorView.Open(app, app.Windows[0]), null);
+        page.BuildPage = Gallery.Build;
+        app.UiQueue.Post(_ => ColorView.Open(app, window), null);
         StartAutomationServer(app, uiThread);
 #endif
         uiThread.Start();

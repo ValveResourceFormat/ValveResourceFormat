@@ -24,6 +24,8 @@ namespace Tests.Viewer
 
             public override InputSettings InputSettings => default;
 
+            public override void OpenSystemMenu(PlatformWindow window) => throw new NotSupportedException();
+
             protected override string? TrySetClipboardText(string text)
             {
                 Attempts.Add((Environment.CurrentManagedThreadId, text));
@@ -179,6 +181,23 @@ namespace Tests.Viewer
             await Assert.That(string.Join('\n', warnings)).IsEqualTo("WARN Error after copying to clipboard: held by the test");
             await Assert.That(platform.SystemText).IsNull();
             await Assert.That(elapsed).IsBetween(TimeSpan.FromSeconds(0.8), TimeSpan.FromSeconds(5));
+        }
+
+        [Test]
+        public async Task SkippedLinkIsNotOpened()
+        {
+            var changes = new List<string>();
+
+            // Windows shows no box for a missing file, and throws
+            const string Missing = "C:/missing-file-of-a-test";
+
+            await RunOnMain(platform => platform.OpenUrl(Missing), skip: change =>
+            {
+                changes.Add(change);
+                return true;
+            });
+
+            await Assert.That(changes.Single()).IsEqualTo($"open {Missing}");
         }
 
         [Test]

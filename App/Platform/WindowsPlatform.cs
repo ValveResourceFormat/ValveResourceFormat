@@ -70,6 +70,10 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
         var hwnd = (HWND)GetSystemHandle(window);
 
         MainWindowProcedure.Attach(window, hwnd, minimumSize);
+
+        // The first frame of a new size can come after WaitForFrame has given up
+        window.TitleBarChanged = () => Queue.Post(_ => TitleBarMouse.OnWindowChanged(hwnd, window), null);
+
         SetFrameTheme(hwnd);
 
         if (isAutomated)
@@ -157,6 +161,8 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
         PInvoke.WaitForSingleObject((HANDLE)handle.SafeWaitHandle.DangerousGetHandle(), milliseconds);
         GC.KeepAlive(handle);
     }
+
+    public override void OpenSystemMenu(PlatformWindow window) => Queue.Post(_ => MainWindowProcedure.OpenSystemMenuBelowLogo((HWND)GetSystemHandle(window)), null);
 
     protected override string? TrySetClipboardText(string text)
     {

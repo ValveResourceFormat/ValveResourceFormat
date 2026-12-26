@@ -16,7 +16,7 @@ internal sealed class InputRouter(Ui ui, Focus focus)
     /// <summary>Pointer position in pixels of the window, or null while the pointer is elsewhere.</summary>
     private Point? Pointer;
 
-    /// <summary>Control on which the left button was pressed and is still held, or null.</summary>
+    /// <summary>Control that <see cref="HeldButton"/> presses, or null.</summary>
     private Control? Captured
     {
         get;
@@ -28,10 +28,16 @@ internal sealed class InputRouter(Ui ui, Focus focus)
         }
     }
 
-    /// <summary>Control under the pointer, or null. While the left button is held, only the pressed control counts.</summary>
+    /// <summary>Mouse button of the last press, or null after the release.</summary>
+    private MouseButton? HeldButton;
+
+    /// <summary>Control under the pointer at the press of <see cref="HeldButton"/>, or null for empty space.</summary>
+    private Control? PressedOn;
+
+    /// <summary>Control under the pointer, or null. While a button is held, only <see cref="PressedOn"/> counts.</summary>
     private Control? Hovered;
 
-    /// <summary>Last press of the left button on <see cref="LastPressed"/>.</summary>
+    /// <summary>Last press on <see cref="LastPressed"/>.</summary>
     private InputEvent LastPress;
 
     /// <summary>Control where another press makes a double click, or null.</summary>
@@ -61,12 +67,12 @@ internal sealed class InputRouter(Ui ui, Focus focus)
             case InputKind.ButtonPressed:
                 Pointer = input.Position;
                 focus.IsKeyboardUsed = false;
-                return input.Button != MouseButton.Left || Press(input, out control);
+                return Press(input, out control);
 
             case InputKind.ButtonReleased:
                 Pointer = input.Position;
 
-                if (input.Button == MouseButton.Left)
+                if (input.Button == HeldButton)
                 {
                     control = Release();
                 }
@@ -99,7 +105,7 @@ internal sealed class InputRouter(Ui ui, Focus focus)
             case InputKind.WindowDeactivated:
                 ui.IsWindowActive = false;
                 focus.IsSpaceHeld = false;
-                Captured = null;
+                EndPress();
                 control = Send(focus.Control, new InputEvent { Kind = InputKind.FocusLost });
                 return true;
 
@@ -115,15 +121,24 @@ internal sealed class InputRouter(Ui ui, Focus focus)
     /// <inheritdoc cref="Handle"/>
     private bool Press(in InputEvent input, out Control? control)
     {
-        var pressed = FindUnderPointer();
+        control = null;
 
-        if (pressed == null || !ui.CanTakeInput(pressed))
+        // While a control is held, the other buttons do nothing
+        if (Captured != null && input.Button != HeldButton)
         {
-            control = null;
             return true;
         }
 
-        if (pressed != focus.Control)
+        var pressed = FindUnderPointer();
+        HeldButton = input.Button;
+        PressedOn = pressed;
+
+        if (pressed == null || !ui.CanTakeInput(pressed) || !TakesButton(pressed, input.Button))
+        {
+            return true;
+        }
+
+        if (pressed.TakesFocusOnPress && pressed != focus.Control)
         {
             control = focus.Lose();
 
@@ -138,11 +153,19 @@ internal sealed class InputRouter(Ui ui, Focus focus)
         LastPress = input;
 
         Captured = pressed;
-        focus.Set(pressed);
+
+        if (pressed.TakesFocusOnPress)
+        {
+            focus.Set(pressed);
+        }
+
         pressed.OnInput(ui, input with { IsDoubleClick = isDoubleClick });
         control = pressed;
         return true;
     }
+
+    private static bool TakesButton(Control control, MouseButton button)
+        => button == MouseButton.Left || (button == MouseButton.Right && control.TakesRightButton);
 
     /// <summary>Whether two presses are close enough in time and place.</summary>
     private bool IsDoubleClick(in InputEvent first, in InputEvent second)
@@ -159,7 +182,7 @@ internal sealed class InputRouter(Ui ui, Focus focus)
     private Control? Release()
     {
         var control = Captured;
-        Captured = null;
+        EndPress();
 
         if (control == null || control != FindUnderPointer())
         {
@@ -168,6 +191,13 @@ internal sealed class InputRouter(Ui ui, Focus focus)
 
         control.IsClicked = true;
         return control;
+    }
+
+    private void EndPress()
+    {
+        HeldButton = null;
+        PressedOn = null;
+        Captured = null;
     }
 
     /// <summary>Offers the key to the control with the focus, before Space and Tab have their usual effect.</summary>
@@ -245,9 +275,9 @@ internal sealed class InputRouter(Ui ui, Focus focus)
 
         Hovered = FindUnderPointer();
 
-        if (Captured != null && Captured != Hovered)
+        if (HeldButton != null && Hovered != PressedOn)
         {
-            Hovered = Captured.DragsOutside ? Captured : null;
+            Hovered = Captured is { DragsOutside: true } ? Captured : null;
         }
     }
 

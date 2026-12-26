@@ -34,6 +34,9 @@ public sealed class UiWindow
     /// <summary>Scale of the last call of <see cref="Build"/>, 1 for 100%.</summary>
     public float Scale { get; private set; }
 
+    /// <summary>Whether an icon was still missing in the last call of <see cref="Build"/>, because icons are rasterized in the background.</summary>
+    public bool LacksIcons => Painter.LacksIcons;
+
     /// <summary>Time of the next build when nothing else happens until then, or null.</summary>
     public TimeSpan? WakeTime => Ui.WakeTime;
 
@@ -161,7 +164,7 @@ public sealed class UiWindow
     /// <returns>False when the control takes no focus, or was removed, disabled or hidden by that last change.</returns>
     private bool TryFocus(Control control)
     {
-        if (!control.IsInteractive)
+        if (!control.TakesFocus)
         {
             return false;
         }

@@ -14,6 +14,9 @@ public sealed class DrawList
     /// <summary>Size of the window in pixels, or empty before the first build.</summary>
     public Size Size { get; private set; }
 
+    /// <summary>Places in the title bar, or empty without one.</summary>
+    public TitleBar TitleBar { get; internal set; }
+
     public ReadOnlySpan<DrawRect> Rects => CollectionsMarshal.AsSpan(AllRects);
 
     public ReadOnlySpan<DrawBatch> Batches => CollectionsMarshal.AsSpan(AllBatches);
@@ -23,6 +26,7 @@ public sealed class DrawList
     internal void Begin(Size size)
     {
         Size = size;
+        TitleBar = default;
         AllRects.Clear();
         AllBatches.Clear();
         AllViewports.Clear();

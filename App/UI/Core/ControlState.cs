@@ -8,7 +8,7 @@ public enum ControlState
     /// <summary>The pointer is over the control.</summary>
     Hovered,
 
-    /// <summary>The left mouse button or Space is held on the control.</summary>
+    /// <summary>A mouse button or Space is held on the control.</summary>
     Pressed,
 
     Disabled,

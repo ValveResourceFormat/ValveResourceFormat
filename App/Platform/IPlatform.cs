@@ -62,6 +62,13 @@ internal interface IPlatform
     /// <returns>Task that ends after the copy, already completed on the main thread. A failure is only logged.</returns>
     Task SetClipboardText(string text);
 
+    /// <summary>Opens the system menu of the window below the logo in the title bar.</summary>
+    void OpenSystemMenu(PlatformWindow window);
+
+    /// <summary>Opens an address in the default browser. Blocks the calling thread until the system has handled the request.</summary>
+    /// <exception cref="System.ComponentModel.Win32Exception">The system can't open the address, such as without a browser.</exception>
+    void OpenUrl(string url);
+
     /// <summary>
     /// Shows a fatal error in a native box without an owner, and blocks until the box is closed.
     /// Also works while the UI thread is stuck.

@@ -8,7 +8,7 @@ namespace Source2Viewer.UI.Controls;
 /// <summary>Button with a text.</summary>
 public static class ButtonControl
 {
-    private sealed class State : Control
+    private sealed class State : PressableControl
     {
         public ShapedText? Text { get; set; }
 
@@ -17,30 +17,6 @@ public static class ButtonControl
 
         // The button can shrink to the frame, because Painter cuts the text
         public override Measurement Measure(int width) => Text!.Measure(FontSize, int.MaxValue) with { SmallestWidth = 0 };
-
-        public override bool OnInput(Ui ui, in InputEvent input)
-        {
-            var hasOtherModifiers = (input.Modifiers & ~KeyModifiers.Shift) != 0;
-
-            if (input is not { Kind: InputKind.KeyPressed, Key: Key.Enter } || hasOtherModifiers)
-            {
-                return false;
-            }
-
-            IsClicked = !input.IsRepeat;
-            return true;
-        }
-
-        public override bool OnAction(Ui ui, ControlAction action, string? value)
-        {
-            if (action != ControlAction.Press)
-            {
-                return false;
-            }
-
-            IsClicked = true;
-            return true;
-        }
 
         public override void Draw(Painter painter)
         {

@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Runtime.Versioning;
 using System.Threading.Tasks;
 using Source2Viewer.Platform;
+using Source2Viewer.UI.Drawing;
 using TUnit.Core.Enums;
 using Windows.Win32;
 
@@ -22,14 +23,22 @@ namespace Tests.Viewer
         [Arguments(600, 5, false, PInvoke.HTCAPTION)]
         [Arguments(4, 5, false, PInvoke.HTLEFT)]
         [Arguments(-1, 20, false, PInvoke.HTLEFT)]
-        [Arguments(8, 20, false, PInvoke.HTLEFT)]
-        [Arguments(9, 20, false, PInvoke.HTCAPTION)]
+        [Arguments(8, 7, false, PInvoke.HTLEFT)]
+        [Arguments(9, 7, false, PInvoke.HTCAPTION)]
+        [Arguments(8, 40, false, PInvoke.HTLEFT)]
+        [Arguments(3, 20, false, PInvoke.HTLEFT)]
+        [Arguments(4, 8, false, null)]
+        [Arguments(35, 39, false, null)]
+        [Arguments(36, 20, false, PInvoke.HTCAPTION)]
         [Arguments(1263, 20, false, PInvoke.HTCLOSE)]
         [Arguments(1264, 20, false, PInvoke.HTRIGHT)]
         [Arguments(1271, 47, false, PInvoke.HTRIGHT)]
         [Arguments(1200, 20, false, PInvoke.HTMAXBUTTON)]
         [Arguments(1150, 20, false, PInvoke.HTMINBUTTON)]
-        [Arguments(1130, 20, false, PInvoke.HTCAPTION)]
+        [Arguments(1136, 34, false, PInvoke.HTOBJECT)]
+        [Arguments(1092, 5, false, PInvoke.HTOBJECT)]
+        [Arguments(1092, 4, false, PInvoke.HTTOP)]
+        [Arguments(1091, 20, false, PInvoke.HTCAPTION)]
         [Arguments(1250, 34, false, PInvoke.HTCLOSE)]
         [Arguments(1250, 35, false, PInvoke.HTCAPTION)]
         [Arguments(600, 47, false, PInvoke.HTCAPTION)]
@@ -37,6 +46,9 @@ namespace Tests.Viewer
         [Arguments(0, 48, false, null)]
         [Arguments(0, 0, true, PInvoke.HTCAPTION)]
         [Arguments(600, 0, true, PInvoke.HTCAPTION)]
+        [Arguments(0, 20, true, PInvoke.HTCAPTION)]
+        [Arguments(4, 20, true, null)]
+        [Arguments(1110, 0, true, PInvoke.HTOBJECT)]
         [Arguments(1150, 0, true, PInvoke.HTMINBUTTON)]
         [Arguments(1200, 0, true, PInvoke.HTMAXBUTTON)]
         [Arguments(1271, 0, true, PInvoke.HTCLOSE)]
@@ -54,8 +66,14 @@ namespace Tests.Viewer
         [Arguments(1266, 0, PInvoke.HTTOP)]
         [Arguments(1267, 0, PInvoke.HTTOPRIGHT)]
         [Arguments(600, 7, PInvoke.HTCAPTION)]
-        [Arguments(11, 20, PInvoke.HTLEFT)]
-        [Arguments(12, 20, PInvoke.HTCAPTION)]
+        [Arguments(11, 11, PInvoke.HTLEFT)]
+        [Arguments(12, 11, PInvoke.HTCAPTION)]
+        [Arguments(5, 20, PInvoke.HTLEFT)]
+        [Arguments(6, 12, null)]
+        [Arguments(53, 59, null)]
+        [Arguments(54, 20, PInvoke.HTCAPTION)]
+        [Arguments(1004, 20, PInvoke.HTOBJECT)]
+        [Arguments(1003, 20, PInvoke.HTCAPTION)]
         [Arguments(1260, 20, PInvoke.HTCLOSE)]
         [Arguments(1261, 20, PInvoke.HTRIGHT)]
         [Arguments(1260, 52, PInvoke.HTCAPTION)]
@@ -69,7 +87,11 @@ namespace Tests.Viewer
         {
             const int Width = 1272;
 
-            var hit = MainWindowProcedure.HitTest(TitleBar.Create(Width, dpi / 96f), point, Width, isMaximized, dpi);
+            using var app = new TestApp(new TestPlatform(), Size.Empty);
+            app.Window.RequestFrame(new Size(Width, 796), dpi / 96f);
+            app.ShowMainPage();
+
+            var hit = MainWindowProcedure.HitTest(app.App.Windows[0].Content.DrawList.TitleBar, point, Width, isMaximized, dpi);
 
             await Assert.That(hit).IsEqualTo(expected);
         }
@@ -78,16 +100,40 @@ namespace Tests.Viewer
         public async Task HitsGoByTheLastPresentedFrame()
         {
             using var app = new TestApp(new TestPlatform(), new Size(765, 464));
+            app.ShowMainPage();
+
             using var renderer = app.CreateRenderer();
 
-            app.UiThread.RunFrame(TimeSpan.Zero);
-            await Assert.That(app.Window.TitleBar).IsEqualTo(TitleBar.Create(765, 1));
+            app.RunFrame();
+            var first = app.Window.TitleBar;
 
             app.Window.RequestFrame(new Size(1200, 900), 1.5f);
-            await Assert.That(app.Window.TitleBar).IsEqualTo(TitleBar.Create(765, 1));
+            var requested = app.Window.TitleBar;
 
-            app.UiThread.RunFrame(TimeSpan.Zero);
-            await Assert.That(app.Window.TitleBar).IsEqualTo(TitleBar.Create(1200, 1.5f));
+            app.RunFrame();
+            var presented = app.Window.TitleBar;
+
+            await Assert.That(first).IsEqualTo(new TitleBar
+            {
+                Height = 48,
+                Logo = new Rectangle(4, 8, 32, 32),
+                AppButton = new Rectangle(585, 0, 45, 35),
+                Minimize = new Rectangle(630, 0, 45, 35),
+                Maximize = new Rectangle(675, 0, 45, 35),
+                Close = new Rectangle(720, 0, 45, 35),
+            });
+
+            await Assert.That(requested).IsEqualTo(first);
+
+            await Assert.That(presented).IsEqualTo(new TitleBar
+            {
+                Height = 72,
+                Logo = new Rectangle(6, 12, 48, 48),
+                AppButton = new Rectangle(932, 0, 67, 52),
+                Minimize = new Rectangle(999, 0, 67, 52),
+                Maximize = new Rectangle(1066, 0, 67, 52),
+                Close = new Rectangle(1133, 0, 67, 52),
+            });
         }
     }
 }

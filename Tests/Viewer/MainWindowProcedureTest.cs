@@ -1,14 +1,11 @@
-using System.ComponentModel;
 using System.Drawing;
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading.Tasks;
 using Source2Viewer.Platform;
+using Source2Viewer.UI.Drawing;
 using TUnit.Core.Enums;
 using Windows.Win32;
-using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Gdi;
-using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Tests.Viewer
 {
@@ -17,66 +14,6 @@ namespace Tests.Viewer
     [SupportedOSPlatform("windows10.0.19041")]
     public class MainWindowProcedureTest
     {
-        /// <summary>Hidden native window with <see cref="MainWindowProcedure"/> attached.</summary>
-        private sealed unsafe class HiddenWindow : IDisposable
-        {
-            private readonly HWND Handle;
-
-            public PlatformWindow Window { get; } = new(1, 1);
-
-            /// <summary>Place of the content on the screen.</summary>
-            public Rectangle Content
-            {
-                get
-                {
-                    var origin = Point.Empty;
-                    PInvoke.ScreenToClient(Handle, ref origin);
-                    PInvoke.GetClientRect(Handle, out var client);
-                    return new Rectangle(-origin.X, -origin.Y, client.Width, client.Height);
-                }
-            }
-
-            public HiddenWindow(Rectangle bounds, bool isMaximized)
-            {
-                var style = WINDOW_STYLE.WS_OVERLAPPEDWINDOW;
-
-                if (isMaximized)
-                {
-                    style |= WINDOW_STYLE.WS_MAXIMIZE;
-                }
-
-                fixed (char* className = "STATIC")
-                {
-                    Handle = PInvoke.CreateWindowEx(0, className, null, style, bounds.X, bounds.Y, bounds.Width, bounds.Height, HWND.Null, HMENU.Null, HINSTANCE.Null, null);
-                }
-
-                if (Handle.IsNull)
-                {
-                    throw new Win32Exception(Marshal.GetLastPInvokeError());
-                }
-
-                MainWindowProcedure.Attach(Window, Handle, Size.Empty);
-                UpdateFrame();
-            }
-
-            /// <summary>Makes Windows send <c>WM_NCCALCSIZE</c> again.</summary>
-            public void UpdateFrame() => PInvoke.SetWindowPos(Handle, HWND.Null, 0, 0, 0, 0,
-                SET_WINDOW_POS_FLAGS.SWP_FRAMECHANGED | SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE
-                | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
-
-            /// <summary>Sends <c>WM_NCHITTEST</c> for a point on the screen.</summary>
-            public nint HitTest(Point point) => PInvoke.SendMessage(Handle, PInvoke.WM_NCHITTEST, 0, (point.Y << 16) | (point.X & 0xFFFF));
-
-            /// <summary>Sends a message without parameters to the window.</summary>
-            public void Send(uint message) => PInvoke.SendMessage(Handle, message, 0, 0);
-
-            public void Dispose()
-            {
-                PInvoke.DestroyWindow(Handle);
-                Window.Dispose();
-            }
-        }
-
         private static readonly Rectangle Bounds = new(100, 60, 1280, 800);
 
         [Test]
@@ -121,7 +58,7 @@ namespace Tests.Viewer
             using (var window = new HiddenWindow(new Rectangle(-700, -500, 1280, 800), isMaximized: false))
             {
                 var content = window.Content;
-                window.Window.OnPresented(content.Size, TitleBar.Create(content.Width, 1));
+                window.Window.OnPresented(content.Size, new TitleBar { Height = 48, Close = new Rectangle(content.Width - 45, 0, 45, 35) });
 
                 bar = window.HitTest(new Point(content.Left + 100, content.Top + 20));
                 close = window.HitTest(new Point(content.Right - 20, content.Top + 20));
@@ -129,6 +66,37 @@ namespace Tests.Viewer
 
             await Assert.That(bar).IsEqualTo((nint)PInvoke.HTCAPTION);
             await Assert.That(close).IsEqualTo((nint)PInvoke.HTCLOSE);
+        }
+
+        [Test]
+        public async Task ButtonActsWhenPressAndReleaseAreOnIt()
+        {
+            bool same, twice, fromAnother, onAnother, outside;
+
+            using (var window = new HiddenWindow(Bounds, isMaximized: false))
+            {
+                window.Window.OnPresented(window.Content.Size, new TitleBar
+                {
+                    Height = 48,
+                    AppButton = new Rectangle(1092, 0, 45, 35),
+                    Close = new Rectangle(1227, 0, 45, 35),
+                });
+
+                var close = new Point(1250, 20);
+                var other = new Point(1110, 20);
+
+                same = window.ClosesByClick(close, close);
+                twice = window.ClosesByClick(close, close);
+                fromAnother = window.ClosesByClick(other, close);
+                onAnother = window.ClosesByClick(close, other);
+                outside = window.ClosesByClick(close, new Point(1250, -30));
+            }
+
+            await Assert.That(same).IsTrue();
+            await Assert.That(twice).IsTrue();
+            await Assert.That(fromAnother).IsFalse();
+            await Assert.That(onAnother).IsFalse();
+            await Assert.That(outside).IsFalse();
         }
 
         [Test]

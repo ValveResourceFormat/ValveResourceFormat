@@ -130,7 +130,7 @@ internal sealed class Focus(Ui ui)
         {
             index = (index + step) % nodes.Length;
 
-            if (nodes[index] is Control { IsInteractive: true } control && ui.CanTakeInput(control))
+            if (nodes[index] is Control { TakesFocus: true } control && ui.CanTakeInput(control))
             {
                 Set(control);
                 control.OnInput(ui, new InputEvent { Kind = InputKind.FocusGained });

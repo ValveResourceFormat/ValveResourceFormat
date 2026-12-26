@@ -167,7 +167,7 @@ SPIRV-Cross
   Copyright 2019-2021 Hans-Kristian Arntzen
   https://github.com/KhronosGroup/SPIRV-Cross
 
-Svg.Skia (GUI only)
+Svg.Skia (GUI and App only)
   License: MIT (Svg.Custom is MS-PL)
   Copyright (c) 2020 Wiesław Šoltés
   https://github.com/wieslawsoltes/Svg.Skia

@@ -4,14 +4,15 @@ using SkiaSharp;
 
 namespace Source2Viewer.UI.Text;
 
-/// <summary>Draws single glyphs into memory with Skia. Can be used from any thread.</summary>
+/// <summary>Draws glyphs, icons and marks into memory with Skia. Can be used from any thread.</summary>
 internal static class GlyphRasterizer
 {
     private static readonly GlyphImage EmptyImage = new(Rectangle.Empty, [], HasColors: false);
 
-    public static GlyphImage Rasterize(GlyphKey key)
+    /// <summary>Draws a glyph of a font.</summary>
+    public static GlyphImage Rasterize(FontFace face, GlyphKey key)
     {
-        using var font = new SKFont(key.Font.Typeface, key.FontSize)
+        using var font = new SKFont(face.Typeface, key.Size)
         {
             Hinting = SKFontHinting.None,
             LinearMetrics = true,
@@ -27,7 +28,7 @@ internal static class GlyphRasterizer
             return RasterizeColors(font, key.Id, offset);
         }
 
-        using var path = key.Font.FitsPixels ? FitToPixels(outline, key.Font, key.FontSize) : outline;
+        using var path = face.FitsPixels ? FitToPixels(outline, face, key.Size) : outline;
         using var paint = new SKPaint { IsAntialias = true };
 
         return Draw(path.TightBounds, offset, SKColorType.Alpha8, canvas => canvas.DrawPath(path, paint));
@@ -44,11 +45,12 @@ internal static class GlyphRasterizer
         return Draw(bounds, offset, SKColorType.Rgba8888, canvas => canvas.DrawText(text, 0, 0, paint));
     }
 
+    /// <summary>Draws into an image that is just large enough.</summary>
     /// <param name="bounds">Bounds of the drawing relative to the origin.</param>
     /// <param name="offset">Distance in pixels to move the drawing to the right.</param>
-    /// <param name="format">Format of the pixels.</param>
+    /// <param name="format">Alpha8 to keep only the coverage, or Rgba8888 to keep the colors.</param>
     /// <param name="draw">Callback that draws at the origin.</param>
-    private static GlyphImage Draw(SKRect bounds, float offset, SKColorType format, Action<SKCanvas> draw)
+    public static GlyphImage Draw(SKRect bounds, float offset, SKColorType format, Action<SKCanvas> draw)
     {
         bounds.Offset(offset, 0);
         var place = SKRectI.Ceiling(bounds, outwards: true);

@@ -17,7 +17,7 @@ namespace Tests.Viewer
         public void Dispose() => App.Dispose();
 
         /// <summary>Shows a page with a button, a field in a row, and a text.</summary>
-        private Task ShowPage() => App.App.OnUi(() => App.App.Windows[0].BuildPage = ui =>
+        private Task ShowPage() => App.App.OnUi(() => App.App.Windows[0].BuildContent = ui =>
         {
             using (ui.Column())
             {

@@ -3,7 +3,7 @@ using Source2Viewer.UI.Base;
 
 namespace Source2Viewer.UI.Text;
 
-/// <summary>Fonts of the app, with caches of shaped texts and glyphs for all windows. UI thread only, except for the constructor.</summary>
+/// <summary>Fonts of the app, with caches of shaped texts, glyphs and icons for all windows. UI thread only, except for the constructor.</summary>
 public sealed class Fonts
 {
     /// <summary>Lowest value of <see cref="TextLimit"/>.</summary>
@@ -18,10 +18,10 @@ public sealed class Fonts
     /// <summary>Number of cached texts above which <see cref="BeginBuild"/> removes old ones.</summary>
     private int TextLimit = CachedTexts;
 
-    /// <summary>Glyphs that take the color of the text, with one byte per pixel.</summary>
+    /// <summary>Glyphs and icons that take the color of the text, with one byte per pixel.</summary>
     public GlyphAtlas CoverageAtlas => Glyphs.CoverageAtlas;
 
-    /// <summary>Glyphs with colors of their own, such as emoji, as RGBA with premultiplied alpha.</summary>
+    /// <summary>Images with colors of their own, such as emoji, as RGBA with premultiplied alpha.</summary>
     public GlyphAtlas ColorAtlas => Glyphs.ColorAtlas;
 
     /// <inheritdoc cref="GlyphCache.AtlasVersion"/>

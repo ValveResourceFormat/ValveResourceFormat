@@ -1,6 +1,7 @@
 using System.Drawing;
 using SDL;
 using Source2Viewer.UI.Core;
+using Source2Viewer.UI.Drawing;
 
 namespace Source2Viewer.Platform;
 
@@ -14,9 +15,21 @@ internal static class SdlInput
     /// <param name="readClipboard">Callback that reads the text of the clipboard.</param>
     public static void Send(in SDL_Event e, SDL_Keymod held, PlatformWindow window, Func<string> readClipboard)
     {
+        // Ignore older events of SDL, which would move the pointer away from the button
+        if (window.IsOnTitleBarButton && e.Type is SDL_EventType.SDL_EVENT_MOUSE_MOTION or SDL_EventType.SDL_EVENT_WINDOW_MOUSE_LEAVE)
+        {
+            return;
+        }
+
         if (Convert(e, held) is not { } input)
         {
             return;
+        }
+
+        // SDL reports a position on the title bar when the window is activated, also on the edge over a button
+        if (!window.IsOnTitleBarButton && IsOnTitleBar(e, input, window.TitleBar))
+        {
+            input = input with { Position = PlatformWindow.Outside };
         }
 
         input = input with { Time = TimeSpan.FromMicroseconds(e.common.timestamp / 1000) };
@@ -28,6 +41,18 @@ internal static class SdlInput
         }
 
         window.AddInput(input);
+    }
+
+    /// <summary>Whether a mouse event is on the title bar, except for the logo. A drag from the content goes on there.</summary>
+    private static bool IsOnTitleBar(in SDL_Event e, in InputEvent input, TitleBar titleBar)
+    {
+        if (input.Kind is not (InputKind.PointerMoved or InputKind.ButtonPressed or InputKind.ButtonReleased))
+        {
+            return false;
+        }
+
+        var isDrag = input.Kind == InputKind.PointerMoved && e.motion.state != 0;
+        return !isDrag && titleBar.IsHandledBySystem(input.Position);
     }
 
     private static bool IsPaste(in InputEvent input) => input is

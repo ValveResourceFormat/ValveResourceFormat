@@ -1,12 +1,11 @@
 using System.Drawing;
 using Source2Viewer.Drawing;
 using Source2Viewer.Platform;
-using Source2Viewer.UI.Controls;
 using Source2Viewer.UI.Core;
 
 namespace Source2Viewer.Main;
 
-/// <summary>Window of the app with title bar, page and viewers, owned by the UI thread.</summary>
+/// <summary>Window of the app, owned by the UI thread.</summary>
 internal sealed class AppWindow
 {
     private readonly App App;
@@ -22,14 +21,13 @@ internal sealed class AppWindow
 
     public PlatformWindow PlatformWindow { get; }
 
-    /// <summary>Title bar above the page and the viewers.</summary>
     public UiWindow Content { get; }
 
-    /// <summary>Title bar in the last build of <see cref="Content"/>.</summary>
-    public TitleBar TitleBar { get; private set; }
+    /// <summary>Callback that builds the content of the window, or null for none.</summary>
+    public Action<Ui>? BuildContent { get; set; }
 
-    /// <summary>Callback that builds the page to the left of the viewers, or null for none.</summary>
-    public Action<Ui>? BuildPage { get; set; }
+    /// <summary>Whether the window is maximized, as of the last <see cref="Update"/>.</summary>
+    public bool IsMaximized { get; private set; }
 
     /// <summary>Pictures of the viewers in this window, from left to right.</summary>
     public List<ViewerPictures> Pictures { get; } = [];
@@ -38,7 +36,7 @@ internal sealed class AppWindow
     {
         App = app;
         PlatformWindow = window;
-        Content = new UiWindow(app.Fonts, BuildContent, () => app.UiQueue.RunPending());
+        Content = new UiWindow(app.Fonts, ui => BuildContent?.Invoke(ui), () => app.UiQueue.RunPending());
         window.FrameNeeded = app.UiQueue.Wake;
         window.CloseRequested = () =>
         {
@@ -69,8 +67,9 @@ internal sealed class AppWindow
             }
         }
 
-        if (hasRunCode)
+        if (hasRunCode || IsMaximized != PlatformWindow.IsMaximized)
         {
+            IsMaximized = PlatformWindow.IsMaximized;
             Content.SetOutdated();
         }
 
@@ -144,30 +143,5 @@ internal sealed class AppWindow
     }
 
     /// <summary>Builds the content for the current size and scale of the window.</summary>
-    public void Build(TimeSpan time)
-    {
-        var size = PlatformWindow.Size;
-        var scale = PlatformWindow.Scale;
-
-        TitleBar = TitleBar.Create(size.Width, scale);
-        Content.Build(size, scale, time);
-    }
-
-    private void BuildContent(Ui ui)
-    {
-        ui.TitleBar(TitleBar.Height, TitleBar.Minimize, TitleBar.Maximize, TitleBar.Close);
-
-        using (ui.Row())
-        {
-            BuildPage?.Invoke(ui);
-
-            foreach (var pictures in Pictures)
-            {
-                using (ui.Item(pictures))
-                {
-                    ui.Viewport("Viewer", pictures);
-                }
-            }
-        }
-    }
+    public void Build(TimeSpan time) => Content.Build(PlatformWindow.Size, PlatformWindow.Scale, time);
 }

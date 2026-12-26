@@ -3,7 +3,7 @@ using Source2Viewer.UI.Base;
 
 namespace Source2Viewer.UI.Text;
 
-/// <summary>Rasterized glyphs in two atlases. UI thread only.</summary>
+/// <summary>Rasterized glyphs and icons in two atlases. UI thread only.</summary>
 /// <param name="jobs">Owner of the background work.</param>
 internal sealed class GlyphCache(JobOwner jobs)
 {
@@ -23,10 +23,10 @@ internal sealed class GlyphCache(JobOwner jobs)
     /// <summary>Whether a glyph found no room in its atlas.</summary>
     private bool LacksRoom;
 
-    /// <summary>Atlas of the glyphs that take the color of the text.</summary>
+    /// <summary>Atlas of the glyphs and icons that take the color of the text.</summary>
     public GlyphAtlas CoverageAtlas { get; } = new();
 
-    /// <summary>Atlas of the glyphs with colors of their own, such as emoji.</summary>
+    /// <summary>Atlas of the images with colors of their own, such as emoji.</summary>
     public GlyphAtlas ColorAtlas { get; } = new();
 
     /// <summary>Number that changes when glyphs have moved, which outdates every <see cref="Drawing.DrawList"/>.</summary>
@@ -66,7 +66,7 @@ internal sealed class GlyphCache(JobOwner jobs)
 
             if (isUrgent)
             {
-                SetImage(glyph, GlyphRasterizer.Rasterize(key));
+                SetImage(glyph, key.Source.Rasterize(key));
             }
             else
             {
@@ -93,7 +93,7 @@ internal sealed class GlyphCache(JobOwner jobs)
         while (Requests.Count > 0)
         {
             var keys = TakeRequests();
-            var images = await job.Run(() => keys.ConvertAll(GlyphRasterizer.Rasterize));
+            var images = await job.Run(() => keys.ConvertAll(static key => key.Source.Rasterize(key)));
 
             for (var i = 0; i < keys.Count; i++)
             {

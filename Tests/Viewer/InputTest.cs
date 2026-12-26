@@ -29,7 +29,7 @@ namespace Tests.Viewer
 
         public void Dispose() => TestApp.Dispose();
 
-        private void RunFrame() => TestApp.UiThread.RunFrame(TimeSpan.Zero);
+        private void RunFrame() => TestApp.RunFrame();
 
         /// <summary>Posts a change of the content like a finished job, which runs before the inputs of the next frame.</summary>
         private void Post(Action change) => TestApp.App.UiQueue.Post(_ => change(), null);
@@ -44,7 +44,7 @@ namespace Tests.Viewer
         /// <summary>Shows a page in a first frame.</summary>
         private void Show(Action<Ui> build)
         {
-            TestApp.App.Windows[0].BuildPage = ui =>
+            TestApp.App.Windows[0].BuildContent = ui =>
             {
                 Buttons.Clear();
 
@@ -865,6 +865,27 @@ namespace Tests.Viewer
             RunFrame();
             await Assert.That(Buttons["Second"].Look.State).IsEqualTo(ControlState.Normal);
             await Assert.That(Platform.PointerShape).IsEqualTo(PointerShape.Arrow);
+        }
+
+        [Test]
+        [Arguments(SDLButton.SDL_BUTTON_LEFT)]
+        [Arguments(SDLButton.SDL_BUTTON_RIGHT)]
+        public async Task DragFromEmptySpaceHoversNoButton(SDLButton mouseButton)
+        {
+            Show(AddThreeButtons);
+            var button = Buttons["First"];
+
+            Input.MoveTo(new Point(390, 590));
+            Input.Press(mouseButton);
+            Input.MoveTo(button);
+            RunFrame();
+            await Assert.That(button.Look.State).IsEqualTo(ControlState.Normal);
+            await Assert.That(Platform.PointerShape).IsEqualTo(PointerShape.Arrow);
+
+            Input.Release(mouseButton);
+            RunFrame();
+            await Assert.That(button.Look.State).IsEqualTo(ControlState.Hovered);
+            await AssertClicks("");
         }
 
         [Test]

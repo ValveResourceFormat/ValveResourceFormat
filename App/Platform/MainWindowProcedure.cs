@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Source2Viewer.UI.Base;
+using Source2Viewer.UI.Drawing;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Gdi;
@@ -62,6 +63,11 @@ internal static unsafe class MainWindowProcedure
 
     private static LRESULT OnMessage(HWND hwnd, uint msg, WPARAM wParam, LPARAM lParam)
     {
+        if (TitleBarMouse.Handle(hwnd, Window!, msg, wParam, lParam))
+        {
+            return default;
+        }
+
         switch (msg)
         {
             case PInvoke.WM_NCCALCSIZE when wParam == 1:
@@ -71,22 +77,13 @@ internal static unsafe class MainWindowProcedure
             case PInvoke.WM_NCHITTEST:
                 var point = ToPoint(lParam);
                 PInvoke.ScreenToClient(hwnd, ref point);
-                PInvoke.GetClientRect(hwnd, out var client);
 
-                if (HitTest(Window!.TitleBar, point, client.Width, PInvoke.IsZoomed(hwnd), PInvoke.GetDpiForWindow(hwnd)) is { } hit)
+                if (HitTest(hwnd, point) is { } hit)
                 {
                     return new LRESULT((nint)hit);
                 }
 
                 break;
-
-            case PInvoke.WM_NCLBUTTONDOWN when IsButton(wParam):
-                // Windows would draw a standard button
-                return default;
-
-            case PInvoke.WM_NCLBUTTONUP when IsButton(wParam):
-                OnButtonReleased(hwnd, (uint)wParam.Value);
-                return default;
 
             case PInvoke.WM_NCRBUTTONUP when wParam == PInvoke.HTCAPTION:
                 OpenSystemMenu(hwnd, ToPoint(lParam));
@@ -94,7 +91,9 @@ internal static unsafe class MainWindowProcedure
 
             // SDL ignores Alt+Space, which opens the system menu
             case PInvoke.WM_SYSCOMMAND when (wParam & 0xFFF0) == PInvoke.SC_KEYMENU && lParam == ' ':
-                return PInvoke.DefWindowProc(hwnd, msg, wParam, lParam);
+                PInvoke.DefWindowProc(hwnd, msg, wParam, lParam);
+                DropPressThatClosedMenu(hwnd);
+                return default;
 
             // SDL ignores Alt+F4 when an open menu took the press of Alt
             case PInvoke.WM_SYSKEYDOWN when wParam == (nuint)VIRTUAL_KEY.VK_F4:
@@ -140,14 +139,15 @@ internal static unsafe class MainWindowProcedure
             case PInvoke.WM_WINDOWPOSCHANGED:
                 SdlPlatform.UpdateRefreshInterval(Window!);
                 OnWindowPosChanged(hwnd, ((WINDOWPOS*)lParam.Value)->flags);
+                TitleBarMouse.OnWindowChanged(hwnd, Window!);
                 break;
         }
 
         return result;
     }
 
-    /// <summary>Reads the screen position of a mouse message, negative left of and above the primary monitor.</summary>
-    private static Point ToPoint(LPARAM lParam) => new(unchecked((int)lParam.Value));
+    /// <summary>Reads the position of a mouse message, which can be negative.</summary>
+    internal static Point ToPoint(LPARAM lParam) => new(unchecked((int)lParam.Value));
 
     /// <summary>Shrinks the window bounds to the content, which starts at the top edge.</summary>
     /// <param name="hwnd">Handle of the window, which already has the new state and scale.</param>
@@ -215,16 +215,26 @@ internal static unsafe class MainWindowProcedure
         return PInvoke.SHAppBarMessage(PInvoke.ABM_GETAUTOHIDEBAREX, ref data) != 0;
     }
 
+    /// <summary>Finds the part of the title bar at a point of the main window.</summary>
+    /// <param name="hwnd">Handle of the main window.</param>
+    /// <param name="point">Point in pixels of the content.</param>
+    /// <returns>Answer to <c>WM_NCHITTEST</c>, or null for the content.</returns>
+    internal static uint? HitTest(HWND hwnd, Point point)
+    {
+        PInvoke.GetClientRect(hwnd, out var client);
+        return HitTest(Window!.TitleBar, point, client.Width, PInvoke.IsZoomed(hwnd), PInvoke.GetDpiForWindow(hwnd));
+    }
+
     /// <summary>Finds the part of the title bar at a point.</summary>
     /// <param name="titleBar">Title bar of the last presented frame.</param>
     /// <param name="point">Point in pixels of the content, negative over the frame.</param>
     /// <param name="width">Width of the content in pixels.</param>
     /// <param name="isMaximized">Whether the window is maximized, without edges to resize. The top row of pixels moves the window then.</param>
     /// <param name="dpi">Scale of the window in DPI.</param>
-    /// <returns>Answer to <c>WM_NCHITTEST</c>, or null below the title bar.</returns>
+    /// <returns>Answer to <c>WM_NCHITTEST</c>, or null for the logo and below the title bar.</returns>
     internal static uint? HitTest(TitleBar titleBar, Point point, int width, bool isMaximized, uint dpi)
     {
-        if (point.Y >= titleBar.Height)
+        if (!titleBar.IsHandledBySystem(point))
         {
             return null;
         }
@@ -267,13 +277,16 @@ internal static unsafe class MainWindowProcedure
             return PInvoke.HTMAXBUTTON;
         }
 
-        return titleBar.Minimize.Contains(point) ? PInvoke.HTMINBUTTON : PInvoke.HTCAPTION;
+        if (titleBar.Minimize.Contains(point))
+        {
+            return PInvoke.HTMINBUTTON;
+        }
+
+        return titleBar.AppButton.Contains(point) ? PInvoke.HTOBJECT : PInvoke.HTCAPTION;
     }
 
-    /// <summary>Whether a hit test result is one of the three title bar buttons.</summary>
-    private static bool IsButton(WPARAM hit) => (uint)hit.Value is PInvoke.HTMINBUTTON or PInvoke.HTMAXBUTTON or PInvoke.HTCLOSE;
-
-    private static void OnButtonReleased(HWND hwnd, uint button)
+    /// <summary>Clicks a button of the system. Works while the UI thread is busy, and does nothing for the button of the app.</summary>
+    internal static void ClickButton(HWND hwnd, uint button)
     {
         switch (button)
         {
@@ -292,6 +305,15 @@ internal static unsafe class MainWindowProcedure
         }
     }
 
+    /// <summary>Shows the system menu below the logo, and runs the chosen item.</summary>
+    internal static void OpenSystemMenuBelowLogo(HWND hwnd)
+    {
+        var logo = Window!.TitleBar.Logo;
+        var point = new Point(logo.Left, logo.Bottom);
+        PInvoke.ClientToScreen(hwnd, ref point);
+        OpenSystemMenu(hwnd, point);
+    }
+
     /// <summary>Shows the system menu at a point on the screen, and runs the chosen item.</summary>
     private static void OpenSystemMenu(HWND hwnd, Point point)
     {
@@ -305,12 +327,17 @@ internal static unsafe class MainWindowProcedure
         SetEnabled(menu, PInvoke.SC_MAXIMIZE, !isMaximized);
 
         var command = PInvoke.TrackPopupMenu(menu, TRACK_POPUP_MENU_FLAGS.TPM_RETURNCMD, point.X, point.Y, 0, hwnd);
+        DropPressThatClosedMenu(hwnd);
 
         if (command != 0)
         {
             PInvoke.SendMessage(hwnd, PInvoke.WM_SYSCOMMAND, (WPARAM)(uint)command.Value, 0);
         }
     }
+
+    /// <summary>Drops the click on the content that has just closed a menu. Otherwise a click on the logo would open the menu again.</summary>
+    private static void DropPressThatClosedMenu(HWND hwnd)
+        => PInvoke.PeekMessage(out _, hwnd, PInvoke.WM_LBUTTONDOWN, PInvoke.WM_RBUTTONDOWN, PEEK_MESSAGE_REMOVE_TYPE.PM_REMOVE);
 
     private static void SetEnabled(HMENU menu, uint command, bool isEnabled)
     {
@@ -339,13 +366,16 @@ internal static unsafe class MainWindowProcedure
         PInvoke.GetClientRect(hwnd, out var client);
         var size = new Size(client.Width, client.Height);
         var scale = PInvoke.GetDpiForWindow(hwnd) / 96f;
+        var isMaximized = PInvoke.IsZoomed(hwnd);
         var isShown = wasMinimized || flags.HasFlag(SET_WINDOW_POS_FLAGS.SWP_SHOWWINDOW);
 
-        if (size == window.Size && scale == window.Scale && !isShown)
+        if (size == window.Size && scale == window.Scale && isMaximized == window.IsMaximized && !isShown)
         {
             return;
         }
 
+        TitleBarMouse.OnResizing(hwnd, window);
+        window.IsMaximized = isMaximized;
         window.RequestFrame(size, scale);
 
         if (PInvoke.IsWindowVisible(hwnd))

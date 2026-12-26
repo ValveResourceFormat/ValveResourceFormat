@@ -98,6 +98,24 @@ namespace Tests.Viewer
             return Task.CompletedTask;
         }
 
+        /// <summary>Addresses that were opened in the browser.</summary>
+        public ConcurrentQueue<string> OpenedUrls { get; } = [];
+
+        /// <summary>Error to throw in <see cref="OpenUrl"/>, or null.</summary>
+        public Exception? OpenUrlError { get; set; }
+
+        public void OpenUrl(string url)
+        {
+            OpenedUrls.Enqueue(url);
+
+            if (OpenUrlError != null)
+            {
+                throw OpenUrlError;
+            }
+        }
+
+        public void OpenSystemMenu(PlatformWindow window) => Calls.Enqueue(nameof(OpenSystemMenu));
+
         public int ShowErrorBox(string title, string text, params ReadOnlySpan<string> buttons)
         {
             BoxText = $"{title}\n{text}\n[{string.Join("] [", buttons)}]";

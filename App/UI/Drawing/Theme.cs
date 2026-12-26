@@ -142,6 +142,17 @@ public sealed class Theme
     /// <summary>Space between the edge and the content of buttons and fields, in pixels at 100% scale.</summary>
     internal static readonly Edges FramePadding = new(Left: 8, Top: 5, Right: 8, Bottom: 5);
 
+    /// <summary>Mixes an opaque color with another one.</summary>
+    /// <param name="color">Color to change.</param>
+    /// <param name="other">Color to mix in.</param>
+    /// <param name="amount">Part of <paramref name="other"/>, from 0 to 1.</param>
+    internal static Color Mix(Color color, Color other, float amount)
+    {
+        return Color.FromArgb(MixChannel(color.R, other.R), MixChannel(color.G, other.G), MixChannel(color.B, other.B));
+
+        int MixChannel(byte channel, byte otherChannel) => (int)MathF.Round(float.Lerp(channel, otherChannel, amount));
+    }
+
     /// <summary>Gets the font size in points.</summary>
     internal static float GetFontSize(TextSize size) => size switch
     {

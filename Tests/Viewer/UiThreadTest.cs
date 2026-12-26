@@ -49,12 +49,12 @@ namespace Tests.Viewer
             await Assert.That(App.FirstFrame.IsCompleted).IsFalse();
             await Assert.That(string.Join(' ', Platform.Calls)).IsEqualTo("MakeCurrent");
 
-            UiThread.RunFrame(TimeSpan.Zero);
+            TestApp.RunFrame();
 
             await Assert.That(App.FirstFrame.IsCompletedSuccessfully).IsTrue();
             await Assert.That(string.Join(' ', Platform.Calls)).IsEqualTo("MakeCurrent SwapBuffers ShowWindow");
 
-            UiThread.RunFrame(TimeSpan.Zero);
+            TestApp.RunFrame();
 
             await Assert.That(string.Join(' ', Platform.Calls)).IsEqualTo("MakeCurrent SwapBuffers ShowWindow SwapBuffers");
         }
@@ -63,7 +63,7 @@ namespace Tests.Viewer
         public async Task ClosingBeforeTheFirstFrameNeverShowsTheWindow()
         {
             var begun = Window.CloseRequested!();
-            UiThread.RunFrame(TimeSpan.Zero);
+            TestApp.RunFrame();
             await begun.WaitAsync(Timeout);
 
             await Assert.That(string.Join(' ', Platform.Calls)).IsEqualTo("HideWindow");
@@ -109,7 +109,7 @@ namespace Tests.Viewer
         {
             using var renderer = TestApp.CreateRenderer();
 
-            RepeatedFrame.AllocatesNothing(() => UiThread.RunFrame(TimeSpan.Zero));
+            RepeatedFrame.AllocatesNothing(() => TestApp.RunFrame());
         }
 
         [Test]
@@ -119,7 +119,7 @@ namespace Tests.Viewer
             var atlas = App.Fonts.CoverageAtlas;
             var letters = string.Join(' ', "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz".ToCharArray());
             var firstSize = atlas.Size;
-            App.Windows[0].BuildPage = ui => ui.Label(letters, wraps: true);
+            App.Windows[0].BuildContent = ui => ui.Label(letters, wraps: true);
 
             // The second scale fills the atlas, so all glyphs move to a larger texture
             foreach (var scale in new[] { 1, 20 })
@@ -128,13 +128,13 @@ namespace Tests.Viewer
 
                 // Without a renderer, the glyphs wait for the next frame
                 UiThread.Renderer = null;
-                UiThread.RunFrame(TimeSpan.Zero);
+                TestApp.RunFrame();
                 var waiting = atlas.Uploads.ToArray().Select(upload => upload.Place);
 
                 var uploads = new List<TestOpenGL.TextureUpload>();
                 TestOpenGL.TextureUploads = uploads;
                 UiThread.Renderer = renderer;
-                UiThread.RunFrame(TimeSpan.Zero);
+                TestApp.RunFrame();
                 TestOpenGL.TextureUploads = null;
 
                 await Assert.That(uploads.Count).IsGreaterThanOrEqualTo(letters.Replace(" ", "", StringComparison.Ordinal).Length);
@@ -152,11 +152,11 @@ namespace Tests.Viewer
             using var renderer = TestApp.CreateRenderer();
 
             Window.IsMinimized = true;
-            UiThread.RunFrame(TimeSpan.Zero);
+            TestApp.RunFrame();
             await Assert.That(Platform.PresentedSize).IsEqualTo(Size.Empty);
 
             Window.IsMinimized = false;
-            UiThread.RunFrame(TimeSpan.Zero);
+            TestApp.RunFrame();
             await Assert.That(Platform.PresentedSize).IsEqualTo(new Size(765, 464));
         }
 
@@ -281,7 +281,7 @@ namespace Tests.Viewer
             var times = new List<TimeSpan>();
             using var built = new ManualResetEventSlim();
 
-            App.Windows[0].BuildPage = ui =>
+            App.Windows[0].BuildContent = ui =>
             {
                 times.Add(ui.Time);
 
@@ -318,16 +318,16 @@ namespace Tests.Viewer
             var text = "Before";
             var shown = "";
 
-            App.Windows[0].BuildPage = _ => shown = text;
+            App.Windows[0].BuildContent = _ => shown = text;
 
             // The first frames start the app
             for (var i = 0; i < 3; i++)
             {
-                UiThread.RunFrame(TimeSpan.Zero);
+                TestApp.RunFrame();
             }
 
             App.UiQueue.Post(_ => text = "After", null);
-            UiThread.RunFrame(TimeSpan.Zero);
+            TestApp.RunFrame();
 
             await Assert.That(shown).IsEqualTo("After");
         }
@@ -340,7 +340,7 @@ namespace Tests.Viewer
             var lastTime = TimeSpan.Zero;
             using var built = new ManualResetEventSlim();
 
-            App.Windows[0].BuildPage = ui =>
+            App.Windows[0].BuildContent = ui =>
             {
                 lastTime = ui.Time;
 

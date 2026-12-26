@@ -13,6 +13,16 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     /// <summary>Outlines of the controls with the focus, which <see cref="End"/> draws over all controls.</summary>
     private readonly List<DrawRect> FocusOutlines = [];
 
+    /// <summary>Whether an icon of the current build is still rasterized in the background.</summary>
+    public bool LacksIcons { get; private set; }
+
+    /// <inheritdoc cref="DrawList.TitleBar"/>
+    public TitleBar TitleBar
+    {
+        get => drawList.TitleBar;
+        set => drawList.TitleBar = value;
+    }
+
     /// <summary>Width of a thin line in pixels, which is 1 at 100% scale.</summary>
     public int LineWidth => Scale.ToPixels(1);
 
@@ -23,6 +33,7 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
         Scale = scale;
         Clip = new Rectangle(Point.Empty, window);
         FocusOutlines.Clear();
+        LacksIcons = false;
     }
 
     /// <summary>Draws what lies over all controls. Call after the last control.</summary>
@@ -230,7 +241,33 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
         var x = (int)MathF.Floor(steps / GlyphKey.StepsPerPixel);
         var step = (int)steps - x * GlyphKey.StepsPerPixel;
         var glyph = fonts.GetGlyph(new GlyphKey(font, id, fontSize, step), isUrgent);
+        DrawImage(glyph, new Point(x, (int)MathF.Round(origin.Y)), color);
+    }
 
+    /// <summary>Draws an icon at the upper left corner of a square place. The place stays empty until the icon is rasterized.</summary>
+    /// <param name="place">Place of the icon in the window.</param>
+    /// <param name="icon">Icon to draw.</param>
+    /// <param name="color">Color of the text beside the icon, for an icon without colors of its own.</param>
+    public void Icon(Rectangle place, Icon icon, Color color)
+    {
+        var glyph = fonts.GetGlyph(new GlyphKey(icon.Picture, Id: 0, place.Width, Step: 0), isUrgent: false);
+        LacksIcons |= glyph.Image == null;
+        DrawImage(glyph, place.Location, color);
+    }
+
+    /// <summary>Draws two smooth lines between the opposite corners of a square place.</summary>
+    /// <param name="place">Place in the window. The ends of the lines reach a little further.</param>
+    /// <param name="lineWidth">Width of the lines in pixels.</param>
+    /// <param name="color">Color of the lines.</param>
+    public void Cross(Rectangle place, int lineWidth, Color color)
+    {
+        var glyph = fonts.GetGlyph(new GlyphKey(CrossSource.Instance, (ushort)lineWidth, place.Width, Step: 0), isUrgent: true);
+        DrawImage(glyph, place.Location, color);
+    }
+
+    /// <summary>Draws a glyph, icon or mark that is in an atlas.</summary>
+    private void DrawImage(Glyph glyph, Point origin, Color color)
+    {
         if (glyph.AtlasPlace is not { } atlasPlace)
         {
             return;
@@ -238,7 +275,7 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
 
         var image = glyph.Image!;
         var place = image.Bounds;
-        place.Offset(x, (int)MathF.Round(origin.Y));
+        place.Offset(origin);
 
         if (!IsVisible(place))
         {

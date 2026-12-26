@@ -38,6 +38,9 @@
     <AdditionalFiles Include="BannedSymbols.txt" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Icons\*.svg" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="UI\UI.csproj" />
     <ProjectReference Include="..\Renderer\Renderer.csproj" />
     <ProjectReference Include="..\ValveResourceFormat\ValveResourceFormat.csproj" />

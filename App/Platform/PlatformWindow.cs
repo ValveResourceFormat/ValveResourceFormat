@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Threading;
 using System.Threading.Tasks;
 using Source2Viewer.UI.Core;
+using Source2Viewer.UI.Drawing;
 
 namespace Source2Viewer.Platform;
 
@@ -10,6 +11,9 @@ namespace Source2Viewer.Platform;
 /// <param name="context">Pointer to the OpenGL context of the window.</param>
 internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
 {
+    /// <summary>Position outside of the content, for a pointer that is on no control.</summary>
+    public static readonly Point Outside = new(-1, -1);
+
     private readonly Lock StateLock = new();
     private long RefreshTicks;
 
@@ -28,6 +32,9 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
     /// The task ends when the UI thread has handled the request, or is cancelled when the UI thread ends.
     /// </summary>
     public Func<Task>? CloseRequested { get; set; }
+
+    /// <summary>Callback for when a frame with other places in the title bar was presented, called on the UI thread.</summary>
+    public Action? TitleBarChanged { get; set; }
 
     /// <summary>Event that <see cref="RequestFrame"/> resets until a frame of the current size was presented.</summary>
     public ManualResetEvent FramePresented { get; } = new(true);
@@ -84,6 +91,16 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
         set => Volatile.Write(ref field, value);
     }
 
+    /// <summary>Whether the window is maximized, or was before being minimized.</summary>
+    public bool IsMaximized
+    {
+        get => Volatile.Read(ref field);
+        set => Volatile.Write(ref field, value);
+    }
+
+    /// <summary>Whether the pointer is on a button of the title bar. Moves from SDL are ignored meanwhile. Main thread only.</summary>
+    public bool IsOnTitleBarButton { get; set; }
+
     /// <summary>Whether the focused control takes text, so that keys can paste. Main thread only.</summary>
     public bool TakesText { get; set; }
 
@@ -132,14 +149,22 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
     /// <summary>Stores the title bar of a presented frame, and sets <see cref="FramePresented"/> if the size is current. UI thread only.</summary>
     public void OnPresented(Size presentedSize, TitleBar presentedTitleBar)
     {
+        bool hasChanged;
+
         lock (StateLock)
         {
+            hasChanged = presentedTitleBar != TitleBar;
             TitleBar = presentedTitleBar;
 
             if (presentedSize == Size)
             {
                 FramePresented.Set();
             }
+        }
+
+        if (hasChanged)
+        {
+            TitleBarChanged?.Invoke();
         }
     }
 

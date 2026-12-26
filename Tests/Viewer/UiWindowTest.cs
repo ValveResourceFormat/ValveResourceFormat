@@ -301,8 +301,6 @@ namespace Tests.Viewer
 
             var window = new UiWindow(Fonts, ui =>
             {
-                ui.TitleBar(40, new Rectangle(0, 0, 10, 10), new Rectangle(10, 0, 10, 10), new Rectangle(20, 0, 10, 10));
-
                 using (ui.Page(page))
                 using (ui.Row(wraps: true))
                 {
