@@ -161,7 +161,6 @@ public class PlayerMovement : IPlayerController
 
     private readonly GameFileLoader FileLoader;
     private FootstepSoundTable FootstepSounds = new();
-    private readonly List<Audio.SoundHandle> ActiveMovementSounds = [];
 
     /// <summary>
     /// Gets the view punch from landings and weapon fire, as (pitch, yaw) degrees. This is additive on top
@@ -471,8 +470,6 @@ public class PlayerMovement : IPlayerController
         EyePosition = Position + Vector3.UnitZ * BlendedEyeHeight;
         camera.Location = EyePosition;
         camera.Roll = float.DegreesToRadians(Effects.LandingRollDegrees);
-
-        UpdateMovementSounds();
     }
 
     /// <summary>
@@ -735,32 +732,14 @@ public class PlayerMovement : IPlayerController
     {
         // Convert from hull center to feet position; the sound event applies its own position offset
         var feetPosition = position - new Vector3(0, 0, halfExtents.Z);
-        var handle = Sound.Play(soundEventName, feetPosition, volume: volume);
 
-        if (handle.IsValid)
+        if (Input.EntitySystem?.Player is { } player)
         {
-            ActiveMovementSounds.Add(handle);
+            Sound.Play(soundEventName, player, volume);
         }
-    }
-
-    /// <summary>
-    /// Tracks the player's position for our movement sounds ("use_entity_position_if_local_player" in the sound
-    /// event data). Left at their emit position they would fall behind at run speed and get louder while receding,
-    /// since the footstep distance-volume curve peaks at ~116 units.
-    /// </summary>
-    private void UpdateMovementSounds()
-    {
-        for (var i = ActiveMovementSounds.Count - 1; i >= 0; i--)
+        else
         {
-            var handle = ActiveMovementSounds[i];
-
-            if (!handle.Playing)
-            {
-                ActiveMovementSounds.RemoveAt(i);
-                continue;
-            }
-
-            handle.Position = Position;
+            Sound.Play(soundEventName, feetPosition, volume: volume);
         }
     }
 

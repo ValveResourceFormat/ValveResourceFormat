@@ -154,7 +154,7 @@ public partial class FuncMoveLinear : BaseToggle
         if (soundStop != null && currentSound != soundStop)
         {
             currentSound = soundStop;
-            stopSound = Sound.Play(soundStop, WorldOrigin);
+            stopSound = Sound.Play(soundStop, this);
         }
     }
 
@@ -281,7 +281,7 @@ public partial class FuncMoveLinear : BaseToggle
             else
             {
                 currentSound = soundStart;
-                startSound = Sound.Play(soundStart, WorldOrigin);
+                startSound = Sound.Play(soundStart, this);
             }
         }
 

@@ -38,6 +38,9 @@ public abstract partial class BaseEntity
     /// <summary>Gets the world transform the entity is drawn at, interpolated between ticks.</summary>
     public Matrix4x4 Transform { get; private set; } = Matrix4x4.Identity;
 
+    /// <summary>Gets where the sounds of this entity come from.</summary>
+    public virtual Vector3 SoundOrigin => Transform.Translation;
+
     /// <summary>
     /// Gets the world transform at the current tick, without <see cref="EntityScale"/>, for anything the
     /// scale must not stretch, such as collision.
