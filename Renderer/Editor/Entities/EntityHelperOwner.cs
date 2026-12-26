@@ -120,11 +120,16 @@ internal sealed class EntityHelperOwner : IHelperOwner
             ? FindInLump(found => found.GetStringProperty(PathIdKey) == pathId && found.ContainsKey(PathIndexKey) && found.GetInt32Property(PathIndexKey) == index)
             : null;
 
-    // Ids are only unique within the lump of a map or of one of its prefabs
+    // Ids are only unique within the lump of a map or of one of its prefabs, so an entity without a lump finds nothing
     private EntityHelperOwner? FindInLump(Func<EntityLump.Entity, bool> predicate)
     {
+        if (entity.Data?.ParentLump is not { } lump)
+        {
+            return null;
+        }
+
         var found = entity.EntitySystem.Entities.FirstOrDefault(other => !other.IsRemoved && other.Scene == entity.Scene
-            && other.Data is { } data && data.ParentLump == entity.Data?.ParentLump && predicate(data));
+            && other.Data is { } data && data.ParentLump == lump && predicate(data));
 
         return found != null ? visuals.GetEntity(found) : null;
     }

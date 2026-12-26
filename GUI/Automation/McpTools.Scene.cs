@@ -421,7 +421,7 @@ internal sealed partial class McpTools
         Input = connection.InputName,
         Parameter = string.IsNullOrEmpty(connection.OverrideParam) ? null : connection.OverrideParam,
         Delay = connection.Delay == 0f ? (float?)null : connection.Delay,
-        TimesToFire = connection.TimesToFire < 0 ? (int?)null : connection.TimesToFire,
+        TimesToFire = connection.TimesToFire <= 0 ? (int?)null : connection.TimesToFire,
     };
 
     /// <summary>A node of the viewer's scenes by an id from <see cref="NodeIds"/>. Call between frames.</summary>

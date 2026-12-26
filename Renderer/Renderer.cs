@@ -415,7 +415,7 @@ public class Renderer : ISceneHost
         ViewmodelCamera = new Camera();
         SkyCamera = new Camera();
         Scene = new Scene(rendererContext) { Settings = Settings };
-        EntitySystem = new EntitySystem(rendererContext);
+        EntitySystem = new EntitySystem(rendererContext, Scene);
         EntitySystem.SpawnGroupManager.Host = this;
         depthPyramid = new DepthPyramid(rendererContext);
         screenSpaceAo = new ScreenSpaceAo(rendererContext);

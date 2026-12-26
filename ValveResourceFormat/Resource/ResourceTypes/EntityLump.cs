@@ -25,10 +25,45 @@ namespace ValveResourceFormat.ResourceTypes
             /// Gets the entity connections (outputs that fire inputs on other entities, part of the entity I/O system).
             /// </summary>
             public List<Connection>? Connections { get; internal set; }
+
             /// <summary>
-            /// Gets the parent entity lump that contains this entity.
+            /// Connects an output of this entity to an input.
             /// </summary>
-            public required EntityLump ParentLump { get; init; }
+            /// <param name="outputName">The output of this entity that fires the connection.</param>
+            /// <param name="targetName">The entities to fire the input on, by targetname or classname, or a name such as <c>!self</c>.</param>
+            /// <param name="inputName">The input to fire.</param>
+            /// <param name="overrideParam">The parameter to pass instead of the one from the output, or empty to pass that one.</param>
+            /// <param name="delay">The delay in seconds before the input fires.</param>
+            /// <param name="timesToFire">The number of times the connection may fire, or -1 for infinite.</param>
+            /// <returns>The connection added.</returns>
+            public Connection AddConnection(string outputName, string targetName, string inputName, string overrideParam = "", float delay = 0f, int timesToFire = -1)
+            {
+                ArgumentException.ThrowIfNullOrEmpty(outputName);
+                ArgumentException.ThrowIfNullOrEmpty(targetName);
+                ArgumentException.ThrowIfNullOrEmpty(inputName);
+                ArgumentNullException.ThrowIfNull(overrideParam);
+
+                var connection = new Connection
+                {
+                    SourceEntity = this,
+                    OutputName = outputName,
+                    TargetName = targetName,
+                    InputName = inputName,
+                    OverrideParam = overrideParam,
+                    Delay = delay,
+                    TimesToFire = timesToFire,
+                    TargetType = EntityIOTargetType.EntityNameOrClassName,
+                };
+
+                (Connections ??= []).Add(connection);
+
+                return connection;
+            }
+
+            /// <summary>
+            /// Gets the entity lump this entity was read from, or <see langword="null"/> when it was not read from one.
+            /// </summary>
+            public EntityLump? ParentLump { get; init; }
 
             /// <summary>
             /// Gets the target name of the entity.
@@ -192,7 +227,7 @@ namespace ValveResourceFormat.ResourceTypes
             /// <summary>
             /// Finds all connections in the parent lump that target this entity by its targetname.
             /// </summary>
-            /// <param name="entities">List of world entities to look for connections for, defaults to the current lump.</param>
+            /// <param name="entities">List of world entities to look for connections for, defaults to the parent lump. An entity without one has no connections to search then.</param>
             /// <returns>A list of input connections targeting this entity.</returns>
             public List<Connection> GetInputConnections(List<Entity>? entities)
             {
@@ -203,7 +238,7 @@ namespace ValveResourceFormat.ResourceTypes
 
                 var inputConnections = new List<Connection>();
 
-                foreach (var sourceEntity in entities ?? ParentLump.GetEntities())
+                foreach (var sourceEntity in entities ?? ParentLump?.GetEntities() ?? [])
                 {
                     if (sourceEntity.Connections == null)
                     {
@@ -248,7 +283,7 @@ namespace ValveResourceFormat.ResourceTypes
             /// </summary>
             public required float Delay { get; init; }
             /// <summary>
-            /// Gets the number of times this connection may fire, or -1 for infinite (m_nTimesToFire).
+            /// Gets the number of times this connection may fire, or -1 for infinite (m_nTimesToFire). We treat 0 as infinite too.
             /// </summary>
             public required int TimesToFire { get; init; }
             /// <summary>
