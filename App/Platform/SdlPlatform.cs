@@ -247,6 +247,8 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
 
     public void HideWindow(PlatformWindow window) => Queue.Post(_ => ThrowOnError(SDL_HideWindow((SDL_Window*)window.Handle)), null);
 
+    public void SetWindowTitle(PlatformWindow window, string title) => Queue.Post(_ => ThrowOnError(SDL_SetWindowTitle((SDL_Window*)window.Handle, title)), null);
+
     public Task<PlatformWindow> CreateContextWindow() => Queue.Run(() => CreateHiddenWindow(ContextWindowTitle));
 
     public void DestroyWindow(PlatformWindow window) => Queue.Post(_ =>

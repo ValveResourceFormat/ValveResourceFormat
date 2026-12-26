@@ -32,7 +32,16 @@ internal class Control : Node
     public virtual string? Value => null;
 
     /// <summary>Whether the control takes the pointer.</summary>
-    public bool IsInteractive => Role is Role.Button or Role.TextField;
+    public bool IsInteractive => Role is Role.Button or Role.TextField or Role.TabList or Role.Tab;
+
+    /// <summary>Whether the control is the selected one of several, such as a tab.</summary>
+    public bool IsSelected { get; set; }
+
+    /// <summary>Position among several, such as the tabs of a bar, from 1 on. 0 for a single control.</summary>
+    public int Position { get; set; }
+
+    /// <summary>Number of controls that <see cref="Position"/> counts, or 0 for a single control.</summary>
+    public int Total { get; set; }
 
     /// <summary>Whether Tab and automation can move the focus to the control.</summary>
     public virtual bool TakesFocus => IsInteractive;
@@ -40,8 +49,8 @@ internal class Control : Node
     /// <summary>Whether a mouse press moves the focus to the control.</summary>
     public virtual bool TakesFocusOnPress => TakesFocus;
 
-    /// <summary>Whether a click with the right mouse button counts like one with the left button.</summary>
-    public virtual bool TakesRightButton => false;
+    /// <summary>Whether the control reacts to a press of a mouse button.</summary>
+    public virtual bool TakesButton(MouseButton button) => button == MouseButton.Left;
 
     /// <summary>Whether the control has the focus, also while the window is inactive.</summary>
     public bool IsFocused { get; set; }
@@ -80,6 +89,13 @@ internal class Control : Node
     /// <param name="width">Largest width in pixels, or <see cref="int.MaxValue"/> without a limit.</param>
     public virtual Measurement Measure(int width) => default;
 
+    /// <summary>
+    /// Slides the content of a control with <see cref="LayoutStyle.SlidesX"/>.
+    /// Called once <see cref="Place"/> and the widths of all children are known.
+    /// </summary>
+    /// <param name="contentWidth">Width of all children in pixels, gaps and padding included.</param>
+    public virtual ContentSlide Slide(int contentWidth) => new(0, Place.Width);
+
     /// <summary>Paints the control at <see cref="Place"/>, before the controls inside.</summary>
     public virtual void Draw(Painter painter)
     {
@@ -91,6 +107,22 @@ internal class Control : Node
     /// </summary>
     /// <returns>Whether the control used the input, which then has no other effect.</returns>
     public virtual bool OnInput(Ui ui, in InputEvent input) => false;
+
+    /// <summary>Calls <see cref="OnInput"/>. An error goes to <see cref="Page"/>, and counts as an unused input.</summary>
+    public bool Send(Ui ui, in InputEvent input)
+    {
+        try
+        {
+            return OnInput(ui, input);
+        }
+        catch (Exception e) when (Page!.TryHandle(e))
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Handles the release of a mouse button on the same control as the press.</summary>
+    public virtual void OnClick(in InputEvent input) => IsClicked = true;
 
     /// <summary>Handles an action other than <see cref="ControlAction.Focus"/>, with the same result as the input of a user.</summary>
     /// <param name="ui">Builder of the window.</param>

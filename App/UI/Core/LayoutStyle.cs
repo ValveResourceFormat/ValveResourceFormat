@@ -21,6 +21,9 @@ internal readonly record struct LayoutStyle
     /// <summary>Whether children that are too wide are clipped instead of shrunk.</summary>
     public bool ClipsX { get; init; }
 
+    /// <summary>Whether children shrink first, and <see cref="Control.Slide"/> moves what still doesn't fit. Only for a control with <see cref="Arrangement.Row"/>.</summary>
+    public bool SlidesX { get; init; }
+
     /// <summary>Whether children that are too high are clipped instead of shrunk.</summary>
     public bool ClipsY { get; init; }
 

@@ -82,6 +82,11 @@ namespace Tests.Viewer
             Calls.Enqueue(nameof(SwapBuffers));
         }
 
+        /// <summary>Title of the window after the last change, or null.</summary>
+        public string? WindowTitle { get; private set; }
+
+        public void SetWindowTitle(PlatformWindow window, string title) => WindowTitle = title;
+
         public void SetPointerShape(PointerShape shape) => PointerShape = shape;
 
         public void SetTextInput(PlatformWindow window, Rectangle? caret)

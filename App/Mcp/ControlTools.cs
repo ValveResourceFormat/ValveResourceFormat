@@ -12,7 +12,7 @@ namespace Source2Viewer.Mcp;
 /// <summary>Tools that find and operate any control of the window.</summary>
 internal sealed class ControlTools(ControlFinder finder)
 {
-    [Tool("List the controls of the whole window in reading order. 'bounds' is [x, y, width, height] in pixels of the window.")]
+    [Tool("List the controls of the whole window in reading order. 'bounds' is [x, y, width, height] in pixels of the window. 'position' of a tab counts from 1 to 'total' in its bar.")]
     private async Task<object> FindControls(
         [Description("Whole name, ignoring case. A control in a named row has the name of the row in front.")] string? name = null,
         [Description("Title of the group around the control, or 'none' for controls outside of all groups.")] string? group = null,
@@ -50,7 +50,7 @@ internal sealed class ControlTools(ControlFinder finder)
     [Tool("Operate one control of the window as a user would, and return its state after the next frame. The reply is empty when the control is gone by then. For a later result, call find_controls with 'wait'.")]
     private async Task<object> UseControl(
         [Description("Name from find_controls, ignoring case.")] string name,
-        [Description("'press' a button, 'set' or 'submit' the text of a textbox, or 'focus' a control.")] ControlAction action,
+        [Description("'press' a button, 'set' or 'submit' the text of a textbox, 'select' or 'close' a tab, or 'focus' a control.")] ControlAction action,
         [Description("Group from find_controls, or 'none'. Only needed when two controls share a name.")] string? group = null,
         [Description("Kind from find_controls. Only needed when two controls share a name and a group.")] Role? kind = null,
         [Description("Index in the reply of find_controls for the same name, group and kind. Only needed when several controls share all three.")][Range(0, int.MaxValue)] int? index = null,
@@ -70,13 +70,13 @@ internal sealed class ControlTools(ControlFinder finder)
         // Replies leave out an empty string, but the empty text of a field is a value
         Value = (object?)control.Value,
 
-        Disabled = Flag(!control.IsEnabled),
-        Hidden = Flag(control.IsHidden),
-        Focused = Flag(control.IsFocused),
+        Disabled = McpJson.Flag(!control.IsEnabled),
+        Hidden = McpJson.Flag(control.IsHidden),
+        Focused = McpJson.Flag(control.IsFocused),
+        Selected = McpJson.Flag(control.IsSelected),
+        Position = control.Total > 0 ? control.Position : (int?)null,
+        Total = control.Total > 0 ? control.Total : (int?)null,
         Bounds = control.IsHidden ? null : new[] { control.Bounds.X, control.Bounds.Y, control.Bounds.Width, control.Bounds.Height },
     };
-
-    /// <summary>An optional flag, left out of a reply rather than written as false.</summary>
-    private static bool? Flag(bool value) => value ? true : null;
 }
 #endif

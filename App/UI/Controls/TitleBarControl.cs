@@ -33,14 +33,14 @@ public static class TitleBarControl
 
         public override bool TakesFocus => false;
 
-        public override bool TakesRightButton => true;
+        public override bool TakesButton(MouseButton button) => button is MouseButton.Left or MouseButton.Right;
 
         public override PointerShape PointerShape => PointerShape.Arrow;
 
         public override void Draw(Painter painter)
         {
             painter.TitleBar = painter.TitleBar with { Logo = Place };
-            painter.Icon(Place, Icon!, Theme.Current.Contrast);
+            painter.Icon(Place, Icon!);
         }
     }
 

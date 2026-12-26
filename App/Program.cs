@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Threading.Tasks;
 using Source2Viewer.Configuration;
 using Source2Viewer.Files;
+using Source2Viewer.FileTypes;
 using Source2Viewer.Main;
 using Source2Viewer.Platform;
 using Source2Viewer.Shell;
@@ -55,20 +56,23 @@ internal static class Program
             FailWithoutOpenGL(platform, error);
         }
 
-        var platformWindow = platform.CreateMainWindow(Automation.WindowTitlePrefix + "Source 2 Viewer", new Size(765, 464), new Size(347, 380), Automation.IsEnabled);
+        var platformWindow = platform.CreateMainWindow(AppWindow.FormatTitle(null), new Size(765, 464), new Size(347, 380), Automation.IsEnabled);
 
-        var app = new App(platform);
+        var app = new App(platform, ViewerFactory.CreateAndLoadAsync);
         var window = new AppWindow(app, platformWindow);
-        var page = new MainPage(app, window);
-        window.BuildContent = page.Build;
+        window.BuildContent = new MainPage(app, window).Build;
         app.Windows.Add(window);
 
         var uiThread = new UiThread(app);
 #if DEBUG
-        page.BuildPage = Gallery.Build;
-        app.UiQueue.Post(_ => ColorView.Open(app, window), null);
+        if (GalleryView.TakeSwitch(ref args))
+        {
+            app.UiQueue.Post(_ => GalleryView.Open(app), null);
+        }
+
         StartAutomationServer(app, uiThread);
 #endif
+        app.UiQueue.Post(_ => app.OpenCommandLineArgFiles(args), null);
         uiThread.Start();
         platform.RunLoop();
 

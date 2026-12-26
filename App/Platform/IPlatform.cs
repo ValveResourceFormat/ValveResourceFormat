@@ -17,6 +17,9 @@ internal interface IPlatform
 
     void HideWindow(PlatformWindow window);
 
+    /// <summary>Changes the title of the window and the taskbar button.</summary>
+    void SetWindowTitle(PlatformWindow window, string title);
+
     /// <summary>Ends the event loop of the main thread, after all calls posted earlier.</summary>
     void Quit();
 

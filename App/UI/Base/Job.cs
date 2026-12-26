@@ -50,7 +50,7 @@ public sealed class Job
     public CancellationToken Token => CanCancel ? Stopping.Token : CancellationToken.None;
 
     /// <summary>Task that ends when the method of the job has ended, and never fails.</summary>
-    internal Task Ended { get; set; } = Task.CompletedTask;
+    public Task Ended { get; internal set; } = Task.CompletedTask;
 
     private bool MustStop => CanCancel && (IsCancelRequested || IsDropRequested);
 

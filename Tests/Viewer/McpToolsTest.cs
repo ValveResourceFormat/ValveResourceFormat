@@ -11,6 +11,8 @@ using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using SkiaSharp;
+using Source2Viewer.Files;
+using Source2Viewer.Main;
 using Source2Viewer.Mcp;
 using Source2Viewer.UI.Base;
 
@@ -122,6 +124,43 @@ namespace Tests.Viewer
             await Assert.That(log).StartsWith("{\"cursor\":");
             await Assert.That(isWaiting).IsTrue();
             await Assert.That(await waiting).IsEqualTo("""{"closing":true}""");
+        }
+
+        [Test]
+        public async Task StatusListsTheTabsWithIdsThatNeverComeBack()
+        {
+            using var app = new TestMcpApp();
+            using var reading = new ManualResetEventSlim();
+
+            Tab Add(string title, Func<Tab, Job, Task<View>> open)
+            {
+                var tab = new Tab(app.App, title, title, AppIcons.ForExtension(""), open);
+                app.App.ActiveTabs.Add(tab);
+                return tab;
+            }
+
+            var first = await app.App.UiQueue.Run(() => Add("first", static (tab, _) => Task.FromResult<View>(new TestView(tab))));
+            await app.App.UiQueue.Run(first.Load).Unwrap();
+            await app.App.UiQueue.Run(() => Add("slow", async (tab, job) =>
+            {
+                await job.Run(() => reading.Wait(TimeSpan.FromSeconds(10)));
+                return new TestView(tab);
+            }));
+
+            var before = JsonNode.Parse(await app.Call("get_status"))!["tabs"]!.AsArray();
+            await app.App.UiQueue.Run(() =>
+            {
+                app.App.ActiveTabs.Close(first);
+                return Add("first", static (tab, _) => Task.FromResult<View>(new TestView(tab)));
+            });
+            var after = JsonNode.Parse(await app.Call("get_status"))!["tabs"]!.AsArray();
+            reading.Set();
+
+            var firstId = (int)before[0]!["tab"]!;
+            await Assert.That(before[0]!.ToJsonString()).IsEqualTo($$"""{"tab":{{firstId}},"title":"first"}""");
+            await Assert.That(before[1]!.ToJsonString()).IsEqualTo($$"""{"tab":{{firstId + 1}},"title":"slow","active":true,"loading":true}""");
+            await Assert.That((int)after[0]!["tab"]!).IsEqualTo(firstId + 1);
+            await Assert.That((int)after[1]!["tab"]!).IsEqualTo(firstId + 2);
         }
 
         [Test]

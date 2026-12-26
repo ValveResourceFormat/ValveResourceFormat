@@ -1,10 +1,17 @@
 using System.Diagnostics;
 using System.Drawing;
 using System.Threading;
+using System.Threading.Tasks;
 using Source2Viewer.Drawing;
+using Source2Viewer.Files;
+using Source2Viewer.FileTypes;
 using Source2Viewer.Main;
 using Source2Viewer.Platform;
 using Source2Viewer.Shell;
+using Source2Viewer.UI.Base;
+using Source2Viewer.UI.Controls;
+using Source2Viewer.UI.Core;
+using ValvePak;
 
 namespace Tests.Viewer
 {
@@ -20,20 +27,17 @@ namespace Tests.Viewer
 
         public UiThread UiThread { get; }
 
-        /// <summary>Content of the window after <see cref="ShowMainPage"/>.</summary>
-        public MainPage MainPage { get; }
-
         /// <summary>Mouse and keyboard of <see cref="Window"/>.</summary>
         public TestInput Input { get; }
 
         /// <param name="platform">Platform that records the calls.</param>
         /// <param name="size">Size of the window in pixels.</param>
-        public TestApp(IPlatform platform, Size size)
+        /// <param name="loadViewer">Method that loads files, or null for the one of the app.</param>
+        public TestApp(IPlatform platform, Size size, Func<VrfGuiContext, PackageEntry?, Task<IViewer>>? loadViewer = null)
         {
             Window.RequestFrame(size, 1);
-            App = new App(platform);
+            App = new App(platform, loadViewer ?? ViewerFactory.CreateAndLoadAsync);
             App.Windows.Add(new AppWindow(App, Window));
-            MainPage = new MainPage(App, App.Windows[0]);
             UiThread = new UiThread(App);
             Input = new TestInput(Window);
         }
@@ -65,9 +69,53 @@ namespace Tests.Viewer
         /// <summary>Shows the content of the main window, and waits for the icons.</summary>
         public void ShowMainPage()
         {
-            App.Windows[0].BuildContent = MainPage.Build;
+            App.Windows[0].BuildContent = new MainPage(App, App.Windows[0]).Build;
             RunFrame();
             RunUntilIconsShow();
+        }
+
+        /// <summary>Shows the pictures of all viewers in the window beside each other, below an empty title bar.</summary>
+        public void ShowPictures()
+        {
+            App.Windows[0].BuildContent = ui =>
+            {
+                ui.TitleBar().Dispose();
+
+                using (ui.Row())
+                {
+                    foreach (var pictures in App.Windows[0].Pictures)
+                    {
+                        using (ui.Item(pictures))
+                        {
+                            ui.Viewport("Viewer", pictures);
+                        }
+                    }
+                }
+            };
+            RunFrame();
+        }
+
+        /// <summary>Opens a tab that is ready at once, and runs a frame.</summary>
+        /// <param name="title">Title of the tab.</param>
+        /// <param name="build">Callback that builds the content, or null for none.</param>
+        /// <param name="tabs">Tabs that get the new one, or null for the active ones.</param>
+        public Tab OpenTab(string title, Action<Ui>? build = null, TabList? tabs = null)
+        {
+            var tab = CreateTab(title, (tab, _) => Task.FromResult<View>(new TestView(tab, build)));
+            (tabs ?? App.ActiveTabs).Add(tab);
+            Load(tab);
+            return tab;
+        }
+
+        public Tab CreateTab(string title, Func<Tab, Job, Task<View>> open) => new(App, title, title, AppIcons.ForExtension("txt"), open);
+
+        /// <summary>Loads a tab, and runs frames until the load has ended and the content shows.</summary>
+        public void Load(Tab tab)
+        {
+            Task? loaded = null;
+            App.UiQueue.Post(_ => loaded = tab.Load(), null);
+            RunUntil(() => loaded is { IsCompleted: true });
+            RunFrame();
         }
 
         /// <summary>Runs frames until the last one shows all icons.</summary>

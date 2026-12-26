@@ -23,10 +23,10 @@ internal sealed class GlyphCache(JobOwner jobs)
     /// <summary>Whether a glyph found no room in its atlas.</summary>
     private bool LacksRoom;
 
-    /// <summary>Atlas of the glyphs and icons that take the color of the text.</summary>
+    /// <summary>Atlas of the glyphs and marks that take the color of the text.</summary>
     public GlyphAtlas CoverageAtlas { get; } = new();
 
-    /// <summary>Atlas of the images with colors of their own, such as emoji.</summary>
+    /// <summary>Atlas of the images with colors of their own, such as icons and emoji.</summary>
     public GlyphAtlas ColorAtlas { get; } = new();
 
     /// <summary>Number that changes when glyphs have moved, which outdates every <see cref="Drawing.DrawList"/>.</summary>

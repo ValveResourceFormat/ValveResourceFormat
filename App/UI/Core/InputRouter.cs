@@ -13,9 +13,6 @@ internal sealed class InputRouter(Ui ui, Focus focus)
     /// <summary>Interactive controls of the last shown build, in drawing order.</summary>
     private readonly List<Control> Shown = [];
 
-    /// <summary>Pointer position in pixels of the window, or null while the pointer is elsewhere.</summary>
-    private Point? Pointer;
-
     /// <summary>Control that <see cref="HeldButton"/> presses, or null.</summary>
     private Control? Captured
     {
@@ -56,25 +53,25 @@ internal sealed class InputRouter(Ui ui, Focus focus)
         switch (input.Kind)
         {
             case InputKind.PointerMoved:
-                Pointer = input.Position;
+                ui.Pointer = input.Position;
                 control = Send(Captured, input);
                 return true;
 
             case InputKind.PointerLeft:
-                Pointer = null;
+                ui.Pointer = null;
                 return true;
 
             case InputKind.ButtonPressed:
-                Pointer = input.Position;
+                ui.Pointer = input.Position;
                 focus.IsKeyboardUsed = false;
                 return Press(input, out control);
 
             case InputKind.ButtonReleased:
-                Pointer = input.Position;
+                ui.Pointer = input.Position;
 
                 if (input.Button == HeldButton)
                 {
-                    control = Release();
+                    control = Release(input);
                 }
 
                 return true;
@@ -116,7 +113,7 @@ internal sealed class InputRouter(Ui ui, Focus focus)
 
     /// <summary>Passes an input to a control.</summary>
     /// <returns>The control when the input was used, or null.</returns>
-    private Control? Send(Control? control, in InputEvent input) => control != null && control.OnInput(ui, input) ? control : null;
+    private Control? Send(Control? control, in InputEvent input) => control != null && control.Send(ui, input) ? control : null;
 
     /// <inheritdoc cref="Handle"/>
     private bool Press(in InputEvent input, out Control? control)
@@ -133,7 +130,7 @@ internal sealed class InputRouter(Ui ui, Focus focus)
         HeldButton = input.Button;
         PressedOn = pressed;
 
-        if (pressed == null || !ui.CanTakeInput(pressed) || !TakesButton(pressed, input.Button))
+        if (pressed == null || !ui.CanTakeInput(pressed) || !pressed.TakesButton(input.Button))
         {
             return true;
         }
@@ -159,13 +156,10 @@ internal sealed class InputRouter(Ui ui, Focus focus)
             focus.Set(pressed);
         }
 
-        pressed.OnInput(ui, input with { IsDoubleClick = isDoubleClick });
+        pressed.Send(ui, input with { IsDoubleClick = isDoubleClick });
         control = pressed;
         return true;
     }
-
-    private static bool TakesButton(Control control, MouseButton button)
-        => button == MouseButton.Left || (button == MouseButton.Right && control.TakesRightButton);
 
     /// <summary>Whether two presses are close enough in time and place.</summary>
     private bool IsDoubleClick(in InputEvent first, in InputEvent second)
@@ -179,7 +173,7 @@ internal sealed class InputRouter(Ui ui, Focus focus)
             && second.Position.Y >= area.Top && second.Position.Y <= area.Bottom;
     }
 
-    private Control? Release()
+    private Control? Release(in InputEvent input)
     {
         var control = Captured;
         EndPress();
@@ -189,7 +183,7 @@ internal sealed class InputRouter(Ui ui, Focus focus)
             return null;
         }
 
-        control.IsClicked = true;
+        control.OnClick(input);
         return control;
     }
 
@@ -200,13 +194,13 @@ internal sealed class InputRouter(Ui ui, Focus focus)
         Captured = null;
     }
 
-    /// <summary>Offers the key to the control with the focus, before Space and Tab have their usual effect.</summary>
+    /// <summary>Offers the key to the focused control, then to the shortcuts. Space and Tab have their usual effect after that.</summary>
     /// <inheritdoc cref="Handle"/>
     private bool PressKey(in InputEvent input, out Control? control)
     {
         control = Send(focus.Control, input);
 
-        if (control != null)
+        if (control != null || ui.PressShortcut(input))
         {
             return true;
         }
@@ -302,7 +296,7 @@ internal sealed class InputRouter(Ui ui, Focus focus)
     /// <summary>Finds the topmost control under the pointer, also a disabled one.</summary>
     private Control? FindUnderPointer()
     {
-        if (Pointer is not { } position)
+        if (ui.Pointer is not { } position)
         {
             return null;
         }

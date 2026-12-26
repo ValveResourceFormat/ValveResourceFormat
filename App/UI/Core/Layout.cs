@@ -44,9 +44,10 @@ internal sealed class Layout
             Control = control,
             Arrangement = style.Arrangement,
             IsLabel = style.IsLabel,
+            Slides = style.SlidesX,
             Gap = Scale.ToPixels(style.Gap),
             Parent = Container,
-            Horizontal = new LayoutAxis(style.Width, style.Padding.Left, style.Padding.Right, style.AlignX, style.ClipsX, Scale),
+            Horizontal = new LayoutAxis(style.Width, style.Padding.Left, style.Padding.Right, style.AlignX, style.ClipsX || style.SlidesX, Scale),
             Vertical = new LayoutAxis(style.Height, style.Padding.Top, style.Padding.Bottom, style.AlignY, style.ClipsY, Scale),
         });
 
@@ -233,13 +234,26 @@ internal sealed class Layout
     {
         if (isHorizontal)
         {
-            var measured = element.Control?.Measure(int.MaxValue) ?? default;
+            var measured = Measure(element.Control, int.MaxValue);
             element.Horizontal.SetContent(measured.Width, measured.SmallestWidth, measured.Width);
         }
         else
         {
-            var measured = element.Control?.Measure(element.Horizontal.InnerSize) ?? default;
+            var measured = Measure(element.Control, element.Horizontal.InnerSize);
             element.Vertical.SetContent(measured.Height, measured.Height, measured.Height);
+        }
+    }
+
+    /// <summary>Measures the content of a control. Without a control or after an error, the size is empty.</summary>
+    private static Measurement Measure(Control? control, int width)
+    {
+        try
+        {
+            return control?.Measure(width) ?? default;
+        }
+        catch (Exception e) when (control!.Page!.TryHandle(e))
+        {
+            return default;
         }
     }
 
@@ -296,7 +310,7 @@ internal sealed class Layout
                 {
                     Grow(elements, first, end, freeSpace, isHorizontal);
                 }
-                else if (!axis.Clips)
+                else if (!axis.Clips || (parent.Slides && isHorizontal))
                 {
                     Shrink(elements, first, end, -freeSpace, isHorizontal);
                 }
@@ -493,6 +507,17 @@ internal sealed class Layout
         ref var across = ref GetAxis(elements, index, !parent.IsRow);
 
         var clip = GetClipOfChildren(in parent);
+        var start = along.Position + along.PaddingStart;
+
+        if (parent.Slides)
+        {
+            var contentWidth = GetSum(elements, parent.FirstChild, 0, parent.Gap, isHorizontal: true).Size + along.Padding;
+            var slide = parent.Control!.Slide(contentWidth);
+
+            start -= slide.Offset;
+            clip.Intersect(clip with { X = along.Position, Width = slide.VisibleWidth });
+        }
+
         var linePosition = across.Position + across.PaddingStart;
         var first = parent.FirstChild;
 
@@ -503,7 +528,7 @@ internal sealed class Layout
                 ? GetMaximum(elements, first, end, isHorizontal: false).Size
                 : across.InnerSize;
             var freeSpace = along.InnerSize - GetSum(elements, first, end, parent.Gap, parent.IsRow).Size;
-            var position = along.Position + along.PaddingStart + GetOffset(along.Alignment, freeSpace);
+            var position = start + GetOffset(along.Alignment, freeSpace);
 
             for (var child = first; child != end; child = elements[child].NextSibling)
             {

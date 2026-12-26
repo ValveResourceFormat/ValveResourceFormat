@@ -2,14 +2,14 @@ using System.Threading;
 
 namespace Source2Viewer.UI.Core;
 
-/// <summary>Keyboard focus of a <see cref="UiWindow"/>. Moves by a mouse press, by Tab, and by <see cref="Page.FocusMain"/>.</summary>
+/// <summary>Keyboard focus of a <see cref="UiWindow"/>. Moves by a mouse press, by Tab, and by a request of a <see cref="Page"/>.</summary>
 /// <param name="ui">Builder of the window, with the controls of the last build.</param>
 internal sealed class Focus(Ui ui)
 {
     /// <summary>Last result of <see cref="GetNextNumber"/>. Shared by all windows, because a page can move to another window.</summary>
     private static long LastNumber;
 
-    /// <summary>Number of the last focus move. Older requests of <see cref="Page.FocusMain"/> are cancelled.</summary>
+    /// <summary>Number of the last focus move. Every <see cref="Page.FocusRequest"/> with a lower number is cancelled.</summary>
     private long LastMove;
 
     /// <summary>
@@ -37,7 +37,7 @@ internal sealed class Focus(Ui ui)
     /// <summary>Gets a number for a focus move or request, higher than all before.</summary>
     public static long GetNextNumber() => Interlocked.Increment(ref LastNumber);
 
-    /// <summary>Moves the focus to a control, and cancels the pending requests of <see cref="Page.FocusMain"/>. Call <see cref="Lose"/> first.</summary>
+    /// <summary>Moves the focus to a control, and cancels the pending requests of all pages. Call <see cref="Lose"/> first.</summary>
     public void Set(Control control)
     {
         LastMove = GetNextNumber();
@@ -48,6 +48,7 @@ internal sealed class Focus(Ui ui)
     {
         Control = control;
         Control.IsFocused = true;
+        Control.Page!.LastFocused = control;
         Start = control;
     }
 
@@ -64,14 +65,43 @@ internal sealed class Focus(Ui ui)
         control.IsFocused = false;
         IsSpaceHeld = false;
 
-        return control.OnInput(ui, new InputEvent { Kind = InputKind.FocusLost }) ? control : null;
+        return control.Send(ui, new InputEvent { Kind = InputKind.FocusLost }) ? control : null;
     }
 
-    /// <summary>Takes the focus from a removed, disabled or hidden control. Then gives the focus to the page with the newest request.</summary>
+    /// <summary>Finds the control for <see cref="Page.FocusRequest"/>, or null while the page has none.</summary>
+    private Control? FindTarget(Page page)
+    {
+        if (page.WantsLastFocused && CanFocus(page.LastFocused))
+        {
+            return page.LastFocused;
+        }
+
+        if (page.Main != null || !page.WantsLastFocused)
+        {
+            return CanFocus(page.Main) ? page.Main : null;
+        }
+
+        foreach (var node in ui.Nodes)
+        {
+            if (node is Control control && control.Page == page && CanFocus(control))
+            {
+                return control;
+            }
+        }
+
+        return null;
+    }
+
+    private bool CanFocus(Control? control) => control is { TakesFocus: true } && ui.CanTakeInput(control);
+
+    /// <summary>
+    /// Takes the focus from a control that was removed, disabled or hidden, or that takes no focus any more.
+    /// Then gives the focus to the page with the newest request.
+    /// </summary>
     /// <returns>Control with a result for the next build, or null when done. Call again after that build.</returns>
     public Control? Update()
     {
-        if (Control != null && !ui.CanTakeInput(Control) && Lose() is { } removed)
+        if (Control != null && !CanFocus(Control) && Lose() is { } removed)
         {
             if (!ui.IsBuilt(removed.Page!.Root))
             {
@@ -89,9 +119,9 @@ internal sealed class Focus(Ui ui)
 
         foreach (var page in ui.Pages)
         {
-            if (page.FocusRequest > LastMove && page.Main != null && ui.CanTakeInput(page.Main))
+            if (page.FocusRequest > LastMove && FindTarget(page) is { } target)
             {
-                var isMove = page.Main != Control;
+                var isMove = target != Control;
 
                 if (isMove && Lose() is { } previous)
                 {
@@ -103,11 +133,13 @@ internal sealed class Focus(Ui ui)
 
                 if (isMove)
                 {
-                    SetControl(page.Main);
+                    var isReturn = page.WantsLastFocused && target == page.LastFocused;
+                    SetControl(target);
 
-                    if (page.Main.OnInput(ui, new InputEvent { Kind = InputKind.FocusGained }))
+                    // A text field that gets the focus back keeps the caret
+                    if (!isReturn && target.Send(ui, new InputEvent { Kind = InputKind.FocusGained }))
                     {
-                        return page.Main;
+                        return target;
                     }
                 }
             }
@@ -130,10 +162,10 @@ internal sealed class Focus(Ui ui)
         {
             index = (index + step) % nodes.Length;
 
-            if (nodes[index] is Control { TakesFocus: true } control && ui.CanTakeInput(control))
+            if (nodes[index] is Control control && CanFocus(control))
             {
                 Set(control);
-                control.OnInput(ui, new InputEvent { Kind = InputKind.FocusGained });
+                control.Send(ui, new InputEvent { Kind = InputKind.FocusGained });
                 break;
             }
         }

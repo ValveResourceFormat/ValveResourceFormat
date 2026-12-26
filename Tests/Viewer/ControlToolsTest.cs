@@ -2,6 +2,8 @@
 using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
+using Source2Viewer.Files;
+using Source2Viewer.Main;
 using Source2Viewer.Mcp;
 using Source2Viewer.UI.Controls;
 using Source2Viewer.UI.Core;
@@ -72,6 +74,21 @@ namespace Tests.Viewer
             await Assert.That(field).StartsWith("""{"kind":"textbox","name":"File name","group":"World","value":"","focused":true,"bounds":[""");
             await Assert.That(hidden).IsEqualTo("""[{"kind":"button","name":"Stop","group":"World","hidden":true}]""");
             await Assert.That(nothing).IsEqualTo("[]");
+        }
+
+        [Test]
+        public async Task TabsHaveAPositionInTheirBar()
+        {
+            Tab[] tabs = [CreateTab("a"), CreateTab("b"), CreateTab("c")];
+            await App.App.OnUi(() => App.App.Windows[0].BuildContent = ui => ui.TabBar("Tabs", tabs, tabs[1]), default);
+
+            var second = await App.Call("find_controls", new() { ["name"] = "b" });
+            var third = await App.Call("find_controls", new() { ["name"] = "c" });
+
+            await Assert.That(second).StartsWith("""[{"kind":"tab","name":"b","selected":true,"position":2,"total":3,"bounds":[""");
+            await Assert.That(third).StartsWith("""[{"kind":"tab","name":"c","position":3,"total":3,"bounds":[""");
+
+            Tab CreateTab(string title) => new(App.App, title, title, AppIcons.ForExtension("txt"), static (_, _) => throw new InvalidOperationException());
         }
 
         [Test]

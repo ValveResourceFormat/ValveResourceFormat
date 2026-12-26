@@ -24,6 +24,9 @@ internal static class McpJson
         TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { SkipEmpty } },
     };
 
+    /// <summary>Gets an optional flag, which a reply leaves out instead of false.</summary>
+    public static bool? Flag(bool value) => value ? true : null;
+
     private static void SkipEmpty(JsonTypeInfo info)
     {
         foreach (var property in info.Properties)

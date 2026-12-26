@@ -34,6 +34,9 @@ public sealed class Theme
         DisabledButtonText = Color.FromArgb(136, 136, 136),
 
         Placeholder = Color.FromArgb(150, 150, 150),
+
+        SelectedTabCloseButton = Color.FromArgb(68, 79, 102),
+        HoveredTabCloseButton = Color.FromArgb(0, 95, 223),
     };
 
     public static Theme Light { get; } = new()
@@ -63,6 +66,9 @@ public sealed class Theme
         DisabledButtonText = Color.FromArgb(76, 76, 76),
 
         Placeholder = Color.FromArgb(109, 109, 109),
+
+        SelectedTabCloseButton = Color.FromArgb(156, 156, 156),
+        HoveredTabCloseButton = Color.FromArgb(6, 118, 255),
     };
 
     // Declared after Light, because static members are initialized in this order
@@ -129,6 +135,12 @@ public sealed class Theme
 
     /// <summary>Text in an empty field.</summary>
     public required Color Placeholder { get; init; }
+
+    /// <summary>Circle behind a close button under the pointer, on the selected tab.</summary>
+    public required Color SelectedTabCloseButton { get; init; }
+
+    /// <summary>Circle behind a close button under the pointer, on any other tab.</summary>
+    public required Color HoveredTabCloseButton { get; init; }
 
     /// <summary>Space around and between the controls of a page, in pixels at 100% scale.</summary>
     internal const int Spacing = 8;

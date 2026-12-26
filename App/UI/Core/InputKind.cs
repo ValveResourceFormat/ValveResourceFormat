@@ -27,7 +27,7 @@ public enum InputKind
     /// <summary>Another window became active. Releases of held keys don't arrive any more.</summary>
     WindowDeactivated,
 
-    /// <summary>A control got the focus without a mouse press. Only controls get this input.</summary>
+    /// <summary>A control got the focus without a mouse press, and not back by <see cref="Page.FocusLast"/>. Only controls get this input.</summary>
     FocusGained,
 
     /// <summary>A control lost the focus, or the window became inactive. Only controls get this input.</summary>

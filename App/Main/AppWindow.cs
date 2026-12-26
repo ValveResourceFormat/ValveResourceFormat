@@ -1,4 +1,5 @@
 using System.Drawing;
+using Source2Viewer.Configuration;
 using Source2Viewer.Drawing;
 using Source2Viewer.Platform;
 using Source2Viewer.UI.Core;
@@ -13,6 +14,9 @@ internal sealed class AppWindow
     /// <summary>Inputs of the current frame, in a list that every frame uses again.</summary>
     private readonly List<InputEvent> Inputs = [];
 
+    /// <summary>Last title passed to <see cref="IPlatform.SetWindowTitle"/>.</summary>
+    private string SentTitle;
+
     /// <summary>Last shape passed to <see cref="IPlatform.SetPointerShape"/>.</summary>
     private PointerShape PointerShape;
 
@@ -26,15 +30,22 @@ internal sealed class AppWindow
     /// <summary>Callback that builds the content of the window, or null for none.</summary>
     public Action<Ui>? BuildContent { get; set; }
 
+    /// <summary>Title of the window and the taskbar button, from <see cref="FormatTitle"/>.</summary>
+    public string Title { get; set; }
+
     /// <summary>Whether the window is maximized, as of the last <see cref="Update"/>.</summary>
     public bool IsMaximized { get; private set; }
 
     /// <summary>Pictures of the viewers in this window, from left to right.</summary>
     public List<ViewerPictures> Pictures { get; } = [];
 
+    /// <param name="app">App that contains the window.</param>
+    /// <param name="window">Native window, with the title of an empty window.</param>
     public AppWindow(App app, PlatformWindow window)
     {
         App = app;
+        Title = FormatTitle(null);
+        SentTitle = Title;
         PlatformWindow = window;
         Content = new UiWindow(app.Fonts, ui => BuildContent?.Invoke(ui), () => app.UiQueue.RunPending());
         window.FrameNeeded = app.UiQueue.Wake;
@@ -44,6 +55,15 @@ internal sealed class AppWindow
             app.UiQueue.Post(_ => app.Close(), null);
             return app.UiQueue.Run(static () => true);
         };
+    }
+
+    /// <summary>Gets the title for a window.</summary>
+    /// <param name="path">Path or name of the content, or null for none.</param>
+    public static string FormatTitle(string? path)
+    {
+        var title = path == null ? "Source 2 Viewer" : $"Source 2 Viewer - {path}";
+
+        return Automation.WindowTitlePrefix + title;
     }
 
     /// <summary>
@@ -102,9 +122,15 @@ internal sealed class AppWindow
         }
     }
 
-    /// <summary>Sends the pointer, the caret and copied text to the platform when they changed.</summary>
+    /// <summary>Sends the title, the pointer, the caret and copied text to the platform when they changed.</summary>
     private void UpdatePlatform()
     {
+        if (Title != SentTitle)
+        {
+            SentTitle = Title;
+            App.Platform.SetWindowTitle(PlatformWindow, Title);
+        }
+
         if (Content.PointerShape != PointerShape)
         {
             PointerShape = Content.PointerShape;

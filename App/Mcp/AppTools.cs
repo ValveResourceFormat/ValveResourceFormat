@@ -23,14 +23,17 @@ internal sealed class AppTools(App app)
 
     private readonly long StartedAt = Stopwatch.GetTimestamp();
 
-    [Tool("Return the viewer status. 'last_error' would have shown a dialog. Answers while another call runs. 'ui_busy' is there when the UI thread is busy.", Concurrent = true)]
+    private readonly IdRegistry<Tab> TabIds = new();
+
+    [Tool("Return the viewer status and the open tabs. 'last_error' would have shown a dialog. Answers while another call runs. 'ui_busy' replaces the tabs when the UI thread is busy.", Concurrent = true)]
     private async Task<object> GetStatus(CancellationToken cancellationToken = default)
     {
         string? busy = null;
+        List<object>? tabs = null;
 
         try
         {
-            await app.OnUi(static () => true, cancellationToken, StatusTimeout).ConfigureAwait(false);
+            tabs = await app.OnUi(() => app.Pane.AllTabs.Select(DescribeTab).ToList(), cancellationToken, StatusTimeout).ConfigureAwait(false);
         }
         catch (ToolException e)
         {
@@ -45,8 +48,17 @@ internal sealed class AppTools(App app)
             Errors = ReportedErrors.Count > 0 ? ReportedErrors.Count : (int?)null,
             LastError = ReportedErrors.Latest,
             UiBusy = busy,
+            Tabs = tabs,
         };
     }
+
+    private object DescribeTab(Tab tab) => new
+    {
+        Tab = TabIds.IdOf(tab),
+        tab.Title,
+        Active = McpJson.Flag(tab == app.ActiveTab),
+        Loading = McpJson.Flag(tab.State == TabState.Loading),
+    };
 
     [Tool("Close the viewer. Do this before a rebuild, because a running viewer locks the build output.")]
     private object Quit()

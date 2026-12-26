@@ -1,7 +1,5 @@
 using System.Diagnostics;
-using System.Linq;
 using System.Threading;
-using System.Threading.Tasks;
 using SkiaSharp;
 using Source2Viewer.Drawing;
 using Source2Viewer.Main;
@@ -17,8 +15,8 @@ internal sealed class UiThread
     /// <summary>Longest last wait while pacing. A shorter last wait ends less exactly.</summary>
     private static readonly TimeSpan LastPaceStep = TimeSpan.FromMilliseconds(4);
 
-    /// <summary>Longest wait for the viewers when the app closes, because a slow load may not stop.</summary>
-    private static readonly TimeSpan ViewerTimeout = TimeSpan.FromSeconds(2);
+    /// <summary>Longest wait for the tabs and viewers when the app closes, because a slow load may not stop.</summary>
+    private static readonly TimeSpan ClosingTimeout = TimeSpan.FromSeconds(2);
 
     private readonly App App;
     private readonly Thread Thread;
@@ -26,8 +24,8 @@ internal sealed class UiThread
     /// <summary>Start time of the last frame.</summary>
     private TimeSpan LastFrame;
 
-    /// <summary>Whether all viewers ended within <see cref="ViewerTimeout"/>.</summary>
-    private bool HaveViewersEnded;
+    /// <summary>Whether all tabs and viewers closed within <see cref="ClosingTimeout"/>.</summary>
+    private bool HaveViewsClosed;
 
     /// <summary>Monotonic time since an arbitrary fixed point.</summary>
     private static TimeSpan Now => Stopwatch.GetElapsedTime(0);
@@ -54,11 +52,11 @@ internal sealed class UiThread
     public void Start() => Thread.Start();
 
     /// <summary>Waits until the app was closed and the UI thread has ended.</summary>
-    /// <returns>False when a stuck viewer still uses a window and OpenGL context.</returns>
+    /// <returns>False when a stuck viewer may still use a window and OpenGL context.</returns>
     public bool Join()
     {
         Thread.Join();
-        return HaveViewersEnded;
+        return HaveViewsClosed;
     }
 
     private void Run()
@@ -75,11 +73,11 @@ internal sealed class UiThread
             RunFrame(Now);
         }
 
-        HaveViewersEnded = EndViewers();
+        HaveViewsClosed = CloseViews();
         App.UiQueue.Close();
 
         // Dispose would delete the pictures too, and a stuck viewer may still fill one
-        if (HaveViewersEnded)
+        if (HaveViewsClosed)
         {
             Renderer.Dispose();
         }
@@ -87,13 +85,25 @@ internal sealed class UiThread
         App.Platform.Quit();
     }
 
-    /// <summary>Closes all viewers, and deletes the pictures once every viewer has ended.</summary>
-    /// <returns>False when a viewer did not end in time.</returns>
-    private bool EndViewers()
+    /// <summary>Closes all tabs and viewers, and deletes the pictures once every viewer has ended.</summary>
+    /// <returns>False when something did not close in time.</returns>
+    private bool CloseViews()
     {
-        if (!Task.WaitAll([.. App.Viewers.Select(static viewer => viewer.CloseAsync())], ViewerTimeout))
+        var started = Now;
+        var closing = App.CloseViewsAsync();
+
+        while (!closing.IsCompleted)
         {
-            return false;
+            var rest = ClosingTimeout - (Now - started);
+
+            if (rest <= TimeSpan.Zero)
+            {
+                return false;
+            }
+
+            // Run the code behind the awaits of the closing tabs
+            App.UiQueue.Sleep(TimeSpan.FromMilliseconds(Math.Ceiling(rest.TotalMilliseconds)));
+            App.UiQueue.RunPending();
         }
 
         foreach (var window in App.Windows)
@@ -193,6 +203,7 @@ internal sealed class UiThread
             App.OnFirstFrame();
         }
 
+        App.OnFrameEnded();
         FrameEnded?.Invoke();
     }
 }

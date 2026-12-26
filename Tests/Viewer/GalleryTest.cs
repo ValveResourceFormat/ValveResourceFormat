@@ -1,5 +1,6 @@
 #if DEBUG
 using System.Drawing;
+using System.Threading.Tasks;
 using Source2Viewer.Shell;
 using Source2Viewer.UI.Core;
 using Source2Viewer.UI.Text;
@@ -8,6 +9,18 @@ namespace Tests.Viewer
 {
     public class GalleryTest
     {
+        [Test]
+        public async Task SwitchIsTakenOutOfTheArguments()
+        {
+            string[] args = ["a.txt", "--gallery", "b.txt"];
+            var isFirst = GalleryView.TakeSwitch(ref args);
+            var isSecond = GalleryView.TakeSwitch(ref args);
+
+            await Assert.That(isFirst).IsTrue();
+            await Assert.That(isSecond).IsFalse();
+            await Assert.That(string.Join(' ', args)).IsEqualTo("a.txt b.txt");
+        }
+
         [Test]
         public void RepeatedFrameAllocatesNothing()
         {

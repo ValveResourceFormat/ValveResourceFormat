@@ -25,6 +25,15 @@ public sealed class ControlEntry
 
     public bool IsFocused { get; }
 
+    /// <inheritdoc cref="Control.IsSelected"/>
+    public bool IsSelected { get; }
+
+    /// <inheritdoc cref="Control.Position"/>
+    public int Position { get; }
+
+    /// <inheritdoc cref="Control.Total"/>
+    public int Total { get; }
+
     /// <summary>Place in pixels of the window. Outdated for a hidden control.</summary>
     public Rectangle Bounds { get; }
 
@@ -38,6 +47,9 @@ public sealed class ControlEntry
         IsEnabled = control.IsEnabled;
         IsHidden = control.IsHidden;
         IsFocused = control.IsFocused;
+        IsSelected = control.IsSelected;
+        Position = control.Position;
+        Total = control.Total;
         Bounds = control.Place;
     }
 

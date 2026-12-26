@@ -23,15 +23,7 @@ public static class ButtonControl
             var theme = Theme.Current;
             var textColor = Look.State == ControlState.Disabled ? theme.DisabledButtonText : theme.Contrast;
 
-            var fill = Look.State switch
-            {
-                ControlState.Hovered => theme.HoverAccent,
-                ControlState.Pressed => theme.Accent,
-                ControlState.Disabled => theme.DisabledButton,
-                _ => theme.Border,
-            };
-
-            var content = painter.Frame(Place, fill, Look);
+            var content = painter.ButtonFrame(Place, Look);
             painter.CenteredText(content, Text!, FontSize, textColor);
         }
     }

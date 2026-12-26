@@ -215,6 +215,33 @@ namespace Tests.Viewer
         }
 
         [Test]
+        [Arguments(false, "New")]
+        [Arguments(true, "Beside Beside")]
+        public async Task ReplacedPagePassesOnTheRequestForTheFocus(bool goesElsewhere, string clicks)
+        {
+            var page = new Page();
+
+            Show(ui =>
+            {
+                AddButton(ui, "Beside");
+                ui.BuildPage(page);
+            });
+
+            Change(page.FocusLast);
+
+            if (goesElsewhere)
+            {
+                Input.Click(Buttons["Beside"]);
+                RunFrame();
+            }
+
+            Change(() => page = page.Replace(ui => AddButton(ui, "New")));
+            Input.Type(SDL_Keycode.SDLK_RETURN);
+            RunFrame();
+            await AssertClicks(clicks);
+        }
+
+        [Test]
         public async Task NewestRequestForTheFocusWins()
         {
             var first = new Page();

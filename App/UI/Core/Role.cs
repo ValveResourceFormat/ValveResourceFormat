@@ -15,4 +15,10 @@ public enum Role
 
     [JsonStringEnumMemberName("textbox")]
     TextField,
+
+    /// <summary>Bar with several <see cref="Tab"/> controls.</summary>
+    [JsonStringEnumMemberName("tablist")]
+    TabList,
+
+    Tab,
 }

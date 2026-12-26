@@ -65,15 +65,14 @@ namespace Tests.Viewer
         }
 
         [Test]
-        public async Task TabReachesOnlyDiscordAndTheLogoLeavesTheFocus()
+        public async Task TabGoesFromDiscordToTheTabsAndIntoTheContent()
         {
-            TestApp.MainPage.BuildPage = static ui => ui.Button("Page");
-            TestApp.App.UiQueue.Post(static _ => { }, null);
-            TestApp.RunFrame();
+            TestApp.OpenTab("First", static ui => ui.Button("Page"));
+            Input.Click(Find("System menu"));
 
             var focused = new List<string>();
 
-            for (var i = 0; i < 3; i++)
+            for (var i = 0; i < 4; i++)
             {
                 Input.Type(SDL_Keycode.SDLK_TAB);
                 TestApp.RunFrame();
@@ -86,7 +85,7 @@ namespace Tests.Viewer
             TestApp.RunFrame();
             focused.Add(GetFocused());
 
-            await Assert.That(string.Join(' ', focused)).IsEqualTo("Discord Page Discord Page");
+            await Assert.That(string.Join(' ', focused)).IsEqualTo("Discord Tabs Page Discord Page");
         }
 
         [Test]
@@ -103,7 +102,7 @@ namespace Tests.Viewer
             }, null);
             TestApp.RunFrame();
 
-            await Assert.That(JoinNames(entries)).IsEqualTo("Title bar, System menu, Discord, Minimize, Maximize, Close");
+            await Assert.That(JoinNames(entries)).IsEqualTo("Title bar, System menu, Discord, Minimize, Maximize, Close, Tabs");
             await Assert.That(JoinNames(pressed)).IsEqualTo("System menu, Discord");
             await Assert.That(JoinNames(focused)).IsEqualTo("Discord");
 
@@ -173,10 +172,8 @@ namespace Tests.Viewer
             var logoPlace = Find("System menu").Place;
             var discordPlace = Find("Discord").Place;
             var icons = Content.DrawList.Rects.ToArray();
-            var logoIcon = icons.Single(static rect => rect.Texture == TextureKind.ColorGlyph).Place;
-
-            // The other image in the atlas of one color is the cross of the close button
-            var discordIcon = icons.First(static rect => rect.Texture == TextureKind.Glyph).Place;
+            var logoIcon = icons.First(static rect => rect.Texture == TextureKind.ColorGlyph).Place;
+            var discordIcon = icons.Last(static rect => rect.Texture == TextureKind.ColorGlyph).Place;
 
             await Assert.That(logoIcon).IsEqualTo(new Vector4(logoPlace.Left, logoPlace.Top, logoPlace.Left + logo, logoPlace.Top + logo));
             await Assert.That(discordIcon.Z - discordIcon.X).IsEqualTo(discord);
@@ -230,28 +227,6 @@ namespace Tests.Viewer
             await Assert.That(focused.Count).IsEqualTo(1);
             await Assert.That(focused[0].LineWidth).IsEqualTo(1);
             await Assert.That(focused[0].Place).IsEqualTo(new Vector4(place.Left, place.Top, place.Right, place.Bottom));
-        }
-
-        // All tests share the theme
-        [Test]
-        [NotInParallel]
-        public async Task DiscordHasTheColorOfTheTheme()
-        {
-            var light = GetColor();
-            Theme.Current = Theme.Dark;
-            var dark = GetColor();
-            Theme.Current = Theme.Light;
-
-            await Assert.That(light).IsEqualTo(0xFF000000);
-            await Assert.That(dark).IsEqualTo(0xFFFFFFFF);
-
-            uint GetColor()
-            {
-                TestApp.App.UiQueue.Post(static _ => { }, null);
-                TestApp.RunFrame();
-                TestApp.RunUntilIconsShow();
-                return Content.DrawList.Rects.ToArray().First(static rect => rect.Texture == TextureKind.Glyph).TopLeftColor;
-            }
         }
 
         [Test]

@@ -18,10 +18,10 @@ public sealed class Fonts
     /// <summary>Number of cached texts above which <see cref="BeginBuild"/> removes old ones.</summary>
     private int TextLimit = CachedTexts;
 
-    /// <summary>Glyphs and icons that take the color of the text, with one byte per pixel.</summary>
+    /// <summary>Glyphs and marks that take the color of the text, with one byte per pixel.</summary>
     public GlyphAtlas CoverageAtlas => Glyphs.CoverageAtlas;
 
-    /// <summary>Images with colors of their own, such as emoji, as RGBA with premultiplied alpha.</summary>
+    /// <summary>Images with colors of their own, such as icons and emoji, as RGBA with premultiplied alpha.</summary>
     public GlyphAtlas ColorAtlas => Glyphs.ColorAtlas;
 
     /// <inheritdoc cref="GlyphCache.AtlasVersion"/>

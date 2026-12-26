@@ -352,9 +352,7 @@ namespace Tests.Viewer
 
             using (var window = ShowWindow())
             {
-                TestApp.MainPage.BuildPage = static ui => ui.Button("Page");
-                TestApp.App.UiQueue.Post(static _ => { }, null);
-                TestApp.RunFrame();
+                TestApp.OpenTab("First", static ui => ui.Button("Page"));
                 Input.Click(Find("Page"));
 
                 foreach (var name in ButtonNames)

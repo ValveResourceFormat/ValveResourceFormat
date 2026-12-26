@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -93,12 +94,17 @@ internal sealed class ControlFinder(App app, UiThread uiThread)
     /// <param name="role">Kind of the control, or null for any.</param>
     /// <param name="index">Index in the list from <see cref="Find"/>, or null when only one control fits.</param>
     /// <param name="cancellationToken">Token that ends the wait.</param>
-    /// <returns>New state of the control, or null when the action removed the control.</returns>
+    /// <returns>New state of the control, or null when the action removed the control. The task fails with the error of a tab that failed meanwhile.</returns>
     /// <exception cref="ArgumentException">No single control fits, a user could not reach the control, or the control does not support the action.</exception>
     public async Task<ControlEntry?> Use(string name, ControlAction action, string? value = null, string? group = null, Role? role = null, int? index = null, CancellationToken cancellationToken = default)
     {
+        Tab? tab = null;
+
         var used = await WaitFor(() =>
         {
+            // The content of a tab that has failed already only shows the error
+            tab = app.ActiveTab is { Error: null } ? app.ActiveTab : null;
+
             var control = FindReachable(name, group, role, index);
             ThrowIfInvalid(control, name, action, value);
 
@@ -116,6 +122,12 @@ internal sealed class ControlFinder(App app, UiThread uiThread)
         }, cancellationToken);
 
         var controls = await Find(cancellationToken: cancellationToken);
+
+        if (tab?.Error != null)
+        {
+            ExceptionDispatchInfo.Throw(tab.Error);
+        }
+
         return controls.Find(control => control.IsSameControl(used));
     }
 

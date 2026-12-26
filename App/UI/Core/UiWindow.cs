@@ -91,9 +91,17 @@ public sealed class UiWindow
 
             isHandled = Input.Handle(input, out var control);
 
+            IsOutdated |= HasFailedPage();
+
             if (control != null)
             {
+                // Before the input is handled, the control has only lost the focus
+                Ui.UsedControl = isHandled ? control : null;
                 ReturnResult(control, time);
+            }
+            else if (Ui.PressedShortcut != null)
+            {
+                ReturnShortcut(time);
             }
         }
         while (!isHandled);
@@ -154,6 +162,7 @@ public sealed class UiWindow
 
         if (isDone)
         {
+            Ui.UsedControl = control;
             ReturnResult(control, Ui.Time);
         }
 
@@ -187,7 +196,7 @@ public sealed class UiWindow
             }
 
             Focus.Set(control);
-            control.OnInput(Ui, new InputEvent { Kind = InputKind.FocusGained });
+            control.Send(Ui, new InputEvent { Kind = InputKind.FocusGained });
         }
 
         return true;
@@ -228,23 +237,41 @@ public sealed class UiWindow
 
         do
         {
-            LastPaintedBuild = Fonts.BeginBuild(LastPaintedBuild);
-            RunBuild(Page, time, LastPaintedBuild);
+            do
+            {
+                LastPaintedBuild = Fonts.BeginBuild(LastPaintedBuild);
+                Ui.Run(Page, new Scale(Scale), time, LastPaintedBuild);
+            }
+            while (HasFailedPage() || UpdateFocus(time));
+
             Ui.RemoveOldItems();
-        }
-        while (UpdateFocus(time));
-
-        IsOutdated = false;
-        Layout.Calculate(size);
-        Input.OnShown();
-        Paint(size);
-
-        if (Fonts.MakeRoom())
-        {
+            IsOutdated = false;
+            Layout.Calculate(size);
+            Input.OnShown();
             Paint(size);
+
+            if (Fonts.MakeRoom())
+            {
+                Paint(size);
+            }
         }
+        while (HasFailedPage());
 
         AtlasVersion = Fonts.AtlasVersion;
+    }
+
+    /// <summary>Whether an error interrupted a page since that page was built, so that the page has to show the error.</summary>
+    private bool HasFailedPage()
+    {
+        foreach (var page in Ui.Pages)
+        {
+            if (page.HasFailed)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Builds the content without input and without painting.</summary>
@@ -252,9 +279,9 @@ public sealed class UiWindow
     {
         do
         {
-            RunBuild(Page, time, Fonts.BeginUnpaintedBuild());
+            RunUnpainted(Page, time);
         }
-        while (UpdateFocus(time));
+        while (HasFailedPage() || UpdateFocus(time));
 
         IsOutdated = false;
     }
@@ -283,38 +310,49 @@ public sealed class UiWindow
 
         try
         {
-            RunBuild(builtPage, time, Fonts.BeginUnpaintedBuild());
+            RunUnpainted(builtPage, time);
         }
         finally
         {
             // Automation continues after an error in the view. The next build must not return the result again.
             control.ClearResult();
+            Ui.UsedControl = null;
             IsOutdated = true;
         }
 
         RunPosted?.Invoke();
     }
 
-    private void RunBuild(Page page, TimeSpan time, long build)
+    /// <summary>Builds the content with the pressed shortcut, and runs the work that the view has posted.</summary>
+    private void ReturnShortcut(TimeSpan time)
     {
-        var scale = new Scale(Scale);
+        RunUnpainted(Page, time);
+        Ui.PressedShortcut = null;
+        IsOutdated = true;
 
-        Layout.Begin(scale);
-        Ui.Begin(page, scale, time, build);
-        page.Build?.Invoke(Ui);
-        Ui.End();
+        RunPosted?.Invoke();
     }
+
+    private void RunUnpainted(Page page, TimeSpan time) => Ui.Run(page, new Scale(Scale), time, Fonts.BeginUnpaintedBuild());
 
     private void Paint(Size size)
     {
         Painter.Begin(size, new Scale(Scale));
         Painter.Box(new Rectangle(Point.Empty, size), Theme.Current.AppMiddle);
 
+        // A control can also show the look of the controls inside
         foreach (var node in Ui.Nodes)
         {
             if (node is Control { IsHidden: false } control)
             {
                 control.Look = control.FixedLook ?? new ControlLook(Input.GetState(control), Focus.HasRing(control));
+            }
+        }
+
+        foreach (var node in Ui.Nodes)
+        {
+            if (node is Control { IsHidden: false } control)
+            {
                 Painter.Draw(control);
             }
         }

@@ -315,7 +315,7 @@ namespace Tests.Viewer
         {
             using var app = new TestApp(Platform, new Size(765, 464));
             app.App.Windows[0].Pictures.Add(Pictures);
-            app.ShowMainPage();
+            app.ShowPictures();
 
             Size shown, minimized, restored;
             bool hasPicture, hasPictureWhileMinimized;
@@ -352,7 +352,7 @@ namespace Tests.Viewer
         {
             using var app = new TestApp(Platform, new Size(765, 464));
             app.App.Windows[0].Pictures.Add(Pictures);
-            app.ShowMainPage();
+            app.ShowPictures();
 
             Size withoutSpace, shownAgain;
             bool hasPictureWithoutSpace;
@@ -392,7 +392,7 @@ namespace Tests.Viewer
             var appWindow = app.App.Windows[0];
             var second = new ViewerPictures(Platform, new ThreadQueue(), new ThreadQueue());
             appWindow.Pictures.AddRange([Pictures, second]);
-            app.ShowMainPage();
+            app.ShowPictures();
 
             var places = new List<string>();
 
@@ -434,7 +434,7 @@ namespace Tests.Viewer
         {
             using var app = new TestApp(Platform, new Size(765, 464));
             app.App.Windows[0].Pictures.Add(Pictures);
-            app.ShowMainPage();
+            app.ShowPictures();
 
             var drawList = app.App.Windows[0].Content.DrawList;
             var draws = new List<TestOpenGL.RectDraw>();
@@ -479,7 +479,7 @@ namespace Tests.Viewer
         {
             using var app = new TestApp(Platform, new Size(765, 464));
             app.App.Windows[0].Pictures.Add(Pictures);
-            app.ShowMainPage();
+            app.ShowPictures();
 
             using var renderer = app.CreateRenderer();
             var frame = Framebuffer.Prepare("Test", 765, 412, 0, ImageFormat.RGBA8888, null);
@@ -551,7 +551,7 @@ namespace Tests.Viewer
 
             var first = AddViewer(app.App, OnDrawn);
             var second = AddViewer(app.App, OnDrawn);
-            app.ShowMainPage();
+            app.ShowPictures();
             app.UiThread.Start();
             await app.App.FirstFrame.WaitAsync(Timeout);
             first.Start();
@@ -615,7 +615,7 @@ namespace Tests.Viewer
             app.App.Viewers.Add(viewer);
             app.App.Windows[0].Pictures.Add(viewerPictures);
 
-            app.ShowMainPage();
+            app.ShowPictures();
             app.UiThread.Start();
             await app.App.FirstFrame.WaitAsync(Timeout);
             viewer.Start();

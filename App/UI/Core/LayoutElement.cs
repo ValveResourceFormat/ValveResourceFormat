@@ -12,6 +12,9 @@ internal struct LayoutElement
 
     public bool IsLabel { get; init; }
 
+    /// <inheritdoc cref="LayoutStyle.SlidesX"/>
+    public bool Slides { get; init; }
+
     /// <summary>Space between two children in pixels.</summary>
     public int Gap { get; init; }
 

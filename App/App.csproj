@@ -38,7 +38,8 @@
     <AdditionalFiles Include="BannedSymbols.txt" />
   </ItemGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Icons\*.svg" />
+    <EmbeddedResource Include="Icons\**\*.svg" />
+    <EmbeddedResource Include="Icons\AssetTypes\aliases.txt" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="UI\UI.csproj" />

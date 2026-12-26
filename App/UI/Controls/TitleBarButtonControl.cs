@@ -65,7 +65,7 @@ public static class TitleBarButtonControl
 
             painter.TitleBar = painter.TitleBar with { AppButton = Place };
             Fill(painter, theme.ControlBoxHighlight, theme.Contrast);
-            painter.Icon(GetMiddle(IconSize), Icon!, theme.Contrast);
+            painter.Icon(GetMiddle(IconSize), Icon!);
 
             if (Look.HasFocusRing)
             {

@@ -50,9 +50,18 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     {
         Clip = control.Clip;
 
-        if (IsVisible(control.Place))
+        if (!IsVisible(control.Place))
+        {
+            return;
+        }
+
+        try
         {
             control.Draw(this);
+        }
+        catch (Exception e) when (control.Page!.TryHandle(e))
+        {
+            // The window is built again without the control
         }
     }
 
@@ -71,6 +80,65 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     /// <param name="width">Width of the line.</param>
     /// <param name="radius">Radius of all four corners.</param>
     public void Border(Rectangle place, Color color, int width = 1, int radius = 0) => Add(place, color, radius, width);
+
+    /// <summary>Fills the shape of a selected tab, whose lower corners curve outwards beside the place.</summary>
+    /// <param name="place">Place of the tab in the window.</param>
+    /// <param name="color">Color of the shape.</param>
+    /// <param name="radius">Radius of all four corners.</param>
+    public void TabShape(Rectangle place, Color color, int radius)
+    {
+        var corner = Scale.ToPixels(radius);
+
+        if (IsVisible(place))
+        {
+            drawList.Add(CreateRect(place, color) with { Radii = new Vector4(corner, corner, 0, 0) });
+        }
+
+        AddOutwardCorners(place, color, corner, lineWidth: corner);
+    }
+
+    /// <summary>Draws a thin line along the inside of a <see cref="TabShape"/>.</summary>
+    /// <inheritdoc cref="TabShape"/>
+    public void TabBorder(Rectangle place, Color color, int radius)
+    {
+        var corner = Scale.ToPixels(radius);
+        var aboveCorners = Rectangle.FromLTRB(place.Left, place.Top, place.Right, place.Bottom - corner);
+
+        // The line at the lower edge of this rectangle is clipped
+        AddClipped(CreateRect(place, color) with { Radii = new Vector4(corner, corner, 0, 0), LineWidth = LineWidth }, aboveCorners);
+        AddOutwardCorners(place, color, corner, LineWidth);
+        Box(Rectangle.FromLTRB(place.Left - corner / 2, place.Bottom - LineWidth, place.Right + corner / 2, place.Bottom), color);
+    }
+
+    /// <summary>Draws the lower corners of a <see cref="TabShape"/>. Each corner is a quarter of a ring.</summary>
+    /// <param name="place">Place of the tab in the window.</param>
+    /// <param name="color">Color of the ring.</param>
+    /// <param name="corner">Inner radius of the ring in pixels.</param>
+    /// <param name="lineWidth">Width of the ring in pixels.</param>
+    private void AddOutwardCorners(Rectangle place, Color color, int corner, int lineWidth)
+    {
+        // Each part reaches into the tab by the width of the ring
+        var top = place.Bottom - corner;
+        var width = corner + lineWidth;
+
+        AddRing(new Point(place.Left - corner, top), new Rectangle(place.Left - corner, top, width, corner));
+        AddRing(new Point(place.Right + corner, top), new Rectangle(place.Right - lineWidth, top, width, corner));
+
+        void AddRing(Point center, Rectangle part)
+        {
+            var ring = new Rectangle(center.X - width, center.Y - width, width * 2, width * 2);
+            AddClipped(CreateRect(ring, color) with { Radii = new Vector4(width), LineWidth = lineWidth }, part);
+        }
+    }
+
+    /// <summary>Adds a rectangle that only shows inside of <paramref name="part"/>.</summary>
+    private void AddClipped(in DrawRect rect, Rectangle part)
+    {
+        if (IsVisible(part))
+        {
+            drawList.Add(rect with { Clip = ToEdges(Rectangle.Intersect(Clip, part)) });
+        }
+    }
 
     /// <summary>Draws the rounded frame that buttons and fields share.</summary>
     /// <param name="place">Place of the control in the window.</param>
@@ -105,6 +173,23 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
         var bottom = place.Bottom - Scale.ToPixels(padding.Bottom);
 
         return Rectangle.FromLTRB(left, top, right, bottom);
+    }
+
+    /// <summary>Draws the frame of a button, with the fill for the state.</summary>
+    /// <inheritdoc cref="Frame"/>
+    public Rectangle ButtonFrame(Rectangle place, ControlLook look)
+    {
+        var theme = Theme.Current;
+
+        var fill = look.State switch
+        {
+            ControlState.Hovered => theme.HoverAccent,
+            ControlState.Pressed => theme.Accent,
+            ControlState.Disabled => theme.DisabledButton,
+            _ => theme.Border,
+        };
+
+        return Frame(place, fill, look);
     }
 
     /// <summary>Adds the focus outline around a frame. The outline lies over the neighbours of the control.</summary>
@@ -191,10 +276,19 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
         Text(new Rectangle(left, top, width, height), text, fontSize, color);
     }
 
+    /// <summary>Whether a line fits into a width in pixels, or at least one letter in front of "...".</summary>
+    public bool ShowsLetter(ShapedText text, int fontSize, int width)
+    {
+        var line = text.GetLine(0, fontSize, int.MaxValue);
+        return line.Width <= width || text.GetFittingEnd(line, fontSize, width - GetDotsWidth(fontSize)) > line.FirstGlyph;
+    }
+
+    private int GetDotsWidth(int fontSize) => fonts.Shape("...").GetLine(0, fontSize, int.MaxValue).Width;
+
     /// <summary>Gets the width of a line in pixels after <see cref="DrawCutLine"/> has cut the line to a width.</summary>
     private int GetCutWidth(ShapedText text, TextLine line, int fontSize, int width)
     {
-        var dotsWidth = fonts.Shape("...").GetLine(0, fontSize, int.MaxValue).Width;
+        var dotsWidth = GetDotsWidth(fontSize);
         var end = text.GetFittingEnd(line, fontSize, width - dotsWidth);
 
         return Math.Min(text.GetWidth(line, end, fontSize) + dotsWidth, width);
@@ -247,12 +341,11 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     /// <summary>Draws an icon at the upper left corner of a square place. The place stays empty until the icon is rasterized.</summary>
     /// <param name="place">Place of the icon in the window.</param>
     /// <param name="icon">Icon to draw.</param>
-    /// <param name="color">Color of the text beside the icon, for an icon without colors of its own.</param>
-    public void Icon(Rectangle place, Icon icon, Color color)
+    public void Icon(Rectangle place, Icon icon)
     {
         var glyph = fonts.GetGlyph(new GlyphKey(icon.Picture, Id: 0, place.Width, Step: 0), isUrgent: false);
         LacksIcons |= glyph.Image == null;
-        DrawImage(glyph, place.Location, color);
+        DrawImage(glyph, place.Location, Color.White);
     }
 
     /// <summary>Draws two smooth lines between the opposite corners of a square place.</summary>
@@ -262,6 +355,13 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     public void Cross(Rectangle place, int lineWidth, Color color)
     {
         var glyph = fonts.GetGlyph(new GlyphKey(CrossSource.Instance, (ushort)lineWidth, place.Width, Step: 0), isUrgent: true);
+        DrawImage(glyph, place.Location, color);
+    }
+
+    /// <summary>Draws a triangle that points to the left or right, and fills the height of a square place.</summary>
+    public void Triangle(Rectangle place, bool pointsRight, Color color)
+    {
+        var glyph = fonts.GetGlyph(new GlyphKey(TriangleSource.Instance, (ushort)(pointsRight ? 1 : 0), place.Width, Step: 0), isUrgent: true);
         DrawImage(glyph, place.Location, color);
     }
 

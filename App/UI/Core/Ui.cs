@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -56,6 +57,15 @@ public sealed class Ui
     /// <summary>Look from <see cref="NextLooks"/>, or null.</summary>
     private ControlLook? FixedLook;
 
+    /// <summary>Shortcuts that the last build asked for, and whether a held key repeats them.</summary>
+    private readonly List<(Shortcut Shortcut, bool Repeats)> Shortcuts = [];
+
+    /// <summary>Shortcut that the user pressed, or null. Set only for the build that returns the result.</summary>
+    internal Shortcut? PressedShortcut { get; set; }
+
+    /// <summary>Control that took the last input or action, or null. Set only for the build that returns the result.</summary>
+    internal Control? UsedControl { get; set; }
+
     /// <summary>Time of the frame, for delays and animations. Only the difference between two times is meaningful.</summary>
     public TimeSpan Time { get; internal set; }
 
@@ -73,6 +83,9 @@ public sealed class Ui
     internal InputSettings InputSettings { get; set; }
 
     internal bool IsWindowActive { get; set; } = true;
+
+    /// <summary>Pointer position in pixels of the window, or null while the pointer is elsewhere.</summary>
+    internal Point? Pointer { get; set; }
 
     /// <summary>Last text passed to <see cref="Copy"/>, or null.</summary>
     internal string? CopiedText { get; set; }
@@ -95,7 +108,8 @@ public sealed class Ui
         Fonts = fonts;
     }
 
-    internal void Begin(Page page, Scale scale, TimeSpan time, long build)
+    /// <summary>Builds a page as the content of the window.</summary>
+    internal void Run(Page page, Scale scale, TimeSpan time, long build)
     {
         Build = build;
         Scale = scale;
@@ -108,15 +122,39 @@ public sealed class Ui
         IsHidden = false;
         GroupName = null;
         RowName = null;
+        ShownLayout.Begin(scale);
         HiddenLayout.Begin(scale);
         OpenScopes.Clear();
         BuiltNodes.Clear();
         BuiltPages.Clear();
+        Shortcuts.Clear();
         EnterPage(page);
+        RunPage(page);
     }
 
-    /// <summary>Checks that all scopes were closed.</summary>
-    internal void End() => ThrowIfOpen(0);
+    /// <summary>Calls the callback of the current page, and checks that all scopes were closed. An error that the page handles closes the open scopes.</summary>
+    private void RunPage(Page page)
+    {
+        var depth = OpenScopes.Count;
+        page.HasFailed = false;
+
+        try
+        {
+            page.Build?.Invoke(this);
+            ThrowIfOpen(depth);
+        }
+        catch (Exception e) when (page.TryHandle(e))
+        {
+            while (OpenScopes.Count > depth)
+            {
+                Close(OpenScopes.Count);
+            }
+
+            MaxWidth = null;
+            IsMainNext = false;
+            FixedLook = null;
+        }
+    }
 
     /// <summary>Removes the items that the build left out. Only for shown builds, because a view may return early after an input.</summary>
     internal void RemoveOldItems()
@@ -211,6 +249,70 @@ public sealed class Ui
         page.Root.Parent = Parent;
         EnterPage(page);
         return scope;
+    }
+
+    /// <summary>Builds a page with the callback of the page, which also gets the errors.</summary>
+    public void BuildPage(Page page, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    {
+        using (Page(page, file, line))
+        {
+            RunPage(page);
+        }
+    }
+
+    /// <summary>Whether a control of the page, or of a page inside, took the input or action that this build returns.</summary>
+    public bool IsUsed(Page page)
+    {
+        for (Node? node = UsedControl; node != null; node = node.Parent)
+        {
+            if (node == page.Root)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Asks for a key, wherever the focus is. The control with the focus gets the key first.
+    /// Each shortcut belongs to one place in the window.
+    /// </summary>
+    /// <param name="shortcut">Key with exactly these modifiers.</param>
+    /// <param name="repeats">Whether a held key counts again and again, for a shortcut that goes in steps.</param>
+    /// <returns>Whether the user pressed the key.</returns>
+    public bool Shortcut(Shortcut shortcut, bool repeats = false)
+    {
+        Shortcuts.Add((shortcut, repeats));
+        return shortcut == PressedShortcut;
+    }
+
+    /// <summary>Sets <see cref="PressedShortcut"/> when the last build asked for the key.</summary>
+    /// <returns>Whether the key belongs to a shortcut, and must have no other effect.</returns>
+    internal bool PressShortcut(in InputEvent input)
+    {
+        var pressed = new Shortcut(
+            input.Key,
+            Ctrl: (input.Modifiers & KeyModifiers.Ctrl) != 0,
+            Shift: (input.Modifiers & KeyModifiers.Shift) != 0,
+            Alt: (input.Modifiers & KeyModifiers.Alt) != 0);
+
+        foreach (var (shortcut, repeats) in Shortcuts)
+        {
+            if (shortcut != pressed)
+            {
+                continue;
+            }
+
+            if (repeats || !input.IsRepeat)
+            {
+                PressedShortcut = pressed;
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>Requests a frame at the given time, even when nothing else happens until then.</summary>

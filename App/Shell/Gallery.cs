@@ -5,7 +5,7 @@ using Source2Viewer.UI.Drawing;
 
 namespace Source2Viewer.Shell;
 
-/// <summary>Page with all shared controls in all states, to look at in debug builds.</summary>
+/// <summary>All shared controls in all states, to look at in debug builds.</summary>
 internal static class Gallery
 {
     private const string LongText = "Long text breaks after spaces, dashes-and-hyphens and slashes, as in materials/de_inferno/brick/inferno_brick_01.vmat_c, and 日本語の文章は、どの文字の後でも改行できます。";

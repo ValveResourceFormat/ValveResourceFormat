@@ -12,6 +12,12 @@ public enum ControlAction
     /// <summary>Submits the text of a field, like Enter.</summary>
     Submit,
 
+    /// <summary>Selects a tab.</summary>
+    Select,
+
+    /// <summary>Closes a tab.</summary>
+    Close,
+
     /// <summary>Moves the keyboard focus to the control.</summary>
     Focus,
 }

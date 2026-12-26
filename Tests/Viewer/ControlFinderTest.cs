@@ -52,6 +52,25 @@ namespace Tests.Viewer
         }
 
         [Test]
+        public async Task ActionThatBreaksATabFailsWithTheErrorOfTheTab()
+        {
+            TestApp.ShowMainPage();
+            TestApp.OpenTab("failing", static ui =>
+            {
+                if (ui.Button("Break"))
+                {
+                    throw new TimeZoneNotFoundException("broken");
+                }
+            });
+
+            await Assert.That(async () => await Finish(Controls.Use("Break", ControlAction.Press))).Throws<TimeZoneNotFoundException>();
+
+            // The tab that shows the error can still be closed
+            await Finish(Controls.Use("failing", ControlAction.Close));
+            await Assert.That(TestApp.App.ActiveTab).IsNull();
+        }
+
+        [Test]
         public async Task FillsAFieldPressesAButtonAndWaitsForTheResult()
         {
             var saved = string.Empty;
