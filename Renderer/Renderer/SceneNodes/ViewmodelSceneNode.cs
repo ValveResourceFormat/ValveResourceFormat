@@ -214,7 +214,7 @@ public class ViewmodelSceneNode : ModelSceneNode
     private static Rubikon.TraceResult? TraceKnifeSwing(UserInput input, Vector3 from, Vector3 forward, float range)
     {
         var to = from + forward * range;
-        var trace = TraceWorldAndEntities(input, from, to);
+        var trace = TraceWorldAndEntities(input, from, to, CollisionGroup.Decal);
 
         if (trace.Hit)
         {
@@ -229,7 +229,7 @@ public class ViewmodelSceneNode : ModelSceneNode
             var sweepTo = to - forward * radius;
             var halfExtents = new Vector3(radius);
 
-            var sweep = input.PhysicsWorld?.TraceAABB(from, sweepTo, halfExtents, string.Empty, computeContactPoint: true)
+            var sweep = input.PhysicsWorld?.TraceAABB(from, sweepTo, halfExtents, CollisionGroup.Everything, computeContactPoint: true)
                 ?? new Rubikon.TraceResult();
 
             input.EntitySystem?.TraceAABB(from, sweepTo, halfExtents, detectStartSolid: false, ref sweep);
@@ -261,7 +261,7 @@ public class ViewmodelSceneNode : ModelSceneNode
 
         // Swept hits carry no surface property, so find the struck surface with a ray toward the contact
         var direction = Vector3.Normalize(toContact);
-        var surface = TraceWorldAndEntities(input, from, contactPoint + direction * KnifeDecalTraceOvershoot);
+        var surface = TraceWorldAndEntities(input, from, contactPoint + direction * KnifeDecalTraceOvershoot, CollisionGroup.Decal);
 
         if (!surface.Hit)
         {
@@ -295,7 +295,7 @@ public class ViewmodelSceneNode : ModelSceneNode
             0f);
 
         var end = camera.Location + direction * BulletRange;
-        var trace = TraceWorldAndEntities(input, camera.Location, end);
+        var trace = TraceWorldAndEntities(input, camera.Location, end, CollisionGroup.Decal);
 
         if (trace.Hit)
         {
@@ -345,10 +345,10 @@ public class ViewmodelSceneNode : ModelSceneNode
     }
 
     // Brush and prop entities carry their own colliders, which move with them, so the world alone misses doors
-    internal static Rubikon.TraceResult TraceWorldAndEntities(UserInput input, Vector3 from, Vector3 to, string collisionName = Rubikon.DecalGeometry)
+    internal static Rubikon.TraceResult TraceWorldAndEntities(UserInput input, Vector3 from, Vector3 to, CollisionGroup group)
     {
-        var trace = input.PhysicsWorld?.TraceRay(from, to, collisionName) ?? new Rubikon.TraceResult();
-        input.EntitySystem?.TraceRay(from, to, collisionName, ref trace);
+        var trace = input.PhysicsWorld?.TraceRay(from, to, group) ?? new Rubikon.TraceResult();
+        input.EntitySystem?.TraceRay(from, to, group, ref trace);
 
         return trace;
     }
@@ -534,7 +534,6 @@ public class ViewmodelSceneNode : ModelSceneNode
             Layers = [FirstPersonModelLayer],
             Flags = ObjectTypeFlags.DisableVisCulling,
             RenderPasses = CustomRenderPasses.DepthOnly,
-            Parent = this,
         };
         thirdpersonBody.BoneMerge(Legs);
         Scene.Add(thirdpersonBody, true);
@@ -689,7 +688,9 @@ public class ViewmodelSceneNode : ModelSceneNode
         viewmodel.SelectedItemIndex = KnifeItemIndex;
 
         CacheSounds();
-        entitySystem.TempEntities.PrecacheImpacts(scene, RifleTracer, PistolTracer);
+        entitySystem.TempEntities.PrecacheImpacts(scene);
+        entitySystem.TempEntities.PrecacheParticleEffect(RifleTracer, scene);
+        entitySystem.TempEntities.PrecacheParticleEffect(PistolTracer, scene);
 
         viewmodel.Layers = [ViewmodelLayer];
         viewmodel.Flags |= ObjectTypeFlags.DisableVisCulling | ObjectTypeFlags.NoShadows;
@@ -1046,9 +1047,6 @@ public class ViewmodelSceneNode : ModelSceneNode
             }
 
             Legs.UpdateHierarchy(context);
-
-            thirdpersonBody.Transform = PlayerTransform;
-            thirdpersonBody.UpdateHierarchy(context);
             UpdateThirdpersonItems(context);
         }
 

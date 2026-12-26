@@ -73,26 +73,23 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         }
 
         /// <summary>
-        /// Bone merges this model onto another: from now on it stops animating itself and takes its pose
-        /// from <paramref name="parent"/> on every update, the way Source attaches one model to the
-        /// skeleton of another.
+        /// Attaches this model to <paramref name="parent"/> and copies the pose on every update, instead of animating.
         /// </summary>
         /// <remarks>
         /// <para>
-        /// Bones are matched by name. A bone the parent lacks keeps its bind offset from its own parent bone.
+        /// Bones are matched by name. Bones without a match keep the bind pose, relative to the parent bone.
         /// </para>
         /// <para>
-        /// The pose is taken as it stood before <paramref name="parent"/> hid any bones for the first
-        /// person view, so a model merged onto first person legs still has its upper body.
-        /// </para>
-        /// <para>
-        /// Update <paramref name="parent"/> before this node each frame, or the pose trails it by a frame.
+        /// Bones hidden for the first person view are still copied, so a model merged onto first person legs
+        /// has an upper body.
         /// </para>
         /// </remarks>
-        /// <param name="parent">The node whose pose this one takes.</param>
-        internal void BoneMerge(ModelSceneNode parent)
+        /// <param name="parent">The node to take the pose from, or <see langword="null"/> to clear it.</param>
+        /// <param name="localTransform">The transform relative to the parent, or <see langword="null"/> for none.</param>
+        public void BoneMerge(ModelSceneNode? parent, Matrix4x4? localTransform = null)
         {
-            AnimationController.SetBoneMergeParent(parent.AnimationController);
+            SetParent(parent, localTransform: localTransform ?? Matrix4x4.Identity);
+            AnimationController.SetBoneMergeParent(parent?.AnimationController);
 
             // A model with no animations of its own, such as clothing, is only skinned once it is merged
             SetupSkinning();

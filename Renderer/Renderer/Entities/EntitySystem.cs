@@ -675,7 +675,7 @@ public sealed class EntitySystem
     /// Traces a ray against every solid entity, narrowing <paramref name="result"/> to the nearest hit.
     /// </summary>
     /// <returns><see langword="true"/> when an entity produced the nearest hit.</returns>
-    public bool TraceRay(Vector3 from, Vector3 to, string collisionName, ref Rubikon.TraceResult result)
+    public bool TraceRay(Vector3 from, Vector3 to, CollisionGroup group, ref Rubikon.TraceResult result)
     {
         var hitEntity = false;
 
@@ -686,7 +686,7 @@ public sealed class EntitySystem
                 continue;
             }
 
-            var entityTrace = entity.Collider!.TraceRay(from, to, collisionName);
+            var entityTrace = entity.Collider!.TraceRay(from, to, group);
             entityTrace.HitEntity = entity;
 
             hitEntity |= result.MinimizeWith(entityTrace);
@@ -747,8 +747,8 @@ public sealed class EntitySystem
         // Not every water volume is tagged as water; some are plain untagged geometry
         static Rubikon.TraceResult TraceWater(EntityCollider collider, Vector3 from, Vector3 to)
         {
-            var trace = collider.TraceRay(from, to, Rubikon.WaterCollisionName);
-            trace.MinimizeWith(collider.TraceRay(from, to, Rubikon.DefaultGeometry));
+            var trace = collider.TraceRay(from, to, CollisionGroup.Water);
+            trace.MinimizeWith(collider.TraceRay(from, to, CollisionGroup.Default));
 
             return trace;
         }
@@ -810,7 +810,7 @@ public sealed class EntitySystem
     public BaseEntity? FindUseTarget(Vector3 from, Vector3 to)
     {
         // Seeded with the world, so a wall between the player and a button wins the trace
-        var nearest = PhysicsWorld.TraceRay(from, to, Rubikon.Cs2PlayerCollisionFilter);
+        var nearest = PhysicsWorld.TraceRay(from, to, CollisionGroup.Player);
         BaseEntity? target = null;
 
         foreach (var entity in entities)
@@ -823,7 +823,7 @@ public sealed class EntitySystem
                 continue;
             }
 
-            if (nearest.MinimizeWith(collider.TraceRay(from, to, Rubikon.Cs2PlayerCollisionFilter)))
+            if (nearest.MinimizeWith(collider.TraceRay(from, to, CollisionGroup.Player)))
             {
                 target = entity;
             }

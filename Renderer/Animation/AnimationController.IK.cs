@@ -23,10 +23,15 @@ namespace ValveResourceFormat.Renderer
         /// <summary>
         /// Bone merges this controller onto <paramref name="parent"/>, matching bones by name.
         /// </summary>
-        /// <param name="parent">The controller to take the pose from.</param>
-        internal void SetBoneMergeParent(AnimationController parent)
+        /// <param name="parent">The controller to take the pose from, or <see langword="null"/> to clear it.</param>
+        internal void SetBoneMergeParent(AnimationController? parent)
         {
             BoneMergeParent = parent;
+
+            if (parent == null)
+            {
+                return;
+            }
 
             var bones = Skeleton.Bones;
             var parentBones = parent.Skeleton.Bones;

@@ -114,16 +114,16 @@ public sealed class EntityCollider
     /// <summary>Traces a ray against this shape, for point queries such as the player's reach test.</summary>
     /// <param name="from">Ray start in world space.</param>
     /// <param name="to">Ray end in world space.</param>
-    /// <param name="collisionName">Collision interaction name used to filter shapes.</param>
+    /// <param name="group">What to collide with.</param>
     /// <returns>The hit, in world space.</returns>
-    public Rubikon.TraceResult TraceRay(Vector3 from, Vector3 to, string collisionName)
+    public Rubikon.TraceResult TraceRay(Vector3 from, Vector3 to, CollisionGroup group)
     {
         if (IsEmpty || !MightHit(from, to, Vector3.Zero))
         {
             return new Rubikon.TraceResult();
         }
 
-        var result = Shape.TraceRay(Vector3.Transform(from, inverseTransform), Vector3.Transform(to, inverseTransform), collisionName);
+        var result = Shape.TraceRay(Vector3.Transform(from, inverseTransform), Vector3.Transform(to, inverseTransform), group);
 
         if (!result.Hit)
         {
