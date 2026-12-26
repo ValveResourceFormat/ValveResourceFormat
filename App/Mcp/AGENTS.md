@@ -21,7 +21,8 @@ Lets an agent drive the viewer over MCP: `Source2Viewer.exe --mcp[=port]`, debug
 ### Tools
 
 - A tool is a `[Tool]` method of a class that `McpTools` adds, named in snake_case. Its parameters make the input schema: each needs a `[Description]`, `[Range]` sets bounds, and a default makes it optional and goes into the schema. The server also accepts camelCase argument names.
-- Threading: a method that returns `Task<object>`, or a `Concurrent` one, runs on the thread pool and reaches the state of the app only through `App.OnUi`. All other methods run on the UI thread. Calls run one at a time, unless the tool is `Concurrent`.
+- Threading: a method that returns `Task<object>`, or a `Concurrent` one, runs on the thread pool and reaches the state of the app only through `App.OnUi` and `ControlFinder`. All other methods run on the UI thread. Calls run one at a time, unless the tool is `Concurrent`.
+- `ControlFinder` finds, operates and waits for controls, for the tools and the tests. A new kind of control describes its value in `Control.Value` and handles its actions in `Control.OnAction`.
 - For failures that the caller can fix, throw `ToolException` or `ArgumentException`. Time limits and files that can't be read or written count as such too. The server logs all other exceptions as bugs.
 
 ### Eval

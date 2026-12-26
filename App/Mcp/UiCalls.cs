@@ -15,7 +15,14 @@ internal static class UiCalls
     /// Runs <paramref name="callback"/> on the UI thread.
     /// A cancel or timeout drops a callback that has not started yet.
     /// </summary>
-    public static async Task<T> OnUi<T>(this App app, Func<T> callback, CancellationToken cancellationToken, TimeSpan? timeout = null)
+    public static Task<T> OnUi<T>(this App app, Func<T> callback, CancellationToken cancellationToken, TimeSpan? timeout = null)
+        => LimitWait(token => app.UiQueue.Run(callback, token), cancellationToken, timeout);
+
+    /// <summary>Awaits a call that waits for the UI thread, and fails when the thread does not respond in time.</summary>
+    /// <param name="call">Callback that starts the call, with the token that ends the wait.</param>
+    /// <param name="cancellationToken">Token of the tool.</param>
+    /// <param name="timeout">Longest wait, or null for <see cref="UiTimeout"/>.</param>
+    public static async Task<T> LimitWait<T>(Func<CancellationToken, Task<T>> call, CancellationToken cancellationToken, TimeSpan? timeout = null)
     {
         var limit = timeout ?? UiTimeout;
 
@@ -24,7 +31,7 @@ internal static class UiCalls
 
         try
         {
-            return await app.UiQueue.Run(callback, abandon.Token).ConfigureAwait(false);
+            return await call(abandon.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (abandon.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {

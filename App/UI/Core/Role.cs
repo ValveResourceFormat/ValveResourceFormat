@@ -1,11 +1,18 @@
+using System.Text.Json.Serialization;
+
 namespace Source2Viewer.UI.Core;
 
-/// <summary>Kind of a <see cref="Control"/>, for automation and screen readers.</summary>
-internal enum Role
+/// <summary>Kind of a control, for automation and screen readers.</summary>
+public enum Role
 {
     TitleBar,
     Viewport,
+
+    [JsonStringEnumMemberName("text")]
     Label,
+
     Button,
+
+    [JsonStringEnumMemberName("textbox")]
     TextField,
 }

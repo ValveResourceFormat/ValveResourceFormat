@@ -26,6 +26,7 @@ internal sealed class McpTools : IDisposable
         App = app;
 
         AddTools(new AppTools(app));
+        AddTools(new ControlTools(new ControlFinder(app, uiThread)));
         AddTools(new EvalTool(app));
         AddTools(new WindowTools(app, uiThread));
     }

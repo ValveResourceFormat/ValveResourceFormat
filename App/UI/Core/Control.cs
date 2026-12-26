@@ -19,6 +19,18 @@ internal class Control : Node
 
     public bool IsEnabled { get; set; }
 
+    /// <summary>Whether <see cref="Ui.Hide"/> hides the control, which is then neither laid out nor painted.</summary>
+    public bool IsHidden { get; set; }
+
+    /// <summary>Title of the innermost group around the control, or null.</summary>
+    public string? GroupName { get; set; }
+
+    /// <summary>Visible name of the row around the control, or null.</summary>
+    public string? RowName { get; set; }
+
+    /// <summary>Value for automation and screen readers, or null for a control without one.</summary>
+    public virtual string? Value => null;
+
     /// <summary>Whether the control takes the pointer and the focus.</summary>
     public bool IsInteractive => Role is Role.Button or Role.TextField;
 
@@ -70,6 +82,13 @@ internal class Control : Node
     /// </summary>
     /// <returns>Whether the control used the input, which then has no other effect.</returns>
     public virtual bool OnInput(Ui ui, in InputEvent input) => false;
+
+    /// <summary>Handles an action other than <see cref="ControlAction.Focus"/>, with the same result as the input of a user.</summary>
+    /// <param name="ui">Builder of the window.</param>
+    /// <param name="action">Action to perform.</param>
+    /// <param name="value">New value for <see cref="ControlAction.Set"/>, or null.</param>
+    /// <returns>Whether the control supports the action.</returns>
+    public virtual bool OnAction(Ui ui, ControlAction action, string? value) => false;
 
     /// <summary>Resets the result of the last input, after the build that returned the result.</summary>
     public virtual void ClearResult() => IsClicked = false;

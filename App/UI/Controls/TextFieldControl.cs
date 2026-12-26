@@ -64,6 +64,8 @@ public static class TextFieldControl
 
         public string Text => Editor.Text;
 
+        public override string? Value => Text;
+
         /// <summary>Whether the user changed the text. True only in the build with that input.</summary>
         public bool IsChanged { get; private set; }
 
@@ -107,11 +109,46 @@ public static class TextFieldControl
                 return false;
             }
 
+            FinishChange(ui, before);
+            return true;
+        }
+
+        public override bool OnAction(Ui ui, ControlAction action, string? value)
+        {
+            var before = Editor.Text;
+
+            switch (action)
+            {
+                case ControlAction.Set when value != null:
+                    CompleteComposition(ui);
+                    Editor.SelectAll();
+                    Insert(value);
+                    break;
+
+                case ControlAction.Submit when CanSubmit:
+                    IsSubmitted = true;
+                    break;
+
+                default:
+                    return false;
+            }
+
+            FinishChange(ui, before);
+            return true;
+        }
+
+        /// <summary>Updates what depends on the text and the caret, after an input or action.</summary>
+        /// <param name="ui">Builder of the window.</param>
+        /// <param name="before">Text before the input or action.</param>
+        private void FinishChange(Ui ui, string before)
+        {
             BlinkStart = ui.Time;
             IsChanged |= Editor.Text != before;
             ShownText = Composition.Length > 0 ? Editor.Text.Insert(Editor.Caret, Composition) : Editor.Text;
-            return true;
         }
+
+        /// <summary>Replaces the selection with a text, whose line breaks become spaces.</summary>
+        private void Insert(string text) => Editor.Insert(text.ReplaceLineEndings(" "));
 
         private bool Handle(Ui ui, in InputEvent input)
         {
@@ -133,7 +170,7 @@ public static class TextFieldControl
                 case InputKind.TextPasted:
                     if (Composition.Length == 0 && input.Text!.Length > 0)
                     {
-                        Editor.Insert(input.Text.ReplaceLineEndings(" "));
+                        Insert(input.Text);
                     }
 
                     return true;

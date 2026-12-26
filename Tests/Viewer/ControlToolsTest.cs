@@ -1,0 +1,120 @@
+#if DEBUG
+using System.Linq;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
+using Source2Viewer.Mcp;
+using Source2Viewer.UI.Controls;
+using Source2Viewer.UI.Core;
+
+namespace Tests.Viewer
+{
+    public sealed class ControlToolsTest : IDisposable
+    {
+        private readonly TestMcpApp App = new();
+        private string Text = string.Empty;
+        private int Presses;
+
+        public void Dispose() => App.Dispose();
+
+        /// <summary>Shows a page with a button, a field in a row, and a text.</summary>
+        private Task ShowPage() => App.App.OnUi(() => App.App.Windows[0].BuildPage = ui =>
+        {
+            using (ui.Column())
+            {
+                ui.GroupName = "World";
+
+                if (ui.Button("Run"))
+                {
+                    Presses++;
+                }
+
+                using (ui.Row("File name:"))
+                {
+                    ui.TextField("", ref Text);
+                }
+
+                using (ui.Hide(true))
+                {
+                    ui.Button("Stop");
+                }
+            }
+
+            ui.Label($"Pressed {Presses} times");
+        }, default);
+
+        [Test]
+        public async Task PressesAButtonAndFillsAField()
+        {
+            await ShowPage();
+
+            var button = await App.Call("use_control", new() { ["name"] = "run", ["action"] = "press" });
+            var field = await App.Call("use_control", new() { ["name"] = "File name", ["kind"] = "textbox", ["action"] = "set", ["value"] = "map.vmap" });
+            var label = await App.Call("find_controls", new() { ["name"] = "Pressed 1 times" });
+            var fields = JsonNode.Parse(await App.Call("find_controls", new() { ["kind"] = "textbox" }))!.AsArray();
+
+            await Assert.That(button).StartsWith("""{"kind":"button","name":"Run","group":"World","bounds":[""");
+            await Assert.That(field).StartsWith("""{"kind":"textbox","name":"File name","group":"World","value":"map.vmap","bounds":[""");
+            await Assert.That(label).StartsWith("""[{"kind":"text","name":"Pressed 1 times","bounds":[""");
+            await Assert.That(fields.Count).IsEqualTo(1);
+            await Assert.That((string)fields[0]!["value"]!).IsEqualTo("map.vmap");
+            await Assert.That(Presses).IsEqualTo(1);
+        }
+
+        [Test]
+        public async Task FlagsAndEmptyValuesAreListed()
+        {
+            await ShowPage();
+
+            var field = await App.Call("use_control", new() { ["name"] = "File name", ["action"] = "focus" });
+            var hidden = await App.Call("find_controls", new() { ["name"] = "Stop" });
+            var nothing = await App.Call("find_controls", new() { ["name"] = "Nope" });
+
+            await Assert.That(field).StartsWith("""{"kind":"textbox","name":"File name","group":"World","value":"","focused":true,"bounds":[""");
+            await Assert.That(hidden).IsEqualTo("""[{"kind":"button","name":"Stop","group":"World","hidden":true}]""");
+            await Assert.That(nothing).IsEqualTo("[]");
+        }
+
+        [Test]
+        public async Task ActionThatAUserCannotDoFails()
+        {
+            await ShowPage();
+
+            await Assert.That(await App.Call("use_control", new() { ["name"] = "Stop", ["action"] = "press" })).IsEqualTo("ERROR 'Stop' is hidden, so a user cannot change it.");
+            await Assert.That(await App.Call("use_control", new() { ["name"] = "Run", ["action"] = "submit" })).IsEqualTo("ERROR 'Run' has no action 'submit'.");
+            await Assert.That(await App.Call("use_control", new() { ["name"] = "Run" })).IsEqualTo("ERROR Missing 'action'.");
+            await Assert.That(await App.Call("use_control", new() { ["name"] = "Run", ["action"] = "press", ["index"] = "first" })).IsEqualTo("ERROR 'index' must be an integer, got \"first\".");
+
+            var unknownKind = await App.Call("find_controls", new() { ["kind"] = "label" });
+            await Assert.That(unknownKind).StartsWith("ERROR 'kind' must be one of ");
+            await Assert.That(unknownKind).Contains("textbox");
+        }
+
+        [Test]
+        public async Task WaitsForAControlThatShowsLater()
+        {
+            await ShowPage();
+
+            var waiting = App.Call("find_controls", new() { ["name"] = "Pressed 1 times", ["wait"] = 60 });
+            await App.App.OnUi(() => Presses++, default);
+            var found = await waiting;
+            var nothing = await App.Call("find_controls", new() { ["name"] = "Pressed 2 times", ["wait"] = 1 });
+
+            await Assert.That(found).StartsWith("""[{"kind":"text","name":"Pressed 1 times",""");
+            await Assert.That(nothing).IsEqualTo("[]");
+        }
+
+        [Test]
+        public async Task SchemaListsTheKinds()
+        {
+            var (_, body) = await App.Send("""{"id":1,"method":"tools/list"}""");
+            var tools = JsonNode.Parse(body)!["result"]!["tools"]!.AsArray();
+            var kind = tools.Single(tool => (string)tool!["name"]! == "find_controls")!["inputSchema"]!["properties"]!["kind"]!;
+            var names = kind["enum"]!.AsArray().Select(name => (string?)name).ToList();
+
+            await Assert.That(names).Contains("text");
+            await Assert.That(names).Contains("textbox");
+            await Assert.That(names).DoesNotContain((string?)null);
+        }
+    }
+}
+#endif

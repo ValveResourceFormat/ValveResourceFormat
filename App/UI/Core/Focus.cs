@@ -67,7 +67,7 @@ internal sealed class Focus(Ui ui)
         return control.OnInput(ui, new InputEvent { Kind = InputKind.FocusLost }) ? control : null;
     }
 
-    /// <summary>Takes the focus from a removed or disabled control, and gives the focus to the page with the newest request.</summary>
+    /// <summary>Takes the focus from a removed, disabled or hidden control. Then gives the focus to the page with the newest request.</summary>
     /// <returns>Control with a result for the next build, or null when done. Call again after that build.</returns>
     public Control? Update()
     {
@@ -78,7 +78,7 @@ internal sealed class Focus(Ui ui)
                 return removed;
             }
 
-            // The view has removed or disabled only this control, and expects no more results
+            // The view has removed, disabled or hidden only this control, and expects no more results
             removed.ClearResult();
         }
 
@@ -130,7 +130,7 @@ internal sealed class Focus(Ui ui)
         {
             index = (index + step) % nodes.Length;
 
-            if (nodes[index] is Control { IsInteractive: true, IsEnabled: true } control)
+            if (nodes[index] is Control { IsInteractive: true } control && ui.CanTakeInput(control))
             {
                 Set(control);
                 control.OnInput(ui, new InputEvent { Kind = InputKind.FocusGained });

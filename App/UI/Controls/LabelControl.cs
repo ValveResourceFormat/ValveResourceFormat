@@ -66,6 +66,8 @@ public static class LabelControl
     public static Scope Row(this Ui ui, string name, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var row = ui.Row(hasSpacing: true, file: file, line: line);
+        ui.RowName = name;
+
         var label = Add(ui, TextSize.Normal, wraps: false, file, line, new LayoutStyle { IsLabel = true });
         label.Text = ui.Fonts.Shape(name);
         return row;

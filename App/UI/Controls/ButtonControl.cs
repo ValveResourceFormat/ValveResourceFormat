@@ -31,6 +31,17 @@ public static class ButtonControl
             return true;
         }
 
+        public override bool OnAction(Ui ui, ControlAction action, string? value)
+        {
+            if (action != ControlAction.Press)
+            {
+                return false;
+            }
+
+            IsClicked = true;
+            return true;
+        }
+
         public override void Draw(Painter painter)
         {
             var theme = Theme.Current;

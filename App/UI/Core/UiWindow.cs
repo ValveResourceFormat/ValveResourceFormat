@@ -64,7 +64,7 @@ public sealed class UiWindow
         Painter = new Painter(DrawList, fonts);
     }
 
-    /// <summary>Makes the next input build the content first. Call after other code has run, which may have changed the content.</summary>
+    /// <summary>Makes the next input or frame build the content. Call after other code has run, which may have changed the content.</summary>
     public void SetOutdated() => IsOutdated = true;
 
     /// <summary>
@@ -82,7 +82,7 @@ public sealed class UiWindow
         {
             if (IsOutdated)
             {
-                // Let the input reach a control that has just opened, and no control that is gone or disabled
+                // Let the input reach a control that has just opened, and none that was removed, disabled or hidden
                 BuildUnpainted(time);
             }
 
@@ -112,8 +112,86 @@ public sealed class UiWindow
         return hasEnded;
     }
 
+    /// <summary>Describes all controls of the last call of <see cref="Build"/> in reading order, hidden ones included.</summary>
+    public List<ControlEntry> Describe()
+    {
+        var entries = new List<ControlEntry>();
+
+        foreach (var node in Ui.Nodes)
+        {
+            if (node is not Control control)
+            {
+                continue;
+            }
+
+            var entry = new ControlEntry(control);
+
+            // Leave out empty labels, and the label with the name of a row
+            if (entry.Name.Length > 0)
+            {
+                entries.Add(entry);
+            }
+        }
+
+        return entries;
+    }
+
     /// <summary>
-    /// Whether <see cref="DrawList"/> is outdated, even though no code has run since the last build.
+    /// Performs an action on a control, and builds the content once to return the result to the view.
+    /// Call between two frames, and only for a control that a user can reach. The next frame shows the change.
+    /// </summary>
+    /// <param name="entry">Entry of the control from <see cref="Describe"/> after the last frame.</param>
+    /// <param name="action">Action to perform.</param>
+    /// <param name="value">New value for <see cref="ControlAction.Set"/>, or null.</param>
+    /// <returns>False when the control does not support the action, or was removed, disabled or hidden before taking the focus.</returns>
+    public bool Act(ControlEntry entry, ControlAction action, string? value = null)
+    {
+        var control = entry.Control;
+        var isDone = action == ControlAction.Focus ? TryFocus(control) : control.OnAction(Ui, action, value);
+
+        if (isDone)
+        {
+            ReturnResult(control, Ui.Time);
+        }
+
+        return isDone;
+    }
+
+    /// <summary>Moves the focus to a control. The control with the focus returns its last change to the view first.</summary>
+    /// <returns>False when the control takes no focus, or was removed, disabled or hidden by that last change.</returns>
+    private bool TryFocus(Control control)
+    {
+        if (!control.IsInteractive)
+        {
+            return false;
+        }
+
+        // Check again after each last change, because the view can also move the focus then
+        while (control != Focus.Control)
+        {
+            if (!Ui.CanTakeInput(control))
+            {
+                // Show the last change, which was built without painting
+                IsOutdated = true;
+                return false;
+            }
+
+            if (Focus.Lose() is { } previous)
+            {
+                ReturnResult(previous, Ui.Time);
+                BuildUnpainted(Ui.Time);
+                continue;
+            }
+
+            Focus.Set(control);
+            control.OnInput(Ui, new InputEvent { Kind = InputKind.FocusGained });
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Whether <see cref="DrawList"/> is outdated.
     /// A new picture in a viewport needs a build only when the size of the picture has changed.
     /// </summary>
     /// <param name="size">Size of the window in pixels.</param>
@@ -121,7 +199,7 @@ public sealed class UiWindow
     /// <param name="time">Time of the frame.</param>
     public bool NeedsBuild(Size size, float scale, TimeSpan time)
     {
-        if (size != DrawList.Size || scale != Scale || time >= WakeTime || AtlasVersion != Fonts.AtlasVersion)
+        if (IsOutdated || size != DrawList.Size || scale != Scale || time >= WakeTime || AtlasVersion != Fonts.AtlasVersion)
         {
             return true;
         }
@@ -178,7 +256,7 @@ public sealed class UiWindow
         IsOutdated = false;
     }
 
-    /// <summary>Takes the focus and the mouse from removed and disabled controls. Only after a build without input.</summary>
+    /// <summary>Takes the focus and the mouse from removed, disabled and hidden controls. Only after a build without input.</summary>
     /// <returns>Whether a control has returned a result, after which the content has to be built again.</returns>
     private bool UpdateFocus(TimeSpan time)
     {
@@ -200,9 +278,17 @@ public sealed class UiWindow
         var page = control.Page!;
         var builtPage = Ui.IsBuilt(page.Root) ? Page : page;
 
-        RunBuild(builtPage, time, Fonts.BeginUnpaintedBuild());
-        control.ClearResult();
-        IsOutdated = true;
+        try
+        {
+            RunBuild(builtPage, time, Fonts.BeginUnpaintedBuild());
+        }
+        finally
+        {
+            // Automation continues after an error in the view. The next build must not return the result again.
+            control.ClearResult();
+            IsOutdated = true;
+        }
+
         RunPosted?.Invoke();
     }
 
@@ -223,7 +309,7 @@ public sealed class UiWindow
 
         foreach (var node in Ui.Nodes)
         {
-            if (node is Control control)
+            if (node is Control { IsHidden: false } control)
             {
                 control.Look = control.FixedLook ?? new ControlLook(Input.GetState(control), Focus.HasRing(control));
                 Painter.Draw(control);

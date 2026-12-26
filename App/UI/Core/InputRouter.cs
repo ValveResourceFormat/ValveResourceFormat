@@ -216,7 +216,7 @@ internal sealed class InputRouter(Ui ui, Focus focus)
         return focus.Control;
     }
 
-    /// <summary>Releases the captured control when the last build removed or disabled it.</summary>
+    /// <summary>Releases the captured control when the last build removed, disabled or hid the control.</summary>
     public void Update()
     {
         if (Captured != null && !ui.CanTakeInput(Captured))
@@ -237,7 +237,7 @@ internal sealed class InputRouter(Ui ui, Focus focus)
 
         foreach (var node in ui.Nodes)
         {
-            if (node is Control { IsInteractive: true } control)
+            if (node is Control { IsInteractive: true, IsHidden: false } control)
             {
                 Shown.Add(control);
             }

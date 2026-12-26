@@ -14,11 +14,18 @@ public sealed class Ui
     /// <param name="Line">Source line that opened the scope.</param>
     /// <param name="Parent">Parent of the controls after the scope.</param>
     /// <param name="Page">Page of the controls after the scope.</param>
+    /// <param name="GroupName">Group name of the controls after the scope, or null.</param>
+    /// <param name="RowName">Row name of the controls after the scope, or null.</param>
     /// <param name="IsDisabled">Whether the controls after the scope are disabled.</param>
+    /// <param name="IsHidden">Whether the controls after the scope are hidden.</param>
     /// <param name="IsContainer">Whether the scope has an element in the layout.</param>
-    private readonly record struct OpenScope(string File, int Line, Node Parent, Page Page, bool IsDisabled, bool IsContainer);
+    private readonly record struct OpenScope(string File, int Line, Node Parent, Page Page, string? GroupName, string? RowName, bool IsDisabled, bool IsHidden, bool IsContainer);
 
-    private readonly Layout Layout;
+    private readonly Layout ShownLayout;
+
+    /// <summary>Layout of the hidden controls, which is never calculated.</summary>
+    private readonly Layout HiddenLayout = new();
+
     private readonly List<OpenScope> OpenScopes = [];
     private readonly List<Node> BuiltNodes = [];
     private readonly List<Page> BuiltPages = [];
@@ -31,6 +38,11 @@ public sealed class Ui
 
     /// <summary>Whether the controls that are built next are disabled.</summary>
     private bool IsDisabled;
+
+    /// <summary>Whether the controls that are built next are hidden.</summary>
+    private bool IsHidden;
+
+    private Layout Layout => IsHidden ? HiddenLayout : ShownLayout;
 
     /// <summary>Number of the current build. Unique across all windows, because a page can move to another window.</summary>
     private long Build;
@@ -46,6 +58,12 @@ public sealed class Ui
 
     /// <summary>Time of the frame, for delays and animations. Only the difference between two times is meaningful.</summary>
     public TimeSpan Time { get; internal set; }
+
+    /// <summary>Title for the controls that are built next until the current scope closes, or null.</summary>
+    internal string? GroupName { get; set; }
+
+    /// <summary>Visible name of the controls that are built next until the current scope closes, or null. Set by a named row.</summary>
+    internal string? RowName { get; set; }
 
     internal Fonts Fonts { get; }
 
@@ -73,7 +91,7 @@ public sealed class Ui
 
     internal Ui(Layout layout, Fonts fonts)
     {
-        Layout = layout;
+        ShownLayout = layout;
         Fonts = fonts;
     }
 
@@ -87,6 +105,10 @@ public sealed class Ui
         IsMainNext = false;
         FixedLook = null;
         IsDisabled = false;
+        IsHidden = false;
+        GroupName = null;
+        RowName = null;
+        HiddenLayout.Begin(scale);
         OpenScopes.Clear();
         BuiltNodes.Clear();
         BuiltPages.Clear();
@@ -108,8 +130,8 @@ public sealed class Ui
     /// <summary>Whether the last build contained a node.</summary>
     internal bool IsBuilt(Node node) => node.LastBuild == Build;
 
-    /// <summary>Whether the last build contained a control and left the control enabled.</summary>
-    internal bool CanTakeInput(Control control) => control.IsEnabled && IsBuilt(control);
+    /// <summary>Whether the last build contained a control, and neither disabled nor hid the control.</summary>
+    internal bool CanTakeInput(Control control) => control.IsEnabled && !control.IsHidden && IsBuilt(control);
 
     /// <summary>Arranges the content from left to right.</summary>
     /// <param name="wraps">Whether content that doesn't fit wraps to the next line. The lines are only as high as the content, without free height to grow into.</param>
@@ -156,6 +178,15 @@ public sealed class Ui
     {
         var scope = Open(file, line, isContainer: false);
         IsDisabled |= isDisabled;
+        return scope;
+    }
+
+    /// <summary>Hides all controls inside, but automation still lists them. Use a plain <c>if</c> for controls that automation does not need.</summary>
+    /// <param name="isHidden">Whether to hide the controls. False changes nothing, also inside of a hidden scope.</param>
+    public Scope Hide(bool isHidden, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    {
+        var scope = Open(file, line, isContainer: false);
+        IsHidden |= isHidden;
         return scope;
     }
 
@@ -211,6 +242,9 @@ public sealed class Ui
         control.Role = role;
         control.Name = name;
         control.IsEnabled = !IsDisabled;
+        control.IsHidden = IsHidden;
+        control.GroupName = GroupName;
+        control.RowName = RowName;
         control.FixedLook = FixedLook;
         control.Element = AddElement(style, control);
         FixedLook = null;
@@ -253,7 +287,7 @@ public sealed class Ui
 
     private Scope Open(string file, int line, bool isContainer)
     {
-        OpenScopes.Add(new OpenScope(file, line, Parent, CurrentPage, IsDisabled, isContainer));
+        OpenScopes.Add(new OpenScope(file, line, Parent, CurrentPage, GroupName, RowName, IsDisabled, IsHidden, isContainer));
         return new Scope(this, OpenScopes.Count);
     }
 
@@ -267,7 +301,10 @@ public sealed class Ui
         OpenScopes.RemoveAt(OpenScopes.Count - 1);
         Parent = scope.Parent;
         CurrentPage = scope.Page;
+        GroupName = scope.GroupName;
+        RowName = scope.RowName;
         IsDisabled = scope.IsDisabled;
+        IsHidden = scope.IsHidden;
 
         if (scope.IsContainer)
         {

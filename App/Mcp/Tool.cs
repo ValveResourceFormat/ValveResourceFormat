@@ -17,9 +17,30 @@ internal sealed class Tool
     private static readonly JsonSchemaExporterOptions SchemaOptions = new()
     {
         TreatNullObliviousAsNonNullable = true,
+        TransformSchemaNode = static (context, schema) =>
+        {
+            // The custom converter leaves a float unconstrained
+            if (context.TypeInfo.Type == typeof(float))
+            {
+                return new JsonObject { ["type"] = "number" };
+            }
 
-        // The custom converter leaves a float unconstrained
-        TransformSchemaNode = static (context, schema) => context.TypeInfo.Type == typeof(float) ? new JsonObject { ["type"] = "number" } : schema,
+            // Optional arguments are left out rather than passed as null
+            if (schema is JsonObject)
+            {
+                if (schema["type"] is JsonArray types)
+                {
+                    schema["type"] = types.First(static type => (string?)type != "null")!.DeepClone();
+                }
+
+                if (schema["enum"] is JsonArray names)
+                {
+                    names.RemoveAll(static name => name == null);
+                }
+            }
+
+            return schema;
+        },
     };
 
     private readonly object Owner;

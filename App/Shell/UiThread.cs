@@ -35,6 +35,9 @@ internal sealed class UiThread
     /// <summary>Renderer of all windows, or null until the thread runs and in tests that draw nothing.</summary>
     public UiRenderer? Renderer { get; set; }
 
+    /// <summary>Event at the end of each frame, on the UI thread. A handler may change the content for the next frame.</summary>
+    public event Action? FrameEnded;
+
     public UiThread(App app)
     {
         App = app;
@@ -189,5 +192,7 @@ internal sealed class UiThread
         {
             App.OnFirstFrame();
         }
+
+        FrameEnded?.Invoke();
     }
 }

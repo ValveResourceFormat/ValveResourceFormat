@@ -1,0 +1,17 @@
+namespace Source2Viewer.UI.Core;
+
+/// <summary>Action of <see cref="UiWindow.Act"/>, for automation and screen readers.</summary>
+public enum ControlAction
+{
+    /// <summary>Clicks a button.</summary>
+    Press,
+
+    /// <summary>Changes the value.</summary>
+    Set,
+
+    /// <summary>Submits the text of a field, like Enter.</summary>
+    Submit,
+
+    /// <summary>Moves the keyboard focus to the control.</summary>
+    Focus,
+}

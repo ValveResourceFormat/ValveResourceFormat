@@ -4,8 +4,10 @@ using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
 using Source2Viewer.UI.Core;
+using Source2Viewer.UI.Drawing;
 using Windows.Win32;
 using Windows.Win32.Foundation;
+using Windows.Win32.Graphics.Dwm;
 using Windows.Win32.Graphics.Gdi;
 using Windows.Win32.System.LibraryLoader;
 using Windows.Win32.System.Memory;
@@ -61,7 +63,7 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
     /// <param name="title">Title of the window and the taskbar button.</param>
     /// <param name="size">Initial size of the window at 100% scale, frame included.</param>
     /// <param name="minimumSize">Smallest size of the window at 100% scale, frame included.</param>
-    /// <param name="isAutomated">Whether an agent drives the app. The window then fills the primary monitor behind all others, without the focus.</param>
+    /// <param name="isAutomated">Whether an agent drives the app. The window then fills the primary monitor behind all others, without the focus and with a colored border.</param>
     public PlatformWindow CreateMainWindow(string title, Size size, Size minimumSize, bool isAutomated)
     {
         var window = CreateHiddenWindow(title);
@@ -72,6 +74,7 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
         if (isAutomated)
         {
             FillBehindOthers(hwnd);
+            SetBorderColor(hwnd, Theme.Current.Accent);
         }
         else
         {
@@ -108,6 +111,13 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
 
         PInvoke.SetWindowPos(hwnd, HWND.HWND_BOTTOM, workArea.left, workArea.top, workArea.Width, workArea.Height, SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
         ShowWindowsWithoutFocus();
+    }
+
+    /// <summary>Colors the border of the window. Only Windows 11 draws the color.</summary>
+    private static void SetBorderColor(HWND hwnd, Color color)
+    {
+        var value = ColorTranslator.ToWin32(color);
+        PInvoke.DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE.DWMWA_BORDER_COLOR, &value, sizeof(int));
     }
 
     /// <summary>Gets the work area of the monitor that contains the point, or of the primary monitor.</summary>

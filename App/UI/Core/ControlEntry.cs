@@ -1,0 +1,66 @@
+using System.Drawing;
+
+namespace Source2Viewer.UI.Core;
+
+/// <summary>State of a control at the time of <see cref="UiWindow.Describe"/>, for automation and screen readers.</summary>
+public sealed class ControlEntry
+{
+    internal Control Control { get; }
+
+    public Role Role { get; }
+
+    /// <summary>Text or name of the control, behind the name of the row. A line break becomes ", ".</summary>
+    public string Name { get; }
+
+    /// <summary>Title of the innermost group around the control, or null.</summary>
+    public string? Group { get; }
+
+    /// <summary>Text of a field, or null for a control without a value.</summary>
+    public string? Value { get; }
+
+    public bool IsEnabled { get; }
+
+    /// <summary>Whether <see cref="Ui.Hide"/> hides the control.</summary>
+    public bool IsHidden { get; }
+
+    public bool IsFocused { get; }
+
+    /// <summary>Place in pixels of the window. Outdated for a hidden control.</summary>
+    public Rectangle Bounds { get; }
+
+    internal ControlEntry(Control control)
+    {
+        Control = control;
+        Role = control.Role;
+        Name = GetName(control);
+        Group = control.GroupName;
+        Value = control.Value;
+        IsEnabled = control.IsEnabled;
+        IsHidden = control.IsHidden;
+        IsFocused = control.IsFocused;
+        Bounds = control.Place;
+    }
+
+    /// <summary>Joins the name of the row and the text of the control.</summary>
+    /// <returns>Name, or an empty text for a label that only shows the name of the row.</returns>
+    private static string GetName(Control control)
+    {
+        var name = control.Name.ReplaceLineEndings(", ");
+        var rowName = control.RowName?.TrimEnd(':');
+
+        if (rowName == null)
+        {
+            return name;
+        }
+
+        if (control.Role == Role.Label)
+        {
+            return name.TrimEnd(':') == rowName ? string.Empty : name;
+        }
+
+        return name.Length == 0 || name == rowName ? rowName : $"{rowName} {name}";
+    }
+
+    /// <summary>Whether both entries describe the same control, which may have changed in between.</summary>
+    public bool IsSameControl(ControlEntry other) => Control == other.Control;
+}

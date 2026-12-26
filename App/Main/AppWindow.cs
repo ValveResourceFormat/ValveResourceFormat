@@ -87,7 +87,7 @@ internal sealed class AppWindow
             }
         }
 
-        if (hasRunCode || Inputs.Count > 0 || Content.NeedsBuild(PlatformWindow.Size, PlatformWindow.Scale, time))
+        if (Inputs.Count > 0 || Content.NeedsBuild(PlatformWindow.Size, PlatformWindow.Scale, time))
         {
             Build(time);
         }

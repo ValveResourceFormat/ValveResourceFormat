@@ -1,0 +1,82 @@
+#if DEBUG
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Source2Viewer.Shell;
+using Source2Viewer.UI.Core;
+
+namespace Source2Viewer.Mcp;
+
+/// <summary>Tools that find and operate any control of the window.</summary>
+internal sealed class ControlTools(ControlFinder finder)
+{
+    [Tool("List the controls of the whole window in reading order. 'bounds' is [x, y, width, height] in pixels of the window.")]
+    private async Task<object> FindControls(
+        [Description("Whole name, ignoring case. A control in a named row has the name of the row in front.")] string? name = null,
+        [Description("Title of the group around the control, or 'none' for controls outside of all groups.")] string? group = null,
+        [Description("Kind of the control.")] Role? kind = null,
+        [Description("Seconds to wait until a control fits, for a result that comes later.")][Range(0, 60)] int wait = 0,
+        CancellationToken cancellationToken = default)
+    {
+        var controls = await UiCalls.LimitWait(token => finder.Find(name, group, kind, token), cancellationToken).ConfigureAwait(false);
+
+        if (controls.Count == 0 && wait > 0)
+        {
+            controls = await WaitForAny(name, group, kind, wait, cancellationToken).ConfigureAwait(false);
+        }
+
+        return controls.Select(Describe).ToList();
+    }
+
+    /// <summary>Waits until a control fits.</summary>
+    /// <returns>Controls that fit, or an empty list after <paramref name="seconds"/>.</returns>
+    private async Task<List<ControlEntry>> WaitForAny(string? name, string? group, Role? kind, int seconds, CancellationToken cancellationToken)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(seconds));
+
+        try
+        {
+            return await finder.WaitForAny(name, group, kind, limit.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (limit.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return [];
+        }
+    }
+
+    [Tool("Operate one control of the window as a user would, and return its state after the next frame. The reply is empty when the control is gone by then. For a later result, call find_controls with 'wait'.")]
+    private async Task<object> UseControl(
+        [Description("Name from find_controls, ignoring case.")] string name,
+        [Description("'press' a button, 'set' or 'submit' the text of a textbox, or 'focus' a control.")] ControlAction action,
+        [Description("Group from find_controls, or 'none'. Only needed when two controls share a name.")] string? group = null,
+        [Description("Kind from find_controls. Only needed when two controls share a name and a group.")] Role? kind = null,
+        [Description("Index in the reply of find_controls for the same name, group and kind. Only needed when several controls share all three.")][Range(0, int.MaxValue)] int? index = null,
+        [Description("New text for 'set'.")] string? value = null,
+        CancellationToken cancellationToken = default)
+    {
+        var control = await UiCalls.LimitWait(token => finder.Use(name, action, value, group, kind, index, token), cancellationToken).ConfigureAwait(false);
+        return control == null ? new { } : Describe(control);
+    }
+
+    private static object Describe(ControlEntry control) => new
+    {
+        Kind = control.Role,
+        control.Name,
+        control.Group,
+
+        // Replies leave out an empty string, but the empty text of a field is a value
+        Value = (object?)control.Value,
+
+        Disabled = Flag(!control.IsEnabled),
+        Hidden = Flag(control.IsHidden),
+        Focused = Flag(control.IsFocused),
+        Bounds = control.IsHidden ? null : new[] { control.Bounds.X, control.Bounds.Y, control.Bounds.Width, control.Bounds.Height },
+    };
+
+    /// <summary>An optional flag, left out of a reply rather than written as false.</summary>
+    private static bool? Flag(bool value) => value ? true : null;
+}
+#endif
