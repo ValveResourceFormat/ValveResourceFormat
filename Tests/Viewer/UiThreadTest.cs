@@ -7,6 +7,7 @@ using Source2Viewer.Drawing;
 using Source2Viewer.Main;
 using Source2Viewer.Platform;
 using Source2Viewer.Shell;
+using Source2Viewer.UI.Core;
 
 namespace Tests.Viewer
 {
@@ -48,12 +49,12 @@ namespace Tests.Viewer
             await Assert.That(app.FirstFrame.IsCompleted).IsFalse();
             await Assert.That(string.Join(' ', platform.Calls)).IsEqualTo("MakeCurrent");
 
-            uiThread.RunFrame(renderer);
+            uiThread.RunFrame(renderer, TimeSpan.Zero);
 
             await Assert.That(app.FirstFrame.IsCompletedSuccessfully).IsTrue();
             await Assert.That(string.Join(' ', platform.Calls)).IsEqualTo("MakeCurrent SwapBuffers ShowWindow");
 
-            uiThread.RunFrame(renderer);
+            uiThread.RunFrame(renderer, TimeSpan.Zero);
 
             await Assert.That(string.Join(' ', platform.Calls)).IsEqualTo("MakeCurrent SwapBuffers ShowWindow SwapBuffers");
         }
@@ -62,7 +63,7 @@ namespace Tests.Viewer
         public async Task ClosingBeforeTheFirstFrameNeverShowsTheWindow()
         {
             var begun = window.CloseRequested!();
-            uiThread.RunFrame(null);
+            uiThread.RunFrame(null, TimeSpan.Zero);
             await begun.WaitAsync(Timeout);
 
             await Assert.That(string.Join(' ', platform.Calls)).IsEqualTo("HideWindow");
@@ -111,11 +112,11 @@ namespace Tests.Viewer
             // The first frames start the app and compile their methods
             for (var i = 0; i < 3; i++)
             {
-                uiThread.RunFrame(renderer);
+                uiThread.RunFrame(renderer, TimeSpan.Zero);
             }
 
             var before = GC.GetAllocatedBytesForCurrentThread();
-            uiThread.RunFrame(renderer);
+            uiThread.RunFrame(renderer, TimeSpan.Zero);
             var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
             await Assert.That(allocated).IsEqualTo(0);
@@ -127,11 +128,11 @@ namespace Tests.Viewer
             using var renderer = new UiRenderer(platform, window);
 
             window.IsMinimized = true;
-            uiThread.RunFrame(renderer);
+            uiThread.RunFrame(renderer, TimeSpan.Zero);
             await Assert.That(platform.PresentedSize).IsEqualTo(Size.Empty);
 
             window.IsMinimized = false;
-            uiThread.RunFrame(renderer);
+            uiThread.RunFrame(renderer, TimeSpan.Zero);
             await Assert.That(platform.PresentedSize).IsEqualTo(new Size(765, 464));
         }
 
@@ -234,6 +235,106 @@ namespace Tests.Viewer
             await Assert.That(isPaced).IsTrue();
             await Assert.That(isPresentedDuringTheWait).IsTrue();
             await Assert.That(presentedSize).IsEqualTo(new Size(500, 400));
+        }
+
+        [Test]
+        public async Task ThreadWakesByItselfWhenTheContentAsksForIt()
+        {
+            var interval = TimeSpan.FromMilliseconds(30);
+            var times = new List<TimeSpan>();
+            using var built = new ManualResetEventSlim();
+
+            app.Windows[0] = new AppWindow(app, window)
+            {
+                Content = new UiWindow(ui =>
+                {
+                    times.Add(ui.Time);
+
+                    if (times.Count < 4)
+                    {
+                        ui.WakeAt(ui.Time + interval);
+                    }
+                    else
+                    {
+                        built.Set();
+                    }
+                }),
+            };
+
+            uiThread.Start();
+            var isBuilt = built.Wait(Timeout);
+
+            // The last build asked for nothing more
+            await Task.Delay(interval * 3);
+            var count = times.Count;
+            CloseAndJoin();
+
+            await Assert.That(isBuilt).IsTrue();
+            await Assert.That(count).IsEqualTo(4);
+
+            for (var i = 1; i < count; i++)
+            {
+                await Assert.That(times[i] - times[i - 1]).IsGreaterThanOrEqualTo(interval);
+            }
+        }
+
+        [Test]
+        public async Task ContentIsBuiltAgainAfterPostedWork()
+        {
+            var text = "Before";
+            var shown = "";
+
+            app.Windows[0] = new AppWindow(app, window) { Content = new UiWindow(ui => shown = text) };
+
+            // The first frames start the app
+            for (var i = 0; i < 3; i++)
+            {
+                uiThread.RunFrame(null, TimeSpan.Zero);
+            }
+
+            app.UiQueue.Post(_ => text = "After", null);
+            uiThread.RunFrame(null, TimeSpan.Zero);
+
+            await Assert.That(shown).IsEqualTo("After");
+        }
+
+        [Test]
+        public async Task PictureOfTheWindowHasTheTimeOfItsFrame()
+        {
+            TimeSpan? pictureTime = null;
+            TimeSpan? frameTime = null;
+            var lastTime = TimeSpan.Zero;
+            using var built = new ManualResetEventSlim();
+
+            app.Windows[0] = new AppWindow(app, window)
+            {
+                Content = new UiWindow(ui =>
+                {
+                    lastTime = ui.Time;
+
+                    if (pictureTime != null && frameTime == null)
+                    {
+                        frameTime = ui.Time;
+                        built.Set();
+                    }
+                }),
+            };
+
+            uiThread.Start();
+            await app.FirstFrame;
+
+            app.UiQueue.Post(_ =>
+            {
+                Thread.Sleep(5);
+                uiThread.ReadWindowPixels().Dispose();
+                pictureTime = lastTime;
+            }, null);
+
+            var isBuilt = built.Wait(Timeout);
+            CloseAndJoin();
+
+            await Assert.That(isBuilt).IsTrue();
+            await Assert.That(pictureTime).IsEqualTo(frameTime);
         }
 
         [Test]

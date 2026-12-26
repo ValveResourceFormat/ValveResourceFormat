@@ -13,6 +13,9 @@ namespace Tests.Viewer
         private const int MinorVersion = 0x821C;
         private const int ExtensionCount = 0x821D;
         private const int LinkStatus = 0x8B82;
+        private const int ActiveUniforms = 0x8B86;
+        private const int ActiveUniformMaxLength = 0x8B87;
+        private const int Sampler2D = 0x8B5E;
         private const int FramebufferComplete = 0x8CD5;
         private const int AlreadySignaled = 0x911A;
         private const int TimeoutExpired = 0x911B;
@@ -21,30 +24,35 @@ namespace Tests.Viewer
         private const int DebugTypeError = 0x824C;
         private const int DebugSeverityHigh = 0x9146;
 
+        private static ReadOnlySpan<byte> PictureUniform => "g_tPicture"u8;
+
         private static readonly nint Text = Marshal.StringToCoTaskMemUTF8("Test");
         private static int lastObject;
 
         /// <summary>Textures that were not deleted, with their size.</summary>
         private static readonly ConcurrentDictionary<int, Size> Textures = [];
 
-        /// <summary>A copy from the upper left corner of one texture into a place of another one.</summary>
-        /// <param name="Source">The texture that was read.</param>
-        /// <param name="Target">The texture that changed.</param>
-        /// <param name="Place">The part of the target that changed, in pixels.</param>
-        public readonly record struct TextureCopy(int Source, int Target, Rectangle Place);
+        /// <summary>Rectangles that were drawn with one call.</summary>
+        /// <param name="Texture">The texture that was bound last, or 0 when that was deleted.</param>
+        /// <param name="First">Index of the first rectangle.</param>
+        /// <param name="Count">How many rectangles there were.</param>
+        public readonly record struct RectDraw(int Texture, int First, int Count);
 
         [ThreadStatic]
-        private static TextureCopy lastCopy;
+        private static List<RectDraw>? rectDraws;
 
-        [ThreadStatic]
-        private static List<TextureCopy>? copies;
-
-        /// <summary>List that gets the copies of the calling thread, or null while no test reads them.</summary>
-        public static List<TextureCopy>? Copies
+        /// <summary>List that gets the rectangles that the calling thread draws, or null while no test reads them.</summary>
+        public static List<RectDraw>? RectDraws
         {
-            get => copies;
-            set => copies = value;
+            get => rectDraws;
+            set => rectDraws = value;
         }
+
+        [ThreadStatic]
+        private static int boundTexture;
+
+        [ThreadStatic]
+        private static int lastCopyTarget;
 
         [ThreadStatic]
         private static nint debugCallback;
@@ -91,13 +99,14 @@ namespace Tests.Viewer
         }
 
         /// <summary>The texture that the last copy of the calling thread changed.</summary>
-        public static int LastCopyTarget => lastCopy.Target;
+        public static int LastCopyTarget => lastCopyTarget;
 
         /// <summary>Forgets the state of the context that was current on the calling thread before.</summary>
         public static void StartContext()
         {
             debugCallback = 0;
             isTopRowFirst = false;
+            boundTexture = 0;
         }
 
         /// <summary>Reports an error as the driver does. Nobody hears of it when the context has no callback.</summary>
@@ -113,9 +122,6 @@ namespace Tests.Viewer
             Marshal.FreeCoTaskMem(text);
         }
 
-        /// <summary>Size of a texture that was not deleted.</summary>
-        public static Size GetSize(int texture) => Textures[texture];
-
         /// <summary>Whether a texture was made and not deleted.</summary>
         public static bool Exists(int texture) => Textures.ContainsKey(texture);
 
@@ -129,7 +135,10 @@ namespace Tests.Viewer
             "glGetProgramiv" => (nint)(delegate* unmanaged<int, int, int*, void>)&GetProgram,
             "glCheckFramebufferStatus" => (nint)(delegate* unmanaged<int>)&CheckFramebufferStatus,
             "glCreateProgram" or "glCreateShader" => (nint)(delegate* unmanaged<int>)&CreateObject,
-            "glCreateFramebuffers" or "glCreateVertexArrays" => (nint)(delegate* unmanaged<int, int*, void>)&CreateObjects,
+            "glGetActiveUniform" => (nint)(delegate* unmanaged<int, int, int, int*, int*, int*, byte*, void>)&GetActiveUniform,
+            "glBindTextureUnit" => (nint)(delegate* unmanaged<int, int, void>)&BindTexture,
+            "glDrawArraysInstancedBaseInstance" => (nint)(delegate* unmanaged<int, int, int, int, int, void>)&DrawRects,
+            "glCreateFramebuffers" or "glCreateVertexArrays" or "glCreateBuffers" => (nint)(delegate* unmanaged<int, int*, void>)&CreateObjects,
             "glCreateQueries" => (nint)(delegate* unmanaged<int, int, int*, void>)&CreateQueries,
             "glQueryCounter" => (nint)(delegate* unmanaged<int, int, void>)&CountTimestamp,
             "glDebugMessageCallback" => (nint)(delegate* unmanaged<nint, nint, void>)&SetDebugCallback,
@@ -165,7 +174,30 @@ namespace Tests.Viewer
         private static nint GetText() => Text;
 
         [UnmanagedCallersOnly]
-        private static void GetProgram(int program, int name, int* value) => *value = name == LinkStatus ? 1 : 0;
+        private static void GetProgram(int program, int name, int* value) => *value = name switch
+        {
+            LinkStatus or ActiveUniforms => 1,
+            ActiveUniformMaxLength => PictureUniform.Length + 1,
+            _ => 0,
+        };
+
+        /// <summary>Every program has the texture of the shader that draws the UI.</summary>
+        [UnmanagedCallersOnly]
+        private static void GetActiveUniform(int program, int index, int bufferSize, int* length, int* size, int* type, byte* name)
+        {
+            PictureUniform.CopyTo(new Span<byte>(name, bufferSize));
+            name[PictureUniform.Length] = 0;
+            *length = PictureUniform.Length;
+            *size = 1;
+            *type = Sampler2D;
+        }
+
+        [UnmanagedCallersOnly]
+        private static void BindTexture(int unit, int texture) => boundTexture = texture;
+
+        [UnmanagedCallersOnly]
+        private static void DrawRects(int mode, int firstVertex, int vertexCount, int count, int first)
+            => rectDraws?.Add(new RectDraw(Textures.ContainsKey(boundTexture) ? boundTexture : 0, first, count));
 
         [UnmanagedCallersOnly]
         private static int CheckFramebufferStatus() => FramebufferComplete;
@@ -214,10 +246,7 @@ namespace Tests.Viewer
         [UnmanagedCallersOnly]
         private static void CopyTexture(int source, int sourceKind, int sourceLevel, int sourceX, int sourceY, int sourceZ,
             int target, int targetKind, int targetLevel, int targetX, int targetY, int targetZ, int width, int height, int depth)
-        {
-            lastCopy = new TextureCopy(source, target, new Rectangle(targetX, targetY, width, height));
-            copies?.Add(lastCopy);
-        }
+            => lastCopyTarget = target;
 
         [UnmanagedCallersOnly]
         private static nint CreateFence(int condition, int flags)

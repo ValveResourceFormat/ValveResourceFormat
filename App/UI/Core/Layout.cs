@@ -1,0 +1,563 @@
+// Altered version of the layout algorithm of Clay 0.14, ported to C#: https://github.com/nicbarker/clay
+
+using System.Drawing;
+using System.Runtime.InteropServices;
+
+namespace Source2Viewer.UI.Core;
+
+/// <summary>
+/// Gives each control its place in the window: widths and smallest widths from the children up, widths from the window
+/// down, heights at these widths up, heights down, and then positions. Keeps nothing from one build to the next.
+/// </summary>
+/// <remarks>
+/// Differs from Clay in these points:
+/// <list type="bullet">
+/// <item>All sizes are whole pixels. Pixels that can't be shared equally are spread over the children.</item>
+/// <item>Children of the same size grow or shrink together in one step, which ends exactly when no space is left.</item>
+/// <item>Heights are added up only once the widths are known, smallest heights included, so wrapped text keeps all of its lines.</item>
+/// <item>A container also grows when something inside of it does, up to the size at which nothing in it can grow any more.</item>
+/// <item>Content that doesn't fit begins at the start edge and is never centered past it.</item>
+/// <item>The padding always counts in both directions, also without children and while clipping, and a limit of 0 is a limit.</item>
+/// <item>Rows can wrap. The content of such a row neither grows nor shrinks it in height, so it is as high as its lines.</item>
+/// <item>The rows of a form share the width of their labels.</item>
+/// <item>Controls measure and wrap their own texts, see <see cref="Control.Measure"/>.</item>
+/// <item>Elements have no ids. Percentages, aspect ratios, floating elements, scroll offsets and transitions are left out.</item>
+/// </list>
+/// </remarks>
+internal sealed class Layout
+{
+    /// <summary>All elements in the order in which they were added, so each one is behind its parent.</summary>
+    private readonly List<LayoutElement> Elements = [];
+
+    /// <summary>Children of a line that can still change their size.</summary>
+    private readonly List<int> Resizable = [];
+
+    private Scale Scale;
+
+    /// <summary>The container that gets the next element.</summary>
+    private int Container;
+
+    /// <summary>Forgets all elements and begins with a column that fills the window.</summary>
+    public void Begin(Scale scale)
+    {
+        Scale = scale;
+        Container = 0;
+        Elements.Clear();
+        Elements.Add(new LayoutElement());
+    }
+
+    /// <summary>Adds an element at the end of the current container.</summary>
+    /// <param name="style">Sizes and arrangement of the element.</param>
+    /// <param name="control">The control that gets its place. It is measured unless it is entered and gets children.</param>
+    /// <returns>Index of the element for <see cref="Enter"/>.</returns>
+    public int Add(in LayoutStyle style, Control? control = null)
+    {
+        var index = Elements.Count;
+
+        Elements.Add(new LayoutElement
+        {
+            Control = control,
+            Arrangement = style.Arrangement,
+            IsLabel = style.IsLabel,
+            Gap = Scale.ToPixels(style.Gap),
+            Parent = Container,
+            Horizontal = new LayoutAxis(style.Width, style.Padding.Left, style.Padding.Right, style.AlignX, style.ClipsX, Scale),
+            Vertical = new LayoutAxis(style.Height, style.Padding.Top, style.Padding.Bottom, style.AlignY, style.ClipsY, Scale),
+        });
+
+        var elements = CollectionsMarshal.AsSpan(Elements);
+        ref var parent = ref elements[Container];
+
+        if (parent.FirstChild == 0)
+        {
+            parent.FirstChild = index;
+        }
+        else
+        {
+            elements[parent.LastChild].NextSibling = index;
+        }
+
+        parent.LastChild = index;
+        return index;
+    }
+
+    /// <summary>Makes an element the container of those that are added from now on.</summary>
+    public void Enter(int element) => Container = element;
+
+    /// <summary>Goes back to the container around the current one.</summary>
+    public void Leave() => Container = Elements[Container].Parent;
+
+    /// <summary>Lays out all elements, and tells the controls their places.</summary>
+    /// <param name="window">Size of the window in pixels.</param>
+    public void Calculate(Size window)
+    {
+        var elements = CollectionsMarshal.AsSpan(Elements);
+
+        for (var i = elements.Length - 1; i >= 0; i--)
+        {
+            AddUp(elements, i, isHorizontal: true);
+        }
+
+        elements[0].Horizontal.Size = window.Width;
+
+        for (var i = 0; i < elements.Length; i++)
+        {
+            SizeChildren(elements, i, isHorizontal: true);
+        }
+
+        for (var i = elements.Length - 1; i >= 0; i--)
+        {
+            AddUp(elements, i, isHorizontal: false);
+        }
+
+        elements[0].Vertical.Size = window.Height;
+
+        for (var i = 0; i < elements.Length; i++)
+        {
+            SizeChildren(elements, i, isHorizontal: false);
+        }
+
+        elements[0].Clip = new Rectangle(Point.Empty, window);
+
+        for (var i = 0; i < elements.Length; i++)
+        {
+            ref var element = ref elements[i];
+            element.Control?.SetPlace(new Rectangle(element.Horizontal.Position, element.Vertical.Position, element.Horizontal.Size, element.Vertical.Size), element.Clip);
+
+            PlaceChildren(elements, i);
+        }
+    }
+
+    private static ref LayoutAxis GetAxis(Span<LayoutElement> elements, int index, bool isHorizontal)
+    {
+        ref var element = ref elements[index];
+        return ref isHorizontal ? ref element.Horizontal : ref element.Vertical;
+    }
+
+    /// <summary>Finds the first child of the next line of a wrapping row, or 0 behind the last line. Every other container is a single line.</summary>
+    private static int GetLineEnd(ReadOnlySpan<LayoutElement> elements, int first)
+    {
+        var child = elements[first].NextSibling;
+
+        while (child != 0 && !elements[child].StartsLine)
+        {
+            child = elements[child].NextSibling;
+        }
+
+        return child;
+    }
+
+    /// <summary>Adds up the sizes of children beside each other, from the first one up to the end of their line, with the gaps between them.</summary>
+    private static (int Size, int SmallestSize, long LargestSize) GetSum(Span<LayoutElement> elements, int first, int end, int gap, bool isHorizontal)
+    {
+        var size = 0;
+        var smallestSize = 0;
+        var largestSize = 0L;
+
+        for (var child = first; child != end; child = elements[child].NextSibling)
+        {
+            ref var axis = ref GetAxis(elements, child, isHorizontal);
+            var space = child == first ? 0 : gap;
+
+            size += space + axis.Size;
+            smallestSize += space + axis.SmallestSize;
+            largestSize += space + (long)axis.LargestSize;
+        }
+
+        return (size, smallestSize, largestSize);
+    }
+
+    /// <summary>Finds the highest value of each size among children, from the first one up to the end of their line.</summary>
+    private static (int Size, int SmallestSize, long LargestSize) GetMaximum(Span<LayoutElement> elements, int first, int end, bool isHorizontal)
+    {
+        var size = 0;
+        var smallestSize = 0;
+        var largestSize = 0;
+
+        for (var child = first; child != end; child = elements[child].NextSibling)
+        {
+            ref var axis = ref GetAxis(elements, child, isHorizontal);
+
+            size = Math.Max(size, axis.Size);
+            smallestSize = Math.Max(smallestSize, axis.SmallestSize);
+            largestSize = Math.Max(largestSize, axis.LargestSize);
+        }
+
+        return (size, smallestSize, largestSize);
+    }
+
+    /// <summary>Adds up the heights of the lines of a wrapping row, with the gaps between them.</summary>
+    private static int GetHeightOfLines(Span<LayoutElement> elements, in LayoutElement row)
+    {
+        var height = 0;
+        var first = row.FirstChild;
+
+        while (first != 0)
+        {
+            var end = GetLineEnd(elements, first);
+            var space = first == row.FirstChild ? 0 : row.Gap;
+
+            height += space + GetMaximum(elements, first, end, isHorizontal: false).Size;
+            first = end;
+        }
+
+        return height;
+    }
+
+    /// <summary>Sets the size of an element from its content. The children have theirs already.</summary>
+    private static void AddUp(Span<LayoutElement> elements, int index, bool isHorizontal)
+    {
+        ref var element = ref elements[index];
+        ref var axis = ref GetAxis(elements, index, isHorizontal);
+
+        if (element.FirstChild == 0)
+        {
+            Measure(ref element, isHorizontal);
+            return;
+        }
+
+        var isWrapping = element.Arrangement == Arrangement.WrappingRow;
+
+        if (isWrapping && !isHorizontal)
+        {
+            var height = GetHeightOfLines(elements, in element);
+            axis.SetContent(height, height, height);
+            return;
+        }
+
+        if (element.Arrangement == Arrangement.Form && isHorizontal)
+        {
+            AlignLabels(elements, in element);
+        }
+
+        var (size, smallestSize, largestSize) = element.IsRow == isHorizontal
+            ? GetSum(elements, element.FirstChild, 0, element.Gap, isHorizontal)
+            : GetMaximum(elements, element.FirstChild, 0, isHorizontal);
+
+        if (isWrapping)
+        {
+            // Each child can have a line of its own
+            smallestSize = GetMaximum(elements, element.FirstChild, 0, isHorizontal).SmallestSize;
+        }
+
+        axis.SetContent(size, smallestSize, largestSize);
+    }
+
+    /// <summary>Sets the size of an element without children.</summary>
+    private static void Measure(ref LayoutElement element, bool isHorizontal)
+    {
+        if (isHorizontal)
+        {
+            var measured = element.Control?.Measure(int.MaxValue) ?? default;
+            element.Horizontal.SetContent(measured.Width, measured.SmallestWidth, measured.Width);
+        }
+        else
+        {
+            var measured = element.Control?.Measure(element.Horizontal.InnerSize) ?? default;
+            element.Vertical.SetContent(measured.Height, measured.Height, measured.Height);
+        }
+    }
+
+    /// <summary>Gives the labels of all rows of a form the width of the widest one.</summary>
+    private static void AlignLabels(Span<LayoutElement> elements, in LayoutElement form)
+    {
+        var width = 0;
+
+        for (var row = form.FirstChild; row != 0; row = elements[row].NextSibling)
+        {
+            var label = elements[row].FirstChild;
+
+            if (elements[label].IsLabel)
+            {
+                width = Math.Max(width, elements[label].Horizontal.Size);
+            }
+        }
+
+        for (var row = form.FirstChild; row != 0; row = elements[row].NextSibling)
+        {
+            var label = elements[row].FirstChild;
+
+            if (elements[label].IsLabel)
+            {
+                elements[label].Horizontal.SetFixed(width);
+                AddUp(elements, row, isHorizontal: true);
+            }
+        }
+    }
+
+    /// <summary>Shares the size of an element among its children, which have the size of their content until then.</summary>
+    private void SizeChildren(Span<LayoutElement> elements, int index, bool isHorizontal)
+    {
+        ref var parent = ref elements[index];
+        ref var axis = ref GetAxis(elements, index, isHorizontal);
+        var isWrapping = parent.Arrangement == Arrangement.WrappingRow;
+
+        if (isWrapping && isHorizontal)
+        {
+            BreakLines(elements, in parent);
+        }
+
+        var first = parent.FirstChild;
+
+        while (first != 0)
+        {
+            var end = GetLineEnd(elements, first);
+
+            if (parent.IsRow == isHorizontal)
+            {
+                var freeSpace = axis.InnerSize - GetSum(elements, first, end, parent.Gap, isHorizontal).Size;
+
+                if (freeSpace > 0)
+                {
+                    Grow(elements, first, end, freeSpace, isHorizontal);
+                }
+                else if (!axis.Clips)
+                {
+                    Shrink(elements, first, end, -freeSpace, isHorizontal);
+                }
+            }
+            else
+            {
+                var largest = GetMaximum(elements, first, end, isHorizontal).Size;
+                var space = isWrapping ? largest : axis.InnerSize;
+
+                if (axis.Clips)
+                {
+                    space = Math.Max(space, largest);
+                }
+
+                SizeAcross(elements, first, end, space, isHorizontal);
+            }
+
+            first = end;
+        }
+    }
+
+    /// <summary>Begins a new line in front of each child that doesn't fit behind the one before.</summary>
+    private static void BreakLines(Span<LayoutElement> elements, in LayoutElement row)
+    {
+        var width = 0;
+
+        for (var child = row.FirstChild; child != 0; child = elements[child].NextSibling)
+        {
+            ref var element = ref elements[child];
+
+            if (child != row.FirstChild)
+            {
+                width += row.Gap;
+                element.StartsLine = width + element.Horizontal.Size > row.Horizontal.InnerSize;
+            }
+
+            if (element.StartsLine)
+            {
+                width = 0;
+            }
+
+            width += element.Horizontal.Size;
+        }
+    }
+
+    /// <summary>Gives free space to the smallest children first, until none is left or no child can grow any more.</summary>
+    private void Grow(Span<LayoutElement> elements, int first, int end, int freeSpace, bool isHorizontal)
+    {
+        Resizable.Clear();
+
+        for (var child = first; child != end; child = elements[child].NextSibling)
+        {
+            ref var axis = ref GetAxis(elements, child, isHorizontal);
+
+            if (axis.Size < axis.LargestSize)
+            {
+                Resizable.Add(child);
+            }
+        }
+
+        while (freeSpace > 0 && Resizable.Count > 0)
+        {
+            var smallest = int.MaxValue;
+            var secondSmallest = int.MaxValue;
+            var smallestCount = 0;
+
+            foreach (var child in Resizable)
+            {
+                var size = GetAxis(elements, child, isHorizontal).Size;
+
+                if (size < smallest)
+                {
+                    secondSmallest = smallest;
+                    smallest = size;
+                    smallestCount = 0;
+                }
+
+                if (size == smallest)
+                {
+                    smallestCount++;
+                }
+                else
+                {
+                    secondSmallest = Math.Min(secondSmallest, size);
+                }
+            }
+
+            var shared = (int)Math.Min(freeSpace, (long)(secondSmallest - smallest) * smallestCount);
+            var position = smallestCount;
+
+            for (var i = Resizable.Count - 1; i >= 0; i--)
+            {
+                ref var axis = ref GetAxis(elements, Resizable[i], isHorizontal);
+
+                if (axis.Size != smallest)
+                {
+                    continue;
+                }
+
+                position--;
+                var wanted = smallest + GetShare(shared, position, smallestCount);
+                axis.Size = Math.Min(wanted, axis.LargestSize);
+                freeSpace -= axis.Size - smallest;
+
+                if (axis.Size == axis.LargestSize)
+                {
+                    Resizable.RemoveAt(i);
+                }
+            }
+        }
+    }
+
+    /// <summary>Takes missing space from the largest children first, until none is missing or no child can shrink any more.</summary>
+    private void Shrink(Span<LayoutElement> elements, int first, int end, int missingSpace, bool isHorizontal)
+    {
+        Resizable.Clear();
+
+        for (var child = first; child != end; child = elements[child].NextSibling)
+        {
+            Resizable.Add(child);
+        }
+
+        while (missingSpace > 0 && Resizable.Count > 0)
+        {
+            var largest = 0;
+            var secondLargest = 0;
+            var largestCount = 0;
+
+            foreach (var child in Resizable)
+            {
+                var size = GetAxis(elements, child, isHorizontal).Size;
+
+                if (size > largest)
+                {
+                    secondLargest = largest;
+                    largest = size;
+                    largestCount = 0;
+                }
+
+                if (size == largest)
+                {
+                    largestCount++;
+                }
+                else
+                {
+                    secondLargest = Math.Max(secondLargest, size);
+                }
+            }
+
+            var shared = (int)Math.Min(missingSpace, (long)(largest - secondLargest) * largestCount);
+            var position = largestCount;
+
+            for (var i = Resizable.Count - 1; i >= 0; i--)
+            {
+                ref var axis = ref GetAxis(elements, Resizable[i], isHorizontal);
+
+                if (axis.Size != largest)
+                {
+                    continue;
+                }
+
+                position--;
+                var wanted = largest - GetShare(shared, position, largestCount);
+                axis.Size = Math.Max(wanted, axis.SmallestSize);
+                missingSpace -= largest - axis.Size;
+
+                if (axis.Size == axis.SmallestSize)
+                {
+                    Resizable.RemoveAt(i);
+                }
+            }
+        }
+    }
+
+    /// <summary>Part of the pixels that one of several equal children gets. All parts together are exactly the shared pixels.</summary>
+    private static int GetShare(int shared, int position, int count)
+        => (int)((long)shared * (position + 1) / count - (long)shared * position / count);
+
+    /// <summary>Fits children into the space across the direction in which they follow each other.</summary>
+    private static void SizeAcross(Span<LayoutElement> elements, int first, int end, int space, bool isHorizontal)
+    {
+        for (var child = first; child != end; child = elements[child].NextSibling)
+        {
+            ref var axis = ref GetAxis(elements, child, isHorizontal);
+            axis.Size = Math.Max(axis.SmallestSize, Math.Min(axis.LargestSize, space));
+        }
+    }
+
+    /// <summary>Places the children inside of an element that has its place already.</summary>
+    private static void PlaceChildren(Span<LayoutElement> elements, int index)
+    {
+        ref var parent = ref elements[index];
+        ref var along = ref GetAxis(elements, index, parent.IsRow);
+        ref var across = ref GetAxis(elements, index, !parent.IsRow);
+
+        var clip = GetClipOfChildren(in parent);
+        var linePosition = across.Position + across.PaddingStart;
+        var first = parent.FirstChild;
+
+        while (first != 0)
+        {
+            var end = GetLineEnd(elements, first);
+            var lineSize = parent.Arrangement == Arrangement.WrappingRow
+                ? GetMaximum(elements, first, end, isHorizontal: false).Size
+                : across.InnerSize;
+            var freeSpace = along.InnerSize - GetSum(elements, first, end, parent.Gap, parent.IsRow).Size;
+            var position = along.Position + along.PaddingStart + GetOffset(along.Alignment, freeSpace);
+
+            for (var child = first; child != end; child = elements[child].NextSibling)
+            {
+                ref var childAlong = ref GetAxis(elements, child, parent.IsRow);
+                ref var childAcross = ref GetAxis(elements, child, !parent.IsRow);
+
+                childAlong.Position = position;
+                childAcross.Position = linePosition + GetOffset(across.Alignment, lineSize - childAcross.Size);
+                elements[child].Clip = clip;
+
+                position += childAlong.Size + parent.Gap;
+            }
+
+            linePosition += lineSize + parent.Gap;
+            first = end;
+        }
+    }
+
+    private static int GetOffset(Alignment alignment, int freeSpace) => alignment switch
+    {
+        Alignment.Center => Math.Max(freeSpace, 0) / 2,
+        Alignment.End => Math.Max(freeSpace, 0),
+        _ => 0,
+    };
+
+    private static Rectangle GetClipOfChildren(in LayoutElement parent)
+    {
+        var clip = parent.Clip;
+
+        if (parent.Horizontal.Clips)
+        {
+            clip.Intersect(new Rectangle(parent.Horizontal.Position, clip.Y, parent.Horizontal.Size, clip.Height));
+        }
+
+        if (parent.Vertical.Clips)
+        {
+            clip.Intersect(new Rectangle(clip.X, parent.Vertical.Position, clip.Width, parent.Vertical.Size));
+        }
+
+        return clip;
+    }
+}

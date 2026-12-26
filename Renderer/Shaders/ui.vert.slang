@@ -1,0 +1,45 @@
+#version 460
+
+// One rectangle per instance, in pixels of the window from its upper left corner
+in vec4 vPLACE; // left, top, right, bottom
+in vec4 vCLIP; // left, top, right, bottom
+in vec4 vCOLOR_TOP_LEFT; // sRGB, multiplied with alpha
+in vec4 vCOLOR_TOP_RIGHT;
+in vec4 vCOLOR_BOTTOM_LEFT;
+in vec4 vCOLOR_BOTTOM_RIGHT;
+in vec4 vRADII; // upper left, upper right, lower right, lower left
+in float flLINE_WIDTH; // 0 fills the rectangle
+in vec2 vTEXTURE_ORIGIN; // texel at the upper left corner
+in uint nTEXTURE;
+
+flat out vec4 vPlace;
+flat out vec4 vColorTopLeft;
+flat out vec4 vColorTopRight;
+flat out vec4 vColorBottomLeft;
+flat out vec4 vColorBottomRight;
+flat out vec4 vRadii;
+flat out float flLineWidth;
+flat out vec2 vTextureOrigin;
+flat out uint nTexture;
+
+uniform vec2 g_vWindowSize;
+
+void main()
+{
+    vec2 leftTop = max(vPLACE.xy, vCLIP.xy);
+    vec2 rightBottom = max(min(vPLACE.zw, vCLIP.zw), leftTop);
+    vec2 corner = vec2(float(gl_VertexID % 2), float(gl_VertexID / 2));
+    vec2 position = mix(leftTop, rightBottom, corner) / g_vWindowSize;
+
+    gl_Position = vec4(position.x * 2.0 - 1.0, 1.0 - position.y * 2.0, 0.0, 1.0);
+
+    vPlace = vPLACE;
+    vColorTopLeft = vCOLOR_TOP_LEFT;
+    vColorTopRight = vCOLOR_TOP_RIGHT;
+    vColorBottomLeft = vCOLOR_BOTTOM_LEFT;
+    vColorBottomRight = vCOLOR_BOTTOM_RIGHT;
+    vRadii = vRADII;
+    flLineWidth = flLINE_WIDTH;
+    vTextureOrigin = vTEXTURE_ORIGIN;
+    nTexture = nTEXTURE;
+}

@@ -1,28 +1,44 @@
-using System.Drawing;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using OpenTK.Graphics.OpenGL;
-using OpenTK.Mathematics;
 using SkiaSharp;
 using Source2Viewer.Files;
 using Source2Viewer.Platform;
+using Source2Viewer.UI.Drawing;
+using ValveResourceFormat;
 using ValveResourceFormat.CompiledShader;
 using ValveResourceFormat.IO;
 using ValveResourceFormat.Renderer;
+using ValveResourceFormat.Renderer.Buffers;
+using ValveResourceFormat.Renderer.Shaders;
 
 namespace Source2Viewer.Drawing;
 
 /// <summary>Draws the frames of all windows with one OpenGL context. Belongs to the UI thread.</summary>
 internal sealed class UiRenderer : IDisposable
 {
-    private static readonly Color4 Background = new(236, 236, 236, 255);
-    private static readonly Color4 TitleBarBackground = new(218, 218, 218, 255);
-    private static readonly Color4 MinimizeBackground = new(170, 170, 170, 255);
-    private static readonly Color4 MaximizeBackground = new(99, 161, 255, 255);
-    private static readonly Color4 CloseBackground = new(240, 20, 20, 255);
+    /// <summary>The members of <see cref="DrawRect"/> in their order, with the names that the shader has for them.</summary>
+    private static readonly VertexInputLayout RectLayout = new(
+        Unsafe.SizeOf<DrawRect>(),
+        new VertexAttribute("vPLACE", DXGI_FORMAT.R32G32B32A32_FLOAT),
+        new VertexAttribute("vCLIP", DXGI_FORMAT.R32G32B32A32_FLOAT),
+        new VertexAttribute("vCOLOR_TOP_LEFT", DXGI_FORMAT.R8G8B8A8_UNORM),
+        new VertexAttribute("vCOLOR_TOP_RIGHT", DXGI_FORMAT.R8G8B8A8_UNORM),
+        new VertexAttribute("vCOLOR_BOTTOM_LEFT", DXGI_FORMAT.R8G8B8A8_UNORM),
+        new VertexAttribute("vCOLOR_BOTTOM_RIGHT", DXGI_FORMAT.R8G8B8A8_UNORM),
+        new VertexAttribute("vRADII", DXGI_FORMAT.R32G32B32A32_FLOAT),
+        new VertexAttribute("flLINE_WIDTH", DXGI_FORMAT.R32_FLOAT),
+        new VertexAttribute("vTEXTURE_ORIGIN", DXGI_FORMAT.R32G32_FLOAT),
+        new VertexAttribute("nTEXTURE", DXGI_FORMAT.R32_UINT));
 
     private readonly IPlatform Platform;
     private readonly GameFileLoader FileLoader;
     private readonly RendererContext RendererContext;
     private readonly GraphicsContext GraphicsContext;
+
+    private readonly Shader RectShader;
+    private readonly StreamingVertexBuffer RectBuffer;
+    private readonly int RectVertexArray;
 
     /// <summary>Framebuffer that each frame is drawn into, with the top row first.</summary>
     private readonly Framebuffer Backbuffer;
@@ -42,9 +58,13 @@ internal sealed class UiRenderer : IDisposable
         GraphicsContext.Begin();
         GLContextSetup.Initialize(RendererContext.Logger);
 
+        RectShader = RendererContext.ShaderLoader.LoadShader("ui");
+        RectBuffer = new StreamingVertexBuffer(nameof(DrawRect));
+        RectVertexArray = RectLayout.CreateVertexArray(nameof(DrawRect), RectBuffer.Handle, instanceDivisor: 1);
+        RectBuffer.AttachTo(RectVertexArray, RectLayout.Stride);
+
         var size = window.Size;
         Backbuffer = Framebuffer.Prepare(nameof(UiRenderer), size.Width, size.Height, 0, ImageFormat.RGBA8888, null);
-        Backbuffer.ClearColor = Background;
         Backbuffer.ClearMask = ClearBufferMask.ColorBufferBit;
         Backbuffer.Initialize();
 
@@ -52,81 +72,61 @@ internal sealed class UiRenderer : IDisposable
         RendererContext.ShaderLoader.LinkLoadedShaders();
     }
 
-    /// <summary>Draws a whole frame and presents it.</summary>
+    /// <summary>Draws a whole frame, presents it, and gives the old pictures back to the viewers that show in it.</summary>
     /// <param name="window">The window that shows the frame.</param>
-    /// <param name="viewers">Pictures of the viewers in the window, from left to right.</param>
-    public void Present(PlatformWindow window, List<ViewerPictures> viewers)
+    /// <param name="drawList">Content of the window.</param>
+    /// <param name="titleBar">Title bar in that content.</param>
+    public void Present(PlatformWindow window, DrawList drawList, TitleBar titleBar)
     {
-        var size = window.Size;
-        var titleBar = TitleBar.Create(size.Width, window.Scale);
-
-        foreach (var pictures in viewers)
-        {
-            pictures.TakeNewest();
-        }
-
-        Draw(size, titleBar, viewers);
+        Draw(drawList);
         Presenter.Present(Backbuffer);
         Platform.SwapBuffers(window);
 
-        window.OnPresented(size, titleBar);
+        window.OnPresented(drawList.Size, titleBar);
 
-        for (var i = 0; i < viewers.Count; i++)
+        foreach (var shown in drawList.Viewports)
         {
-            viewers[i].GiveBack(GetViewerPlace(size, titleBar, i, viewers.Count).Size);
+            ((ViewerPictures)shown.Viewport).GiveBack(shown.Place.Size);
         }
     }
 
-    /// <summary>Place of a viewer in the window. All have the same width, below the title bar.</summary>
-    private static Rectangle GetViewerPlace(Size size, TitleBar titleBar, int index, int count)
-        => Rectangle.FromLTRB(size.Width * index / count, titleBar.Height, size.Width * (index + 1) / count, size.Height);
-
     /// <summary>Draws a frame into <see cref="Backbuffer"/>.</summary>
-    private void Draw(Size size, TitleBar titleBar, List<ViewerPictures> viewers)
+    private void Draw(DrawList drawList)
     {
+        var size = drawList.Size;
+
         Backbuffer.Resize(size.Width, size.Height);
         Backbuffer.BindAndClear();
+        GraphicsContext.RenderState.SetViewport(0, 0, size.Width, size.Height);
 
-        using (GraphicsContext.RenderState.ScopeDynamic(scissorTest: true))
-        {
-            Fill(new Rectangle(0, 0, size.Width, titleBar.Height), TitleBarBackground);
-            Fill(titleBar.Minimize, MinimizeBackground);
-            Fill(titleBar.Maximize, MaximizeBackground);
-            Fill(titleBar.Close, CloseBackground);
-        }
+        RectBuffer.Upload(MemoryMarshal.AsBytes(drawList.Rects));
 
-        for (var i = 0; i < viewers.Count; i++)
+        RectShader.Use();
+        RectShader.SetUniform("g_vWindowSize", new Vector2(size.Width, size.Height));
+        VertexArray.Bind(RectVertexArray, RectShader);
+
+        using (GraphicsContext.RenderState.Scope(
+            cullMode: RsCullMode.None,
+            depthTest: false,
+            depthWrite: false,
+            blend: true,
+            srcBlend: RsBlendMode.One,
+            dstBlend: RsBlendMode.InvSrcAlpha,
+            framebufferSrgb: false))
         {
-            if (viewers[i].Shown is { } picture)
+            foreach (var batch in drawList.Batches)
             {
-                DrawPicture(picture, GetViewerPlace(size, titleBar, i, viewers.Count));
+                // What another context has written into a texture is only sure to be there after this one binds it again
+                RectShader.SetTexture("g_tPicture", (RenderTexture?)batch.Viewport?.Picture);
+                GL.DrawArraysInstancedBaseInstance(PrimitiveType.TriangleStrip, 0, 4, batch.Count, batch.First);
             }
         }
     }
 
-    /// <summary>Copies a picture into the upper left corner of its place. One of another size is cut or leaves the rest free.</summary>
-    private void DrawPicture(RenderTexture picture, Rectangle place)
-    {
-        // What another context has written into a texture is only sure to be there after this one binds it
-        GL.BindTextureUnit(0, picture.Handle);
-
-        var size = new Size(Math.Min(picture.Width, place.Width), Math.Min(picture.Height, place.Height));
-        ViewerPictures.Copy(picture, Backbuffer.Color!, place.Location, size);
-    }
-
-    /// <summary>Fills a rectangle of the bound framebuffer. Needs the scissor test.</summary>
-    private static void Fill(Rectangle rectangle, Color4 color)
-    {
-        GraphicsContext.RenderState.SetScissor(rectangle.X, rectangle.Y, rectangle.Width, rectangle.Height);
-        GL.ClearColor(color);
-        GL.Clear(ClearBufferMask.ColorBufferBit);
-    }
-
     /// <summary>Draws a frame and reads it back as the window shows it. Waits for the GPU, so only automation calls it.</summary>
-    public SKBitmap ReadWindowPixels(PlatformWindow window, List<ViewerPictures> viewers)
+    public SKBitmap ReadPixels(DrawList drawList)
     {
-        var size = window.Size;
-        Draw(size, TitleBar.Create(size.Width, window.Scale), viewers);
+        Draw(drawList);
 
         var bitmap = new SKBitmap(Backbuffer.Width, Backbuffer.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
 
@@ -138,6 +138,8 @@ internal sealed class UiRenderer : IDisposable
 
     public void Dispose()
     {
+        VertexArray.Delete(RectVertexArray);
+        RectBuffer.Delete();
         Backbuffer.Delete();
         RendererContext.Dispose();
         FileLoader.Dispose();

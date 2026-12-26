@@ -24,13 +24,16 @@ internal sealed class UiThread
     private readonly Thread Thread;
 
     /// <summary>Time at which the last frame began.</summary>
-    private long LastFrame;
+    private TimeSpan LastFrame;
 
     /// <summary>Whether all viewers have ended with the app.</summary>
     private bool HaveViewersEnded;
 
     /// <summary>The renderer of all windows, null until the thread runs and in tests that don't start it.</summary>
     private UiRenderer? Renderer;
+
+    /// <summary>Time since a moment that never changes while the app runs.</summary>
+    private static TimeSpan Now => Stopwatch.GetElapsedTime(0);
 
     public UiThread(App app)
     {
@@ -61,13 +64,13 @@ internal sealed class UiThread
         Renderer = renderer;
         SynchronizationContext.SetSynchronizationContext(App.UiQueue);
 
-        RunFrame(renderer);
+        RunFrame(renderer, Now);
 
         while (!App.IsClosed)
         {
-            App.UiQueue.Sleep();
+            App.UiQueue.Sleep(GetTimeToSleep());
             Pace();
-            RunFrame(renderer);
+            RunFrame(renderer, Now);
         }
 
         HaveViewersEnded = EndViewers();
@@ -103,7 +106,37 @@ internal sealed class UiThread
     }
 
     /// <summary>Takes a picture of the main window. Call on this thread.</summary>
-    public SKBitmap ReadWindowPixels() => Renderer!.ReadWindowPixels(App.Windows[0].PlatformWindow, App.Windows[0].Pictures);
+    public SKBitmap ReadWindowPixels()
+    {
+        var window = App.Windows[0];
+
+        // The frame that runs this work builds the window again with the same time
+        window.Build(LastFrame);
+        return Renderer!.ReadPixels(window.Content.DrawList);
+    }
+
+    /// <summary>Finds the time until a window has to be built again although nothing happens, or null when none has to.</summary>
+    private TimeSpan? GetTimeToSleep()
+    {
+        TimeSpan? wakeTime = null;
+
+        foreach (var window in App.Windows)
+        {
+            if (wakeTime == null || window.Content.WakeTime < wakeTime)
+            {
+                wakeTime = window.Content.WakeTime;
+            }
+        }
+
+        if (wakeTime is not { } time)
+        {
+            return null;
+        }
+
+        // The queue counts whole milliseconds, and a frame before the time would show nothing new
+        var milliseconds = Math.Ceiling((time - Now).TotalMilliseconds);
+        return TimeSpan.FromMilliseconds(Math.Max(milliseconds, 0));
+    }
 
     /// <summary>Waits until the display can show another frame, or until the main thread waits for one.</summary>
     private void Pace()
@@ -112,7 +145,7 @@ internal sealed class UiThread
 
         while (window.FramePresented.WaitOne(0))
         {
-            var rest = window.RefreshInterval - Stopwatch.GetElapsedTime(LastFrame);
+            var rest = window.RefreshInterval - (Now - LastFrame);
 
             if (rest <= TimeSpan.Zero)
             {
@@ -123,13 +156,14 @@ internal sealed class UiThread
         }
     }
 
-    /// <summary>Runs the posted work, then draws and presents the windows.</summary>
+    /// <summary>Runs the posted work, then builds the windows where that is needed, and draws and presents them.</summary>
     /// <param name="renderer">The renderer of all windows, null in tests that draw nothing.</param>
-    public void RunFrame(UiRenderer? renderer)
+    /// <param name="time">Time at which the frame begins.</param>
+    public void RunFrame(UiRenderer? renderer, TimeSpan time)
     {
-        LastFrame = Stopwatch.GetTimestamp();
+        LastFrame = time;
 
-        App.UiQueue.RunPending();
+        var hasRunCode = App.UiQueue.RunPending();
 
         if (App.IsClosed)
         {
@@ -138,16 +172,12 @@ internal sealed class UiThread
 
         foreach (var window in App.Windows)
         {
-            if (window.PlatformWindow.IsMinimized)
+            var isMinimized = window.PlatformWindow.IsMinimized;
+            window.Update(time, hasRunCode, isMinimized);
+
+            if (!isMinimized)
             {
-                foreach (var pictures in window.Pictures)
-                {
-                    pictures.Hide();
-                }
-            }
-            else
-            {
-                renderer?.Present(window.PlatformWindow, window.Pictures);
+                renderer?.Present(window.PlatformWindow, window.Content.DrawList, window.TitleBar);
             }
         }
 

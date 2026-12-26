@@ -55,6 +55,7 @@ internal sealed class App(IPlatform platform)
 
         // Cancel the token last, because that aborts a script that called this method.
         // Cancel() would run code of others before it returns.
-        StoppingSource.CancelAsync();
+        // CancelAsync() starts a task that finishes twice when the abort hits its start.
+        StoppingSource.CancelAfter(TimeSpan.Zero);
     }
 }

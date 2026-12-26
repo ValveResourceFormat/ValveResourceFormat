@@ -20,6 +20,11 @@ Blake3
   Copyright (c) 2020, Alexandre Mutel
   https://github.com/xoofx/Blake3.NET
 
+Clay (App only)
+  License: Zlib
+  Copyright (c) 2024 Nic Barker
+  https://github.com/nicbarker/clay
+
 ConsoleAppFramework (CLI only)
   License: MIT
   Copyright (c) 2020 Cysharp, Inc.

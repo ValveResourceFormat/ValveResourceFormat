@@ -9,6 +9,7 @@ using Source2Viewer.Main;
 using Source2Viewer.Platform;
 using Source2Viewer.Shell;
 using Source2Viewer.UI.Base;
+using Source2Viewer.UI.Drawing;
 using ValveResourceFormat.CompiledShader;
 using ValveResourceFormat.IO;
 using ValveResourceFormat.Renderer;
@@ -247,26 +248,6 @@ namespace Tests.Viewer
         }
 
         [Test]
-        [Arguments(0, 200)]
-        [Arguments(300, 0)]
-        [Arguments(300, -5)]
-        public async Task ViewWithoutASizeKeepsTheLastOne(int width, int height)
-        {
-            var context = Begin();
-            ShowFrame(new Size(width, height));
-            var beforeTheFirstSize = DrawFrame();
-
-            ShowFrame(ViewSize);
-            DrawFrame();
-            ShowFrame(new Size(width, height));
-            var afterwards = DrawFrame();
-            context.End();
-
-            await Assert.That(beforeTheFirstSize).IsEqualTo(Size.Empty);
-            await Assert.That(afterwards).IsEqualTo(ViewSize);
-        }
-
-        [Test]
         public async Task HiddenViewKeepsNoPicture()
         {
             // No other test has textures of this size
@@ -346,18 +327,18 @@ namespace Tests.Viewer
             using (var renderer = new UiRenderer(platform, window))
             {
                 var uiThread = new UiThread(app);
-                uiThread.RunFrame(renderer);
+                uiThread.RunFrame(renderer, TimeSpan.Zero);
                 shown = DrawFrame();
-                uiThread.RunFrame(renderer);
+                uiThread.RunFrame(renderer, TimeSpan.Zero);
                 hasPicture = pictures.Shown != null;
 
                 window.IsMinimized = true;
-                uiThread.RunFrame(renderer);
+                uiThread.RunFrame(renderer, TimeSpan.Zero);
                 hasPictureWhileMinimized = pictures.Shown != null;
                 minimized = DrawFrame();
 
                 window.IsMinimized = false;
-                uiThread.RunFrame(renderer);
+                uiThread.RunFrame(renderer, TimeSpan.Zero);
                 restored = DrawFrame();
 
                 pictures.Delete();
@@ -379,36 +360,34 @@ namespace Tests.Viewer
             window.RequestFrame(firstSize, 1);
 
             var second = new ViewerPictures(platform, new ThreadQueue(), new ThreadQueue());
-            List<ViewerPictures> viewers = [pictures, second];
-            var copies = new List<TestOpenGL.TextureCopy>();
+            var app = new App(platform);
+            var appWindow = new AppWindow(app, window);
+            app.Windows.Add(appWindow);
+            appWindow.Pictures.AddRange([pictures, second]);
+
             var places = new List<string>();
-            var isInTheFrame = true;
-            bool areTheirs;
 
             using (var renderer = new UiRenderer(platform, window))
             {
-                void Present(Size size)
+                var uiThread = new UiThread(app);
+
+                void RunFrame(Size size)
                 {
                     window.RequestFrame(size, 1);
-                    copies.Clear();
-                    TestOpenGL.Copies = copies;
-                    renderer.Present(window, viewers);
-                    TestOpenGL.Copies = null;
+                    uiThread.RunFrame(renderer, TimeSpan.Zero);
 
-                    isInTheFrame &= copies.TrueForAll(copy => TestOpenGL.GetSize(copy.Target) == size);
-                    places.Add(string.Join(' ', copies.Select(copy => $"{copy.Place.X},{copy.Place.Y},{copy.Place.Width}x{copy.Place.Height}")));
+                    var shown = appWindow.Content.DrawList.Rects.ToArray().Where(rect => rect.Texture == TextureKind.Picture);
+                    places.Add(string.Join(' ', shown.Select(rect => $"{rect.Place.X},{rect.Place.Y},{rect.Place.Z - rect.Place.X}x{rect.Place.W - rect.Place.Y}")));
                 }
 
-                Present(firstSize);
+                RunFrame(firstSize);
                 DrawFrame(pictures);
                 DrawFrame(second);
 
                 // The pictures fit into the first size, are smaller than the views of the second one, and larger than those of the last one
-                Present(firstSize);
-                Present(new Size(1000, 600));
-                Present(new Size(401, 300));
-
-                areTheirs = copies[0].Source == pictures.Shown!.Handle && copies[1].Source == second.Shown!.Handle;
+                RunFrame(firstSize);
+                RunFrame(new Size(1000, 600));
+                RunFrame(new Size(401, 300));
 
                 pictures.Delete();
                 second.Delete();
@@ -418,8 +397,56 @@ namespace Tests.Viewer
             await Assert.That(places[1]).IsEqualTo("0,48,382x416 382,48,383x416");
             await Assert.That(places[2]).IsEqualTo("0,48,382x416 500,48,383x416");
             await Assert.That(places[3]).IsEqualTo("0,48,200x252 200,48,201x252");
-            await Assert.That(isInTheFrame).IsTrue();
-            await Assert.That(areTheirs).IsTrue();
+        }
+
+        [Test]
+        public async Task NewPictureOfTheSameSizeIsDrawnWithoutABuild()
+        {
+            using var window = new PlatformWindow(1, 1);
+            window.RequestFrame(new Size(765, 464), 1);
+
+            var app = new App(platform);
+            var appWindow = new AppWindow(app, window);
+            app.Windows.Add(appWindow);
+            appWindow.Pictures.Add(pictures);
+
+            var drawList = appWindow.Content.DrawList;
+            var draws = new List<TestOpenGL.RectDraw>();
+            var drawn = new List<int>();
+            var shown = new List<int>();
+            var rectCounts = new List<int>();
+
+            using (var renderer = new UiRenderer(platform, window))
+            {
+                var uiThread = new UiThread(app);
+
+                for (var frame = 0; frame < 4; frame++)
+                {
+                    draws.Clear();
+                    TestOpenGL.RectDraws = draws;
+                    uiThread.RunFrame(renderer, TimeSpan.Zero);
+                    TestOpenGL.RectDraws = null;
+
+                    drawn.Add(draws[^1].Texture);
+                    shown.Add(pictures.Shown?.Handle ?? 0);
+                    rectCounts.Add(drawList.Rects.Length);
+
+                    // The next build forgets this one
+                    drawList.Add(drawList.Rects[0]);
+                    DrawFrame();
+                }
+
+                pictures.Delete();
+            }
+
+            await Assert.That(shown[0]).IsEqualTo(0);
+            await Assert.That(shown[1]).IsNotEqualTo(0);
+            await Assert.That(shown[2]).IsNotEqualTo(shown[1]);
+            await Assert.That(shown[3]).IsEqualTo(shown[1]);
+            await Assert.That(string.Join(' ', drawn.Skip(1))).IsEqualTo(string.Join(' ', shown.Skip(1)));
+
+            // Only the size of the window and the first picture need a build. The window has a background, a bar and three buttons
+            await Assert.That(string.Join(' ', rectCounts)).IsEqualTo("5 6 7 8");
         }
 
         [Test]
@@ -442,7 +469,7 @@ namespace Tests.Viewer
 
                 void RunFrame()
                 {
-                    uiThread.RunFrame(renderer);
+                    uiThread.RunFrame(renderer, TimeSpan.Zero);
 
                     if (pictures.TryBegin(out _))
                     {

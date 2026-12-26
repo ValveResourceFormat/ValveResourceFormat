@@ -113,13 +113,13 @@ namespace Tests.Viewer
             var uiThread = new UiThread(app);
             using var renderer = new UiRenderer(platform, window);
 
-            uiThread.RunFrame(renderer);
+            uiThread.RunFrame(renderer, TimeSpan.Zero);
             await Assert.That(window.TitleBar).IsEqualTo(TitleBar.Create(765, 1));
 
             window.RequestFrame(new Size(1200, 900), 1.5f);
             await Assert.That(window.TitleBar).IsEqualTo(TitleBar.Create(765, 1));
 
-            uiThread.RunFrame(renderer);
+            uiThread.RunFrame(renderer, TimeSpan.Zero);
             await Assert.That(window.TitleBar).IsEqualTo(TitleBar.Create(1200, 1.5f));
         }
     }

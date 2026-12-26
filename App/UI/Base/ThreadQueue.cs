@@ -85,11 +85,13 @@ public sealed class ThreadQueue : SynchronizationContext
         WakeThread?.Invoke();
     }
 
-    /// <summary>Waits until the thread was woken since the last <see cref="RunPending"/>.</summary>
-    public void Sleep() => Woken.WaitOne();
+    /// <summary>Waits until the thread was woken since the last <see cref="RunPending"/>, or until the time is over.</summary>
+    /// <param name="timeout">Longest wait in whole milliseconds, or null to wait without a limit.</param>
+    public void Sleep(TimeSpan? timeout = null) => Woken.WaitOne(timeout ?? Timeout.InfiniteTimeSpan);
 
     /// <summary>Runs the work that was posted until now. Work that is posted meanwhile waits for the next call.</summary>
-    public void RunPending()
+    /// <returns>Whether there was any work.</returns>
+    public bool RunPending()
     {
         int count;
 
@@ -98,6 +100,8 @@ public sealed class ThreadQueue : SynchronizationContext
             IsWoken = false;
             count = Work.Count;
         }
+
+        var hasWork = count > 0;
 
         try
         {
@@ -112,6 +116,8 @@ public sealed class ThreadQueue : SynchronizationContext
             Wake();
             throw;
         }
+
+        return hasWork;
     }
 
     private void RunNext()

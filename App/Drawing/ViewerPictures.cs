@@ -3,6 +3,7 @@ using System.Threading;
 using OpenTK.Graphics.OpenGL;
 using Source2Viewer.Platform;
 using Source2Viewer.UI.Base;
+using Source2Viewer.UI.Core;
 using ValveResourceFormat.CompiledShader;
 using ValveResourceFormat.Renderer;
 
@@ -15,7 +16,7 @@ namespace Source2Viewer.Drawing;
 /// <param name="platform">The platform that lets the thread of the viewer sleep.</param>
 /// <param name="uiQueue">Queue of the UI thread, which is woken when a picture is finished.</param>
 /// <param name="viewerQueue">Queue of the viewer, which is woken when a picture can be filled.</param>
-internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, ThreadQueue viewerQueue)
+internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, ThreadQueue viewerQueue) : IViewport
 {
     /// <summary>Time between two looks at a fence.</summary>
     private static readonly TimeSpan FenceStep = TimeSpan.FromMilliseconds(0.2);
@@ -43,6 +44,10 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
 
     /// <summary>The picture that the UI draws, null before the first one. It has another size than the view for a moment after a resize.</summary>
     public RenderTexture? Shown { get; private set; }
+
+    object? IViewport.Picture => Shown;
+
+    Size IViewport.PictureSize => Shown == null ? Size.Empty : new Size(Shown.Width, Shown.Height);
 
     /// <summary>
     /// Whether the viewer begins its next frame only when the UI has taken the last one. Otherwise it never waits
@@ -76,13 +81,10 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
     /// Gives the viewer the picture that is no longer shown, or a new one after a change of the size.
     /// Call on the UI thread after a frame, so that the GPU draws it before the next one of the viewer.
     /// </summary>
-    /// <param name="viewSize">Size of the view in pixels. One without width or height leaves the last one.</param>
+    /// <param name="viewSize">Size of the view in pixels, or empty while the view is hidden.</param>
     public void GiveBack(Size viewSize)
     {
-        if (viewSize.Width > 0 && viewSize.Height > 0)
-        {
-            Size = viewSize;
-        }
+        Size = viewSize;
 
         if (Size.IsEmpty)
         {
@@ -223,7 +225,10 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
     {
         var picture = Filling!;
 
-        Copy(frame.Color!, picture, Point.Empty, new Size(picture.Width, picture.Height));
+        GL.CopyImageSubData(
+            frame.Color!.Handle, ImageTarget.Texture2D, 0, 0, 0, 0,
+            picture.Handle, ImageTarget.Texture2D, 0, 0, 0, 0,
+            picture.Width, picture.Height, 1);
         WaitAndDelete(CreateFence());
 
         lock (PicturesLock)
@@ -239,17 +244,6 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
 
         uiQueue.Wake();
     }
-
-    /// <summary>Copies the upper left part of a texture, without stretching it.</summary>
-    /// <param name="source">The texture to copy, with the format of <paramref name="target"/>.</param>
-    /// <param name="target">The texture that changes.</param>
-    /// <param name="place">Upper left corner in <paramref name="target"/>.</param>
-    /// <param name="size">Size of the copied part in pixels.</param>
-    internal static void Copy(RenderTexture source, RenderTexture target, Point place, Size size)
-        => GL.CopyImageSubData(
-            source.Handle, ImageTarget.Texture2D, 0, 0, 0, 0,
-            target.Handle, ImageTarget.Texture2D, 0, place.X, place.Y, 0,
-            size.Width, size.Height, 1);
 
     private static nint CreateFence() => GL.FenceSync(SyncCondition.SyncGpuCommandsComplete, WaitSyncFlags.None);
 
