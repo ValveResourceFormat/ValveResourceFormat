@@ -18,7 +18,7 @@ namespace Tests.Viewer
 
         private readonly TestPlatform platform = new();
 
-        // The other tests with this key set the port, and then no box opens
+        // Other tests with this key set the port, and no box opens then
         [Test]
         [NotInParallel(nameof(Automation))]
         public async Task BoxHasHeadingTextAndVersion()
@@ -100,7 +100,7 @@ namespace Tests.Viewer
                 displayVersion.SetValue(null, string.Empty);
             }
 
-            // Tests that draw set the graphics card, in any order
+            // The graphics card is only known when another test has already used OpenGL
             var graphicsCard = GLEnvironment.GpuRendererAndDriver is { } name ? $" ({name})" : string.Empty;
             var system = $"{RuntimeInformation.OSDescription} ({RuntimeInformation.OSArchitecture})";
             await Assert.That(platform.CopiedText!.ReplaceLineEndings("\n"))

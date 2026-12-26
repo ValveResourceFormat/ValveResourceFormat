@@ -1,9 +1,9 @@
 #version 460
 
-// One rectangle per instance, in pixels of the window from its upper left corner
+// One rectangle per instance, in pixels from the upper left corner of the window
 in vec4 vPLACE; // left, top, right, bottom
 in vec4 vCLIP; // left, top, right, bottom
-in vec4 vCOLOR_TOP_LEFT; // sRGB, multiplied with alpha
+in vec4 vCOLOR_TOP_LEFT; // sRGB with premultiplied alpha
 in vec4 vCOLOR_TOP_RIGHT;
 in vec4 vCOLOR_BOTTOM_LEFT;
 in vec4 vCOLOR_BOTTOM_RIGHT;

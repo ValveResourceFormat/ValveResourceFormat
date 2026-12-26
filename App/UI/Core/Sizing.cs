@@ -1,9 +1,9 @@
 namespace Source2Viewer.UI.Core;
 
-/// <summary>Width or height of an element, at 100% scale. The default is the size of its content, without limits.</summary>
-/// <param name="Grows">Whether the element shares the space that its container has left.</param>
-/// <param name="Smallest">Size that the element never gets below.</param>
-/// <param name="Largest">Size that the element never gets above, or null without a limit.</param>
+/// <summary>Width or height of an element, at 100% scale. The default is the size of the content, without limits.</summary>
+/// <param name="Grows">Whether the element grows into the free space of the container.</param>
+/// <param name="Smallest">Lower limit of the size.</param>
+/// <param name="Largest">Upper limit of the size, or null for none.</param>
 internal readonly record struct Sizing(bool Grows, int Smallest = 0, int? Largest = null)
 {
     public static Sizing Grow { get; } = new(Grows: true);

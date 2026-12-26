@@ -15,7 +15,7 @@ flat in uint nTexture;
 
 uniform sampler2D g_tPicture; // top row first
 
-out vec4 outputColor; // sRGB, multiplied with alpha
+out vec4 outputColor; // sRGB with premultiplied alpha
 
 // Distance in pixels to the edge of the rounded rectangle, negative inside
 float GetEdgeDistance(vec2 position)
@@ -32,7 +32,7 @@ void main()
 {
     vec2 fromLeftTop = gl_FragCoord.xy - vPlace.xy;
 
-    // Not interpolated by the triangles, which would show their diagonal
+    // Interpolate here, because vertex interpolation would show the diagonal between the two triangles
     vec2 fraction = fromLeftTop / (vPlace.zw - vPlace.xy);
     vec4 top = mix(vColorTopLeft, vColorTopRight, fraction.x);
     vec4 bottom = mix(vColorBottomLeft, vColorBottomRight, fraction.x);

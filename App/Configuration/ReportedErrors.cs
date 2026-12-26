@@ -3,7 +3,7 @@ using System.Threading;
 
 namespace Source2Viewer.Configuration;
 
-/// <summary>Errors raised while an agent drives the viewer, which would otherwise show in a box.</summary>
+/// <summary>Errors reported to the agent in place of the error box.</summary>
 internal static class ReportedErrors
 {
     private static readonly Lock Sync = new();

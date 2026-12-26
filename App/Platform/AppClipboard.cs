@@ -4,24 +4,24 @@ using Source2Viewer.UI.Base;
 
 namespace Source2Viewer.Platform;
 
-/// <summary>Copies text on the main thread, and tries again while another program holds the clipboard.</summary>
-/// <param name="mainQueue">Work for the main thread.</param>
-/// <param name="tryCopy">Method that tries once to copy a text, and returns why that failed, or null.</param>
+/// <summary>Copies text on the main thread, and retries while another program holds the clipboard.</summary>
+/// <param name="mainQueue">Queue of the main thread.</param>
+/// <param name="tryCopy">Callback that tries to copy a text once, and returns an error message or null.</param>
 internal sealed class AppClipboard(ThreadQueue mainQueue, Func<string, string?> tryCopy)
 {
     private const int MaxAttempts = 10;
 
     private static readonly TimeSpan RetryInterval = TimeSpan.FromMilliseconds(100);
 
-    /// <summary>The newest copy, or null once it has ended. Belongs to the main thread.</summary>
+    /// <summary>Newest copy, or null once the copy has ended. Main thread only.</summary>
     private ClipboardCopy? Pending;
 
-    /// <summary>Copies the text from any thread but the main one. It ends the tries of an older text.</summary>
+    /// <summary>Copies the text from any thread except the main thread, and cancels the retries of an older text.</summary>
     public async Task SetText(string text)
     {
         var copy = new ClipboardCopy(text);
 
-        // Post the copy before this method returns, so copies begin in the order of their calls
+        // Post the copy before the first await, so that copies begin in call order
         var hasEnded = await mainQueue.Run(() =>
         {
             Pending = copy;
@@ -35,14 +35,14 @@ internal sealed class AppClipboard(ThreadQueue mainQueue, Func<string, string?> 
         }
     }
 
-    /// <summary>Copies the text on the main thread, and holds it until that has ended.</summary>
+    /// <summary>Copies the text on the main thread, and blocks until the copy has ended.</summary>
     public void SetTextNow(string text)
     {
         Pending = new ClipboardCopy(text);
         Finish();
     }
 
-    /// <summary>Holds the main thread until the newest copy has ended.</summary>
+    /// <summary>Blocks the main thread until the newest copy has ended.</summary>
     public void Finish()
     {
         while (Pending != null && !TryCopy(Pending))
@@ -51,8 +51,8 @@ internal sealed class AppClipboard(ThreadQueue mainQueue, Func<string, string?> 
         }
     }
 
-    /// <summary>Tries the copy once more. Call on the main thread.</summary>
-    /// <returns>Whether the copy has ended: it worked, failed too often, or a newer one took its place.</returns>
+    /// <summary>Tries the copy once. Main thread only.</summary>
+    /// <returns>Whether the copy has ended, by success, too many attempts or a newer copy.</returns>
     private bool TryCopy(ClipboardCopy copy)
     {
         if (copy != Pending)

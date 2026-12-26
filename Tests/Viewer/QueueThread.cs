@@ -3,7 +3,7 @@ using Source2Viewer.UI.Base;
 
 namespace Tests.Viewer
 {
-    /// <summary>A thread that only runs its queue, until it is disposed.</summary>
+    /// <summary>Thread that runs a <see cref="ThreadQueue"/> until disposed.</summary>
     internal sealed class QueueThread : IDisposable
     {
         public ThreadQueue Queue { get; } = new();

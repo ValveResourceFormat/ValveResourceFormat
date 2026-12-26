@@ -83,7 +83,7 @@ namespace Tests.Viewer
         {
             using var app = new TestMcpApp();
 
-            // Nothing stops a finally block, so this one waits for the new size below
+            // An abort doesn't stop a finally block, so end the loop with the new size below
             var reply = await app.Eval("try { while (true) { } } finally { while (App.Windows[0].PlatformWindow.Size.Width != 1) { System.Threading.Thread.Sleep(10); } }", timeout: 1);
             app.SetSize(new Size(1, 1));
 
@@ -108,7 +108,7 @@ namespace Tests.Viewer
         {
             using var app = new TestMcpApp();
 
-            // Another call with the same id is over by then
+            // A finished call with the same id must not get the cancel
             await app.Eval("return 1;", id: 5);
 
             var call = app.Eval("while (true) { }", timeout: 60, id: 5);

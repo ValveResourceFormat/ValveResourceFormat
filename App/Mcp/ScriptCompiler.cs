@@ -14,7 +14,7 @@ using Microsoft.CodeAnalysis.Emit;
 
 namespace Source2Viewer.Mcp;
 
-/// <summary>Makes a method of the C# statements of a script.</summary>
+/// <summary>Compiles the C# statements of a script into a method.</summary>
 internal static class ScriptCompiler
 {
     private const int EvalErrorLimit = 5;

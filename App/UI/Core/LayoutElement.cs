@@ -2,10 +2,10 @@ using System.Drawing;
 
 namespace Source2Viewer.UI.Core;
 
-/// <summary>A box of the <see cref="Layout"/>. The root has the index 0 and is no child, so 0 means none in the indices of children.</summary>
+/// <summary>Box in the <see cref="Layout"/>. Index 0 is the root, so a child or sibling index of 0 means none.</summary>
 internal struct LayoutElement
 {
-    /// <summary>The control that gets the place of the element, or null for a container that only arranges its children.</summary>
+    /// <summary>Control that gets the place of the element, or null for a plain container.</summary>
     public Control? Control { get; init; }
 
     public Arrangement Arrangement { get; init; }
@@ -23,13 +23,13 @@ internal struct LayoutElement
 
     public int NextSibling { get; set; }
 
-    /// <summary>Whether the element begins a new line of the <see cref="Arrangement.WrappingRow"/> around it. Never set for the first child.</summary>
+    /// <summary>Whether the element starts a new line in a <see cref="Arrangement.WrappingRow"/>. Never set for the first child.</summary>
     public bool StartsLine { get; set; }
 
-    /// <summary>The part of the window outside of which the element is cut.</summary>
+    /// <summary>Clip rectangle in pixels of the window.</summary>
     public Rectangle Clip { get; set; }
 
-    // Fields, because the layout changes them in place
+    // Fields, because Layout changes the structs by reference
     public LayoutAxis Horizontal;
     public LayoutAxis Vertical;
 

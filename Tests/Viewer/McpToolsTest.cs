@@ -146,7 +146,7 @@ namespace Tests.Viewer
             var running = app.Eval("App.Windows[0].PlatformWindow.size = new(12, 34); System.Threading.Thread.Sleep(60000);", timeout: 60, id: 1);
             var hasBegun = SpinWait.SpinUntil(() => app.App.Windows[0].PlatformWindow.Size.Width == 12, TimeSpan.FromSeconds(30));
 
-            // Without the UI thread, the status takes two seconds, and the wrong call could answer at once
+            // get_status takes two seconds while the UI thread is busy, enough time for the wrong call to answer
             var wrong = app.Call("eval", [], id: 2);
             await app.Call("get_status", id: 3);
             var isWaiting = !wrong.IsCompleted;
@@ -231,7 +231,7 @@ namespace Tests.Viewer
             var rest = JsonNode.Parse(await app.Call("get_log", new() { ["since"] = (int)limited["cursor"]!, ["include"] = Component, ["level"] = "debug" }))!;
             await Assert.That(rest["lines"]).IsNull();
 
-            // Returns the lines of this test without the time in front. Other tests may log too
+            // Returns the lines without the time, and only those of the test, because other tests may log too
             async Task<string> Read(JsonObject arguments)
             {
                 arguments["since"] = since;

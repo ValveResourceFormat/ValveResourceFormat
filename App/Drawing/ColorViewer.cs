@@ -9,10 +9,10 @@ using ValveResourceFormat.Renderer;
 
 namespace Source2Viewer.Drawing;
 
-/// <summary>A viewer that only clears its picture in a changing color, to try the thread and the pictures of a viewer.</summary>
+/// <summary>Test viewer that fills the view with a changing color.</summary>
 internal sealed class ColorViewer : GLThread
 {
-    /// <summary>Seconds until the first color comes again.</summary>
+    /// <summary>Duration of a full hue cycle in seconds.</summary>
     private const float Period = 10;
 
     private readonly float FirstHue;
@@ -22,13 +22,12 @@ internal sealed class ColorViewer : GLThread
 
     public ViewerPictures Pictures { get; }
 
-    /// <summary>How many frames the viewer has drawn.</summary>
     public long PaintedFrames { get; private set; }
 
-    /// <param name="platform">The platform that makes the hidden window of the context.</param>
-    /// <param name="rendererContext">The context that only this viewer uses and disposes.</param>
-    /// <param name="uiQueue">Queue of the UI thread, which shows the pictures.</param>
-    /// <param name="firstHue">Place of the first color in the color circle, from 0 to 1.</param>
+    /// <param name="platform">Platform that creates the hidden window of the OpenGL context.</param>
+    /// <param name="rendererContext">Renderer context that the viewer owns and disposes.</param>
+    /// <param name="uiQueue">Queue of the UI thread.</param>
+    /// <param name="firstHue">Hue of the first frame, from 0 to 1.</param>
     public ColorViewer(IPlatform platform, RendererContext rendererContext, ThreadQueue uiQueue, float firstHue)
         : base(platform, rendererContext)
     {
@@ -59,7 +58,7 @@ internal sealed class ColorViewer : GLThread
         Pictures.Finish(Backbuffer);
         PaintedFrames++;
 
-        // The color changes all the time, so the next frame follows at once when there is a picture for it
+        // Draw again as soon as a picture is free, because the color always changes
         Queue.Wake();
     }
 

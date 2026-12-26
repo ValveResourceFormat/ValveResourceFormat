@@ -1,13 +1,13 @@
 namespace Source2Viewer.UI.Core;
 
-/// <summary>Where the children of an element are when it has more space than they need. Without enough space they begin at the start.</summary>
+/// <summary>Position of the children in an element with free space. Children that don't fit always begin at the start.</summary>
 internal enum Alignment
 {
-    /// <summary>Children are at the left or upper edge.</summary>
+    /// <summary>Left or top edge.</summary>
     Start,
 
     Center,
 
-    /// <summary>Children are at the right or lower edge.</summary>
+    /// <summary>Right or bottom edge.</summary>
     End,
 }

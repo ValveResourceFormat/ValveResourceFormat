@@ -6,10 +6,10 @@ using System.Threading.Tasks;
 namespace Source2Viewer.UI.Base;
 
 /// <summary>
-/// The one way to start background work. Whatever the work belongs to, such as a tab, has an owner,
-/// which drops its jobs when it closes and logs their errors. Belongs to the UI thread.
+/// Starts all background work of a part of the app, such as a tab.
+/// Closing the owner drops all jobs, and failed jobs are logged. UI thread only.
 /// </summary>
-/// <param name="timeProvider">Clock for <see cref="Job.Delay"/>, or null for that of the system.</param>
+/// <param name="timeProvider">Clock for <see cref="Job.Delay"/>, or null for the system clock.</param>
 public sealed class JobOwner(TimeProvider? timeProvider = null)
 {
     /// <summary>Jobs that have not ended yet.</summary>
@@ -17,11 +17,9 @@ public sealed class JobOwner(TimeProvider? timeProvider = null)
 
     private bool IsClosed;
 
-    /// <summary>
-    /// Starts a job. Its method begins on the UI thread after the code that runs there now, or never when the owner is closed.
-    /// </summary>
-    /// <param name="title">What the job does, such as "Verifying package".</param>
-    /// <param name="work">Method of the job, which awaits everything through it.</param>
+    /// <summary>Starts a job, unless the owner is closed. The method begins on the UI thread after the current code.</summary>
+    /// <param name="title">Description of the work, such as "Verifying package".</param>
+    /// <param name="work">Method that awaits everything through the job.</param>
     public Job Start(string title, Func<Job, Task> work)
     {
         Debug.Assert(SynchronizationContext.Current is ThreadQueue, "The awaits of a job return to the thread that starts it");
@@ -40,9 +38,9 @@ public sealed class JobOwner(TimeProvider? timeProvider = null)
     }
 
     /// <summary>Starts a job in place of an older one, which is dropped unless it has ended.</summary>
-    /// <param name="job">Field with the older job, or null. It gets the new one.</param>
-    /// <param name="title">What the job does, such as "Filter".</param>
-    /// <param name="work">Method of the job, which awaits everything through it.</param>
+    /// <param name="job">Field with the older job or null, set to the new job.</param>
+    /// <param name="title">Description of the work, such as "Filter".</param>
+    /// <param name="work">Method that awaits everything through the job.</param>
     public void Restart(ref Job? job, string title, Func<Job, Task> work)
     {
         job?.Drop();
@@ -50,7 +48,7 @@ public sealed class JobOwner(TimeProvider? timeProvider = null)
     }
 
     /// <summary>Drops all jobs, and starts none from now on.</summary>
-    /// <returns>Task that ends when all jobs have ended. No job of this owner may await it.</returns>
+    /// <returns>Task that ends when all jobs have ended. A job of the same owner must not await the task.</returns>
     public Task CloseAsync()
     {
         IsClosed = true;
@@ -67,7 +65,7 @@ public sealed class JobOwner(TimeProvider? timeProvider = null)
     {
         try
         {
-            // A build that starts a job must not see changes of it
+            // Don't change state in the middle of a build that starts the job
             await Task.Yield();
 
             job.ThrowIfStopped();

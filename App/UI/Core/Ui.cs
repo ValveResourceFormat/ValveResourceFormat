@@ -4,17 +4,17 @@ using System.Threading;
 
 namespace Source2Viewer.UI.Core;
 
-/// <summary>What a view builds its screen with: containers, controls and the time. Belongs to a <see cref="UiWindow"/>.</summary>
+/// <summary>Builds the containers and controls of a <see cref="UiWindow"/>.</summary>
 public sealed class Ui
 {
-    /// <summary>A scope that has not been closed yet.</summary>
-    /// <param name="File">Source file that opened it.</param>
-    /// <param name="Line">Line that opened it.</param>
-    /// <param name="Parent">Parent of the controls behind the scope.</param>
+    /// <summary>Scope that has not been closed yet.</summary>
+    /// <param name="File">Source file that opened the scope.</param>
+    /// <param name="Line">Source line that opened the scope.</param>
+    /// <param name="Parent">Parent of the controls after the scope.</param>
     /// <param name="IsContainer">Whether the scope has an element in the layout.</param>
     private readonly record struct OpenScope(string File, int Line, Node Parent, bool IsContainer);
 
-    /// <summary>Number of the last build in the process. Windows never share one, because a page can move between them.</summary>
+    /// <summary>Number of the last build. Unique across all windows, because a page can move to another window.</summary>
     private static long LastBuild;
 
     private readonly Layout Layout;
@@ -26,13 +26,13 @@ public sealed class Ui
 
     private long Build;
 
-    /// <summary>Time of the frame, for everything that waits or moves. Only the difference between two times means something.</summary>
+    /// <summary>Time of the frame, for delays and animations. Only the difference between two times is meaningful.</summary>
     public TimeSpan Time { get; private set; }
 
-    /// <summary>The earliest time that the last build asked for with <see cref="WakeAt"/>, or null.</summary>
+    /// <summary>Earliest time passed to <see cref="WakeAt"/> in the last build, or null.</summary>
     internal TimeSpan? WakeTime { get; private set; }
 
-    /// <summary>All controls and items of the last build, in their order.</summary>
+    /// <summary>All controls and items of the last build, in build order.</summary>
     internal ReadOnlySpan<Node> Nodes => CollectionsMarshal.AsSpan(BuiltNodes);
 
     internal Ui(Layout layout)
@@ -50,7 +50,7 @@ public sealed class Ui
         EnterPage(page);
     }
 
-    /// <summary>Checks that all scopes were closed, and forgets the items that the build left out.</summary>
+    /// <summary>Checks that all scopes were closed, and removes the items that the build left out.</summary>
     internal void End()
     {
         ThrowIfOpen(0);
@@ -61,27 +61,27 @@ public sealed class Ui
         }
     }
 
-    /// <summary>Places what is built inside from left to right.</summary>
-    /// <param name="wraps">Whether what doesn't fit goes on in a next row. All rows together are only as high as their content then, so nothing inside gets free height.</param>
+    /// <summary>Arranges the content from left to right.</summary>
+    /// <param name="wraps">Whether content that doesn't fit wraps to the next line. The lines are only as high as the content, without free height to grow into.</param>
     public Scope Row(bool wraps = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
         => OpenContainer(wraps ? Arrangement.WrappingRow : Arrangement.Row, file, line);
 
-    /// <summary>Places what is built inside from top to bottom.</summary>
+    /// <summary>Arranges the content from top to bottom.</summary>
     public Scope Column([CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
         => OpenContainer(Arrangement.Column, file, line);
 
-    /// <summary>Places rows from top to bottom whose labels share one column.</summary>
+    /// <summary>Arranges rows from top to bottom, with all labels in one column.</summary>
     public Scope Form([CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
         => OpenContainer(Arrangement.Form, file, line);
 
-    /// <summary>Moves what follows in a row to the end of it.</summary>
+    /// <summary>Adds flexible space, which moves the following content to the end of a row.</summary>
     public void Space() => Layout.Add(new LayoutStyle { Width = Sizing.Grow });
 
     /// <summary>
-    /// Builds controls for an object. Needed wherever one line builds several, because they are known by their object
-    /// then. The state of the controls is forgotten once a build leaves the object out.
+    /// Identifies the controls inside by an object, which is required for controls that are built in a loop.
+    /// The state of the controls is lost once a build leaves the object out.
     /// </summary>
-    /// <param name="item">The object, compared by reference, or a string that no other item beside it has.</param>
+    /// <param name="item">Object that is compared by reference, or a string that is unique among the siblings.</param>
     public Scope Item<T>(T item, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0) where T : class
     {
         var node = GetNode<ItemNode>(file, line, item);
@@ -91,7 +91,7 @@ public sealed class Ui
     }
 
     /// <summary>Builds the controls of a page.</summary>
-    /// <param name="page">The page that keeps the state of the controls.</param>
+    /// <param name="page">Page that keeps the state of the controls.</param>
     public Scope Page(Page page, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var scope = Open(file, line, isContainer: false);
@@ -99,7 +99,7 @@ public sealed class Ui
         return scope;
     }
 
-    /// <summary>Asks for a frame at this time, although nothing else happens until then.</summary>
+    /// <summary>Requests a frame at the given time, even when nothing else happens until then.</summary>
     public void WakeAt(TimeSpan time)
     {
         if (WakeTime == null || time < WakeTime)
@@ -108,12 +108,12 @@ public sealed class Ui
         }
     }
 
-    /// <summary>Adds a control to the current container, with the state that it had in the last build.</summary>
+    /// <summary>Adds a control to the current container, with the state from the last build.</summary>
     /// <param name="role">Kind of the control.</param>
     /// <param name="name">Name for automation.</param>
     /// <param name="file">Source file of the view that builds the control.</param>
     /// <param name="line">Line of the view that builds the control.</param>
-    /// <param name="style">How the control is laid out.</param>
+    /// <param name="style">Layout options of the control.</param>
     internal T Add<T>(Role role, string name, string file, int line, in LayoutStyle style = default) where T : Control, new()
     {
         var control = GetNode<T>(file, line, item: null);
@@ -124,7 +124,7 @@ public sealed class Ui
         return control;
     }
 
-    /// <summary>Builds everything from here on inside of a control that was just added.</summary>
+    /// <summary>Makes a control that was just added the current container.</summary>
     internal Scope Enter(Control control, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var scope = Open(file, line, isContainer: true);
@@ -147,7 +147,7 @@ public sealed class Ui
     }
 
     /// <summary>Closes the innermost scope.</summary>
-    /// <param name="depth">How many scopes have to be open.</param>
+    /// <param name="depth">Expected number of open scopes.</param>
     internal void Close(int depth)
     {
         ThrowIfOpen(depth);

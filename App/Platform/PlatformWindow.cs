@@ -4,9 +4,9 @@ using System.Threading.Tasks;
 
 namespace Source2Viewer.Platform;
 
-/// <summary>A window of the system. The main thread writes its state, and the UI thread reads it and draws.</summary>
-/// <param name="handle">The window of SDL.</param>
-/// <param name="context">The OpenGL context that was made with this window.</param>
+/// <summary>Native window. The main thread writes the state, and the UI thread reads the state and draws.</summary>
+/// <param name="handle">Pointer to the SDL window.</param>
+/// <param name="context">Pointer to the OpenGL context of the window.</param>
 internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
 {
     private readonly Lock StateLock = new();
@@ -20,16 +20,16 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
 
     public nint Context { get; } = context;
 
-    /// <summary>Handler that the main thread calls when the window has to be drawn again.</summary>
+    /// <summary>Called on the main thread when the window needs a new frame.</summary>
     public Action? FrameNeeded { get; set; }
 
     /// <summary>
-    /// Handler that the main thread calls when the user closes the window, which stays open until somebody hides it.
-    /// Its task ends when the UI thread has begun with the request, and is cancelled when that thread runs no more work.
+    /// Called on the main thread when the user closes the window, which stays open until hidden.
+    /// The task ends when the UI thread has handled the request, or is cancelled when the UI thread ends.
     /// </summary>
     public Func<Task>? CloseRequested { get; set; }
 
-    /// <summary>Event that is set, except from <see cref="RequestFrame"/> until a frame of the current size was presented.</summary>
+    /// <summary>Event that <see cref="RequestFrame"/> resets until a frame of the current size was presented.</summary>
     public ManualResetEvent FramePresented { get; } = new(true);
 
     /// <summary>Size of the content in pixels.</summary>
@@ -56,7 +56,7 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
         }
     }
 
-    /// <summary>The title bar of the last frame that was presented, or an empty one before that.</summary>
+    /// <summary>Title bar of the last presented frame, or empty before the first one.</summary>
     public TitleBar TitleBar
     {
         get
@@ -93,7 +93,7 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
         set => isMinimized = value;
     }
 
-    /// <summary>Sets the size and scale, and asks for a frame of them.</summary>
+    /// <summary>Sets the size and scale, and requests a new frame.</summary>
     public void RequestFrame(Size newSize, float newScale)
     {
         lock (StateLock)
@@ -106,7 +106,7 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
         FrameNeeded?.Invoke();
     }
 
-    /// <summary>Keeps the title bar of a frame and ends the wait for its size. The UI thread calls it after presenting the frame.</summary>
+    /// <summary>Stores the title bar of a presented frame, and sets <see cref="FramePresented"/> if the size is current. UI thread only.</summary>
     public void OnPresented(Size presentedSize, TitleBar presentedTitleBar)
     {
         lock (StateLock)

@@ -7,7 +7,7 @@ namespace Tests.Viewer
 {
     public class LogTest
     {
-        // The lines of this test would push those of the other tests with this key out of what get_log gives
+        // So many lines would push the lines of other tests with this key out of get_log
         [Test]
         [NotInParallel(nameof(Log))]
         public async Task KeepsEveryLineOfManyThreads()

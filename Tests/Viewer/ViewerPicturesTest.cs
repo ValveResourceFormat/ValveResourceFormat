@@ -42,7 +42,7 @@ namespace Tests.Viewer
             fileLoader.Dispose();
         }
 
-        /// <summary>Makes a context current on this thread, which plays both the UI and the viewer. No await may follow before <see cref="GraphicsContext.End"/>.</summary>
+        /// <summary>Makes a context current on the calling thread, for both the UI and the viewer. Don't await before <see cref="GraphicsContext.End"/>.</summary>
         private GraphicsContext Begin()
         {
             GL.LoadBindings(new PlatformBindings(platform));
@@ -51,8 +51,8 @@ namespace Tests.Viewer
             return context;
         }
 
-        /// <summary>Draws a frame as a viewer does.</summary>
-        /// <returns>Size of the picture, or an empty one when there was none to fill.</returns>
+        /// <summary>Draws a frame like a viewer.</summary>
+        /// <returns>Size of the picture, or empty without a picture to fill.</returns>
         private Size DrawFrame() => DrawFrame(pictures);
 
         private static Size DrawFrame(ViewerPictures viewerPictures)
@@ -76,8 +76,8 @@ namespace Tests.Viewer
             frame.Delete();
         }
 
-        /// <summary>Plays one frame of the UI.</summary>
-        /// <returns>The texture that the frame shows, or 0.</returns>
+        /// <summary>Takes and gives back pictures like one frame of the UI.</summary>
+        /// <returns>Texture that the frame shows, or 0.</returns>
         private int ShowFrame(Size size)
         {
             pictures.TakeNewest();
@@ -224,7 +224,7 @@ namespace Tests.Viewer
             DrawFrame();
             var old = ShowFrame(ViewSize);
 
-            // A frame of the old size is being drawn while the size changes
+            // Change the size while the viewer draws a frame of the old size
             pictures.TryBegin(out var oldSize);
             var whileChanging = ShowFrame(newSize);
             Finish(oldSize);
@@ -384,7 +384,7 @@ namespace Tests.Viewer
                 DrawFrame(pictures);
                 DrawFrame(second);
 
-                // The pictures fit into the first size, are smaller than the views of the second one, and larger than those of the last one
+                // Views with the size of the pictures, then larger views, then smaller views
                 RunFrame(firstSize);
                 RunFrame(new Size(1000, 600));
                 RunFrame(new Size(401, 300));
@@ -431,7 +431,7 @@ namespace Tests.Viewer
                     shown.Add(pictures.Shown?.Handle ?? 0);
                     rectCounts.Add(drawList.Rects.Length);
 
-                    // The next build forgets this one
+                    // Add a rectangle that only the next build removes
                     drawList.Add(drawList.Rects[0]);
                     DrawFrame();
                 }
@@ -477,7 +477,7 @@ namespace Tests.Viewer
                     }
                 }
 
-                // The first frames start the app, make the pictures and compile their methods
+                // The first frames allocate, because they create the pictures and compile methods
                 for (var i = 0; i < 5; i++)
                 {
                     RunFrame();
@@ -495,7 +495,7 @@ namespace Tests.Viewer
             await Assert.That(allocated).IsEqualTo(0);
         }
 
-        /// <summary>A viewer with a thread of its own, in a window of the running app.</summary>
+        /// <summary>Adds a viewer with a separate thread to the first window of the app.</summary>
         private TestViewer AddViewer(App app, Action<int> drawn)
         {
             ViewerPictures? viewerPictures = null;
@@ -583,7 +583,7 @@ namespace Tests.Viewer
             uiThread.Start();
             await app.FirstFrame.WaitAsync(Timeout);
 
-            // The close and the new viewer both come before the UI thread sees that the app is closed
+            // Close the app and add a viewer before the UI thread checks IsClosed
             app.UiQueue.Post(_ =>
             {
                 app.Close();
@@ -600,7 +600,7 @@ namespace Tests.Viewer
         [Test]
         public async Task StuckViewerHoldsTheAppOnlyForAMoment()
         {
-            // No other test has textures of this size, which is that of the view below the title bar
+            // Size of the view below the title bar, which no other test uses for textures
             var pictureSize = new Size(777, 416);
 
             using var drawing = new ManualResetEventSlim();

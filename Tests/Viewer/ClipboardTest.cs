@@ -10,13 +10,13 @@ namespace Tests.Viewer
 {
     public class ClipboardTest
     {
-        /// <summary>The platform without a system. The thread that makes it is the main thread.</summary>
+        /// <summary>Platform with a fake system clipboard. The creating thread is the main thread.</summary>
         private sealed class ClipboardPlatform(Func<string, bool> skipOutsideChange) : SdlPlatform(skipOutsideChange)
         {
-            /// <summary>How many tries of a copy fail, as while another program holds the clipboard.</summary>
+            /// <summary>Number of attempts that fail, as if another program held the clipboard.</summary>
             public int FailingAttempts { get; init; }
 
-            /// <summary>Thread and text of each try to copy.</summary>
+            /// <summary>Thread and text of each attempt to copy.</summary>
             public List<(int Thread, string Text)> Attempts { get; } = [];
 
             public string? SystemText { get; private set; }
@@ -34,7 +34,7 @@ namespace Tests.Viewer
                 return null;
             }
 
-            /// <summary>Handles the work of the main thread until the task has ended.</summary>
+            /// <summary>Runs the queue of the main thread until the task has ended.</summary>
             public void RunUntil(Task task) => RunUntil(() => task.IsCompleted);
 
             public void RunUntil(Func<bool> condition)
@@ -55,14 +55,14 @@ namespace Tests.Viewer
             protected override void WaitWithoutMessages(Task task) => throw new NotSupportedException();
         }
 
-        /// <summary>Makes the platform on a main thread of its own, and runs the action there.</summary>
+        /// <summary>Creates the platform on a new main thread, and runs the action there.</summary>
         private static async Task<(ClipboardPlatform Platform, int MainThread, TimeSpan Elapsed)> RunOnMain(Action<ClipboardPlatform> action, int failingAttempts = 0, Func<string, bool>? skip = null)
         {
             var done = new TaskCompletionSource<(ClipboardPlatform, int, TimeSpan)>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             void Run()
             {
-#pragma warning disable CA2000 // The Dispose of the platform is for the video of SDL, which never started
+#pragma warning disable CA2000 // Dispose shuts down the SDL video subsystem, which was never started
                 var platform = new ClipboardPlatform(skip ?? (_ => false)) { FailingAttempts = failingAttempts };
 #pragma warning restore CA2000
                 var started = Stopwatch.GetTimestamp();
@@ -82,14 +82,14 @@ namespace Tests.Viewer
             return await done.Task.WaitAsync(TimeSpan.FromSeconds(30));
         }
 
-        /// <summary>Copies a text on the main thread, or from another one.</summary>
+        /// <summary>Copies a text from the main thread or another thread.</summary>
         private static Task<(ClipboardPlatform Platform, int MainThread, TimeSpan Elapsed)> Copy(string text, bool fromMain, int failingAttempts = 0, Func<string, bool>? skip = null)
         {
             return RunOnMain(platform =>
             {
                 if (fromMain)
                 {
-                    // Nobody handles the work of this thread meanwhile
+                    // Nothing runs the queue of the main thread during the wait
                     platform.SetClipboardText(text).Wait();
                 }
                 else
@@ -146,7 +146,7 @@ namespace Tests.Viewer
         {
             var (platform, _, _) = await RunOnMain(platform =>
             {
-                // The events of SDL are enough to end the loop, and need no display
+                // SDL events are enough to end the loop, and need no display
                 SDL3.SDL_Init(SDL_InitFlags.SDL_INIT_EVENTS);
 
                 _ = Task.Run(() => platform.SetClipboardText("a text"));

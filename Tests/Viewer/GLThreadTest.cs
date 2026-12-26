@@ -106,7 +106,7 @@ namespace Tests.Viewer
             var ended = viewer.CloseAsync();
             var isWaiting = !ended.IsCompleted;
 
-            // The question ends although the thread still loads
+            // The question is cancelled while the thread still loads
             await ((Task)question).WaitAsync(Timeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             var isQuestionCancelled = question.IsCanceled && !ended.IsCompleted;
 
@@ -196,7 +196,7 @@ namespace Tests.Viewer
             await Assert.That(Calls).IsEqualTo(step == "window" ? "CreateContextWindow" : AllCalls);
         }
 
-        // The error of this test would count in the others with this key, which also set the port
+        // Other tests with this key set the port, and would count the error
         [Test]
         [NotInParallel(nameof(Automation))]
         public async Task ViewerGoesOnAfterAnErrorInPostedWork()
@@ -281,7 +281,7 @@ namespace Tests.Viewer
             var timestampsOfUntimed = await untimed.Queue.Run(CountTimestamps).WaitAsync(Timeout);
             await Task.WhenAll(timed.CloseAsync(), untimed.CloseAsync()).WaitAsync(Timeout);
 
-            // One timestamp at the start of the group and one at its end
+            // One timestamp at the start and one at the end of the group
             await Assert.That(timestamps).IsEqualTo(2);
             await Assert.That(timestampsOfUntimed).IsEqualTo(0);
         }
@@ -304,7 +304,7 @@ namespace Tests.Viewer
                     {
                         using (loading)
                         {
-                            // The load goes on for a moment after the cancel
+                            // Continue loading for a moment after the cancel
                             viewer.Context.CancellationToken.WaitHandle.WaitOne(Timeout);
                             isFreedTooEarly = isFreeing.Wait(TimeSpan.FromMilliseconds(200));
                         }
@@ -358,11 +358,12 @@ namespace Tests.Viewer
                 threads.Add(viewer.Thread!);
             }
 
-            // There can be more than one thread, because the next viewer may start just before the thread waits again, and other tests use them too
+            // Allow several threads, because a viewer may start before the last thread is idle again.
+            // Other tests use the same threads too.
             await Assert.That(threads.Count).IsLessThan(ViewerCount / 2);
         }
 
-        // The viewers of other tests would take the thread that waits
+        // Viewers of other tests would take the idle thread
         [Test]
         [NotInParallel]
         public async Task OnlyOneThreadStaysAfterManyViewers()
@@ -391,7 +392,7 @@ namespace Tests.Viewer
         }
 
 #if DEBUG
-        // The log has the viewers of all tests
+        // The log contains the viewers of all tests
         [Test]
         [NotInParallel]
         public async Task LogHasTheStartAndEndOfEachViewer()
@@ -425,7 +426,7 @@ namespace Tests.Viewer
         }
 #endif
 
-        // The viewer of another test on the same thread would take its place
+        // A viewer of another test on the same thread would hide a leak
         [Test]
         [NotInParallel]
         public async Task ClosedViewerDoesNotStayInMemory()

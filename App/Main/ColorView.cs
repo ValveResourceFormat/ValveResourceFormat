@@ -9,7 +9,7 @@ using ValveResourceFormat.Renderer;
 
 namespace Source2Viewer.Main;
 
-/// <summary>Shows a <see cref="ColorViewer"/> in a window, beside those that it has already. Belongs to the UI thread.</summary>
+/// <summary>View with a <see cref="ColorViewer"/>, to the right of the other viewers in a window. UI thread only.</summary>
 internal sealed class ColorView
 {
     private readonly App App;
@@ -17,7 +17,7 @@ internal sealed class ColorView
 
     public ColorViewer Viewer { get; }
 
-    /// <summary>Task that ends when nothing of the view is left.</summary>
+    /// <summary>Task that ends when the viewer and all pictures are freed.</summary>
     private readonly Task Ended;
 
     private ColorView(App app, AppWindow window, float firstHue)
@@ -32,9 +32,9 @@ internal sealed class ColorView
     }
 
     /// <summary>Opens a view with a new viewer.</summary>
-    /// <param name="app">The app, which waits for the viewer when it closes.</param>
-    /// <param name="window">The window that shows the pictures.</param>
-    /// <param name="firstHue">Place of the first color in the color circle, from 0 to 1.</param>
+    /// <param name="app">App that waits for the viewer when closing.</param>
+    /// <param name="window">Window that shows the pictures.</param>
+    /// <param name="firstHue">Hue of the first frame, from 0 to 1.</param>
     public static ColorView Open(App app, AppWindow window, float firstHue = 0)
         => new(app, window, firstHue);
 
@@ -59,8 +59,8 @@ internal sealed class ColorView
         }
     }
 
-    /// <summary>Takes the view out of the window at once.</summary>
-    /// <returns>A task that ends when nothing of the view is left.</returns>
+    /// <summary>Removes the view from the window at once, and ends the viewer.</summary>
+    /// <returns>Task that ends when the viewer and all pictures are freed.</returns>
     public Task CloseAsync()
     {
         Window.Pictures.Remove(Viewer.Pictures);

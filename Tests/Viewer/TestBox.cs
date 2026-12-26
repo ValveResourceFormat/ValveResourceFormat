@@ -3,7 +3,7 @@ using Source2Viewer.UI.Drawing;
 
 namespace Tests.Viewer
 {
-    /// <summary>A control with content that wraps like a text: it needs less width when it gets more height.</summary>
+    /// <summary>Control with content that wraps like text, and gets higher when the width shrinks.</summary>
     internal sealed class TestBox : Control
     {
         /// <summary>Width of the content on one line, in pixels.</summary>
@@ -14,10 +14,8 @@ namespace Tests.Viewer
         /// <summary>Height of a line in pixels.</summary>
         public int LineHeight { get; set; }
 
-        /// <summary>How often the content was measured.</summary>
         public int MeasureCount { get; private set; }
 
-        /// <summary>How often the control was painted.</summary>
         public int DrawCount { get; private set; }
 
         public override Measurement Measure(int width)

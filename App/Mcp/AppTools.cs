@@ -16,7 +16,7 @@ namespace Source2Viewer.Mcp;
 /// <summary>Tools for the application and its log.</summary>
 internal sealed class AppTools(App app)
 {
-    /// <summary>How many of the newest log lines an agent can read.</summary>
+    /// <summary>Number of the newest log lines that <see cref="GetLog"/> can return.</summary>
     private const int LogCapacity = 20_000;
 
     private static readonly TimeSpan StatusTimeout = TimeSpan.FromSeconds(2);
@@ -135,7 +135,6 @@ internal sealed class AppTools(App app)
     }
 
     /// <summary>A case insensitive regular expression, or null for no pattern.</summary>
-    /// <param name="pattern">Text of the expression.</param>
     /// <param name="argument">The argument the pattern came from, for the error.</param>
     private static Regex? Pattern(string? pattern, string argument)
     {

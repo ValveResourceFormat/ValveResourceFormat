@@ -10,39 +10,38 @@ using ValveResourceFormat.Renderer;
 namespace Source2Viewer.Drawing;
 
 /// <summary>
-/// The pictures that go around between a viewer and the UI thread, which makes, shows and deletes them.
-/// The viewer fills one after the other, and neither thread waits for the other one here.
+/// Pictures that a viewer fills and the UI thread shows, without either thread blocking the other.
+/// The UI thread creates and deletes all pictures.
 /// </summary>
-/// <param name="platform">The platform that lets the thread of the viewer sleep.</param>
-/// <param name="uiQueue">Queue of the UI thread, which is woken when a picture is finished.</param>
-/// <param name="viewerQueue">Queue of the viewer, which is woken when a picture can be filled.</param>
+/// <param name="platform">Platform that lets the viewer thread sleep.</param>
+/// <param name="uiQueue">Queue of the UI thread, woken when a picture is finished.</param>
+/// <param name="viewerQueue">Queue of the viewer, woken when a picture can be filled.</param>
 internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, ThreadQueue viewerQueue) : IViewport
 {
-    /// <summary>Time between two looks at a fence.</summary>
+    /// <summary>Time between two polls of a fence.</summary>
     private static readonly TimeSpan FenceStep = TimeSpan.FromMilliseconds(0.2);
 
-    /// <summary>Lock for <see cref="Empty"/>, <see cref="Filling"/> and <see cref="Finished"/>. Only the UI thread uses all other fields.</summary>
+    /// <summary>Lock for <see cref="Empty"/>, <see cref="Filling"/> and <see cref="Finished"/>. All other fields are UI thread only.</summary>
     private readonly Lock PicturesLock = new();
 
-    /// <summary>Pictures that the viewer can fill once the GPU has reached their fence, or at once when that is 0.</summary>
+    /// <summary>Pictures for the viewer to fill, each with the fence to wait for, or 0.</summary>
     private readonly Queue<(RenderTexture Picture, nint Fence)> Empty = new();
 
-    /// <summary>The picture that the viewer fills now.</summary>
     private RenderTexture? Filling;
 
-    /// <summary>The newest picture that the UI thread has not taken yet.</summary>
+    /// <summary>Newest picture that the UI thread has not taken yet.</summary>
     private RenderTexture? Finished;
 
-    /// <summary>The picture before <see cref="Shown"/>. The GPU may still read it for the last frame of the UI.</summary>
+    /// <summary>Picture before <see cref="Shown"/>, which the GPU may still read for the last UI frame.</summary>
     private RenderTexture? Replaced;
 
-    /// <summary>How many pictures there are, wherever they are.</summary>
+    /// <summary>Number of existing pictures, in all states.</summary>
     private int PictureCount;
 
     /// <summary>Size of the view in pixels, or empty while the view is hidden.</summary>
     private Size Size;
 
-    /// <summary>The picture that the UI draws, null before the first one. It has another size than the view for a moment after a resize.</summary>
+    /// <summary>Picture that the UI draws, or null before the first one. Lags behind the size of the view after a resize.</summary>
     public RenderTexture? Shown { get; private set; }
 
     object? IViewport.Picture => Shown;
@@ -50,12 +49,12 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
     Size IViewport.PictureSize => Shown == null ? Size.Empty : new Size(Shown.Width, Shown.Height);
 
     /// <summary>
-    /// Whether the viewer begins its next frame only when the UI has taken the last one. Otherwise it never waits
-    /// for the UI, and a newer picture takes the place of one that was not taken.
+    /// Whether the viewer waits until the UI has taken the last picture.
+    /// Otherwise a newer picture replaces one that was not taken.
     /// </summary>
     public bool HasVerticalSync { get; set; } = true;
 
-    /// <summary>Shows the newest picture that the viewer has finished, if there is one. Call on the UI thread before a frame.</summary>
+    /// <summary>Shows the newest finished picture, if there is one. Call on the UI thread before a frame.</summary>
     public void TakeNewest()
     {
         lock (PicturesLock)
@@ -70,7 +69,7 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
             Finished = null;
         }
 
-        // Giving the picture back after the frame would be too late, because the viewer may need it while the UI presents
+        // Don't wait for the end of the frame, because the viewer may need the picture while the UI presents
         if (!HasVerticalSync)
         {
             GiveBack(Size);
@@ -78,8 +77,8 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
     }
 
     /// <summary>
-    /// Gives the viewer the picture that is no longer shown, or a new one after a change of the size.
-    /// Call on the UI thread after a frame, so that the GPU draws it before the next one of the viewer.
+    /// Returns the replaced picture to the viewer, and creates missing pictures of the current size.
+    /// Call on the UI thread after a frame, so that the GPU draws the UI before the viewer.
     /// </summary>
     /// <param name="viewSize">Size of the view in pixels, or empty while the view is hidden.</param>
     public void GiveBack(Size viewSize)
@@ -116,17 +115,17 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
                 return;
             }
 
-            // The viewer has another context, where a fence that was not flushed may never signal
+            // An unflushed fence may never signal in the context of the viewer
             GL.Flush();
         }
 
         viewerQueue.Wake();
     }
 
-    /// <summary>How many pictures there have to be: one to fill beside the shown one, and one more without vertical sync.</summary>
+    /// <summary>Number of pictures to keep: the shown one, one to fill, and one more without vertical sync.</summary>
     private int NeededPictures => (Shown == null ? 0 : 1) + (HasVerticalSync ? 1 : 2);
 
-    /// <summary>Deletes empty pictures of another size, and those that are too many.</summary>
+    /// <summary>Deletes empty pictures of another size, and any above <see cref="NeededPictures"/>.</summary>
     private void DeleteUnusable()
     {
         for (var i = Empty.Count; i > 0; i--)
@@ -146,8 +145,8 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
     }
 
     /// <summary>
-    /// Deletes the pictures of a view that is hidden, so its viewer has nothing to draw into. Call on the UI thread in
-    /// each frame, because one that the viewer fills comes back later.
+    /// Deletes the pictures of a hidden view, which stops the viewer from drawing.
+    /// Call on the UI thread in each frame, because the viewer may still finish a picture.
     /// </summary>
     public void Hide()
     {
@@ -170,7 +169,7 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
         Replaced = null;
     }
 
-    /// <summary>Deletes all pictures. Call on the UI thread after the thread of the viewer has ended.</summary>
+    /// <summary>Deletes all pictures. Call on the UI thread after the viewer thread has ended.</summary>
     public void Delete()
     {
         Hide();
@@ -192,9 +191,9 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
         GL.DeleteSync(fence);
     }
 
-    /// <summary>Takes a picture that the viewer has to fill next, and waits until the GPU doesn't need it any more.</summary>
+    /// <summary>Takes the next picture to fill, and waits until the GPU has finished reading from the picture.</summary>
     /// <param name="size">Size of the picture in pixels.</param>
-    /// <returns>Whether there is a picture to fill. Otherwise the queue of the viewer is woken when there is.</returns>
+    /// <returns>False without a free picture. The queue of the viewer is woken when there is one.</returns>
     public bool TryBegin(out Size size)
     {
         (RenderTexture Picture, nint Fence) next;
@@ -219,8 +218,8 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
         return true;
     }
 
-    /// <summary>Copies the frame of the viewer into the picture of <see cref="TryBegin"/>, waits for the GPU, and hands it over.</summary>
-    /// <param name="frame">The frame to copy, with the size of the picture, a single sample and the format RGBA8888.</param>
+    /// <summary>Copies a frame into the picture from <see cref="TryBegin"/>, waits for the GPU, and wakes the UI thread.</summary>
+    /// <param name="frame">Frame to copy, with the size of the picture, a single sample and the format RGBA8888.</param>
     public void Finish(Framebuffer frame)
     {
         var picture = Filling!;
@@ -249,7 +248,7 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
 
     private void WaitAndDelete(nint fence)
     {
-        // Ask for the fence without waiting, because a driver that waits by itself can keep a processor core busy
+        // Poll with a timeout of 0, because a driver can keep a processor core busy while waiting
         while (GL.ClientWaitSync(fence, ClientWaitSyncFlags.SyncFlushCommandsBit, 0) == WaitSyncStatus.TimeoutExpired)
         {
             platform.Delay(FenceStep);

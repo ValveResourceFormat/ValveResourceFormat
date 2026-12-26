@@ -1,27 +1,27 @@
 namespace Source2Viewer.UI.Core;
 
 /// <summary>
-/// Something that the next build finds again: a control, an item, or the root of a page. A build knows it by its
-/// parent, the line of the code that builds it, and the object of an item.
+/// Control, item or page root that keeps state between builds.
+/// Identified by the parent, the type, the source line of the call, and the object of an item.
 /// </summary>
 internal class Node
 {
     private readonly List<Node> Children = [];
 
-    /// <summary>Index in <see cref="Children"/> behind the child that was found last, because they mostly come in the same order again.</summary>
+    /// <summary>Index in <see cref="Children"/> where the next search starts, because most builds keep the order of the last one.</summary>
     private int NextChild;
 
     private string File = string.Empty;
     private int Line;
     private object? Item;
 
-    /// <summary>Number of the last build that had this node.</summary>
+    /// <summary>Number of the last build that contained the node.</summary>
     public long LastBuild { get; set; }
 
-    /// <summary>Finds the child of an earlier build, or makes a new one.</summary>
+    /// <summary>Finds the child of an earlier build, or creates a new one.</summary>
     /// <param name="file">Source file of the call that builds the child.</param>
-    /// <param name="line">Line of that call.</param>
-    /// <param name="item">The object of an item, or null for a control.</param>
+    /// <param name="line">Source line of the call that builds the child.</param>
+    /// <param name="item">Object of an item, or null for a control.</param>
     /// <param name="build">Number of the current build.</param>
     public T GetChild<T>(string file, int line, object? item, long build) where T : Node, new()
     {
@@ -51,7 +51,7 @@ internal class Node
 
             var child = Children[index];
 
-            // One line can build controls of different types, of which one may inherit from the other
+            // Compare the exact type, because one line can build both a control and a derived one
             if (child.GetType() == typeof(T) && child.Line == line && child.File == file && IsSameItem(child.Item, item))
             {
                 NextChild = index + 1;
@@ -66,7 +66,7 @@ internal class Node
     private static bool IsSameItem(object? first, object? second)
         => ReferenceEquals(first, second) || (first is string firstText && second is string secondText && firstText == secondText);
 
-    /// <summary>Forgets the items that a build of this node left out, with everything inside of them. Controls stay.</summary>
+    /// <summary>Removes the items that the build left out, with all controls inside. Other controls stay.</summary>
     public void RemoveOldItems(long build)
     {
         for (var i = Children.Count - 1; i >= 0; i--)

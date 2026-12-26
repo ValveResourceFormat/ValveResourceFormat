@@ -1,6 +1,6 @@
 namespace Source2Viewer.UI.Core;
 
-/// <summary>How an element is laid out, with all sizes at 100% scale. The default is a column of the size of its content.</summary>
+/// <summary>Layout options of an element, with all sizes at 100% scale. The default is a column with the size of the content.</summary>
 internal readonly record struct LayoutStyle
 {
     public Arrangement Arrangement { get; init; }
@@ -18,12 +18,12 @@ internal readonly record struct LayoutStyle
 
     public Alignment AlignY { get; init; }
 
-    /// <summary>Whether children that are too wide are cut at the edges and keep their width.</summary>
+    /// <summary>Whether children that are too wide are clipped instead of shrunk.</summary>
     public bool ClipsX { get; init; }
 
-    /// <summary>Whether children that are too high are cut at the edges and keep their height.</summary>
+    /// <summary>Whether children that are too high are clipped instead of shrunk.</summary>
     public bool ClipsY { get; init; }
 
-    /// <summary>Whether this is the label at the start of a row in a <see cref="Arrangement.Form"/>, which gets as wide as the widest one there.</summary>
+    /// <summary>Whether the element is the label at the start of a row in a <see cref="Arrangement.Form"/>. All labels get the width of the widest one.</summary>
     public bool IsLabel { get; init; }
 }

@@ -57,7 +57,7 @@ internal sealed class EvalTool(App app)
             fileName = Path.GetFileName(path);
         }
 
-        // Scripts see only loaded assemblies, and the start of the UI thread loads those that each script imports
+        // Scripts see only loaded assemblies, and the start of the UI thread loads the ones they import
         await app.OnUi(static () => true, cancellationToken).ConfigureAwait(false);
 
         var context = new AssemblyLoadContext("eval", isCollectible: true);

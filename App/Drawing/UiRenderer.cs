@@ -14,10 +14,10 @@ using ValveResourceFormat.Renderer.Shaders;
 
 namespace Source2Viewer.Drawing;
 
-/// <summary>Draws the frames of all windows with one OpenGL context. Belongs to the UI thread.</summary>
+/// <summary>Draws all windows with one OpenGL context. UI thread only.</summary>
 internal sealed class UiRenderer : IDisposable
 {
-    /// <summary>The members of <see cref="DrawRect"/> in their order, with the names that the shader has for them.</summary>
+    /// <summary>Members of <see cref="DrawRect"/> in order, with the attribute names of the shader.</summary>
     private static readonly VertexInputLayout RectLayout = new(
         Unsafe.SizeOf<DrawRect>(),
         new VertexAttribute("vPLACE", DXGI_FORMAT.R32G32B32A32_FLOAT),
@@ -40,12 +40,12 @@ internal sealed class UiRenderer : IDisposable
     private readonly StreamingVertexBuffer RectBuffer;
     private readonly int RectVertexArray;
 
-    /// <summary>Framebuffer that each frame is drawn into, with the top row first.</summary>
+    /// <summary>Framebuffer that each frame is drawn into, stored with the top row first.</summary>
     private readonly Framebuffer Backbuffer;
     private readonly FlippedPresenter Presenter;
 
-    /// <param name="platform">The platform that presents the frames.</param>
-    /// <param name="window">The window whose context draws all windows from now on.</param>
+    /// <param name="platform">Platform that presents the frames.</param>
+    /// <param name="window">Window whose context draws all windows.</param>
     public UiRenderer(IPlatform platform, PlatformWindow window)
     {
         Platform = platform;
@@ -72,10 +72,10 @@ internal sealed class UiRenderer : IDisposable
         RendererContext.ShaderLoader.LinkLoadedShaders();
     }
 
-    /// <summary>Draws a whole frame, presents it, and gives the old pictures back to the viewers that show in it.</summary>
-    /// <param name="window">The window that shows the frame.</param>
+    /// <summary>Draws and presents a frame, then returns replaced pictures to the viewers.</summary>
+    /// <param name="window">Window that shows the frame.</param>
     /// <param name="drawList">Content of the window.</param>
-    /// <param name="titleBar">Title bar in that content.</param>
+    /// <param name="titleBar">Title bar drawn by <paramref name="drawList"/>.</param>
     public void Present(PlatformWindow window, DrawList drawList, TitleBar titleBar)
     {
         Draw(drawList);
@@ -116,14 +116,14 @@ internal sealed class UiRenderer : IDisposable
         {
             foreach (var batch in drawList.Batches)
             {
-                // What another context has written into a texture is only sure to be there after this one binds it again
+                // Bind the texture again in each frame, or writes of the viewer context may not be visible
                 RectShader.SetTexture("g_tPicture", (RenderTexture?)batch.Viewport?.Picture);
                 GL.DrawArraysInstancedBaseInstance(PrimitiveType.TriangleStrip, 0, 4, batch.Count, batch.First);
             }
         }
     }
 
-    /// <summary>Draws a frame and reads it back as the window shows it. Waits for the GPU, so only automation calls it.</summary>
+    /// <summary>Draws a frame and reads the pixels back for automation. Waits for the GPU.</summary>
     public SKBitmap ReadPixels(DrawList drawList)
     {
         Draw(drawList);

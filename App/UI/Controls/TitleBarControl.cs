@@ -5,7 +5,7 @@ using Source2Viewer.UI.Drawing;
 
 namespace Source2Viewer.UI.Controls;
 
-/// <summary>The bar at the top of a window, with a colored area for each button of the window.</summary>
+/// <summary>Bar at the top of a window, with a colored area for each window button.</summary>
 public static class TitleBarControl
 {
     private static readonly Color Background = Color.FromArgb(218, 218, 218);
@@ -31,12 +31,7 @@ public static class TitleBarControl
         }
     }
 
-    /// <summary>Shows the bar over the whole width. All places are in pixels of the window, because the system decides them.</summary>
-    /// <param name="ui">The builder of the screen.</param>
-    /// <param name="height">Height of the bar.</param>
-    /// <param name="minimize">Place of the button that minimizes the window.</param>
-    /// <param name="maximize">Place of the button that maximizes or restores the window.</param>
-    /// <param name="close">Place of the button that closes the window.</param>
+    /// <summary>Shows the bar over the whole width. All sizes are in pixels of the window, because the system decides the places of the buttons.</summary>
     public static void TitleBar(this Ui ui, int height, Rectangle minimize, Rectangle maximize, Rectangle close, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var bar = ui.Add<State>(Role.TitleBar, "Title bar", file, line, new LayoutStyle { Width = Sizing.Grow });

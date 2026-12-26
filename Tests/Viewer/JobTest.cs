@@ -17,7 +17,7 @@ namespace Tests.Viewer
 
             public void Dispose() => isDisposed = true;
 
-            /// <summary>Waits for a late result, which is disposed on the pool.</summary>
+            /// <summary>Waits until a late result was disposed on the thread pool.</summary>
             public bool WaitUntilDisposed() => SpinWait.SpinUntil(() => isDisposed, Timeout);
         }
 
@@ -34,7 +34,7 @@ namespace Tests.Viewer
 
         public void Dispose() => ui.Dispose();
 
-        /// <summary>Starts a job and waits until its method has run up to its first await.</summary>
+        /// <summary>Starts a job and waits until the method has reached the first await.</summary>
         private async Task<Job> Start(Func<Job, Task> work, [CallerMemberName] string title = "")
         {
             var job = await ui.Queue.Run(() => owner.Start(title, work));
@@ -42,7 +42,7 @@ namespace Tests.Viewer
             return job;
         }
 
-        /// <summary>Runs an action on the UI thread, before everything that it causes there.</summary>
+        /// <summary>Runs an action on the UI thread, before any work that the action posts.</summary>
         private async Task Do(Action action)
         {
             await ui.Queue.Run(() =>
@@ -52,7 +52,7 @@ namespace Tests.Viewer
             });
         }
 
-        /// <summary>Waits until the UI thread has run what was posted until now.</summary>
+        /// <summary>Waits until the UI thread has run all work posted before the call.</summary>
         private Task RunPosted() => Do(() => { });
 
         private static List<string> GetErrors([CallerMemberName] string title = "")
@@ -123,7 +123,7 @@ namespace Tests.Viewer
 
             var job = await Start(async job => shown = waits ? await job.Wait(source.Task) : await job.Run(() => source.Task));
 
-            // The result is there before the cancel, but the UI thread is busy until then
+            // The result is ready before the cancel, but the UI thread is busy until then
             using var isResultThere = new ManualResetEventSlim();
             var cancel = Do(() =>
             {
@@ -447,7 +447,7 @@ namespace Tests.Viewer
             source.SetException(new TimeZoneNotFoundException());
             await job.Ended.WaitAsync(Timeout);
 
-            // The error of a task that the job has left is logged on the pool
+            // The error of an abandoned task is logged on the thread pool
             SpinWait.SpinUntil(() => GetErrors(title).Count > 0, Timeout);
             await Assert.That(GetErrors(title)).Count().IsEqualTo(1);
         }

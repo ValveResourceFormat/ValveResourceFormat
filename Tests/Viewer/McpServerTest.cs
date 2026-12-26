@@ -169,7 +169,7 @@ namespace Tests.Viewer
 
             app.App.UiQueue.Post(_ => free.Wait(), null);
 
-            // One call waits for the UI thread, and the other one for its turn
+            // The first call waits for the UI thread, and the second one for the first
             var first = app.Eval("State[\"First\"] = true;", id: 1);
             var second = app.Eval("State[\"Second\"] = true;", id: 2);
             await app.Cancel(second, 2);
@@ -205,10 +205,10 @@ namespace Tests.Viewer
         {
             using var app = new TestMcpApp();
 
-            // Many windows take long to hide, and the script must not be stopped before that is done
+            // Many windows take long to hide, and the script must not be aborted before the last one
             await app.Eval("App.Windows.AddRange(Enumerable.Repeat(App.Windows[0], 100_000));");
 
-            // Nothing but the end of the server stops the script this early
+            // Only the end of the server stops the script before the timeout
             Task call = app.Eval("App.Close(); System.Threading.Thread.Sleep(60000);", timeout: 60);
 
             try

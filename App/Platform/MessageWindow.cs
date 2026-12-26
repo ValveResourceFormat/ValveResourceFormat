@@ -10,8 +10,8 @@ using Windows.Win32.UI.WindowsAndMessaging;
 namespace Source2Viewer.Platform;
 
 /// <summary>
-/// Hidden message-only window that runs the queue of the main thread. Every loop of Windows calls it,
-/// so it also works while someone drags or resizes a window.
+/// Hidden message-only window that runs the queue of the main thread.
+/// Works in every message loop, also in the modal ones while a window is dragged or resized.
 /// </summary>
 [SupportedOSPlatform("windows10.0.19041")]
 internal sealed unsafe class MessageWindow : IDisposable
@@ -19,13 +19,12 @@ internal sealed unsafe class MessageWindow : IDisposable
     private const string ClassName = "Source2Viewer_Main_Window";
     private const uint RunQueueMessage = PInvoke.WM_APP;
 
-    // The window class holds the static WndProc, and there is only ever one MessageWindow
-    // per process, so its queue is stored statically.
+    // Static for WndProc, because there is only one MessageWindow per process
     private static ThreadQueue? Queue;
 
     private readonly HINSTANCE hInstance;
 
-    /// <summary>Handle of this window, which also owns the text that the app copies.</summary>
+    /// <summary>Handle of the window, which is also the clipboard owner of copied text.</summary>
     public HWND Handle { get; }
 
     public MessageWindow(ThreadQueue queue)
@@ -59,7 +58,7 @@ internal sealed unsafe class MessageWindow : IDisposable
         }
     }
 
-    /// <summary>Makes the main thread run its queue. Any thread may call it.</summary>
+    /// <summary>Makes the main thread run the queue. Can be called from any thread.</summary>
     public void Wake() => PInvoke.PostMessage(Handle, RunQueueMessage, 0, 0);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
@@ -67,14 +66,14 @@ internal sealed unsafe class MessageWindow : IDisposable
     {
         if (msg == RunQueueMessage)
         {
-            // An exception ends the process, as it does on any other thread
+            // Let an exception end the process, unless an error box is open
             try
             {
                 Queue?.RunPending();
             }
             catch (Exception e) when (SdlPlatform.IsBoxOnMainThread)
             {
-                // The exception would take away the box of the error before
+                // Ending the process would close the box of the first error
                 Log.Error(nameof(MessageWindow), $"Failed while an error box is open: {e}");
             }
 

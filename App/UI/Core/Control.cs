@@ -3,10 +3,7 @@ using Source2Viewer.UI.Drawing;
 
 namespace Source2Viewer.UI.Core;
 
-/// <summary>
-/// A control of a page, which keeps its state from one build to the next. Those with a state or look of their own
-/// inherit from it.
-/// </summary>
+/// <summary>Control that keeps state between builds. Controls with more state or a custom look are derived classes.</summary>
 internal class Control : Node
 {
     public Role Role { get; set; }
@@ -17,20 +14,20 @@ internal class Control : Node
     /// <summary>Index of the control in the <see cref="Layout"/> of the current build.</summary>
     public int Element { get; set; }
 
-    /// <summary>Place in the window in pixels, as the last build painted it.</summary>
+    /// <summary>Place in pixels of the window, from the last build.</summary>
     public Rectangle Place { get; private set; }
 
-    /// <summary>The part of the window outside of which the control is cut.</summary>
+    /// <summary>Clip rectangle in pixels of the window.</summary>
     public Rectangle Clip { get; private set; }
 
     /// <summary>
-    /// Measures the content. Runs only for a control without children, once for the width without a limit, and once for
-    /// the height at the width that the control got.
+    /// Measures the content of a control without children.
+    /// Called once for the width without a limit, and once for the height at the final width.
     /// </summary>
-    /// <param name="width">Largest width in pixels.</param>
+    /// <param name="width">Largest width in pixels, or <see cref="int.MaxValue"/> without a limit.</param>
     public virtual Measurement Measure(int width) => default;
 
-    /// <summary>Paints the control at its <see cref="Place"/>, before everything inside of it.</summary>
+    /// <summary>Paints the control at <see cref="Place"/>, before the controls inside.</summary>
     public virtual void Draw(Painter painter)
     {
     }

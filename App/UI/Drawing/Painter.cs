@@ -3,13 +3,13 @@ using Source2Viewer.UI.Core;
 
 namespace Source2Viewer.UI.Drawing;
 
-/// <summary>What controls draw with after the layout. Places are in pixels of the window, and all other sizes at 100% scale.</summary>
+/// <summary>Drawing functions for controls. Places are in pixels of the window, and all other sizes at 100% scale.</summary>
 internal sealed class Painter(DrawList drawList)
 {
     private Scale Scale;
     private Rectangle Clip;
 
-    /// <summary>Begins an empty picture of the window.</summary>
+    /// <summary>Clears the draw list for a new build.</summary>
     public void Begin(Size window, Scale scale)
     {
         drawList.Begin(window);
@@ -17,7 +17,7 @@ internal sealed class Painter(DrawList drawList)
         Clip = new Rectangle(Point.Empty, window);
     }
 
-    /// <summary>Draws a control, unless nothing of it can be seen.</summary>
+    /// <summary>Draws a control, unless the control is fully clipped.</summary>
     public void Draw(Control control)
     {
         Clip = control.Clip;
@@ -42,14 +42,14 @@ internal sealed class Painter(DrawList drawList)
     public void Border(Rectangle place, Color color, int width = 1, int radius = 0) => Add(place, color, radius, width);
 
     /// <summary>
-    /// Draws the picture of a viewport into the upper left corner of its place, without stretching it. A picture of
-    /// another size is cut or leaves the rest free.
+    /// Draws the picture of a viewport at the upper left corner of the place, without scaling.
+    /// A larger picture is cut, and a smaller one leaves the rest free.
     /// </summary>
     public void Picture(Rectangle place, IViewport viewport)
     {
         drawList.AddViewport(viewport, place);
 
-        // Without a picture this is empty, so nothing of it is visible
+        // Empty without a picture, so nothing is drawn
         var size = viewport.PictureSize;
         var shown = place with { Width = Math.Min(size.Width, place.Width), Height = Math.Min(size.Height, place.Height) };
 
@@ -103,7 +103,7 @@ internal sealed class Painter(DrawList drawList)
 
     private static Vector4 ToEdges(Rectangle rectangle) => new(rectangle.Left, rectangle.Top, rectangle.Right, rectangle.Bottom);
 
-    /// <summary>Multiplies a color with its alpha, and packs it with red in the lowest byte.</summary>
+    /// <summary>Converts a color to premultiplied alpha, packed with red in the lowest byte.</summary>
     private static uint ToPremultiplied(Color color)
     {
         var alpha = color.A;

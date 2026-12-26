@@ -6,20 +6,20 @@ using Source2Viewer.Platform;
 
 namespace Tests.Viewer
 {
-    /// <summary>Stands in for SDL and the operating system, and records the calls.</summary>
+    /// <summary>Fake platform that records the calls.</summary>
     internal sealed class TestPlatform : IPlatform
     {
         public ConcurrentQueue<string> Calls { get; } = [];
 
         public ConcurrentQueue<TimeSpan> Delays { get; } = [];
 
-        /// <summary>Size of the window at the last frame that was presented.</summary>
+        /// <summary>Size of the window at the last presented frame.</summary>
         public Size PresentedSize { get; private set; }
 
-        /// <summary>Title and text of the last error box.</summary>
+        /// <summary>Title, text and buttons of the last error box.</summary>
         public string? BoxText { get; private set; }
 
-        /// <summary>Text of the button that is pressed in each box.</summary>
+        /// <summary>Text of the button to press in each error box.</summary>
         public string PressedButton { get; set; } = "Close";
 
         public string? CopiedText { get; private set; }
@@ -30,10 +30,10 @@ namespace Tests.Viewer
 
         public void Quit() => Calls.Enqueue(nameof(Quit));
 
-        /// <summary>Method that makes the window of a viewer, or plays a main thread that is slow or fails.</summary>
+        /// <summary>Callback that creates the window of a viewer, or simulates a slow or failing main thread.</summary>
         public Func<Task<PlatformWindow>> MakeContextWindow { get; set; } = static () => Task.FromResult(new PlatformWindow(1, 1));
 
-        /// <summary>The error that <see cref="ReleaseContext"/> throws.</summary>
+        /// <summary>Error to throw in <see cref="ReleaseContext"/>, or null.</summary>
         public Exception? ReleaseError { get; set; }
 
         public Task<PlatformWindow> CreateContextWindow(string title)

@@ -7,12 +7,12 @@ using System.Text.Json.Serialization.Metadata;
 
 namespace Source2Viewer.Mcp;
 
-/// <summary>The form of names and values in the arguments and replies of the tools.</summary>
+/// <summary>JSON format for the arguments and replies of the tools.</summary>
 internal static class McpJson
 {
     /// <summary>
-    /// Options for all arguments and replies: snake case names, no nulls or empty collections, and no escaping
-    /// of text that only a model reads. Floats round to three decimals.
+    /// Snake case names, without nulls and empty collections, and with floats rounded to three decimals.
+    /// Text is not escaped, because only a model reads the JSON.
     /// </summary>
     public static readonly JsonSerializerOptions Options = new()
     {

@@ -5,12 +5,12 @@ using Source2Viewer.UI.Core;
 
 namespace Source2Viewer.Main;
 
-/// <summary>A window of the app with its content. Belongs to the UI thread.</summary>
+/// <summary>Window of the app with title bar and viewers, owned by the UI thread.</summary>
 internal sealed class AppWindow
 {
     public PlatformWindow PlatformWindow { get; }
 
-    /// <summary>What the window shows, by default the title bar with the viewers below it.</summary>
+    /// <summary>Content of the window, by default the title bar above the viewers.</summary>
     public UiWindow Content { get; init; }
 
     /// <summary>Title bar in the last build of <see cref="Content"/>.</summary>
@@ -26,16 +26,16 @@ internal sealed class AppWindow
         window.FrameNeeded = app.UiQueue.Wake;
         window.CloseRequested = () =>
         {
-            // Close must not run inside of Run, which would keep its error for whoever awaits it
+            // Don't call Close inside of Run, which would move an error into the returned task
             app.UiQueue.Post(_ => app.Close(), null);
             return app.UiQueue.Run(static () => true);
         };
     }
 
-    /// <summary>Takes the newest pictures of the viewers, and builds the content when the last build is too old to be drawn again.</summary>
+    /// <summary>Takes the newest pictures of the viewers, and builds outdated content again.</summary>
     /// <param name="time">Time of the frame.</param>
-    /// <param name="hasRunCode">Whether any code has run on this thread since the last frame, which may have changed what shows.</param>
-    /// <param name="isMinimized">Whether the window is minimized. Its viewers count as hidden then.</param>
+    /// <param name="hasRunCode">Whether any code ran on the UI thread since the last frame, which may have changed the content.</param>
+    /// <param name="isMinimized">Whether the window is minimized, which hides the viewers.</param>
     public void Update(TimeSpan time, bool hasRunCode, bool isMinimized)
     {
         foreach (var pictures in Pictures)

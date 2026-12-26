@@ -69,7 +69,7 @@ namespace Tests.Viewer
         public Task WindowsIsToldWhatIsUnderThePointer(int x, int y, bool isMaximized, uint? expected)
             => CheckHit(new Point(x, y), isMaximized, 96, expected);
 
-        // Windows makes the frame 5 and its padding 6 pixels wide
+        // At 144 DPI, the frame is 5 and the padding 6 pixels wide
         [Test]
         [Arguments(5, 6, TopLeft)]
         [Arguments(6, 6, Top)]

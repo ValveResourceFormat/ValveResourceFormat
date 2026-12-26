@@ -31,7 +31,7 @@ namespace Tests.Viewer
 
         public void Dispose() => window.Dispose();
 
-        /// <summary>Closes the window as the system does, and waits until the thread has ended.</summary>
+        /// <summary>Closes the window like a user, and waits until the thread has ended.</summary>
         private void CloseAndJoin()
         {
             window.CloseRequested!();
@@ -95,7 +95,7 @@ namespace Tests.Viewer
 
             uiThread.Start();
 
-            // Post the work without ThreadQueue.Run, whose scheduler brings the code behind the await back without a context
+            // Don't use ThreadQueue.Run, whose scheduler returns to the thread even without a synchronization context
             app.UiQueue.Post(_ => started.SetResult(GetThreadNameAfterAwait()), null);
 
             var threadName = await await started.Task;
@@ -109,7 +109,7 @@ namespace Tests.Viewer
         {
             using var renderer = new UiRenderer(platform, window);
 
-            // The first frames start the app and compile their methods
+            // The first frames allocate, because they start the app and compile methods
             for (var i = 0; i < 3; i++)
             {
                 uiThread.RunFrame(renderer, TimeSpan.Zero);
@@ -161,7 +161,7 @@ namespace Tests.Viewer
             var isWaiting = !begun.IsCompleted;
             free.Set();
 
-            // The task is cancelled when the thread has ended by then
+            // The task is cancelled if the thread ends first
             await begun.WaitAsync(Timeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             uiThread.Join();
 
@@ -220,7 +220,7 @@ namespace Tests.Viewer
             var isPresentedAtOnce = window.FramePresented.WaitOne(Timeout);
             var delaysOfFirstSize = platform.Delays.Count;
 
-            // The next size comes in the middle of a wait
+            // Request the next size in the middle of a wait
             app.UiQueue.Wake();
             var isPaced = SpinWait.SpinUntil(() => !platform.Delays.IsEmpty, Timeout);
             window.RequestFrame(new Size(500, 400), 1);
@@ -264,7 +264,7 @@ namespace Tests.Viewer
             uiThread.Start();
             var isBuilt = built.Wait(Timeout);
 
-            // The last build asked for nothing more
+            // The last build requested no other frame
             await Task.Delay(interval * 3);
             var count = times.Count;
             CloseAndJoin();

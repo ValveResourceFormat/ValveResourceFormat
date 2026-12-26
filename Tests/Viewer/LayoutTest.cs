@@ -162,7 +162,7 @@ namespace Tests.Viewer
             AddBox(0, 0, style: Growing);
             layout.Calculate(new Size(100, 35));
 
-            // The first one needs three lines, so the window is too low and nothing is left for the last one
+            // The first box needs three lines, which leaves no height for the last one
             await Assert.That(GetWidths()).IsEqualTo("100 90 100");
             await Assert.That(GetHeights()).IsEqualTo("30 10 0");
             await Assert.That(GetCorners()).IsEqualTo("0,0 0,30 0,40");
@@ -199,7 +199,7 @@ namespace Tests.Viewer
         [Test]
         public async Task ContainerGrowsNoFurtherThanItsContent()
         {
-            // A row with a label and a field, and a button behind it
+            // A row with a label and a field, followed by a button
             Enter(new() { Arrangement = Arrangement.Row });
             Enter(new() { Arrangement = Arrangement.Row });
             AddBox(50);
@@ -208,7 +208,7 @@ namespace Tests.Viewer
             AddBox(40);
             layout.Leave();
 
-            // The same with a field behind it that takes the rest
+            // The same row, followed by a field that takes the rest
             Enter(new() { Arrangement = Arrangement.Row });
             Enter(new() { Arrangement = Arrangement.Row });
             AddBox(50);
@@ -217,7 +217,7 @@ namespace Tests.Viewer
             AddBox(0, style: new() { Width = Sizing.Grow });
             layout.Leave();
 
-            // A column with a list, and a button below it
+            // A column with a list, followed by a button
             Enter(default);
             AddBox(30, 0, style: new() { Height = new Sizing(Grows: true, Largest: 70) });
             layout.Leave();
@@ -258,7 +258,7 @@ namespace Tests.Viewer
 
             await Assert.That(GetWidths()).IsEqualTo(widths);
 
-            // At a width of 30, each of the boxes has two lines
+            // At a width of 30, each box has two lines
             await Assert.That(GetCorners()).IsEqualTo(width == 30 ? "0,0 0,30 0,80" : corners);
             await Assert.That(below.Place.Top).IsEqualTo(boxes[2].Place.Bottom + (width == 200 ? 10 : 0));
         }
@@ -292,7 +292,7 @@ namespace Tests.Viewer
             layout.Leave();
             AddBox(20);
 
-            // Once with free height, and once with too little of it
+            // Once with free height, and once with too little height
             layout.Calculate(new Size(100, 200));
             var highWindow = $"{GetHeights()}, {GetCorners()}";
             layout.Calculate(new Size(100, 60));
@@ -322,7 +322,7 @@ namespace Tests.Viewer
             AddBox(0, style: field);
             layout.Leave();
 
-            // Neither an empty row nor one without a label takes part
+            // Rows without content or without a label don't affect the others
             Enter(row);
             layout.Leave();
             Enter(row);
@@ -372,7 +372,7 @@ namespace Tests.Viewer
             await Assert.That(boxes[1].Place.Width).IsEqualTo(restWidth);
         }
 
-        /// <summary>Lays out a screen with one of everything in a window that gets smaller and smaller.</summary>
+        /// <summary>Lays out a screen with every kind of container at shrinking window widths.</summary>
         [Test]
         [Arguments(1f)]
         [Arguments(1.25f)]

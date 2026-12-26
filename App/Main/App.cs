@@ -7,36 +7,36 @@ using Source2Viewer.UI.Base;
 
 namespace Source2Viewer.Main;
 
-/// <summary>State of the app. Belongs to the UI thread.</summary>
+/// <summary>State of the app, owned by the UI thread.</summary>
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Lives as long as the process")]
 internal sealed class App(IPlatform platform)
 {
-    // Code that awaits the first frame must not run in the middle of it
+    // Code that awaits the first frame must not run in the middle of that frame
     private readonly TaskCompletionSource FirstFrameDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private readonly CancellationTokenSource StoppingSource = new();
 
     public IPlatform Platform { get; } = platform;
 
-    /// <summary>Work for the UI thread, from any thread.</summary>
+    /// <summary>Work posted to the UI thread, from any thread.</summary>
     public ThreadQueue UiQueue { get; } = new();
 
     /// <summary>All windows, with the main window first.</summary>
     public List<AppWindow> Windows { get; } = [];
 
-    /// <summary>Threads of viewers that have not ended yet, also of those whose view was closed.</summary>
+    /// <summary>Viewers that have not ended yet, including those of closed views.</summary>
     public List<GLThread> Viewers { get; } = [];
 
-    /// <summary>Task that ends when the first frame was presented, and never when the app closes before that.</summary>
+    /// <summary>Task that ends when the first frame was presented. Never ends when the app closes earlier.</summary>
     public Task FirstFrame => FirstFrameDone.Task;
 
-    /// <summary>Token that is cancelled when the app closes. It ends what runs beside the UI thread, such as the automation server.</summary>
+    /// <summary>Token that is cancelled when the app closes, for work outside of the UI thread.</summary>
     public CancellationToken Stopping => StoppingSource.Token;
 
-    /// <summary>Whether the windows are hidden for good. Nothing is drawn from then on, and the UI thread ends.</summary>
+    /// <summary>Whether the windows are hidden for good. The UI thread draws no more frames and ends.</summary>
     public bool IsClosed { get; private set; }
 
-    /// <summary>Shows the main window, which is hidden until then.</summary>
+    /// <summary>Shows the main window, which stays hidden until the first frame was presented.</summary>
     public void OnFirstFrame()
     {
         Platform.ShowWindow(Windows[0].PlatformWindow);
@@ -53,9 +53,9 @@ internal sealed class App(IPlatform platform)
 
         IsClosed = true;
 
-        // Cancel the token last, because that aborts a script that called this method.
-        // Cancel() would run code of others before it returns.
-        // CancelAsync() starts a task that finishes twice when the abort hits its start.
+        // Cancel last, because the token aborts a script that called Close.
+        // Cancel() would run registered callbacks before returning.
+        // CancelAsync() starts a task that finishes twice when the abort hits the start of the task.
         StoppingSource.CancelAfter(TimeSpan.Zero);
     }
 }

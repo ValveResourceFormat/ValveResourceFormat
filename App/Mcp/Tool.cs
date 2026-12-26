@@ -11,7 +11,7 @@ using System.Threading;
 
 namespace Source2Viewer.Mcp;
 
-/// <summary>A tool as its method declares it, which reads the arguments of a call and runs the method.</summary>
+/// <summary>MCP tool that wraps a method with a <see cref="ToolAttribute"/>.</summary>
 internal sealed class Tool
 {
     private static readonly JsonSchemaExporterOptions SchemaOptions = new()
@@ -33,9 +33,9 @@ internal sealed class Tool
     /// <summary>JSON schema of the arguments.</summary>
     public JsonObject Schema { get; }
 
-    /// <param name="owner">The object that has the method.</param>
-    /// <param name="method">The method that does the work of the tool.</param>
-    /// <param name="info">The attribute of the method.</param>
+    /// <param name="owner">Object to call the method on.</param>
+    /// <param name="method">Method that does the work of the tool.</param>
+    /// <param name="info">Attribute of the method.</param>
     public Tool(object owner, MethodInfo method, ToolAttribute info)
     {
         Owner = owner;
@@ -46,7 +46,7 @@ internal sealed class Tool
         Schema = CreateSchema();
     }
 
-    /// <summary>Whether the method runs on the thread pool. A concurrent tool answers while the UI thread may be held by the call it runs alongside.</summary>
+    /// <summary>Whether the method runs on the thread pool. A concurrent tool must answer while another call holds the UI thread.</summary>
     public bool RunsOnThreadPool => Info.Concurrent || Method.ReturnType.IsAssignableTo(typeof(System.Threading.Tasks.Task));
 
     /// <summary>Runs the method on the calling thread.</summary>
@@ -127,7 +127,6 @@ internal sealed class Tool
         return result;
     }
 
-    /// <summary>The name of an argument, in snake case.</summary>
     private static string NameOf(ParameterInfo parameter) => JsonNamingPolicy.SnakeCaseLower.ConvertName(parameter.Name!);
 
     /// <summary>Whether a default tells a caller nothing: no value, false, zero or blank text.</summary>

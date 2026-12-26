@@ -6,7 +6,7 @@ using ValveResourceFormat.Renderer;
 
 namespace Source2Viewer.Drawing;
 
-/// <summary>Messages of the driver and default render state of an OpenGL context.</summary>
+/// <summary>Debug message logging and default render state of an OpenGL context.</summary>
 internal static class GLContextSetup
 {
     private static readonly DebugProc OpenGLDebugMessageDelegate = OnDebugMessage;

@@ -6,7 +6,7 @@ using System.Threading;
 
 namespace Tests.Viewer
 {
-    /// <summary>Functions of OpenGL that draw nothing, and answer as if everything worked.</summary>
+    /// <summary>Fake OpenGL functions that draw nothing and always report success.</summary>
     internal static unsafe class TestOpenGL
     {
         private const int MajorVersion = 0x821B;
@@ -29,19 +29,19 @@ namespace Tests.Viewer
         private static readonly nint Text = Marshal.StringToCoTaskMemUTF8("Test");
         private static int lastObject;
 
-        /// <summary>Textures that were not deleted, with their size.</summary>
+        /// <summary>Size of each texture that was not deleted.</summary>
         private static readonly ConcurrentDictionary<int, Size> Textures = [];
 
-        /// <summary>Rectangles that were drawn with one call.</summary>
-        /// <param name="Texture">The texture that was bound last, or 0 when that was deleted.</param>
+        /// <summary>Instanced draw call for rectangles.</summary>
+        /// <param name="Texture">Last bound texture, or 0 for a deleted one.</param>
         /// <param name="First">Index of the first rectangle.</param>
-        /// <param name="Count">How many rectangles there were.</param>
+        /// <param name="Count">Number of rectangles.</param>
         public readonly record struct RectDraw(int Texture, int First, int Count);
 
         [ThreadStatic]
         private static List<RectDraw>? rectDraws;
 
-        /// <summary>List that gets the rectangles that the calling thread draws, or null while no test reads them.</summary>
+        /// <summary>List that collects the draw calls of the calling thread, or null to collect none.</summary>
         public static List<RectDraw>? RectDraws
         {
             get => rectDraws;
@@ -60,16 +60,16 @@ namespace Tests.Viewer
         [ThreadStatic]
         private static bool isTopRowFirst;
 
-        /// <summary>Whether the context of the calling thread was set up to have the top row first.</summary>
+        /// <summary>Whether the context of the calling thread has the clip origin at the upper left.</summary>
         public static bool IsTopRowFirst => isTopRowFirst;
 
         [ThreadStatic]
         private static int timestampCount;
 
-        /// <summary>How many timestamps the calling thread has asked the GPU for.</summary>
+        /// <summary>Number of timestamp queries of the calling thread.</summary>
         public static int TimestampCount => timestampCount;
 
-        /// <summary>Fences that were not deleted, with the thread that made each one, or 0 once that has flushed it.</summary>
+        /// <summary>Creating thread of each fence that was not deleted, or 0 once the thread has flushed.</summary>
         private static readonly Dictionary<nint, int> Fences = [];
         private static readonly Lock FencesLock = new();
         private static int unflushedWaits;
@@ -85,23 +85,23 @@ namespace Tests.Viewer
             }
         }
 
-        /// <summary>How often a thread waited for a fence that another one had not flushed, which may last forever.</summary>
+        /// <summary>Number of waits for an unflushed fence of another thread, which may never end with a real driver.</summary>
         public static int UnflushedWaits => unflushedWaits;
 
         [ThreadStatic]
         private static int busyLooks;
 
-        /// <summary>How often the GPU is still busy when the calling thread asks for a fence.</summary>
+        /// <summary>Number of fence polls of the calling thread that still report a busy GPU.</summary>
         public static int BusyLooks
         {
             get => busyLooks;
             set => busyLooks = value;
         }
 
-        /// <summary>The texture that the last copy of the calling thread changed.</summary>
+        /// <summary>Target texture of the last copy on the calling thread.</summary>
         public static int LastCopyTarget => lastCopyTarget;
 
-        /// <summary>Forgets the state of the context that was current on the calling thread before.</summary>
+        /// <summary>Resets the context state of the calling thread.</summary>
         public static void StartContext()
         {
             debugCallback = 0;
@@ -109,7 +109,7 @@ namespace Tests.Viewer
             boundTexture = 0;
         }
 
-        /// <summary>Reports an error as the driver does. Nobody hears of it when the context has no callback.</summary>
+        /// <summary>Reports a driver error to the debug callback of the current context, if there is one.</summary>
         public static void SendError(string message)
         {
             if (debugCallback == 0)
@@ -122,10 +122,10 @@ namespace Tests.Viewer
             Marshal.FreeCoTaskMem(text);
         }
 
-        /// <summary>Whether a texture was made and not deleted.</summary>
+        /// <summary>Whether a texture was created and not deleted.</summary>
         public static bool Exists(int texture) => Textures.ContainsKey(texture);
 
-        /// <summary>How many textures of this size were made and not deleted.</summary>
+        /// <summary>Counts the textures of the given size that were created and not deleted.</summary>
         public static int CountTextures(Size size) => Textures.Values.Count(textureSize => textureSize == size);
 
         public static nint GetFunction(string name) => name switch
@@ -166,7 +166,7 @@ namespace Tests.Viewer
             MinorVersion => 6,
             ExtensionCount => 0,
 
-            // A limit, such as that of texture units
+            // A limit, such as the number of texture units
             _ => 32,
         };
 
@@ -181,7 +181,7 @@ namespace Tests.Viewer
             _ => 0,
         };
 
-        /// <summary>Every program has the texture of the shader that draws the UI.</summary>
+        /// <summary>Reports the sampler of the UI shader for every program.</summary>
         [UnmanagedCallersOnly]
         private static void GetActiveUniform(int program, int index, int bufferSize, int* length, int* size, int* type, byte* name)
         {

@@ -5,23 +5,22 @@ using System.Threading;
 namespace Source2Viewer.Drawing;
 
 /// <summary>
-/// Threads that draw with OpenGL, one for each work that runs at the same time. One of them stays for the next work,
-/// because the driver of Nvidia keeps up to a megabyte for every thread that had a context, also after the thread has
-/// ended. The others end, because it keeps much more for each one that goes on.
+/// Threads that draw with OpenGL, one for each viewer that runs at the same time.
+/// One idle thread is reused, because the Nvidia driver leaks up to a megabyte for each ended thread.
+/// Other idle threads end, because the driver keeps much more memory for a running thread.
 /// </summary>
 internal static class ReusedThreads
 {
-    /// <summary>Name of each thread that draws with OpenGL.</summary>
     public const string Name = "RenderLoop";
 
     private static readonly BlockingCollection<Action> Work = [];
     private static readonly Lock WaitingLock = new();
 
-    /// <summary>Whether a thread waits for work that was not added yet.</summary>
+    /// <summary>Whether an idle thread is free for the next <see cref="Run"/>.</summary>
     private static bool IsThreadWaiting;
 
-    /// <summary>Runs the work on a thread that does nothing else until it returns.</summary>
-    /// <param name="work">The work, which must not throw, or the app ends.</param>
+    /// <summary>Runs the work on an idle or new thread.</summary>
+    /// <param name="work">Work that must not throw, because an unhandled exception ends the app.</param>
     public static void Run(Action work)
     {
         lock (WaitingLock)
@@ -70,7 +69,7 @@ internal static class ReusedThreads
         }
     }
 
-    /// <summary>Waits for the next work and runs it. Never inlined, because the waiting thread would keep the last viewer in memory.</summary>
+    /// <summary>Waits for the next work and runs it. Not inlined, so that an idle thread doesn't keep the last viewer in memory.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void RunNext() => Work.Take().Invoke();
 }

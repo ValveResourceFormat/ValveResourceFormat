@@ -19,7 +19,8 @@ static class ErrorReport
     private const string GenericHeading = "An error occurred";
 
     /// <summary>
-    /// Logs the exception and shows it in a box of the system, until that is closed. Can be called from any thread, and before the main window exists.
+    /// Logs the exception and shows a native error box, blocking until the box is closed.
+    /// Can be called from any thread, and before the main window exists.
     /// </summary>
     /// <param name="platform">The platform that shows the box and copies the report.</param>
     /// <param name="exception">The exception to report.</param>
@@ -84,7 +85,7 @@ static class ErrorReport
     /// <param name="platform">The platform that shows the box and copies the report.</param>
     /// <param name="heading">The first line of the box.</param>
     /// <param name="text">The text below the heading.</param>
-    /// <param name="report">The text that the copy button places on the clipboard.</param>
+    /// <param name="report">The text for the copy button.</param>
     private static void ShowBox(IPlatform platform, string heading, string text, string report)
     {
         if (Automation.TryReportError($"{heading}: {text}{Environment.NewLine}{report}"))
@@ -100,7 +101,7 @@ static class ErrorReport
 
         if (button == CopyButton)
         {
-            // The process may end right after this
+            // Wait for the copy, because the process may end right after
             platform.SetClipboardText(report).Wait();
         }
     }

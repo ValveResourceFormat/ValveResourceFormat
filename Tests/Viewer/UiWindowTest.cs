@@ -169,7 +169,7 @@ namespace Tests.Viewer
             error = await Assert.That(() => window.Build(WindowSize, 1, TimeSpan.Zero)).Throws<InvalidOperationException>();
             await Assert.That(error!.Message).Contains($"{nameof(UiWindowTest)}.cs:{line} ", StringComparison.Ordinal);
 
-            // The next build begins without what was left open
+            // The next build starts without the scopes that were left open
             isBroken = false;
             window.Build(WindowSize, 1, TimeSpan.Zero);
             await Assert.That(window.DrawList.Size).IsEqualTo(WindowSize);
@@ -220,7 +220,7 @@ namespace Tests.Viewer
             var batches = drawList.Batches.ToArray();
             var viewports = drawList.Viewports.ToArray();
 
-            // The background goes with the first picture
+            // The background is in the batch of the first picture
             await Assert.That(batches.SequenceEqual([new DrawBatch(0, 3, first), new DrawBatch(3, 1, second)])).IsTrue();
             await Assert.That(string.Join(' ', rects.Select(rect => rect.Texture))).IsEqualTo("None Picture Picture Picture");
 
@@ -324,7 +324,7 @@ namespace Tests.Viewer
                 ui.Viewport("Viewer", viewport);
             });
 
-            // The first builds make the controls and compile their methods
+            // The first builds allocate, because they create the controls and compile methods
             for (var i = 0; i < 3; i++)
             {
                 window.Build(WindowSize, 1, TimeSpan.Zero);

@@ -1,11 +1,11 @@
 namespace Source2Viewer.UI.Drawing;
 
-/// <summary>What fills a <see cref="DrawRect"/> beside its colors. The shader has the same numbers.</summary>
+/// <summary>Texture of a <see cref="DrawRect"/>. The shader uses the same values.</summary>
 public enum TextureKind : uint
 {
-    /// <summary>No texture, so the rectangle shows only its colors.</summary>
+    /// <summary>Only the colors of the rectangle.</summary>
     None = 0,
 
-    /// <summary>The picture of the viewport of the batch, which is opaque whatever its alpha says.</summary>
+    /// <summary>Picture of the viewport in the batch, with alpha ignored.</summary>
     Picture = 1,
 }

@@ -13,7 +13,7 @@ using Source2Viewer.Shell;
 
 namespace Tests.Viewer
 {
-    /// <summary>An app without a window that runs its UI thread and answers MCP requests.</summary>
+    /// <summary>App without a native window, with a running UI thread and MCP server.</summary>
     internal sealed class TestMcpApp : IDisposable
     {
         private readonly PlatformWindow window = new(1, 1);
@@ -46,7 +46,7 @@ namespace Tests.Viewer
                 }
                 catch (HttpListenerException)
                 {
-                    // Something else took the port meanwhile
+                    // Another listener took the port in the meantime
                 }
             }
         }
@@ -63,7 +63,7 @@ namespace Tests.Viewer
         /// <summary>Waits until the app has closed.</summary>
         public void Join() => uiThread.Join();
 
-        /// <summary>Sends a request as it is, with headers such as <c>Origin: null</c>.</summary>
+        /// <summary>Sends a raw request, with headers such as <c>Origin: null</c>.</summary>
         public async Task<(HttpStatusCode Status, string Body)> Send(string body, string method = "POST", string path = "/mcp", params string[] headers)
         {
             using var request = new HttpRequestMessage(new HttpMethod(method), $"http://127.0.0.1:{Port}{path}")
@@ -81,7 +81,7 @@ namespace Tests.Viewer
             return (response.StatusCode, await response.Content.ReadAsStringAsync());
         }
 
-        /// <summary>Calls a tool and returns its whole result.</summary>
+        /// <summary>Calls a tool and returns the whole result.</summary>
         public async Task<JsonObject> CallForResult(string tool, JsonObject? arguments = null, int id = 1)
         {
             var request = new JsonObject
@@ -95,7 +95,7 @@ namespace Tests.Viewer
             return (JsonObject)JsonNode.Parse(body)!["result"]!;
         }
 
-        /// <summary>Calls a tool and returns the text of its reply, with "ERROR " in front of a failure.</summary>
+        /// <summary>Calls a tool and returns the text of the reply, with "ERROR " in front of a failure.</summary>
         public async Task<string> Call(string tool, JsonObject? arguments = null, int id = 1)
         {
             var result = await CallForResult(tool, arguments, id);
@@ -107,10 +107,10 @@ namespace Tests.Viewer
         public Task<string> Eval(string code, int timeout = 10, int id = 1)
             => Call("eval", new JsonObject { ["code"] = code, ["timeout"] = timeout }, id);
 
-        /// <summary>Cancels a call and waits until it has answered.</summary>
+        /// <summary>Cancels a call and waits for the reply.</summary>
         public async Task Cancel(Task call, int id)
         {
-            // A cancel that arrives before its call does nothing
+            // A cancel that arrives before the call does nothing
             while (!call.IsCompleted)
             {
                 await Send($$$"""{"method":"notifications/cancelled","params":{"requestId":{{{id}}}}}""");

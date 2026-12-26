@@ -38,7 +38,7 @@ namespace Tests.Viewer
         [NotInParallel([nameof(Settings), nameof(Log)])]
         public async Task ChangeIsAlsoSkippedWithoutAFolder()
         {
-            // Nobody can create a folder where a file is
+            // A file with the same path prevents creating the folder
             await File.WriteAllTextAsync(Folder, string.Empty);
             var first = Log.Count;
 

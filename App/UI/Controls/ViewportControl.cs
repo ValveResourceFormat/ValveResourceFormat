@@ -14,8 +14,8 @@ public static class ViewportControl
         public override void Draw(Painter painter) => painter.Picture(Place, Viewport!);
     }
 
-    /// <summary>Shows a picture that somebody else draws, in all of the space that is left in both directions.</summary>
-    /// <param name="ui">The builder of the screen.</param>
+    /// <summary>Shows the picture of a viewport, and grows into all free space in both directions.</summary>
+    /// <param name="ui">Builder of the content.</param>
     /// <param name="name">Name for automation.</param>
     /// <param name="viewport">Owner of the picture.</param>
     public static void Viewport(this Ui ui, string name, IViewport viewport, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)

@@ -8,7 +8,7 @@ namespace Tests.Viewer
 {
     public class ControlIdentityTest
     {
-        /// <summary>Has the same hash code and content as all others, as entries of a list can.</summary>
+        /// <summary>Entry with the same hash code as all others, and equal to entries of the same name.</summary>
         private sealed record Entry(string Name)
         {
             public override int GetHashCode() => 1;
@@ -19,7 +19,7 @@ namespace Tests.Viewer
         private void Add(Ui ui, string name = "", [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
             => built.Add(ui.Add<Control>(Role.Viewport, name, file, line));
 
-        /// <summary>Builds the content, and returns the controls in their order.</summary>
+        /// <summary>Builds the content, and returns the controls in build order.</summary>
         private Control[] Build(UiWindow window)
         {
             built.Clear();
@@ -58,7 +58,7 @@ namespace Tests.Viewer
             await Assert.That(without.SequenceEqual(first.Skip(1))).IsTrue();
             await Assert.That(without[0].Name).IsEqualTo("Second");
 
-            // A control stays although a build left it out
+            // Controls survive a build that leaves them out
             await Assert.That(again.SequenceEqual(first)).IsTrue();
         }
 
@@ -80,7 +80,7 @@ namespace Tests.Viewer
 
             var before = Build(window);
 
-            // The strings have the same content and are two objects
+            // The strings are equal, but different objects
             entries = [entries[3], new string("text".AsSpan()), entries[1], entries[0]];
             var after = Build(window);
 
@@ -199,7 +199,7 @@ namespace Tests.Viewer
             showsLeft = false;
             var onlyRight = Build(window);
 
-            // A page keeps its controls when another window shows it
+            // A page keeps the controls when moved to another window
             var secondWindow = new UiWindow(ui =>
             {
                 using (ui.Page(left))

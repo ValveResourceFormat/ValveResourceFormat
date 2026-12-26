@@ -3,28 +3,25 @@ using System.Globalization;
 
 namespace Source2Viewer.Configuration;
 
-/// <summary>
-/// Whether an agent drives the viewer. Only debug builds compile the automation server, and all other
-/// code asks here.
-/// </summary>
+/// <summary>State of the <c>--mcp</c> switch. Only debug builds contain the automation server.</summary>
 internal static class Automation
 {
     private const int DefaultPort = 13338;
 
-    /// <summary>Port that the automation server listens on, or null without <c>--mcp</c>.</summary>
+    /// <summary>Port of the automation server, or null without <c>--mcp</c>.</summary>
     public static int? Port { get; private set; }
 
 #if DEBUG
     private static readonly bool IsLikeUser = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("S2V_LIKE_USER"));
 
-    /// <summary>Whether this process was started to be driven by an agent. False with S2V_LIKE_USER, although the server runs.</summary>
+    /// <summary>Whether an agent drives the app. False with S2V_LIKE_USER, although the server runs.</summary>
     public static bool IsEnabled => Port != null && !IsLikeUser;
 #else
-    /// <summary>Whether an agent drives the app. Always false in release builds, which have no server, so every check compiles away.</summary>
+    /// <summary>Whether an agent drives the app. Constant in release builds, so checks compile away.</summary>
     public static bool IsEnabled => false;
 #endif
 
-    /// <summary>Text in front of the window title, so that a viewer driven by an agent stands out from the others.</summary>
+    /// <summary>Prefix that marks the window of a viewer driven by an agent.</summary>
     public static string WindowTitlePrefix => IsEnabled ? string.Create(CultureInfo.InvariantCulture, $"[MCP:{Port}] ") : string.Empty;
 
     /// <summary>
@@ -61,10 +58,8 @@ internal static class Automation
 #endif
     }
 
-    /// <summary>
-    /// Hands an error to the automation server in place of the error box. Returns false when no
-    /// agent is driving the viewer, so the caller shows the box as usual.
-    /// </summary>
+    /// <summary>Reports an error to the agent in place of the error box.</summary>
+    /// <returns>False when no agent drives the viewer, so the caller has to show the box.</returns>
     public static bool TryReportError(string report)
     {
 #if DEBUG
@@ -78,7 +73,7 @@ internal static class Automation
         return false;
     }
 
-    /// <summary>Ends the process, because it can't run as asked.</summary>
+    /// <summary>Writes the message to stderr and ends the process.</summary>
     [DoesNotReturn]
     public static void Fail(string message)
     {

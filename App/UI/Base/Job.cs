@@ -5,9 +5,9 @@ using System.Threading.Tasks;
 namespace Source2Viewer.UI.Base;
 
 /// <summary>
-/// Work in the background, written as a method on the UI thread that awaits everything through its job.
-/// These awaits throw an <see cref="OperationCanceledException"/> once the job was cancelled, also when their
-/// result was there already. Belongs to the UI thread, but any thread may read <see cref="Token"/> and <see cref="IsCancelled"/>.
+/// Background work, written as a UI thread method that awaits everything through the job.
+/// After a cancel, these awaits throw <see cref="OperationCanceledException"/>, even when a result was ready.
+/// UI thread only, except for <see cref="Token"/> and <see cref="IsCancelled"/>.
 /// </summary>
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "A task that the job has left may still use its token")]
 public sealed class Job
@@ -18,23 +18,23 @@ public sealed class Job
     private bool IsCancelRequested;
     private bool IsDropRequested;
 
-    /// <summary>Whether only <see cref="Drop"/> still ends the job, because <see cref="RunAndKeep"/> has returned.</summary>
+    /// <summary>Whether <see cref="RunAndKeep"/> has returned, after which only <see cref="Drop"/> cancels the job.</summary>
     private bool KeepsResult;
 
     private volatile bool WasCancelled;
 
-    /// <summary>What the job does, such as "Verifying package".</summary>
+    /// <summary>Description of the work, such as "Verifying package".</summary>
     public string Title { get; }
 
     /// <summary>
-    /// Whether the job was cancelled or dropped before it ended. It stays true when the job goes on with what
-    /// <see cref="RunAndKeep"/> has found.
+    /// Whether the job was cancelled or dropped before the end.
+    /// Stays true when the job continues with the result of <see cref="RunAndKeep"/>.
     /// </summary>
     public bool IsCancelled => WasCancelled;
 
     /// <summary>
-    /// Whether the job can be cancelled. While it can't, no await throws because of a cancel.
-    /// One that comes meanwhile counts once this is true again.
+    /// Whether <see cref="Cancel"/> and <see cref="Drop"/> take effect at once.
+    /// While false, both are delayed until the value is true again.
     /// </summary>
     public bool CanCancel
     {
@@ -49,7 +49,7 @@ public sealed class Job
     /// <summary>Token that tells the work to stop.</summary>
     public CancellationToken Token => CanCancel ? Stopping.Token : CancellationToken.None;
 
-    /// <summary>Task that ends when the method of the job has ended. It never fails.</summary>
+    /// <summary>Task that ends when the method of the job has ended, and never fails.</summary>
     internal Task Ended { get; set; } = Task.CompletedTask;
 
     private bool MustStop => CanCancel && (IsCancelRequested || IsDropRequested);
@@ -61,7 +61,8 @@ public sealed class Job
     }
 
     /// <summary>
-    /// Cancels the job for the user, who still gets what <see cref="RunAndKeep"/> has found. Does nothing once that has returned.
+    /// Cancels the job for the user, but keeps the partial result of <see cref="RunAndKeep"/>.
+    /// Does nothing once <see cref="RunAndKeep"/> has returned.
     /// </summary>
     public void Cancel()
     {
@@ -74,7 +75,7 @@ public sealed class Job
         ApplyRequests();
     }
 
-    /// <summary>Cancels the job because nobody wants its result any more.</summary>
+    /// <summary>Cancels the job and discards any result, because nobody needs the job any more.</summary>
     public void Drop()
     {
         IsDropRequested = true;
@@ -87,7 +88,7 @@ public sealed class Job
         {
             WasCancelled = true;
 
-            // Cancel() would run code of the job before it returns
+            // Cancel() would run registered callbacks before returning
             Stopping.CancelAsync();
         }
     }
@@ -110,8 +111,8 @@ public sealed class Job
     public Task<T> Run<T>(Func<T> work) => Run(() => Task.FromResult(work()));
 
     /// <summary>
-    /// Runs the work on the thread pool. After a cancel it throws only once the work has stopped,
-    /// because the job may then close what the work reads. A late result is disposed.
+    /// Runs the work on the thread pool. After a cancel, throws only once the work has stopped,
+    /// so the job can close files that the work reads. A late result is disposed.
     /// </summary>
     public async Task<T> Run<T>(Func<Task<T>> work)
     {
@@ -123,8 +124,9 @@ public sealed class Job
     }
 
     /// <summary>
-    /// Runs work that returns what it has found so far when <see cref="Token"/> is cancelled. The job goes on with that
-    /// after <see cref="Cancel"/>, and from then on only <see cref="Drop"/> ends the job.
+    /// Runs work that returns a partial result when <see cref="Token"/> is cancelled.
+    /// After <see cref="Cancel"/>, the job continues with the partial result.
+    /// Once the work has returned, only <see cref="Drop"/> cancels the job.
     /// </summary>
     public async Task<T> RunAndKeep<T>(Func<T> work)
     {
@@ -135,7 +137,7 @@ public sealed class Job
 
         if (IsCancelRequested && !IsDropRequested)
         {
-            // The job goes on, with a token that is not cancelled yet
+            // Continue the job with a token that is not cancelled
             IsCancelRequested = false;
             Stopping = new CancellationTokenSource();
         }
@@ -156,8 +158,8 @@ public sealed class Job
     }
 
     /// <summary>
-    /// Waits for something that isn't work of this job, such as the answer of a dialog. After a cancel it throws at once.
-    /// The task goes on then, and its late result is disposed.
+    /// Waits for a task that the job doesn't run, such as the answer of a dialog.
+    /// After a cancel, throws at once without stopping the task, and disposes a late result.
     /// </summary>
     public async Task<T> Wait<T>(Task<T> task)
     {
@@ -174,8 +176,8 @@ public sealed class Job
     }
 
     /// <summary>
-    /// Waits for a task, and throws an <see cref="AggregateException"/> when it has several errors, such as that of
-    /// <see cref="Task.WhenAll(Task[])"/>. An await throws only the first one.
+    /// Waits for a task, and throws all errors of <see cref="Task.WhenAll(Task[])"/> as an <see cref="AggregateException"/>.
+    /// A plain await throws only the first error.
     /// </summary>
     private static async Task WithAllErrors(Task task)
     {
@@ -190,12 +192,12 @@ public sealed class Job
     }
 
 #pragma warning disable RS0030 // Everything else in the app starts work and delays through a job
-    /// <summary>Waits for this time. After a cancel it throws at once.</summary>
+    /// <summary>Waits for the given time, or throws at once after a cancel.</summary>
     public Task Delay(TimeSpan delay) => Wait(Task.Delay(delay, TimeProvider, Token));
 
     private static Task<T> RunOnPool<T>(Func<Task<T>> work) => Task.Run(work);
 
-    /// <summary>Disposes the result of a task that the job has left, once it is there, or logs its error.</summary>
+    /// <summary>Disposes the result of an abandoned task once the task has ended, or logs the error.</summary>
     private void DisposeLateResult<T>(Task<T> task) => task.ContinueWith(ended =>
     {
         if (ended.Exception != null)

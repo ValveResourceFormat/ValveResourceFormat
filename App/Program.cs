@@ -65,7 +65,7 @@ internal static class Program
 
         if (!uiThread.Join())
         {
-            // End the process before the platform is disposed, because a stuck viewer still uses its window and context
+            // Exit before the platform is disposed, because a stuck viewer still uses a window and OpenGL context
             Environment.Exit(0);
         }
     }
@@ -85,7 +85,7 @@ internal static class Program
 #endif
     }
 
-    /// <summary>Ends the process, because the UI is drawn with OpenGL too.</summary>
+    /// <summary>Shows the error and ends the process, because the UI needs OpenGL too.</summary>
     [DoesNotReturn]
     private static void FailWithoutOpenGL(WindowsPlatform platform, string error)
     {
@@ -102,7 +102,7 @@ internal static class Program
     }
 
 #if DEBUG
-    /// <summary>Starts the server when <c>--mcp</c> was given. It answers before the window shows.</summary>
+    /// <summary>Starts the server when <c>--mcp</c> was given. Requests are answered before the window shows.</summary>
     private static void StartAutomationServer(App app, UiThread uiThread)
     {
         if (Automation.Port is not { } port)

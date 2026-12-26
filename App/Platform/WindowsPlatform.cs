@@ -13,11 +13,11 @@ using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Source2Viewer.Platform;
 
-/// <summary>First place of the main window, waking the main thread and its waits for the UI thread, and the clipboard.</summary>
+/// <summary>Main window placement, clipboard, and waking and blocking of the main thread on Windows.</summary>
 [SupportedOSPlatform("windows10.0.19041")]
 internal sealed unsafe class WindowsPlatform : SdlPlatform
 {
-    /// <summary>Longest time that the main thread waits for a frame, in milliseconds.</summary>
+    /// <summary>Longest wait of the main thread for a frame, in milliseconds.</summary>
     private const uint FrameTimeout = 50;
 
     private readonly MessageWindow MessageWindow;
@@ -28,11 +28,11 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
         MessageWindow = new MessageWindow(Queue);
     }
 
-    /// <summary>Stops system DLLs that are requested by name from being hijacked by a copy next to the exe.</summary>
+    /// <summary>Prevents a DLL next to the exe from hijacking a system DLL that is loaded by name.</summary>
     public static void LimitDllFolders()
     {
         // For a DllImport, .NET tries the folder of the exe first, even with DllImportSearchPath.System32.
-        // A full path would load a second comctl32.dll, not the one of the manifest
+        // Load by name, because a full path would load a second comctl32.dll and not the one of the manifest.
         NativeLibrary.SetDllImportResolver(typeof(PInvoke).Assembly, static (name, _, _) => NativeLibrary.Load(name));
 
         PInvoke.SetDefaultDllDirectories(LOAD_LIBRARY_FLAGS.LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -40,11 +40,11 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
 
     protected override void WakeMain() => MessageWindow.Wake();
 
-    /// <summary>Makes the hidden main window in the center of the monitor with the pointer.</summary>
-    /// <param name="title">Title of the window, which its taskbar button shows.</param>
-    /// <param name="size">First size of the window at 100% scale, frame included.</param>
+    /// <summary>Creates the hidden main window, centered on the monitor with the pointer.</summary>
+    /// <param name="title">Title of the window and the taskbar button.</param>
+    /// <param name="size">Initial size of the window at 100% scale, frame included.</param>
     /// <param name="minimumSize">Smallest size of the window at 100% scale, frame included.</param>
-    /// <param name="isAutomated">Whether an agent drives the app. The window then fills the primary monitor, and shows behind all others without the focus.</param>
+    /// <param name="isAutomated">Whether an agent drives the app. The window then fills the primary monitor behind all others, without the focus.</param>
     public PlatformWindow CreateMainWindow(string title, Size size, Size minimumSize, bool isAutomated)
     {
         var window = CreateHiddenWindow(title);
@@ -69,7 +69,7 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
         PInvoke.GetCursorPos(out var pointer);
         var workArea = GetWorkArea(pointer);
 
-        // The window has the scale of that monitor only once it is there
+        // Move the window to the monitor first, to get the scale of the monitor
         PInvoke.SetWindowPos(hwnd, HWND.Null, workArea.left, workArea.top, 0, 0,
             SET_WINDOW_POS_FLAGS.SWP_NOSIZE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
 
@@ -83,17 +83,17 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
             SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
     }
 
-    /// <summary>Fills the work area of the primary monitor. It isn't maximized, because Windows activates a window that it shows maximized.</summary>
+    /// <summary>Fills the work area of the primary monitor. Doesn't maximize, because Windows activates a window that is shown maximized.</summary>
     private static void FillBehindOthers(HWND hwnd)
     {
-        // The primary monitor has the origin
+        // The primary monitor contains the origin
         var workArea = GetWorkArea(default);
 
         PInvoke.SetWindowPos(hwnd, HWND.HWND_BOTTOM, workArea.left, workArea.top, workArea.Width, workArea.Height, SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
         ShowWindowsWithoutFocus();
     }
 
-    /// <summary>Finds the area without the taskbar on the monitor with this point, or on the primary one.</summary>
+    /// <summary>Gets the work area of the monitor that contains the point, or of the primary monitor.</summary>
     private static RECT GetWorkArea(Point point)
         => GetMonitorInfo(PInvoke.MonitorFromPoint(point, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTOPRIMARY)).rcWork;
 
@@ -104,28 +104,28 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
         return info;
     }
 
-    /// <summary>Multiplies a size at 100% with the scale of the monitor that the window is on.</summary>
+    /// <summary>Converts a size at 100% scale to the scale of the monitor that the window is on.</summary>
     internal static Size Scale(Size size, HWND hwnd)
     {
         var dpi = (int)PInvoke.GetDpiForWindow(hwnd);
         return new Size(size.Width * dpi / 96, size.Height * dpi / 96);
     }
 
-    /// <summary>Waits until the requested frame was presented. A busy UI thread holds the main thread only for a moment.</summary>
+    /// <summary>Waits until the requested frame was presented, or until <see cref="FrameTimeout"/> while the UI thread is busy.</summary>
     internal static void WaitForFrame(PlatformWindow window) => WaitWithoutMessages(window.FramePresented, FrameTimeout);
 
     protected override void WaitWithoutMessages(Task task) => WaitWithoutMessages(((IAsyncResult)task).AsyncWaitHandle, PInvoke.INFINITE);
 
     private static void WaitWithoutMessages(WaitHandle handle, uint milliseconds)
     {
-        // WaitOne would handle window messages meanwhile, such as the next size, and lose others, such as Alt+F4
+        // WaitOne would handle some window messages, such as the next size, and lose others, such as Alt+F4
         PInvoke.WaitForSingleObject((HANDLE)handle.SafeWaitHandle.DangerousGetHandle(), milliseconds);
         GC.KeepAlive(handle);
     }
 
     protected override string? TrySetClipboardText(string text)
     {
-        // SDL could not copy the error of a start in which it fails
+        // Don't use SDL, which can't copy an error when SDL itself failed to start
         if (!PInvoke.OpenClipboard(MessageWindow.Handle))
         {
             return Marshal.GetLastPInvokeErrorMessage();
@@ -140,7 +140,7 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
             terminated.CopyTo(new Span<char>(PInvoke.GlobalLock(memory), terminated.Length));
             PInvoke.GlobalUnlock(memory);
 
-            // Windows owns the memory from here on, unless this fails
+            // Windows owns the memory once SetClipboardData succeeds
             if (PInvoke.SetClipboardData((uint)CLIPBOARD_FORMAT.CF_UNICODETEXT, (HANDLE)memory.Value).IsNull)
             {
                 var error = Marshal.GetLastPInvokeErrorMessage();

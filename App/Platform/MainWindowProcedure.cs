@@ -13,13 +13,13 @@ using Windows.Win32.UI.WindowsAndMessaging;
 namespace Source2Viewer.Platform;
 
 /// <summary>
-/// Window procedure of the main window, in front of that of SDL. It gives the place of the title bar to the content,
-/// tells Windows which part of the bar is under the pointer, and holds Windows until the screen shows a new size.
+/// Window procedure of the main window, called before the one of SDL.
+/// Extends the content over the title bar, and blocks a resize until the screen shows the new size.
 /// </summary>
 [SupportedOSPlatform("windows10.0.19041")]
 internal static unsafe class MainWindowProcedure
 {
-    /// <summary>Free pixels beside a maximized window, where the pointer brings back a taskbar that hides itself.</summary>
+    /// <summary>Gap in pixels beside a maximized window, where the pointer can reveal an auto-hidden taskbar.</summary>
     private const int HiddenTaskbarGap = 2;
 
     // Windows calls a static method, and there is only one main window per process
@@ -28,8 +28,8 @@ internal static unsafe class MainWindowProcedure
     /// <summary>Smallest size of the window at 100% scale, frame included.</summary>
     private static Size MinimumSize;
 
-    /// <summary>Takes over the frame of the window, from its next size on.</summary>
-    /// <param name="window">The main window.</param>
+    /// <summary>Takes over the frame of the main window, starting with the next size change.</summary>
+    /// <param name="window">Main window.</param>
     /// <param name="hwnd">Handle of the main window.</param>
     /// <param name="minimumSize">Smallest size of the window at 100% scale, frame included.</param>
     public static void Attach(PlatformWindow window, HWND hwnd, Size minimumSize)
@@ -46,14 +46,14 @@ internal static unsafe class MainWindowProcedure
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static LRESULT WndProc(HWND hwnd, uint msg, WPARAM wParam, LPARAM lParam, nuint id, nuint data)
     {
-        // An exception ends the process, as it does on any other thread
+        // Let an exception end the process, unless an error box is open
         try
         {
             return OnMessage(hwnd, msg, wParam, lParam);
         }
         catch (Exception e) when (SdlPlatform.IsBoxOnMainThread)
         {
-            // The exception would take away the box of the error before
+            // Ending the process would close the box of the first error
             Log.Error(nameof(MainWindowProcedure), $"Failed to handle window message {msg} while an error box is open: {e}");
             return default;
         }
@@ -80,7 +80,7 @@ internal static unsafe class MainWindowProcedure
                 break;
 
             case PInvoke.WM_NCLBUTTONDOWN when IsButton(wParam):
-                // Windows would draw a button of its own
+                // Windows would draw a standard button
                 return default;
 
             case PInvoke.WM_NCLBUTTONUP when IsButton(wParam):
@@ -95,7 +95,7 @@ internal static unsafe class MainWindowProcedure
             case PInvoke.WM_SYSCOMMAND when (wParam & 0xFFF0) == PInvoke.SC_KEYMENU && lParam == ' ':
                 return PInvoke.DefWindowProc(hwnd, msg, wParam, lParam);
 
-            // SDL closes only when it saw the press of Alt, which an open menu takes
+            // SDL ignores Alt+F4 when an open menu took the press of Alt
             case PInvoke.WM_SYSKEYDOWN when wParam == (nuint)VIRTUAL_KEY.VK_F4:
                 return PInvoke.DefWindowProc(hwnd, msg, wParam, lParam);
 
@@ -103,7 +103,7 @@ internal static unsafe class MainWindowProcedure
             case PInvoke.WM_GETDPISCALEDSIZE:
                 return PInvoke.DefWindowProc(hwnd, msg, wParam, lParam);
 
-            // RunLoop closes the app, and stands still while a menu is open or the window is dragged
+            // End an open menu or a drag, which keeps RunLoop from closing the app
             case PInvoke.WM_CLOSE:
             case PInvoke.WM_SHOWWINDOW when wParam == 0:
                 PInvoke.SendMessage(hwnd, PInvoke.WM_CANCELMODE, 0, 0);
@@ -119,13 +119,14 @@ internal static unsafe class MainWindowProcedure
                 ((MINMAXINFO*)lParam.Value)->ptMinTrackSize = new Point(minimum);
                 break;
 
-            // RunLoop would get the event of SDL only after a drag. SDL has validated the window by now. After an
-            // exception before that, Windows would repeat the message without end, and no error box could show
+            // Request the frame here, because RunLoop gets the SDL event only after a drag.
+            // SDL must validate the window first. Otherwise an exception would make Windows
+            // repeat WM_PAINT forever and block the error box.
             case PInvoke.WM_PAINT:
                 Window!.FrameNeeded?.Invoke();
                 break;
 
-            // SDL knows the display and its mode by now, but RunLoop would get its events only after a drag
+            // SDL already knows the new display mode, but RunLoop gets the SDL event only after a drag
             case PInvoke.WM_DISPLAYCHANGE:
                 SdlPlatform.UpdateRefreshInterval(Window!);
                 break;
@@ -139,12 +140,12 @@ internal static unsafe class MainWindowProcedure
         return result;
     }
 
-    /// <summary>Position on the screen in a mouse message. It is negative left of the primary monitor and above it.</summary>
+    /// <summary>Screen position in a mouse message, negative left of and above the primary monitor.</summary>
     private static Point ToPoint(LPARAM lParam) => new(unchecked((int)lParam.Value));
 
-    /// <summary>Shrinks the bounds of the window to its content, which starts at the top edge.</summary>
-    /// <param name="hwnd">Handle of the window, which already has its new state and scale.</param>
-    /// <param name="area">The bounds of the window on the screen, and then those of its content.</param>
+    /// <summary>Shrinks the window bounds to the content, which starts at the top edge.</summary>
+    /// <param name="hwnd">Handle of the window, which already has the new state and scale.</param>
+    /// <param name="area">Window bounds on the screen, replaced by the content bounds.</param>
     private static void RemoveFrame(HWND hwnd, ref RECT area)
     {
         var dpi = PInvoke.GetDpiForWindow(hwnd);
@@ -157,7 +158,7 @@ internal static unsafe class MainWindowProcedure
 
         if (PInvoke.IsZoomed(hwnd))
         {
-            // Windows places a maximized window with its frame and padding outside of the screen
+            // Windows places the frame and padding of a maximized window outside of the screen
             var padding = PInvoke.GetSystemMetricsForDpi(SYSTEM_METRICS_INDEX.SM_CXPADDEDBORDER, dpi);
 
             area.left += padding;
@@ -195,7 +196,7 @@ internal static unsafe class MainWindowProcedure
         }
     }
 
-    /// <summary>Whether a taskbar hides itself at this edge of the monitor with these bounds.</summary>
+    /// <summary>Whether the monitor has an auto-hidden taskbar at the given edge.</summary>
     private static bool HasHiddenTaskbar(RECT monitorBounds, uint edge)
     {
         var data = new APPBARDATA
@@ -208,13 +209,13 @@ internal static unsafe class MainWindowProcedure
         return PInvoke.SHAppBarMessage(PInvoke.ABM_GETAUTOHIDEBAREX, ref data) != 0;
     }
 
-    /// <summary>Finds what the title bar has at a point.</summary>
-    /// <param name="titleBar">Title bar of the last frame that was presented.</param>
-    /// <param name="point">The point in pixels of the content, negative over the frame.</param>
+    /// <summary>Finds the part of the title bar at a point.</summary>
+    /// <param name="titleBar">Title bar of the last presented frame.</param>
+    /// <param name="point">Point in pixels of the content, negative over the frame.</param>
     /// <param name="width">Width of the content in pixels.</param>
-    /// <param name="isMaximized">Whether the window is maximized. It has no edges that resize then, so the first row of pixels moves it too.</param>
+    /// <param name="isMaximized">Whether the window is maximized, without edges to resize. The top row of pixels moves the window then.</param>
     /// <param name="dpi">Scale of the window in DPI.</param>
-    /// <returns>The answer to <c>WM_NCHITTEST</c>, or null below the title bar.</returns>
+    /// <returns>Answer to <c>WM_NCHITTEST</c>, or null below the title bar.</returns>
     internal static uint? HitTest(TitleBar titleBar, Point point, int width, bool isMaximized, uint dpi)
     {
         if (point.Y >= titleBar.Height)
@@ -263,7 +264,7 @@ internal static unsafe class MainWindowProcedure
         return titleBar.Minimize.Contains(point) ? PInvoke.HTMINBUTTON : PInvoke.HTCAPTION;
     }
 
-    /// <summary>Whether a mouse message of the frame is about one of the three buttons.</summary>
+    /// <summary>Whether a hit test result is one of the three title bar buttons.</summary>
     private static bool IsButton(WPARAM hit) => (uint)hit.Value is PInvoke.HTMINBUTTON or PInvoke.HTMAXBUTTON or PInvoke.HTCLOSE;
 
     private static void OnButtonReleased(HWND hwnd, uint button)
@@ -284,13 +285,13 @@ internal static unsafe class MainWindowProcedure
         }
     }
 
-    /// <summary>Shows the system menu of the window at a point on the screen, and runs the chosen item.</summary>
+    /// <summary>Shows the system menu at a point on the screen, and runs the chosen item.</summary>
     private static void OpenSystemMenu(HWND hwnd, Point point)
     {
         var menu = PInvoke.GetSystemMenu(hwnd, false);
         var isMaximized = PInvoke.IsZoomed(hwnd);
 
-        // Windows does this only when it opens the menu itself
+        // Windows updates the items only for a menu that Windows opens
         SetEnabled(menu, PInvoke.SC_RESTORE, isMaximized);
         SetEnabled(menu, PInvoke.SC_MOVE, true);
         SetEnabled(menu, PInvoke.SC_SIZE, !isMaximized);
@@ -307,7 +308,7 @@ internal static unsafe class MainWindowProcedure
     private static void SetEnabled(HMENU menu, uint command, bool isEnabled)
         => PInvoke.EnableMenuItem(menu, command, isEnabled ? MENU_ITEM_FLAGS.MF_ENABLED : MENU_ITEM_FLAGS.MF_GRAYED);
 
-    /// <summary>Holds Windows until the screen shows a frame of the new size, or the first one after the window was hidden or minimized.</summary>
+    /// <summary>Blocks until the screen shows a new frame, after the window was resized, shown or restored.</summary>
     private static void OnWindowPosChanged(HWND hwnd, SET_WINDOW_POS_FLAGS flags)
     {
         var window = Window!;
@@ -335,7 +336,7 @@ internal static unsafe class MainWindowProcedure
         {
             WindowsPlatform.WaitForFrame(window);
 
-            // Windows would move the window on before the compositor shows the frame
+            // Wait for the compositor, or Windows moves the window again before the frame is visible
             PInvoke.DwmFlush();
         }
     }

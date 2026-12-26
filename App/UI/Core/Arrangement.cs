@@ -1,17 +1,17 @@
 namespace Source2Viewer.UI.Core;
 
-/// <summary>How the children of an element follow each other.</summary>
+/// <summary>Direction and wrapping of the children in an element.</summary>
 internal enum Arrangement
 {
-    /// <summary>Children follow each other from top to bottom.</summary>
+    /// <summary>Children from top to bottom.</summary>
     Column,
 
-    /// <summary>Children follow each other from left to right.</summary>
+    /// <summary>Children from left to right.</summary>
     Row,
 
-    /// <summary>Children follow each other from left to right, and go on in a next line when the row is full.</summary>
+    /// <summary>Children from left to right, wrapping to the next line when the row is full.</summary>
     WrappingRow,
 
-    /// <summary>A column whose rows give their labels the same width, see <see cref="LayoutStyle.IsLabel"/>.</summary>
+    /// <summary>Column of rows with labels of the same width, see <see cref="LayoutStyle.IsLabel"/>.</summary>
     Form,
 }

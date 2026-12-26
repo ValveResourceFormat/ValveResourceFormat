@@ -48,7 +48,8 @@ internal sealed class McpServer : IDisposable
         Listener.Prefixes.Add($"http://127.0.0.1:{port}/");
     }
 
-    /// <summary>Answers requests from now on, until the app closes. Throws a <see cref="HttpListenerException"/> when the port is taken.</summary>
+    /// <summary>Answers requests until the app closes.</summary>
+    /// <exception cref="HttpListenerException">The port is taken.</exception>
     public void Start()
     {
         Listener.Start();
@@ -85,7 +86,7 @@ internal sealed class McpServer : IDisposable
         }
     }
 
-    /// <summary>Begins to answer a request, without holding up the next one. Nobody awaits <see cref="Respond"/>, because it logs its own failure.</summary>
+    /// <summary>Answers a request in the background. <see cref="Respond"/> logs failures, so nothing awaits the task.</summary>
 #pragma warning disable RS0030 // The server runs beside the UI and has no JobOwner
     private void StartResponse(HttpListenerContext context) => Task.Run(() => Respond(context));
 #pragma warning restore RS0030
@@ -255,11 +256,10 @@ internal sealed class McpServer : IDisposable
     }
 
     /// <summary>
-    /// Compares the version, method and tool name in the body with their copies in the headers. A header that
-    /// is sent must match, so that an intermediary that routes on a header and this server that acts on the
-    /// body agree. Without the header, nothing routes on it.
+    /// Checks that the headers match the version, method and tool name in the body.
+    /// An intermediary may route on a header, but the server acts on the body. Missing headers are allowed.
     /// </summary>
-    /// <returns>Error that names the header that differs, or null.</returns>
+    /// <returns>Error that names the mismatching header, or null.</returns>
     private static string? CheckHeaders(HttpListenerRequest request, string method, string version, string? toolName)
     {
         if (request.Headers["MCP-Protocol-Version"] is { } headerVersion && headerVersion != version)

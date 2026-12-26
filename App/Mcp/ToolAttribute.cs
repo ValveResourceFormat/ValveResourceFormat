@@ -1,13 +1,16 @@
 #if DEBUG
 namespace Source2Viewer.Mcp;
 
-/// <summary>
-/// Marks a method as a tool named after it in snake_case. Its parameters are the arguments: each needs a
-/// <see cref="System.ComponentModel.DescriptionAttribute"/>, a
-/// <see cref="System.ComponentModel.DataAnnotations.RangeAttribute"/> bounds it, and a default makes it optional.
-/// A method returning a task, or a concurrent one, runs on the thread pool. The rest run on the UI thread.
-/// The return value is serialized as the JSON reply.
-/// </summary>
+/// <summary>Marks a method as a tool, named like the method in snake_case.</summary>
+/// <remarks>
+/// <list type="bullet">
+/// <item>Each parameter is an argument and needs a <see cref="System.ComponentModel.DescriptionAttribute"/>.</item>
+/// <item>A <see cref="System.ComponentModel.DataAnnotations.RangeAttribute"/> limits the value of an argument.</item>
+/// <item>A default value makes an argument optional.</item>
+/// <item>A concurrent method, or one returning a task, runs on the thread pool. Any other runs on the UI thread.</item>
+/// <item>The return value is serialized as the JSON reply.</item>
+/// </list>
+/// </remarks>
 [AttributeUsage(AttributeTargets.Method)]
 internal sealed class ToolAttribute(string description) : Attribute
 {

@@ -4,7 +4,7 @@ using Source2Viewer.UI.Core;
 
 namespace Source2Viewer.UI.Drawing;
 
-/// <summary>What a window shows, as plain data in the order in which it is drawn. It can be drawn several times.</summary>
+/// <summary>Content of a window as plain data in drawing order. Can be drawn several times.</summary>
 public sealed class DrawList
 {
     private readonly List<DrawRect> rects = [];
@@ -28,9 +28,9 @@ public sealed class DrawList
         viewports.Clear();
     }
 
-    /// <summary>Adds a rectangle, which goes on in the last batch unless that has the picture of another viewport.</summary>
-    /// <param name="rect">Rectangle with its place, clip and colors.</param>
-    /// <param name="viewport">Owner of the picture in the rectangle, or null when it has none.</param>
+    /// <summary>Adds a rectangle. Starts a new batch when the last one has the picture of another viewport.</summary>
+    /// <param name="rect">Rectangle to add.</param>
+    /// <param name="viewport">Owner of the picture in the rectangle, or null for none.</param>
     internal void Add(in DrawRect rect, IViewport? viewport = null)
     {
         rects.Add(rect);

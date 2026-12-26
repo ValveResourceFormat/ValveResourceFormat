@@ -14,7 +14,7 @@ namespace Tests.Viewer
     [NotInParallel(nameof(MainWindowProcedure))]
     public class MainWindowProcedureTest
     {
-        /// <summary>A window of Windows that never shows, with the window procedure in front of its own.</summary>
+        /// <summary>Hidden native window with <see cref="MainWindowProcedure"/> attached.</summary>
         [SupportedOSPlatform("windows10.0.19041")]
         private sealed unsafe class HiddenWindow : IDisposable
         {
@@ -57,12 +57,12 @@ namespace Tests.Viewer
                 UpdateFrame();
             }
 
-            /// <summary>Makes Windows ask for the size of the content again.</summary>
+            /// <summary>Makes Windows send <c>WM_NCCALCSIZE</c> again.</summary>
             public void UpdateFrame() => PInvoke.SetWindowPos(Handle, HWND.Null, 0, 0, 0, 0,
                 SET_WINDOW_POS_FLAGS.SWP_FRAMECHANGED | SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE
                 | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
 
-            /// <summary>Asks what is at a point on the screen.</summary>
+            /// <summary>Sends <c>WM_NCHITTEST</c> for a point on the screen.</summary>
             public nint HitTest(Point point) => PInvoke.SendMessage(Handle, PInvoke.WM_NCHITTEST, 0, (point.Y << 16) | (point.X & 0xFFFF));
 
             /// <summary>Sends a message without parameters to the window.</summary>
@@ -118,7 +118,7 @@ namespace Tests.Viewer
             await Assert.That(content.Location).IsEqualTo(workArea.Location);
             await Assert.That(content.Width).IsEqualTo(workArea.Width);
 
-            // A taskbar that hides itself takes a gap
+            // An auto-hidden taskbar needs a gap
             await Assert.That(workArea.Height - content.Height).IsBetween(0, 2);
         }
 
@@ -220,7 +220,7 @@ namespace Tests.Viewer
                 afterMove = window.Window.RefreshInterval;
             }
 
-            // Without the video of SDL, every display has the usual refresh rate
+            // Without the SDL video subsystem, every display has the usual refresh rate
             var usual = TimeSpan.FromSeconds(1 / 60f);
             await Assert.That(afterDisplayChange).IsEqualTo(usual);
             await Assert.That(afterMove).IsEqualTo(usual);

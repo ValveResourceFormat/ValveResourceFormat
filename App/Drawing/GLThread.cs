@@ -9,37 +9,36 @@ using ValveResourceFormat.Renderer;
 namespace Source2Viewer.Drawing;
 
 /// <summary>
-/// A thread with an OpenGL context of its own, on which a viewer loads, draws and frees everything.
-/// Other threads reach it only through its queue.
+/// Thread with a separate OpenGL context that loads, draws and frees a viewer.
+/// Other threads post their work to <see cref="Queue"/>.
 /// </summary>
 internal abstract class GLThread
 {
-    /// <summary>How many viewers were started and have not ended yet.</summary>
+    /// <summary>Number of started viewers that have not ended yet.</summary>
     private static int Instances;
 
-    /// <summary>Number that the next viewer gets in the log.</summary>
     private static int NextNumber;
 
     private readonly IPlatform Platform;
 
-    /// <summary>Number of this viewer in the log, a new one also when <see cref="ReusedThreads"/> runs it on an older thread.</summary>
+    /// <summary>Number of the viewer in the log. A thread of <see cref="ReusedThreads"/> can run several viewers.</summary>
     private readonly int Number;
 
     private readonly TaskCompletionSource EndedSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    /// <summary>Work for this thread, from any thread.</summary>
+    /// <summary>Work posted to the thread, from any thread.</summary>
     public ThreadQueue Queue { get; } = new();
 
-    /// <summary>Task that ends when the thread has freed everything. It never fails, whatever ended the thread.</summary>
+    /// <summary>Task that ends when the thread has freed everything, and never fails.</summary>
     public Task Ended => EndedSource.Task;
 
-    /// <summary>The error of a load or frame that ended the thread. Read it after <see cref="Ended"/>.</summary>
+    /// <summary>Error in a load or frame that ended the thread. Valid once <see cref="Ended"/> has completed.</summary>
     public Exception? Error { get; private set; }
 
     protected RendererContext RendererContext { get; }
 
-    /// <param name="platform">The platform that makes the hidden window of the context.</param>
-    /// <param name="rendererContext">The context that only this thread uses and disposes.</param>
+    /// <param name="platform">Platform that creates the hidden window of the OpenGL context.</param>
+    /// <param name="rendererContext">Renderer context that the thread owns and disposes.</param>
     protected GLThread(IPlatform platform, RendererContext rendererContext)
     {
         Platform = platform;
@@ -55,23 +54,23 @@ internal abstract class GLThread
         ReusedThreads.Run(Run);
     }
 
-    /// <summary>Drops the work that has not begun, also a load, and ends the thread after the frame that it draws.</summary>
-    /// <returns><see cref="Ended"/>, the task that ends when the thread has freed everything.</returns>
+    /// <summary>Cancels loading, drops queued work, and ends the thread after the current frame.</summary>
+    /// <returns>Task that ends when the thread has freed everything.</returns>
     public Task CloseAsync()
     {
         Queue.Close();
         return Ended;
     }
 
-    /// <summary>Makes everything that the first frame needs. The context is current from here on.</summary>
+    /// <summary>Creates everything that the first frame needs. The OpenGL context is already current.</summary>
     protected virtual void Load()
     {
     }
 
-    /// <summary>Draws a frame if there is a reason to. Runs after the load, and then each time that the queue was woken.</summary>
+    /// <summary>Draws a frame if needed. Runs after <see cref="Load"/> and each time the queue was woken.</summary>
     protected abstract void Draw();
 
-    /// <summary>Deletes what <see cref="Load"/> has made, also when that failed halfway.</summary>
+    /// <summary>Deletes the resources of <see cref="Load"/>, also when loading failed halfway.</summary>
     protected virtual void DisposeGraphics()
     {
     }
@@ -108,13 +107,13 @@ internal abstract class GLThread
         }
         catch (OperationCanceledException) when (Queue.ClosingToken.IsCancellationRequested)
         {
-            // The viewer was closed while it loaded
+            // The viewer was closed while loading
         }
         catch (Exception e)
         {
             Error = e;
 
-            // Ends the tasks of everybody who waits for this thread
+            // Cancel the tasks that wait for queued work
             Queue.Close();
         }
 
@@ -126,7 +125,7 @@ internal abstract class GLThread
         EndedSource.SetResult();
     }
 
-    /// <summary>Runs the posted work. An error in it is reported, and the thread goes on.</summary>
+    /// <summary>Runs the posted work, and reports errors without ending the thread.</summary>
     private void RunQueue()
     {
         try
@@ -140,7 +139,7 @@ internal abstract class GLThread
         }
     }
 
-    /// <summary>Frees everything. Each step runs even when one before it failed, or the rest of the viewer would stay in memory.</summary>
+    /// <summary>Frees everything. Each step runs even when an earlier one failed, or the rest of the viewer would leak.</summary>
     private void Free(PlatformWindow? window, GraphicsContext? graphicsContext)
     {
         TryStep(RendererContext.CancelLoading);

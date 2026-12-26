@@ -4,7 +4,7 @@ using System.Threading.Tasks;
 
 namespace Tests.Viewer
 {
-    /// <summary>A clock that only the test moves. Its timers fire once.</summary>
+    /// <summary>Clock that only <see cref="Advance"/> moves, with timers that fire once.</summary>
     internal sealed class TestTimeProvider : TimeProvider
     {
         private sealed class TestTimer(TimerCallback callback, object? state, TimeSpan due) : ITimer

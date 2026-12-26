@@ -10,44 +10,43 @@ using static SDL.SDL3;
 
 namespace Source2Viewer.Platform;
 
-/// <summary>Event loop, windows, OpenGL contexts and message boxes of SDL, and the clipboard. Made, run and disposed by the main thread.</summary>
+/// <summary>SDL event loop, windows, OpenGL contexts and message boxes, and the clipboard. Created, run and disposed by the main thread.</summary>
 internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
 {
-    /// <summary>How much of a skipped copy the log shows, in characters.</summary>
+    /// <summary>Maximum length of a skipped copy in the log, in characters.</summary>
     private const int LoggedCharacters = 200;
 
-    /// <summary>Refresh rate in hertz for a display that reports none. Viewers would draw without a limit otherwise.</summary>
+    /// <summary>Refresh rate in hertz for a display that reports none, or viewers would draw without a limit.</summary>
     private const float UsualRefreshRate = 60;
 
-    /// <summary>Work for the main thread.</summary>
+    /// <summary>Work posted to the main thread.</summary>
     protected ThreadQueue Queue { get; }
 
     private bool IsMainThread => SynchronizationContext.Current == Queue;
 
-    /// <summary>Method that leaves out a change outside of the app, given as an imperative phrase, and returns whether it did.</summary>
     private readonly Func<string, bool> SkipOutsideChange;
 
     private readonly Dictionary<SDL_WindowID, PlatformWindow> Windows = [];
 
-    /// <summary>Hidden window whose context never draws. The main thread keeps it current, because SDL shares new contexts with that one.</summary>
+    /// <summary>Hidden window whose context never draws. Stays current on the main thread, because SDL shares new contexts with the current one.</summary>
     [SuppressMessage("Usage", "CA2213:Disposable fields should be disposed", Justification = "Disposed with all other windows")]
     private PlatformWindow? SharedWindow;
 
-    /// <summary>Task that ends with the first error that ends the app.</summary>
+    /// <summary>Completed by the first fatal error, before the error box opens.</summary>
     private readonly TaskCompletionSource ErrorShown = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private bool IsQuitting;
 
     private readonly AppClipboard Clipboard;
 
-    /// <summary>Whether an error box is open on the main thread. Its loop also runs the queue and the window procedures.</summary>
+    /// <summary>Whether an error box is open on the main thread. The loop of the box also runs the queue and window procedures.</summary>
     public static bool IsBoxOnMainThread { get; private set; }
 
-    /// <summary>The last text that was copied while changes outside of the app are left out.</summary>
+    /// <summary>Last text that was not copied because of <see cref="SkipOutsideChange"/>.</summary>
     public string? CopiedText { get; private set; }
 
-    /// <summary>Makes a platform that can show and copy errors from now on, also one of <see cref="StartVideo"/>.</summary>
-    /// <param name="skipOutsideChange">Method that leaves out a change outside of the app, given as an imperative phrase, and returns whether it did.</param>
+    /// <summary>Creates a platform that can already show and copy errors, such as a failure of <see cref="StartVideo"/>.</summary>
+    /// <param name="skipOutsideChange">Callback that returns whether to skip a change outside of the app, given as an imperative phrase.</param>
     protected SdlPlatform(Func<string, bool> skipOutsideChange)
     {
         SkipOutsideChange = skipOutsideChange;
@@ -56,18 +55,18 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         SynchronizationContext.SetSynchronizationContext(Queue);
     }
 
-    /// <summary>Starts the video part of SDL, which everything that shows a window needs first.</summary>
+    /// <summary>Initializes the video subsystem of SDL. Call before creating a window.</summary>
     public static void StartVideo()
     {
-        // SDL is made for games. It keeps the display awake, and it paints a new window black
+        // By default, SDL keeps the display awake and paints a new window black
         SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1"u8);
         SDL_SetHint(SDL_HINT_WINDOWS_ERASE_BACKGROUND_MODE, "0"u8);
 
         ThrowOnError(SDL_Init(SDL_InitFlags.SDL_INIT_VIDEO));
     }
 
-    /// <summary>Makes the first OpenGL context, which all others share with.</summary>
-    /// <param name="error">Reason why there is no context of the required version.</param>
+    /// <summary>Creates the first OpenGL context, which shares objects with all others.</summary>
+    /// <param name="error">Reason why the required OpenGL version is not available.</param>
     public bool TryCreateSharedContext([NotNullWhen(false)] out string? error)
     {
         SetContextAttributes();
@@ -82,12 +81,12 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
             return false;
         }
 
-        // Without a driver, Windows has only OpenGL 1.1, and SDL returns a context of it although it sets an error
+        // Without a driver, SDL sets an error but still returns the OpenGL 1.1 context of Windows
         error = SDL_GL_GetProcAddress("glSpecializeShader"u8) == 0 ? SDL_GetError() : null;
         return error == null;
     }
 
-    /// <summary>Makes the main thread run its queue, also while the system holds it in a loop of its own.</summary>
+    /// <summary>Makes the main thread run the queue, also inside a modal loop of the system.</summary>
     protected abstract void WakeMain();
 
     private static void SetContextAttributes()
@@ -111,7 +110,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         ThrowOnError(SDL_GL_SetAttribute(SDL_GLAttr.SDL_GL_STENCIL_SIZE, 0));
     }
 
-    /// <summary>Makes a window that can be resized, and an OpenGL context for it that no thread has current.</summary>
+    /// <summary>Creates a resizable window with an OpenGL context that is not current on any thread.</summary>
     protected PlatformWindow CreateHiddenWindow(string title)
     {
         var properties = SDL_CreateProperties();
@@ -122,7 +121,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
 
         if (SharedWindow != null)
         {
-            // Without this, SDL searches for the pixel format anew
+            // Reuse the pixel format, or SDL searches for one again
             SDL_SetPointerProperty(properties, SDL_PROP_WINDOW_CREATE_WIN32_PIXEL_FORMAT_HWND_POINTER, GetSystemHandle(SharedWindow));
         }
 
@@ -155,16 +154,16 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         return window;
     }
 
-    /// <summary>Makes windows that show from now on leave the focus where it is.</summary>
+    /// <summary>Makes SDL show windows without activating them.</summary>
     protected static void ShowWindowsWithoutFocus() => SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0"u8);
 
-    /// <summary>The window handle of Windows, or 0 on other systems.</summary>
+    /// <summary>HWND of the window, or 0 on systems other than Windows.</summary>
     protected static nint GetSystemHandle(PlatformWindow window)
         => SDL_GetPointerProperty(SDL_GetWindowProperties((SDL_Window*)window.Handle), SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0);
 
     /// <summary>
-    /// Holds the main thread until the task has ended. The system then offers to end the app when that takes long,
-    /// because its windows don't respond.
+    /// Blocks the main thread until the task has ended, without handling window messages.
+    /// The system can then detect a stuck app and offer to end the process.
     /// </summary>
     protected abstract void WaitWithoutMessages(Task task);
 
@@ -178,7 +177,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
             OnEvent(e);
         }
 
-        // The app can close between two tries of a copy
+        // The app can close between two attempts of a copy
         Clipboard.Finish();
     }
 
@@ -189,16 +188,16 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
             case SDL_EventType.SDL_EVENT_WINDOW_CLOSE_REQUESTED:
                 var begun = FindWindow(e)?.CloseRequested?.Invoke() ?? Task.CompletedTask;
 
-                // The box of an error needs this thread to copy the report
+                // Stop waiting for an error box, which needs the main thread to copy the report
                 WaitWithoutMessages(Task.WhenAny(begun, ErrorShown.Task));
                 break;
         }
     }
 
-    /// <summary>The window of a window event, or null when it was destroyed after that.</summary>
+    /// <summary>Finds the window of a window event, or returns null for a destroyed window.</summary>
     private PlatformWindow? FindWindow(SDL_Event e) => Windows.GetValueOrDefault(e.window.windowID);
 
-    /// <summary>Takes over the refresh rate of the display that the window is on. Call on the main thread.</summary>
+    /// <summary>Reads the refresh rate of the display that the window is on. Main thread only.</summary>
     internal static void UpdateRefreshInterval(PlatformWindow window)
     {
         var mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow((SDL_Window*)window.Handle));
@@ -261,7 +260,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         return Task.CompletedTask;
     }
 
-    /// <summary>Copies the text, or leaves that out.</summary>
+    /// <summary>Copies the text, unless <see cref="SkipOutsideChange"/> skips the change.</summary>
     /// <returns>Reason why the copy failed, or null.</returns>
     private string? TryCopyText(string text)
     {
@@ -276,7 +275,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         return TrySetClipboardText(text);
     }
 
-    /// <summary>Puts the text on the clipboard of the system, where it stays when the app ends.</summary>
+    /// <summary>Copies the text to the system clipboard. The text must stay there when the app ends.</summary>
     /// <returns>Reason why the copy failed, or null.</returns>
     protected abstract string? TrySetClipboardText(string text);
 
@@ -284,7 +283,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     {
         ErrorShown.TrySetResult();
 
-        // With a name in SDL_VIDEO_DRIVER, SDL asks only that driver for a box, which may be the one that failed
+        // Clear SDL_VIDEO_DRIVER, or SDL asks only the named driver for a box, even when that driver failed
         SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, ""u8, SDL_HintPriority.SDL_HINT_OVERRIDE);
 
         var buttonData = stackalloc SDL_MessageBoxButtonData[buttons.Length];
@@ -344,7 +343,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         }
     }
 
-    /// <summary>Destroys all windows. Their contexts must not be current on another thread any more.</summary>
+    /// <summary>Destroys all windows. No OpenGL context may be current on another thread.</summary>
     public virtual void Dispose()
     {
         Queue.Close();

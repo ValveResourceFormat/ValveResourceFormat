@@ -3,30 +3,30 @@ using Source2Viewer.UI.Drawing;
 
 namespace Source2Viewer.UI.Core;
 
-/// <summary>The content of one window, without a system or graphics card: builds the screen, lays it out and paints it. Belongs to the UI thread.</summary>
+/// <summary>Builds, lays out and paints the content of a window, without a native window or GPU. UI thread only.</summary>
 public sealed class UiWindow
 {
     private static readonly Color Background = Color.FromArgb(236, 236, 236);
 
     private readonly Action<Ui> BuildContent;
 
-    /// <summary>Page of the controls that are in no other page.</summary>
+    /// <summary>Page of all controls that are not in another page.</summary>
     private readonly Page Page = new();
 
     private readonly Layout Layout = new();
     private readonly Ui Ui;
     private readonly Painter Painter;
 
-    /// <summary>What the last build shows.</summary>
+    /// <summary>Painted content of the last build.</summary>
     public DrawList DrawList { get; } = new();
 
     /// <summary>Scale of the last build, 1 for 100%.</summary>
     public float Scale { get; private set; }
 
-    /// <summary>Time at which the window has to be built again although nothing happens, or null.</summary>
+    /// <summary>Time of the next build when nothing else happens until then, or null.</summary>
     public TimeSpan? WakeTime => Ui.WakeTime;
 
-    /// <param name="buildContent">Method that builds the screen. It may run several times for one frame, and changes nothing.</param>
+    /// <param name="buildContent">Callback that builds the content. Can run several times per frame, and must not change state.</param>
     public UiWindow(Action<Ui> buildContent)
     {
         BuildContent = buildContent;
@@ -35,8 +35,8 @@ public sealed class UiWindow
     }
 
     /// <summary>
-    /// Finds out whether <see cref="DrawList"/> is too old to be drawn again, although no code has run since the last
-    /// build. A new picture alone needs no build while it has the size of the one before.
+    /// Whether <see cref="DrawList"/> is outdated, even though no code has run since the last build.
+    /// A new picture in a viewport needs a build only when the size of the picture has changed.
     /// </summary>
     /// <param name="size">Size of the window in pixels.</param>
     /// <param name="scale">Scale of the window, 1 for 100%.</param>
@@ -59,7 +59,7 @@ public sealed class UiWindow
         return false;
     }
 
-    /// <summary>Builds the screen, and fills <see cref="DrawList"/> with it.</summary>
+    /// <summary>Builds the content and paints into <see cref="DrawList"/>.</summary>
     /// <param name="size">Size of the window in pixels.</param>
     /// <param name="scale">Scale of the window, 1 for 100%.</param>
     /// <param name="time">Time of the frame.</param>

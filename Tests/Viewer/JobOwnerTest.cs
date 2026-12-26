@@ -67,7 +67,7 @@ namespace Tests.Viewer
 
             await ui.Queue.Run(() => owner.Start("Search", async job =>
             {
-                // Goes on after a cancel, but not after a drop
+                // Continues after a cancel, but not after a drop
                 await job.RunAndKeep(() => reading.Task.Wait(Timeout));
                 steps.Add("showed the result");
             }));
@@ -78,7 +78,7 @@ namespace Tests.Viewer
                 steps.Add("saved");
             }));
 
-            // Both jobs have begun before this runs
+            // Both jobs have begun before CloseAsync runs
             var closed = await ui.Queue.Run(owner.CloseAsync);
 
             writing.SetResult();

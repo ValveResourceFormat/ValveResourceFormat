@@ -8,13 +8,13 @@ using Source2Viewer.Main;
 
 namespace Source2Viewer.Shell;
 
-/// <summary>The thread that draws and presents all windows, one frame each time that something woke it.</summary>
+/// <summary>Thread that draws and presents all windows, one frame per wake-up.</summary>
 internal sealed class UiThread
 {
-    /// <summary>Time between two looks at <see cref="Platform.PlatformWindow.FramePresented"/> while pacing.</summary>
+    /// <summary>Time between two polls of <see cref="Platform.PlatformWindow.FramePresented"/> while pacing.</summary>
     private static readonly TimeSpan PaceStep = TimeSpan.FromMilliseconds(1);
 
-    /// <summary>Longest last wait of the pacing. Shorter ones end less exactly.</summary>
+    /// <summary>Longest last wait while pacing. A shorter last wait ends less exactly.</summary>
     private static readonly TimeSpan LastPaceStep = TimeSpan.FromMilliseconds(4);
 
     /// <summary>Longest wait for the viewers when the app closes, because a slow load may not stop.</summary>
@@ -23,16 +23,16 @@ internal sealed class UiThread
     private readonly App App;
     private readonly Thread Thread;
 
-    /// <summary>Time at which the last frame began.</summary>
+    /// <summary>Start time of the last frame.</summary>
     private TimeSpan LastFrame;
 
-    /// <summary>Whether all viewers have ended with the app.</summary>
+    /// <summary>Whether all viewers ended within <see cref="ViewerTimeout"/>.</summary>
     private bool HaveViewersEnded;
 
-    /// <summary>The renderer of all windows, null until the thread runs and in tests that don't start it.</summary>
+    /// <summary>Renderer of all windows, or null until the thread runs.</summary>
     private UiRenderer? Renderer;
 
-    /// <summary>Time since a moment that never changes while the app runs.</summary>
+    /// <summary>Monotonic time since an arbitrary fixed point.</summary>
     private static TimeSpan Now => Stopwatch.GetElapsedTime(0);
 
     public UiThread(App app)
@@ -50,8 +50,8 @@ internal sealed class UiThread
 
     public void Start() => Thread.Start();
 
-    /// <summary>Waits until the app was closed and this thread has ended.</summary>
-    /// <returns>Whether all viewers have ended too. Otherwise a thread still uses its window and context.</returns>
+    /// <summary>Waits until the app was closed and the UI thread has ended.</summary>
+    /// <returns>False when a stuck viewer still uses a window and OpenGL context.</returns>
     public bool Join()
     {
         Thread.Join();
@@ -76,7 +76,7 @@ internal sealed class UiThread
         HaveViewersEnded = EndViewers();
         App.UiQueue.Close();
 
-        // The renderer would delete the pictures too, and a stuck viewer may still fill one
+        // Dispose would delete the pictures too, and a stuck viewer may still fill one
         if (HaveViewersEnded)
         {
             renderer.Dispose();
@@ -85,8 +85,8 @@ internal sealed class UiThread
         App.Platform.Quit();
     }
 
-    /// <summary>Closes all viewers, waits for them, and then deletes the pictures.</summary>
-    /// <returns>Whether all viewers have ended. Otherwise the pictures stay.</returns>
+    /// <summary>Closes all viewers, and deletes the pictures once every viewer has ended.</summary>
+    /// <returns>False when a viewer did not end in time.</returns>
     private bool EndViewers()
     {
         if (!Task.WaitAll([.. App.Viewers.Select(static viewer => viewer.CloseAsync())], ViewerTimeout))
@@ -105,17 +105,17 @@ internal sealed class UiThread
         return true;
     }
 
-    /// <summary>Takes a picture of the main window. Call on this thread.</summary>
+    /// <summary>Takes a screenshot of the main window. UI thread only.</summary>
     public SKBitmap ReadWindowPixels()
     {
         var window = App.Windows[0];
 
-        // The frame that runs this work builds the window again with the same time
+        // Use the time of the current frame, which builds the window again afterwards
         window.Build(LastFrame);
         return Renderer!.ReadPixels(window.Content.DrawList);
     }
 
-    /// <summary>Finds the time until a window has to be built again although nothing happens, or null when none has to.</summary>
+    /// <summary>Gets the time until the next <see cref="UI.Core.UiWindow.WakeTime"/>, or null to sleep without a limit.</summary>
     private TimeSpan? GetTimeToSleep()
     {
         TimeSpan? wakeTime = null;
@@ -133,12 +133,12 @@ internal sealed class UiThread
             return null;
         }
 
-        // The queue counts whole milliseconds, and a frame before the time would show nothing new
+        // Round up to whole milliseconds for the queue, because an early frame would show nothing new
         var milliseconds = Math.Ceiling((time - Now).TotalMilliseconds);
         return TimeSpan.FromMilliseconds(Math.Max(milliseconds, 0));
     }
 
-    /// <summary>Waits until the display can show another frame, or until the main thread waits for one.</summary>
+    /// <summary>Waits until the display can show another frame, or until the main thread waits for a frame.</summary>
     private void Pace()
     {
         var window = App.Windows[0].PlatformWindow;
@@ -156,9 +156,9 @@ internal sealed class UiThread
         }
     }
 
-    /// <summary>Runs the posted work, then builds the windows where that is needed, and draws and presents them.</summary>
-    /// <param name="renderer">The renderer of all windows, null in tests that draw nothing.</param>
-    /// <param name="time">Time at which the frame begins.</param>
+    /// <summary>Runs the posted work, then updates, draws and presents all windows.</summary>
+    /// <param name="renderer">Renderer of all windows, or null in tests that draw nothing.</param>
+    /// <param name="time">Start time of the frame.</param>
     public void RunFrame(UiRenderer? renderer, TimeSpan time)
     {
         LastFrame = time;

@@ -8,7 +8,7 @@ using ValveResourceFormat.Renderer;
 
 namespace Tests.Viewer
 {
-    /// <summary>A viewer that draws nothing, and lets the test say what happens in each step.</summary>
+    /// <summary>Viewer that draws nothing, and runs a callback of the test in each step.</summary>
     internal sealed class TestViewer : GLThread
     {
         private static readonly GameFileLoader FileLoader = new(null, null);
@@ -17,7 +17,7 @@ namespace Tests.Viewer
         public Action? OnDraw { get; init; }
         public Action? OnDisposeGraphics { get; init; }
 
-        /// <summary>The thread of the viewer, null before the load.</summary>
+        /// <summary>Thread of the viewer, or null before the load.</summary>
         public Thread? Thread { get; private set; }
 
         public RendererContext Context => RendererContext;
@@ -30,7 +30,7 @@ namespace Tests.Viewer
         {
             GL.LoadBindings(new PlatformBindings(platform));
 
-#pragma warning disable CA2000 // The viewer disposes its context
+#pragma warning disable CA2000 // The viewer disposes the context
             return new TestViewer(platform, new RendererContext(FileLoader, NullLogger.Instance))
 #pragma warning restore CA2000
             {

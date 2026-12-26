@@ -6,38 +6,39 @@ using System.Runtime.InteropServices;
 namespace Source2Viewer.UI.Core;
 
 /// <summary>
-/// Gives each control its place in the window: widths and smallest widths from the children up, widths from the window
-/// down, heights at these widths up, heights down, and then positions. Keeps nothing from one build to the next.
+/// Computes the place of each control: all widths, then the heights at the final widths, then the positions.
+/// Keeps no state between builds.
 /// </summary>
 /// <remarks>
 /// Differs from Clay in these points:
 /// <list type="bullet">
 /// <item>All sizes are whole pixels. Pixels that can't be shared equally are spread over the children.</item>
 /// <item>Children of the same size grow or shrink together in one step, which ends exactly when no space is left.</item>
-/// <item>Heights are added up only once the widths are known, smallest heights included, so wrapped text keeps all of its lines.</item>
-/// <item>A container also grows when something inside of it does, up to the size at which nothing in it can grow any more.</item>
-/// <item>Content that doesn't fit begins at the start edge and is never centered past it.</item>
-/// <item>The padding always counts in both directions, also without children and while clipping, and a limit of 0 is a limit.</item>
-/// <item>Rows can wrap. The content of such a row neither grows nor shrinks it in height, so it is as high as its lines.</item>
-/// <item>The rows of a form share the width of their labels.</item>
-/// <item>Controls measure and wrap their own texts, see <see cref="Control.Measure"/>.</item>
+/// <item>Heights and smallest heights are added up after the widths are final, so wrapped text keeps all lines.</item>
+/// <item>A container also grows when any content can grow, up to the largest size of the content.</item>
+/// <item>Content that doesn't fit begins at the start edge with any alignment.</item>
+/// <item>Padding always counts in both directions, also without children and while clipping.</item>
+/// <item>A size limit of 0 is applied, and doesn't mean unlimited.</item>
+/// <item>Rows can wrap. A wrapping row always has the total height of the lines.</item>
+/// <item>All labels in a form have the same width.</item>
+/// <item>Controls measure and wrap text in <see cref="Control.Measure"/>.</item>
 /// <item>Elements have no ids. Percentages, aspect ratios, floating elements, scroll offsets and transitions are left out.</item>
 /// </list>
 /// </remarks>
 internal sealed class Layout
 {
-    /// <summary>All elements in the order in which they were added, so each one is behind its parent.</summary>
+    /// <summary>All elements in the order of adding, so parents come before children.</summary>
     private readonly List<LayoutElement> Elements = [];
 
-    /// <summary>Children of a line that can still change their size.</summary>
+    /// <summary>Indices of the children in a line that can still grow or shrink.</summary>
     private readonly List<int> Resizable = [];
 
     private Scale Scale;
 
-    /// <summary>The container that gets the next element.</summary>
+    /// <summary>Index of the container that gets the next element.</summary>
     private int Container;
 
-    /// <summary>Forgets all elements and begins with a column that fills the window.</summary>
+    /// <summary>Removes all elements, and adds a column that fills the window.</summary>
     public void Begin(Scale scale)
     {
         Scale = scale;
@@ -48,7 +49,7 @@ internal sealed class Layout
 
     /// <summary>Adds an element at the end of the current container.</summary>
     /// <param name="style">Sizes and arrangement of the element.</param>
-    /// <param name="control">The control that gets its place. It is measured unless it is entered and gets children.</param>
+    /// <param name="control">Control that gets the place of the element. Measured only without children.</param>
     /// <returns>Index of the element for <see cref="Enter"/>.</returns>
     public int Add(in LayoutStyle style, Control? control = null)
     {
@@ -81,13 +82,13 @@ internal sealed class Layout
         return index;
     }
 
-    /// <summary>Makes an element the container of those that are added from now on.</summary>
+    /// <summary>Makes an element the current container.</summary>
     public void Enter(int element) => Container = element;
 
-    /// <summary>Goes back to the container around the current one.</summary>
+    /// <summary>Returns to the parent of the current container.</summary>
     public void Leave() => Container = Elements[Container].Parent;
 
-    /// <summary>Lays out all elements, and tells the controls their places.</summary>
+    /// <summary>Lays out all elements, and sets the places of the controls.</summary>
     /// <param name="window">Size of the window in pixels.</param>
     public void Calculate(Size window)
     {
@@ -134,7 +135,7 @@ internal sealed class Layout
         return ref isHorizontal ? ref element.Horizontal : ref element.Vertical;
     }
 
-    /// <summary>Finds the first child of the next line of a wrapping row, or 0 behind the last line. Every other container is a single line.</summary>
+    /// <summary>Finds the first child of the next line in a wrapping row, or 0 after the last line. Other containers have a single line.</summary>
     private static int GetLineEnd(ReadOnlySpan<LayoutElement> elements, int first)
     {
         var child = elements[first].NextSibling;
@@ -147,7 +148,7 @@ internal sealed class Layout
         return child;
     }
 
-    /// <summary>Adds up the sizes of children beside each other, from the first one up to the end of their line, with the gaps between them.</summary>
+    /// <summary>Adds up the sizes and gaps of the children from <paramref name="first"/> until <paramref name="end"/>, which is excluded.</summary>
     private static (int Size, int SmallestSize, long LargestSize) GetSum(Span<LayoutElement> elements, int first, int end, int gap, bool isHorizontal)
     {
         var size = 0;
@@ -167,7 +168,7 @@ internal sealed class Layout
         return (size, smallestSize, largestSize);
     }
 
-    /// <summary>Finds the highest value of each size among children, from the first one up to the end of their line.</summary>
+    /// <summary>Finds the maximum of each size of the children from <paramref name="first"/> until <paramref name="end"/>, which is excluded.</summary>
     private static (int Size, int SmallestSize, long LargestSize) GetMaximum(Span<LayoutElement> elements, int first, int end, bool isHorizontal)
     {
         var size = 0;
@@ -186,7 +187,7 @@ internal sealed class Layout
         return (size, smallestSize, largestSize);
     }
 
-    /// <summary>Adds up the heights of the lines of a wrapping row, with the gaps between them.</summary>
+    /// <summary>Adds up the heights and gaps of all lines in a wrapping row.</summary>
     private static int GetHeightOfLines(Span<LayoutElement> elements, in LayoutElement row)
     {
         var height = 0;
@@ -204,7 +205,7 @@ internal sealed class Layout
         return height;
     }
 
-    /// <summary>Sets the size of an element from its content. The children have theirs already.</summary>
+    /// <summary>Sets the size of an element from the content. The children must have a size already.</summary>
     private static void AddUp(Span<LayoutElement> elements, int index, bool isHorizontal)
     {
         ref var element = ref elements[index];
@@ -236,7 +237,7 @@ internal sealed class Layout
 
         if (isWrapping)
         {
-            // Each child can have a line of its own
+            // Each child can wrap to a separate line
             smallestSize = GetMaximum(elements, element.FirstChild, 0, isHorizontal).SmallestSize;
         }
 
@@ -285,7 +286,7 @@ internal sealed class Layout
         }
     }
 
-    /// <summary>Shares the size of an element among its children, which have the size of their content until then.</summary>
+    /// <summary>Distributes the size of an element to the children, which start with the size of their content.</summary>
     private void SizeChildren(Span<LayoutElement> elements, int index, bool isHorizontal)
     {
         ref var parent = ref elements[index];
@@ -333,7 +334,7 @@ internal sealed class Layout
         }
     }
 
-    /// <summary>Begins a new line in front of each child that doesn't fit behind the one before.</summary>
+    /// <summary>Starts a new line before each child that doesn't fit into the current line.</summary>
     private static void BreakLines(Span<LayoutElement> elements, in LayoutElement row)
     {
         var width = 0;
@@ -486,11 +487,11 @@ internal sealed class Layout
         }
     }
 
-    /// <summary>Part of the pixels that one of several equal children gets. All parts together are exactly the shared pixels.</summary>
+    /// <summary>Pixels for one of several equal children. All shares add up to exactly <paramref name="shared"/>.</summary>
     private static int GetShare(int shared, int position, int count)
         => (int)((long)shared * (position + 1) / count - (long)shared * position / count);
 
-    /// <summary>Fits children into the space across the direction in which they follow each other.</summary>
+    /// <summary>Fits each child of a line into the space on the cross axis.</summary>
     private static void SizeAcross(Span<LayoutElement> elements, int first, int end, int space, bool isHorizontal)
     {
         for (var child = first; child != end; child = elements[child].NextSibling)
@@ -500,7 +501,7 @@ internal sealed class Layout
         }
     }
 
-    /// <summary>Places the children inside of an element that has its place already.</summary>
+    /// <summary>Places the children of an element. The element must have a place already.</summary>
     private static void PlaceChildren(Span<LayoutElement> elements, int index)
     {
         ref var parent = ref elements[index];

@@ -3,7 +3,7 @@ using System.Threading;
 
 namespace Source2Viewer.UI.Base;
 
-/// <summary>Every line that the app logged since its start, from any thread.</summary>
+/// <summary>All lines logged since the app started. Can be used from any thread.</summary>
 public static class Log
 {
     public enum Category
@@ -25,7 +25,7 @@ public static class Log
     private static readonly Lock LinesLock = new();
     private static readonly List<Line> Lines = [];
 
-    /// <summary>How many lines the log has, which is the number of the next one.</summary>
+    /// <summary>Number of lines in the log, which is also the number of the next line.</summary>
     public static int Count
     {
         get
@@ -54,7 +54,7 @@ public static class Log
 
     public static void Error(string component, string message) => Add(Category.ERROR, component, message);
 
-    /// <summary>Copies the lines from this number on. A reader goes on with the number behind the last one that it got.</summary>
+    /// <summary>Copies all lines from line <paramref name="number"/> on.</summary>
     public static Line[] ReadFrom(int number)
     {
         lock (LinesLock)
