@@ -2,8 +2,6 @@ using System.Globalization;
 using Microsoft.Extensions.Logging;
 using ValveResourceFormat.Blocks;
 using ValveResourceFormat.IO;
-using ValveResourceFormat.Particles;
-using ValveResourceFormat.Renderer.Particles;
 using ValveResourceFormat.Renderer.SceneNodes;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
@@ -105,19 +103,7 @@ public partial class InfoParticleSystem : BaseEntity
             return;
         }
 
-        if (index == 0)
-        {
-            effect.Transform = target.Transform;
-        }
-
         effect.BindControlPoint(index, target);
-
-        if (target is BaseModelEntity { LoadedModel: { } model } modelEntity)
-        {
-            effect.GetControlPoint(index).ModelObject = modelEntity.ModelNode is { } modelNode
-                ? new ParticleModelNodeObject(model, modelNode, EntitySystem.RendererContext.FileLoader)
-                : new BindPoseModelObject(model) { Transform = target.Transform };
-        }
     }
 
     // Up to four cpointN_value keys take a position each. Applied after the cpointN bindings, overriding them.

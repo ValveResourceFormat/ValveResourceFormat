@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using ValveResourceFormat.Blocks;
 using ValveResourceFormat.Particles;
 using ValveResourceFormat.Particles.Utils;
+using ValveResourceFormat.Renderer.Entities;
 using ValveResourceFormat.Renderer.Particles;
 using ValveResourceFormat.Renderer.Particles.Renderers;
 using ValveResourceFormat.ResourceTypes;
@@ -290,7 +291,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
                         Name = particleName,
                     };
 
-                    particleNode.GetControlPoint(0).ModelObject = new ParticleModelNodeObject(model, modelNode, scene.RendererContext.FileLoader);
+                    particleNode.GetControlPoint(0).ModelObject = particleNode.CreateModelObject(modelNode);
                     AttachOnModel(modelNode, particleNode, attachmentType, attachmentPoint, offset);
                     nodes.Add(particleNode);
                 }
@@ -413,6 +414,19 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         public ControlPoint GetControlPoint(int index) => particleRenderer.GetControlPoint(index);
 
         /// <summary>
+        /// Gives a control point of the effect and its children the points of a snapshot, for the functions that
+        /// create particles from them. It stays through a restart.
+        /// </summary>
+        /// <param name="index">The index of the control point.</param>
+        /// <param name="snapshot">The points, which may be rewritten later, see <see cref="ParticleSnapshot.SetParticleCount"/>.</param>
+        public void SetControlPointSnapshot(int index, ParticleSnapshot snapshot)
+        {
+            ArgumentNullException.ThrowIfNull(snapshot);
+
+            ParticleSimulation.SetControlPointSnapshot(index, snapshot);
+        }
+
+        /// <summary>
         /// Places a control point at a transform, taking its position, forward direction and rotation.
         /// Control point 0 is seeded from this node's transform with the same computation.
         /// </summary>
@@ -433,29 +447,68 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         }
 
         /// <summary>
-        /// Places a control point at an entity and keeps it there, so it follows the entity when
-        /// something moves it.
+        /// Binds a control point to an entity, replacing what it was bound to. The control point follows the entity and
+        /// has its model, for the functions that place particles on its bones, hitboxes or surface. Control point 0
+        /// moves this node along. Once the entity is removed, the control point stays where it was last.
         /// </summary>
-        /// <param name="index">The index of the control point to place.</param>
-        /// <param name="target">The entity the control point follows.</param>
-        public void BindControlPoint(int index, Entities.BaseEntity target)
+        /// <param name="index">The index of the control point.</param>
+        /// <param name="target">The entity to follow.</param>
+        public void BindControlPoint(int index, BaseEntity target)
         {
-            controlPointBindings ??= [];
-            controlPointBindings.Add(new ControlPointBinding(index, target));
-            SetControlPoint(index, target.Transform);
+            ArgumentNullException.ThrowIfNull(target);
+
+            Bind(new ControlPointBinding(index, target, null, null), target switch
+            {
+                BaseModelEntity { ModelNode: { } modelNode } => CreateModelObject(modelNode),
+                BaseModelEntity { LoadedModel: { } model } => new BindPoseModelObject(model) { Transform = target.Transform },
+                _ => null,
+            });
         }
 
-        private List<ControlPointBinding>? controlPointBindings;
-
-        private readonly record struct ControlPointBinding(int Index, Entities.BaseEntity Target);
-
-        private void UpdateBoundControlPoints()
+        /// <summary>
+        /// Binds a control point to a model, as <see cref="BindControlPoint(int, BaseEntity)"/> does to an entity.
+        /// </summary>
+        /// <param name="index">The index of the control point.</param>
+        /// <param name="target">The model to follow.</param>
+        /// <param name="attachmentName">An attachment point or bone to follow, or <see langword="null"/> for the model itself.</param>
+        public void BindControlPoint(int index, ModelSceneNode target, string? attachmentName = null)
         {
-            foreach (var binding in controlPointBindings!)
+            ArgumentNullException.ThrowIfNull(target);
+
+            Bind(new ControlPointBinding(index, null, target, attachmentName), CreateModelObject(target));
+        }
+
+        private readonly List<ControlPointBinding> controlPointBindings = [];
+
+        private readonly record struct ControlPointBinding(int Index, BaseEntity? Entity, ModelSceneNode? ModelNode, string? AttachmentName)
+        {
+            public Matrix4x4 Transform => Entity?.Transform ?? ModelNode!.GetChildFrame(AttachmentName);
+        }
+
+        private void Bind(ControlPointBinding binding, IParticleModelObject? modelObject)
+        {
+            controlPointBindings.RemoveAll(other => other.Index == binding.Index);
+            controlPointBindings.Add(binding);
+
+            GetControlPoint(binding.Index).ModelObject = modelObject;
+            PlaceBoundControlPoint(binding);
+        }
+
+        private void PlaceBoundControlPoint(ControlPointBinding binding)
+        {
+            // The node places control point 0
+            if (binding.Index == 0)
             {
-                SetControlPoint(binding.Index, binding.Target.Transform);
+                Transform = binding.Transform;
+            }
+            else
+            {
+                SetControlPoint(binding.Index, binding.Transform);
             }
         }
+
+        private ParticleModelNodeObject CreateModelObject(ModelSceneNode modelNode)
+            => new(modelNode.Model, modelNode, Scene.RendererContext.FileLoader);
 
         private ModelSceneNode? CreatePreviewModel(ParticleSystem particleSystem)
         {
@@ -658,9 +711,9 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         /// <summary>Place phase. Reads other nodes for the bound control points and the preview model attachment.</summary>
         private void Place()
         {
-            if (controlPointBindings != null)
+            foreach (var binding in controlPointBindings)
             {
-                UpdateBoundControlPoints();
+                PlaceBoundControlPoint(binding);
             }
 
             SeedControlPointFromTransform();
