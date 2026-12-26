@@ -1,6 +1,8 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
+using Source2Viewer.UI.Drawing;
+using Source2Viewer.UI.Text;
 
 namespace Source2Viewer.UI.Core;
 
@@ -26,8 +28,16 @@ public sealed class Ui
 
     private long Build;
 
+    /// <summary>Limit from <see cref="NextMaxWidth"/>, or null.</summary>
+    private int? MaxWidth;
+
     /// <summary>Time of the frame, for delays and animations. Only the difference between two times is meaningful.</summary>
     public TimeSpan Time { get; private set; }
+
+    internal Fonts Fonts { get; }
+
+    /// <summary>Scale of the window.</summary>
+    internal Scale Scale { get; private set; }
 
     /// <summary>Earliest time passed to <see cref="WakeAt"/> in the last build, or null.</summary>
     internal TimeSpan? WakeTime { get; private set; }
@@ -35,16 +45,19 @@ public sealed class Ui
     /// <summary>All controls and items of the last build, in build order.</summary>
     internal ReadOnlySpan<Node> Nodes => CollectionsMarshal.AsSpan(BuiltNodes);
 
-    internal Ui(Layout layout)
+    internal Ui(Layout layout, Fonts fonts)
     {
         Layout = layout;
+        Fonts = fonts;
     }
 
-    internal void Begin(Page page, TimeSpan time)
+    internal void Begin(Page page, Scale scale, TimeSpan time)
     {
         Build = Interlocked.Increment(ref LastBuild);
+        Scale = scale;
         Time = time;
         WakeTime = null;
+        MaxWidth = null;
         OpenScopes.Clear();
         BuiltNodes.Clear();
         EnterPage(page);
@@ -64,18 +77,25 @@ public sealed class Ui
     /// <summary>Arranges the content from left to right.</summary>
     /// <param name="wraps">Whether content that doesn't fit wraps to the next line. The lines are only as high as the content, without free height to grow into.</param>
     public Scope Row(bool wraps = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
-        => OpenContainer(wraps ? Arrangement.WrappingRow : Arrangement.Row, file, line);
+        => OpenContainer(new LayoutStyle { Arrangement = wraps ? Arrangement.WrappingRow : Arrangement.Row }, file, line);
 
     /// <summary>Arranges the content from top to bottom.</summary>
-    public Scope Column([CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
-        => OpenContainer(Arrangement.Column, file, line);
+    /// <param name="hasSpacing">Whether there is space around and between the content.</param>
+    public Scope Column(bool hasSpacing = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    {
+        var spacing = hasSpacing ? Theme.Spacing : 0;
+        return OpenContainer(new LayoutStyle { Arrangement = Arrangement.Column, Padding = new Edges(spacing), Gap = spacing }, file, line);
+    }
 
     /// <summary>Arranges rows from top to bottom, with all labels in one column.</summary>
     public Scope Form([CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
-        => OpenContainer(Arrangement.Form, file, line);
+        => OpenContainer(new LayoutStyle { Arrangement = Arrangement.Form }, file, line);
 
     /// <summary>Adds flexible space, which moves the following content to the end of a row.</summary>
     public void Space() => Layout.Add(new LayoutStyle { Width = Sizing.Grow });
+
+    /// <summary>Limits the width of the next control or container, in pixels at 100% scale.</summary>
+    public void NextMaxWidth(int width) => MaxWidth = width;
 
     /// <summary>
     /// Identifies the controls inside by an object, which is required for controls that are built in a loop.
@@ -120,7 +140,7 @@ public sealed class Ui
 
         control.Role = role;
         control.Name = name;
-        control.Element = Layout.Add(style, control);
+        control.Element = AddElement(style, control);
         return control;
     }
 
@@ -133,11 +153,22 @@ public sealed class Ui
         return scope;
     }
 
-    private Scope OpenContainer(Arrangement arrangement, string file, int line)
+    private Scope OpenContainer(LayoutStyle style, string file, int line)
     {
-        var element = Layout.Add(new LayoutStyle { Arrangement = arrangement });
-        Layout.Enter(element);
+        Layout.Enter(AddElement(style));
         return Open(file, line, isContainer: true);
+    }
+
+    /// <summary>Adds an element with the limit from <see cref="NextMaxWidth"/>.</summary>
+    private int AddElement(LayoutStyle style, Control? control = null)
+    {
+        if (MaxWidth != null)
+        {
+            style = style with { Width = style.Width with { Largest = MaxWidth } };
+            MaxWidth = null;
+        }
+
+        return Layout.Add(style, control);
     }
 
     private Scope Open(string file, int line, bool isContainer)

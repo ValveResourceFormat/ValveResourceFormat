@@ -1,13 +1,13 @@
 using System.Drawing;
 using Source2Viewer.UI.Drawing;
+using Source2Viewer.UI.Text;
 
 namespace Source2Viewer.UI.Core;
 
 /// <summary>Builds, lays out and paints the content of a window, without a native window or GPU. UI thread only.</summary>
 public sealed class UiWindow
 {
-    private static readonly Color Background = Color.FromArgb(236, 236, 236);
-
+    private readonly Fonts Fonts;
     private readonly Action<Ui> BuildContent;
 
     /// <summary>Page of all controls that are not in another page.</summary>
@@ -16,6 +16,12 @@ public sealed class UiWindow
     private readonly Layout Layout = new();
     private readonly Ui Ui;
     private readonly Painter Painter;
+
+    /// <summary><see cref="Fonts.AtlasVersion"/> that <see cref="DrawList"/> was painted with.</summary>
+    private int AtlasVersion;
+
+    /// <summary>Number of the last build from <see cref="Fonts.BeginBuild"/>, or 0 before the first one.</summary>
+    private long LastBuild;
 
     /// <summary>Painted content of the last build.</summary>
     public DrawList DrawList { get; } = new();
@@ -26,12 +32,14 @@ public sealed class UiWindow
     /// <summary>Time of the next build when nothing else happens until then, or null.</summary>
     public TimeSpan? WakeTime => Ui.WakeTime;
 
+    /// <param name="fonts">Fonts of all windows.</param>
     /// <param name="buildContent">Callback that builds the content. Can run several times per frame, and must not change state.</param>
-    public UiWindow(Action<Ui> buildContent)
+    public UiWindow(Fonts fonts, Action<Ui> buildContent)
     {
+        Fonts = fonts;
         BuildContent = buildContent;
-        Ui = new Ui(Layout);
-        Painter = new Painter(DrawList);
+        Ui = new Ui(Layout, fonts);
+        Painter = new Painter(DrawList, fonts);
     }
 
     /// <summary>
@@ -43,7 +51,7 @@ public sealed class UiWindow
     /// <param name="time">Time of the frame.</param>
     public bool NeedsBuild(Size size, float scale, TimeSpan time)
     {
-        if (size != DrawList.Size || scale != Scale || time >= WakeTime)
+        if (size != DrawList.Size || scale != Scale || time >= WakeTime || AtlasVersion != Fonts.AtlasVersion)
         {
             return true;
         }
@@ -68,15 +76,27 @@ public sealed class UiWindow
         Scale = scale;
         var windowScale = new Scale(scale);
 
+        LastBuild = Fonts.BeginBuild(LastBuild);
         Layout.Begin(windowScale);
-        Ui.Begin(Page, time);
+        Ui.Begin(Page, windowScale, time);
         BuildContent(Ui);
         Ui.End();
 
         Layout.Calculate(size);
+        Paint(size, windowScale);
 
-        Painter.Begin(size, windowScale);
-        Painter.Box(new Rectangle(Point.Empty, size), Background);
+        if (Fonts.MakeRoom())
+        {
+            Paint(size, windowScale);
+        }
+
+        AtlasVersion = Fonts.AtlasVersion;
+    }
+
+    private void Paint(Size size, Scale scale)
+    {
+        Painter.Begin(size, scale);
+        Painter.Box(new Rectangle(Point.Empty, size), Theme.Current.AppMiddle);
 
         foreach (var node in Ui.Nodes)
         {

@@ -52,12 +52,17 @@ GLFW (GUI only)
   Copyright (c) 2006-2019 Camilla Löwy
   https://www.glfw.org/
 
-HarfBuzz (GUI only)
+HarfBuzz (GUI and App only)
   License: Old MIT
   Copyright (c) 2010-2022 Google, Inc.
   Copyright (c) 2004-2023 Red Hat, Inc.
   Copyright (c) 2005-2023 Behdad Esfahbod, and others
   https://github.com/harfbuzz/harfbuzz
+
+Inter (App only)
+  License: OFL-1.1
+  Copyright (c) 2016 The Inter Project Authors
+  https://github.com/rsms/inter
 
 JetBrains Mono
   License: OFL-1.1

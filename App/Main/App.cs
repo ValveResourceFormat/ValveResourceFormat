@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Source2Viewer.Drawing;
 using Source2Viewer.Platform;
 using Source2Viewer.UI.Base;
+using Source2Viewer.UI.Text;
 
 namespace Source2Viewer.Main;
 
@@ -20,6 +21,8 @@ internal sealed class App(IPlatform platform)
 
     /// <summary>Work posted to the UI thread, from any thread.</summary>
     public ThreadQueue UiQueue { get; } = new();
+
+    public Fonts Fonts { get; } = new();
 
     /// <summary>All windows, with the main window first.</summary>
     public List<AppWindow> Windows { get; } = [];

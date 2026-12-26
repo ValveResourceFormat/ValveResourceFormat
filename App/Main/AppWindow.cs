@@ -5,16 +5,19 @@ using Source2Viewer.UI.Core;
 
 namespace Source2Viewer.Main;
 
-/// <summary>Window of the app with title bar and viewers, owned by the UI thread.</summary>
+/// <summary>Window of the app with title bar, page and viewers, owned by the UI thread.</summary>
 internal sealed class AppWindow
 {
     public PlatformWindow PlatformWindow { get; }
 
-    /// <summary>Content of the window, by default the title bar above the viewers.</summary>
+    /// <summary>Content of the window, by default the title bar above the page and the viewers.</summary>
     public UiWindow Content { get; init; }
 
     /// <summary>Title bar in the last build of <see cref="Content"/>.</summary>
     public TitleBar TitleBar { get; private set; }
+
+    /// <summary>Callback that builds the page to the left of the viewers, or null for none.</summary>
+    public Action<Ui>? BuildPage { get; set; }
 
     /// <summary>Pictures of the viewers in this window, from left to right.</summary>
     public List<ViewerPictures> Pictures { get; } = [];
@@ -22,7 +25,7 @@ internal sealed class AppWindow
     public AppWindow(App app, PlatformWindow window)
     {
         PlatformWindow = window;
-        Content = new UiWindow(BuildContent);
+        Content = new UiWindow(app.Fonts, BuildContent);
         window.FrameNeeded = app.UiQueue.Wake;
         window.CloseRequested = () =>
         {
@@ -72,6 +75,8 @@ internal sealed class AppWindow
 
         using (ui.Row())
         {
+            BuildPage?.Invoke(ui);
+
             foreach (var pictures in Pictures)
             {
                 using (ui.Item(pictures))

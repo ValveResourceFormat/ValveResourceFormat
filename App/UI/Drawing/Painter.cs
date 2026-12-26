@@ -1,10 +1,11 @@
 using System.Drawing;
 using Source2Viewer.UI.Core;
+using Source2Viewer.UI.Text;
 
 namespace Source2Viewer.UI.Drawing;
 
-/// <summary>Drawing functions for controls. Places are in pixels of the window, and all other sizes at 100% scale.</summary>
-internal sealed class Painter(DrawList drawList)
+/// <summary>Drawing functions for controls. Places and font sizes are in pixels of the window, and all other sizes at 100% scale.</summary>
+internal sealed class Painter(DrawList drawList, Fonts fonts)
 {
     private Scale Scale;
     private Rectangle Clip;
@@ -55,19 +56,118 @@ internal sealed class Painter(DrawList drawList)
 
         if (IsVisible(shown))
         {
-            var white = ToPremultiplied(Color.White);
-
-            drawList.Add(new DrawRect
-            {
-                Place = ToEdges(shown),
-                Clip = ToEdges(Clip),
-                TopLeftColor = white,
-                TopRightColor = white,
-                BottomLeftColor = white,
-                BottomRightColor = white,
-                Texture = TextureKind.Picture,
-            }, viewport);
+            AddTexture(shown, TextureKind.Picture, Point.Empty, Color.White, viewport);
         }
+    }
+
+    /// <summary>Draws a text from the upper left corner of the place. A line that is too wide is cut with "...".</summary>
+    /// <param name="place">Place of the text in the window.</param>
+    /// <param name="text">Text to draw.</param>
+    /// <param name="fontSize">Font size in pixels per em.</param>
+    /// <param name="color">Color of all glyphs but emoji.</param>
+    /// <param name="wraps">Whether the lines wrap at the width of the place.</param>
+    public void Text(Rectangle place, ShapedText text, int fontSize, Color color, bool wraps = false)
+    {
+        var wrapWidth = wraps ? place.Width : int.MaxValue;
+        var baseline = place.Y + text.Font.GetBaseline(fontSize);
+
+        for (var piece = 0; piece < text.PieceCount;)
+        {
+            var line = text.GetLine(piece, fontSize, wrapWidth);
+
+            if (line.Width <= place.Width)
+            {
+                DrawGlyphs(text, line, line.EndGlyph, place.X, baseline, fontSize, color);
+            }
+            else
+            {
+                DrawCutLine(text, line, place, baseline, fontSize, color);
+            }
+
+            baseline += text.Font.GetLineHeight(fontSize);
+            piece = line.EndPiece;
+        }
+    }
+
+    private void DrawCutLine(ShapedText text, TextLine line, Rectangle place, int baseline, int fontSize, Color color)
+    {
+        var dots = fonts.Shape("...");
+        var dotsLine = dots.GetLine(0, fontSize, int.MaxValue);
+
+        var end = text.GetFittingEnd(line, fontSize, place.Width - dotsLine.Width);
+        var dotsEnd = dots.GetFittingEnd(dotsLine, fontSize, place.Width);
+
+        var right = DrawGlyphs(text, line, end, place.X, baseline, fontSize, color);
+        DrawGlyphs(dots, dotsLine, dotsEnd, right, baseline, fontSize, color);
+    }
+
+    /// <summary>Draws the glyphs of a line until <paramref name="end"/>, which is excluded.</summary>
+    /// <returns>Right end of the last glyph.</returns>
+    private float DrawGlyphs(ShapedText text, TextLine line, int end, float left, int baseline, int fontSize, Color color)
+    {
+        var right = left;
+
+        foreach (var glyph in text.Glyphs[line.FirstGlyph..end])
+        {
+            right = left + (glyph.End - line.Start) * fontSize;
+
+            if (glyph.Font != null)
+            {
+                var origin = new Vector2(left + (glyph.Origin.X - line.Start) * fontSize, baseline + glyph.Origin.Y * fontSize);
+
+                // Rasterize ASCII at once, or most text would disappear for a frame at a new font size
+                var isUrgent = glyph.Font == text.Font && char.IsAscii(text.Text[glyph.Cluster]);
+                DrawGlyph(glyph.Font, glyph.Id, origin, fontSize, color, isUrgent);
+            }
+        }
+
+        return right;
+    }
+
+    private void DrawGlyph(FontFace font, ushort id, Vector2 origin, int fontSize, Color color, bool isUrgent)
+    {
+        var steps = MathF.Round(origin.X * GlyphKey.StepsPerPixel);
+        var x = (int)MathF.Floor(steps / GlyphKey.StepsPerPixel);
+        var step = (int)steps - x * GlyphKey.StepsPerPixel;
+        var glyph = fonts.GetGlyph(new GlyphKey(font, id, fontSize, step), isUrgent);
+
+        if (glyph.AtlasPlace is not { } atlasPlace)
+        {
+            return;
+        }
+
+        var image = glyph.Image!;
+        var place = image.Bounds;
+        place.Offset(x, (int)MathF.Round(origin.Y));
+
+        if (!IsVisible(place))
+        {
+            return;
+        }
+
+        if (image.HasColors)
+        {
+            AddTexture(place, TextureKind.ColorGlyph, atlasPlace, Color.FromArgb(color.A, Color.White));
+        }
+        else
+        {
+            AddTexture(place, TextureKind.Glyph, atlasPlace, color);
+        }
+    }
+
+    /// <summary>Adds a rectangle with a part of a texture.</summary>
+    /// <param name="place">Place of the rectangle in the window.</param>
+    /// <param name="texture">Texture that contains the part.</param>
+    /// <param name="origin">Texel at the upper left corner of the rectangle.</param>
+    /// <param name="color">Color that is multiplied with the texture.</param>
+    /// <param name="viewport">Owner of the picture, or null for a glyph.</param>
+    private void AddTexture(Rectangle place, TextureKind texture, Point origin, Color color, IViewport? viewport = null)
+    {
+        drawList.Add(CreateRect(place, color) with
+        {
+            TextureOrigin = new Vector2(origin.X, origin.Y),
+            Texture = texture,
+        }, viewport);
     }
 
     private void Add(Rectangle place, Color color, int radius, int lineWidth)
@@ -77,12 +177,22 @@ internal sealed class Painter(DrawList drawList)
             return;
         }
 
-        var premultiplied = ToPremultiplied(color);
-
         // A larger radius would make the corners overlap, and a small box would vanish
         var largestRadius = Math.Min(place.Width, place.Height) / 2f;
 
-        drawList.Add(new DrawRect
+        drawList.Add(CreateRect(place, color) with
+        {
+            Radii = new Vector4(Math.Min(Scale.ToPixels(radius), largestRadius)),
+            LineWidth = Scale.ToPixels(lineWidth),
+        });
+    }
+
+    /// <summary>Creates a filled rectangle of one color, with the clip of the current control.</summary>
+    private DrawRect CreateRect(Rectangle place, Color color)
+    {
+        var premultiplied = ToPremultiplied(color);
+
+        return new DrawRect
         {
             Place = ToEdges(place),
             Clip = ToEdges(Clip),
@@ -90,9 +200,7 @@ internal sealed class Painter(DrawList drawList)
             TopRightColor = premultiplied,
             BottomLeftColor = premultiplied,
             BottomRightColor = premultiplied,
-            Radii = new Vector4(Math.Min(Scale.ToPixels(radius), largestRadius)),
-            LineWidth = Scale.ToPixels(lineWidth),
-        });
+        };
     }
 
     private bool IsVisible(Rectangle place)

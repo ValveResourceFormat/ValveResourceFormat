@@ -7,6 +7,7 @@ using Source2Viewer.Drawing;
 using Source2Viewer.Main;
 using Source2Viewer.Platform;
 using Source2Viewer.Shell;
+using Source2Viewer.UI.Controls;
 using Source2Viewer.UI.Core;
 
 namespace Tests.Viewer
@@ -44,7 +45,7 @@ namespace Tests.Viewer
         [Test]
         public async Task WindowShowsAfterTheFirstFrame()
         {
-            using var renderer = new UiRenderer(platform, window);
+            using var renderer = new UiRenderer(platform, window, app.Fonts);
 
             await Assert.That(app.FirstFrame.IsCompleted).IsFalse();
             await Assert.That(string.Join(' ', platform.Calls)).IsEqualTo("MakeCurrent");
@@ -105,27 +106,49 @@ namespace Tests.Viewer
         }
 
         [Test]
-        public async Task RepeatedFrameAllocatesNothing()
+        public void RepeatedFrameAllocatesNothing()
         {
-            using var renderer = new UiRenderer(platform, window);
+            using var renderer = new UiRenderer(platform, window, app.Fonts);
 
-            // The first frames allocate, because they start the app and compile methods
-            for (var i = 0; i < 3; i++)
+            RepeatedFrame.AllocatesNothing(() => uiThread.RunFrame(renderer, TimeSpan.Zero));
+        }
+
+        [Test]
+        public async Task NewGlyphsAreUploadedWithTheFrameThatShowsThem()
+        {
+            using var renderer = new UiRenderer(platform, window, app.Fonts);
+            var atlas = app.Fonts.CoverageAtlas;
+            var letters = string.Join(' ', "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz".ToCharArray());
+            var firstSize = atlas.Size;
+            app.Windows[0].BuildPage = ui => ui.Label(letters, wraps: true);
+
+            // The second scale fills the atlas, so all glyphs move to a larger texture
+            foreach (var scale in new[] { 1, 20 })
             {
+                window.RequestFrame(new Size(2000, 2000), scale);
+
+                // Without a renderer, the glyphs wait for the next frame
+                uiThread.RunFrame(null, TimeSpan.Zero);
+                var waiting = atlas.Uploads.ToArray().Select(upload => upload.Place);
+
+                var uploads = new List<TestOpenGL.TextureUpload>();
+                TestOpenGL.TextureUploads = uploads;
                 uiThread.RunFrame(renderer, TimeSpan.Zero);
+                TestOpenGL.TextureUploads = null;
+
+                await Assert.That(uploads.Count).IsGreaterThanOrEqualTo(letters.Replace(" ", "", StringComparison.Ordinal).Length);
+                await Assert.That(uploads.Select(upload => upload.Place).SequenceEqual(waiting)).IsTrue();
+                await Assert.That(uploads.All(upload => upload.TextureSize == new Size(atlas.Size, atlas.Size))).IsTrue();
+                await Assert.That(atlas.Uploads.Length).IsEqualTo(0);
             }
 
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            uiThread.RunFrame(renderer, TimeSpan.Zero);
-            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-
-            await Assert.That(allocated).IsEqualTo(0);
+            await Assert.That(atlas.Size).IsGreaterThan(firstSize);
         }
 
         [Test]
         public async Task MinimizedWindowIsNotDrawn()
         {
-            using var renderer = new UiRenderer(platform, window);
+            using var renderer = new UiRenderer(platform, window, app.Fonts);
 
             window.IsMinimized = true;
             uiThread.RunFrame(renderer, TimeSpan.Zero);
@@ -246,7 +269,7 @@ namespace Tests.Viewer
 
             app.Windows[0] = new AppWindow(app, window)
             {
-                Content = new UiWindow(ui =>
+                Content = new UiWindow(app.Fonts, ui =>
                 {
                     times.Add(ui.Time);
 
@@ -284,7 +307,7 @@ namespace Tests.Viewer
             var text = "Before";
             var shown = "";
 
-            app.Windows[0] = new AppWindow(app, window) { Content = new UiWindow(ui => shown = text) };
+            app.Windows[0] = new AppWindow(app, window) { Content = new UiWindow(app.Fonts, ui => shown = text) };
 
             // The first frames start the app
             for (var i = 0; i < 3; i++)
@@ -308,7 +331,7 @@ namespace Tests.Viewer
 
             app.Windows[0] = new AppWindow(app, window)
             {
-                Content = new UiWindow(ui =>
+                Content = new UiWindow(app.Fonts, ui =>
                 {
                     lastTime = ui.Time;
 

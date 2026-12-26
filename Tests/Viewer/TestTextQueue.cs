@@ -1,0 +1,61 @@
+using System.Diagnostics;
+using System.Drawing;
+using System.Threading;
+using Source2Viewer.UI.Base;
+using Source2Viewer.UI.Core;
+using Source2Viewer.UI.Text;
+
+namespace Tests.Viewer
+{
+    /// <summary>Makes the calling thread a UI thread, on which <see cref="Fonts"/> can start background work.</summary>
+    internal sealed class TestTextQueue : IDisposable
+    {
+        /// <summary>Time after which the background work counts as stuck.</summary>
+        private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
+
+        private readonly Fonts fonts;
+        private readonly SynchronizationContext? previous = SynchronizationContext.Current;
+        private readonly ThreadQueue queue = new();
+
+        public TestTextQueue(Fonts fonts)
+        {
+            this.fonts = fonts;
+            SynchronizationContext.SetSynchronizationContext(queue);
+        }
+
+        /// <summary>Waits until all requested fonts and glyphs are there.</summary>
+        public void RunUntilIdle()
+        {
+            var started = Stopwatch.GetTimestamp();
+
+            while (!fonts.IsIdle)
+            {
+                queue.Sleep(Timeout);
+                queue.RunPending();
+
+                if (Stopwatch.GetElapsedTime(started) > Timeout)
+                {
+                    throw new TimeoutException("The background work of the fonts did not end");
+                }
+            }
+        }
+
+        /// <summary>Builds the window until all texts have their fonts and glyphs.</summary>
+        public void BuildUntilComplete(UiWindow window, Size size)
+        {
+            window.Build(size, 1, TimeSpan.Zero);
+
+            while (!fonts.IsIdle)
+            {
+                RunUntilIdle();
+                window.Build(size, 1, TimeSpan.Zero);
+            }
+        }
+
+        public void Dispose()
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+            queue.Close();
+        }
+    }
+}

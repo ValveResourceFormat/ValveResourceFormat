@@ -8,11 +8,6 @@ namespace Source2Viewer.UI.Controls;
 /// <summary>Bar at the top of a window, with a colored area for each window button.</summary>
 public static class TitleBarControl
 {
-    private static readonly Color Background = Color.FromArgb(218, 218, 218);
-    private static readonly Color MinimizeBackground = Color.FromArgb(170, 170, 170);
-    private static readonly Color MaximizeBackground = Color.FromArgb(99, 161, 255);
-    private static readonly Color CloseBackground = Color.FromArgb(240, 20, 20);
-
     private sealed class State : Control
     {
         public int Height { get; set; }
@@ -24,10 +19,12 @@ public static class TitleBarControl
 
         public override void Draw(Painter painter)
         {
-            painter.Box(Place, Background);
-            painter.Box(Minimize, MinimizeBackground);
-            painter.Box(Maximize, MaximizeBackground);
-            painter.Box(Close, CloseBackground);
+            var theme = Theme.Current;
+
+            painter.Box(Place, theme.App);
+            painter.Box(Minimize, theme.ControlBoxHighlight);
+            painter.Box(Maximize, theme.Accent);
+            painter.Box(Close, theme.ControlBoxHighlightCloseButton);
         }
     }
 

@@ -324,7 +324,7 @@ namespace Tests.Viewer
             Size shown, minimized, restored;
             bool hasPicture, hasPictureWhileMinimized;
 
-            using (var renderer = new UiRenderer(platform, window))
+            using (var renderer = new UiRenderer(platform, window, app.Fonts))
             {
                 var uiThread = new UiThread(app);
                 uiThread.RunFrame(renderer, TimeSpan.Zero);
@@ -367,7 +367,7 @@ namespace Tests.Viewer
 
             var places = new List<string>();
 
-            using (var renderer = new UiRenderer(platform, window))
+            using (var renderer = new UiRenderer(platform, window, app.Fonts))
             {
                 var uiThread = new UiThread(app);
 
@@ -416,7 +416,7 @@ namespace Tests.Viewer
             var shown = new List<int>();
             var rectCounts = new List<int>();
 
-            using (var renderer = new UiRenderer(platform, window))
+            using (var renderer = new UiRenderer(platform, window, app.Fonts))
             {
                 var uiThread = new UiThread(app);
 
@@ -450,7 +450,7 @@ namespace Tests.Viewer
         }
 
         [Test]
-        public async Task FrameWithPicturesAllocatesNothing()
+        public void FrameWithPicturesAllocatesNothing()
         {
             using var window = new PlatformWindow(1, 1);
             window.RequestFrame(new Size(765, 464), 1);
@@ -459,40 +459,23 @@ namespace Tests.Viewer
             app.Windows.Add(new AppWindow(app, window));
             app.Windows[0].Pictures.Add(pictures);
 
-            long allocated;
+            using var renderer = new UiRenderer(platform, window, app.Fonts);
+            var uiThread = new UiThread(app);
+            var frame = Framebuffer.Prepare("Test", 765, 416, 0, ImageFormat.RGBA8888, null);
+            frame.Initialize();
 
-            using (var renderer = new UiRenderer(platform, window))
+            RepeatedFrame.AllocatesNothing(() =>
             {
-                var uiThread = new UiThread(app);
-                var frame = Framebuffer.Prepare("Test", 765, 416, 0, ImageFormat.RGBA8888, null);
-                frame.Initialize();
+                uiThread.RunFrame(renderer, TimeSpan.Zero);
 
-                void RunFrame()
+                if (pictures.TryBegin(out _))
                 {
-                    uiThread.RunFrame(renderer, TimeSpan.Zero);
-
-                    if (pictures.TryBegin(out _))
-                    {
-                        pictures.Finish(frame);
-                    }
+                    pictures.Finish(frame);
                 }
+            });
 
-                // The first frames allocate, because they create the pictures and compile methods
-                for (var i = 0; i < 5; i++)
-                {
-                    RunFrame();
-                }
-
-                var before = GC.GetAllocatedBytesForCurrentThread();
-                RunFrame();
-                RunFrame();
-                allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-
-                frame.Delete();
-                pictures.Delete();
-            }
-
-            await Assert.That(allocated).IsEqualTo(0);
+            frame.Delete();
+            pictures.Delete();
         }
 
         /// <summary>Adds a viewer with a separate thread to the first window of the app.</summary>

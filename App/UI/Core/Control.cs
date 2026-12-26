@@ -9,7 +9,7 @@ internal class Control : Node
     public Role Role { get; set; }
 
     /// <summary>Name for automation and screen readers, which some controls also show.</summary>
-    public string Name { get; set; } = string.Empty;
+    public virtual string Name { get; set; } = string.Empty;
 
     /// <summary>Index of the control in the <see cref="Layout"/> of the current build.</summary>
     public int Element { get; set; }

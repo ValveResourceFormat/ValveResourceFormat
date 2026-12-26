@@ -111,7 +111,7 @@ namespace Tests.Viewer
             var app = new App(platform);
             app.Windows.Add(new AppWindow(app, window));
             var uiThread = new UiThread(app);
-            using var renderer = new UiRenderer(platform, window);
+            using var renderer = new UiRenderer(platform, window, app.Fonts);
 
             uiThread.RunFrame(renderer, TimeSpan.Zero);
             await Assert.That(window.TitleBar).IsEqualTo(TitleBar.Create(765, 1));

@@ -1,0 +1,33 @@
+#if DEBUG
+using System.Drawing;
+using Source2Viewer.Shell;
+using Source2Viewer.UI.Core;
+using Source2Viewer.UI.Text;
+
+namespace Tests.Viewer
+{
+    public class GalleryTest
+    {
+        [Test]
+        public void RepeatedFrameAllocatesNothing()
+        {
+            var fonts = new Fonts();
+            var window = new UiWindow(fonts, Gallery.Build);
+            var wide = new Size(765, 464);
+            var narrow = new Size(300, 464);
+
+            using var queue = new TestTextQueue(fonts);
+
+            // Each width cuts the texts elsewhere, which needs glyphs at other pixel offsets
+            queue.BuildUntilComplete(window, narrow);
+            queue.BuildUntilComplete(window, wide);
+
+            RepeatedFrame.AllocatesNothing(() =>
+            {
+                window.Build(wide, 1, TimeSpan.Zero);
+                window.Build(narrow, 1, TimeSpan.Zero);
+            });
+        }
+    }
+}
+#endif

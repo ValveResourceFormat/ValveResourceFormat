@@ -1,7 +1,12 @@
 #version 460
 
-// Value of nTexture for the picture of a viewport, 0 is none
+// Values of nTexture, 0 is none
 const uint TEXTURE_PICTURE = 1u;
+const uint TEXTURE_GLYPH = 2u;
+const uint TEXTURE_COLOR_GLYPH = 3u;
+
+// Added coverage at the edges of white text, which looks too thin when blended in sRGB
+const float LIGHT_TEXT_CONTRAST = 0.5;
 
 flat in vec4 vPlace;
 flat in vec4 vColorTopLeft;
@@ -14,6 +19,8 @@ flat in vec2 vTextureOrigin;
 flat in uint nTexture;
 
 uniform sampler2D g_tPicture; // top row first
+uniform sampler2D g_tGlyphs; // coverage in red
+uniform sampler2D g_tColorGlyphs; // sRGB with premultiplied alpha
 
 out vec4 outputColor; // sRGB with premultiplied alpha
 
@@ -28,9 +35,18 @@ float GetEdgeDistance(vec2 position)
     return min(max(fromCorner.x, fromCorner.y), 0.0) + length(max(fromCorner, 0.0)) - radius;
 }
 
+float GetGlyphCoverage(ivec2 texel, vec4 color)
+{
+    float coverage = texelFetch(g_tGlyphs, texel, 0).r;
+    float brightness = dot(color.rgb, vec3(0.2126, 0.7152, 0.0722)) / max(color.a, 0.001);
+
+    return coverage + coverage * (1.0 - coverage) * brightness * LIGHT_TEXT_CONTRAST;
+}
+
 void main()
 {
     vec2 fromLeftTop = gl_FragCoord.xy - vPlace.xy;
+    ivec2 texel = ivec2(fromLeftTop + vTextureOrigin);
 
     // Interpolate here, because vertex interpolation would show the diagonal between the two triangles
     vec2 fraction = fromLeftTop / (vPlace.zw - vPlace.xy);
@@ -40,7 +56,15 @@ void main()
 
     if (nTexture == TEXTURE_PICTURE)
     {
-        color *= vec4(texelFetch(g_tPicture, ivec2(fromLeftTop + vTextureOrigin), 0).rgb, 1.0);
+        color *= vec4(texelFetch(g_tPicture, texel, 0).rgb, 1.0);
+    }
+    else if (nTexture == TEXTURE_GLYPH)
+    {
+        color *= GetGlyphCoverage(texel, color);
+    }
+    else if (nTexture == TEXTURE_COLOR_GLYPH)
+    {
+        color *= texelFetch(g_tColorGlyphs, texel, 0);
     }
 
     float distance = GetEdgeDistance(gl_FragCoord.xy);

@@ -17,6 +17,9 @@ public sealed class JobOwner(TimeProvider? timeProvider = null)
 
     private bool IsClosed;
 
+    /// <summary>Whether all jobs have ended.</summary>
+    internal bool IsIdle => Jobs.Count == 0;
+
     /// <summary>Starts a job, unless the owner is closed. The method begins on the UI thread after the current code.</summary>
     /// <param name="title">Description of the work, such as "Verifying package".</param>
     /// <param name="work">Method that awaits everything through the job.</param>

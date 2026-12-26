@@ -60,7 +60,7 @@ internal sealed class UiThread
 
     private void Run()
     {
-        var renderer = new UiRenderer(App.Platform, App.Windows[0].PlatformWindow);
+        var renderer = new UiRenderer(App.Platform, App.Windows[0].PlatformWindow, App.Fonts);
         Renderer = renderer;
         SynchronizationContext.SetSynchronizationContext(App.UiQueue);
 

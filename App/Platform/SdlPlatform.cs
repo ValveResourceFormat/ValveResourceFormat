@@ -65,6 +65,9 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         ThrowOnError(SDL_Init(SDL_InitFlags.SDL_INIT_VIDEO));
     }
 
+    /// <summary>Whether the system prefers dark apps. Main thread only, after <see cref="StartVideo"/>.</summary>
+    public static bool IsSystemDark() => SDL_GetSystemTheme() == SDL_SystemTheme.SDL_SYSTEM_THEME_DARK;
+
     /// <summary>Creates the first OpenGL context, which shares objects with all others.</summary>
     /// <param name="error">Reason why the required OpenGL version is not available.</param>
     public bool TryCreateSharedContext([NotNullWhen(false)] out string? error)

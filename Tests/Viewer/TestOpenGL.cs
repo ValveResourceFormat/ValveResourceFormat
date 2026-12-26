@@ -48,6 +48,21 @@ namespace Tests.Viewer
             set => rectDraws = value;
         }
 
+        /// <summary>Upload of pixels into a part of a texture.</summary>
+        /// <param name="TextureSize">Size of the whole texture.</param>
+        /// <param name="Place">Part of the texture.</param>
+        public readonly record struct TextureUpload(Size TextureSize, Rectangle Place);
+
+        [ThreadStatic]
+        private static List<TextureUpload>? textureUploads;
+
+        /// <summary>List that collects the texture uploads of the calling thread, or null to collect none.</summary>
+        public static List<TextureUpload>? TextureUploads
+        {
+            get => textureUploads;
+            set => textureUploads = value;
+        }
+
         [ThreadStatic]
         private static int boundTexture;
 
@@ -145,6 +160,7 @@ namespace Tests.Viewer
             "glClipControl" => (nint)(delegate* unmanaged<int, int, void>)&SetClipControl,
             "glCreateTextures" => (nint)(delegate* unmanaged<int, int, int*, void>)&CreateTextures,
             "glTextureStorage2D" => (nint)(delegate* unmanaged<int, int, int, int, int, void>)&SetTextureSize,
+            "glTextureSubImage2D" => (nint)(delegate* unmanaged<int, int, int, int, int, int, int, int, nint, void>)&UploadPixels,
             "glDeleteTextures" => (nint)(delegate* unmanaged<int, int*, void>)&DeleteTextures,
             "glCopyImageSubData" => (nint)(delegate* unmanaged<int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, void>)&CopyTexture,
             "glFenceSync" => (nint)(delegate* unmanaged<int, int, nint>)&CreateFence,
@@ -233,6 +249,10 @@ namespace Tests.Viewer
 
         [UnmanagedCallersOnly]
         private static void SetTextureSize(int texture, int levels, int format, int width, int height) => Textures[texture] = new Size(width, height);
+
+        [UnmanagedCallersOnly]
+        private static void UploadPixels(int texture, int level, int x, int y, int width, int height, int format, int type, nint pixels)
+            => textureUploads?.Add(new TextureUpload(Textures[texture], new Rectangle(x, y, width, height)));
 
         [UnmanagedCallersOnly]
         private static void DeleteTextures(int count, int* objects)

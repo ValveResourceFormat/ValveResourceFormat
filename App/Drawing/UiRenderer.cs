@@ -5,6 +5,7 @@ using SkiaSharp;
 using Source2Viewer.Files;
 using Source2Viewer.Platform;
 using Source2Viewer.UI.Drawing;
+using Source2Viewer.UI.Text;
 using ValveResourceFormat;
 using ValveResourceFormat.CompiledShader;
 using ValveResourceFormat.IO;
@@ -40,13 +41,17 @@ internal sealed class UiRenderer : IDisposable
     private readonly StreamingVertexBuffer RectBuffer;
     private readonly int RectVertexArray;
 
+    private readonly AtlasTexture Glyphs;
+    private readonly AtlasTexture ColorGlyphs;
+
     /// <summary>Framebuffer that each frame is drawn into, stored with the top row first.</summary>
     private readonly Framebuffer Backbuffer;
     private readonly FlippedPresenter Presenter;
 
     /// <param name="platform">Platform that presents the frames.</param>
     /// <param name="window">Window whose context draws all windows.</param>
-    public UiRenderer(IPlatform platform, PlatformWindow window)
+    /// <param name="fonts">Fonts that all windows are painted with.</param>
+    public UiRenderer(IPlatform platform, PlatformWindow window, Fonts fonts)
     {
         Platform = platform;
         Platform.MakeCurrent(window);
@@ -62,6 +67,9 @@ internal sealed class UiRenderer : IDisposable
         RectBuffer = new StreamingVertexBuffer(nameof(DrawRect));
         RectVertexArray = RectLayout.CreateVertexArray(nameof(DrawRect), RectBuffer.Handle, instanceDivisor: 1);
         RectBuffer.AttachTo(RectVertexArray, RectLayout.Stride);
+
+        Glyphs = new AtlasTexture(fonts.CoverageAtlas, ImageFormat.R8_UNORM, nameof(Glyphs));
+        ColorGlyphs = new AtlasTexture(fonts.ColorAtlas, ImageFormat.RGBA8888, nameof(ColorGlyphs));
 
         var size = window.Size;
         Backbuffer = Framebuffer.Prepare(nameof(UiRenderer), size.Width, size.Height, 0, ImageFormat.RGBA8888, null);
@@ -103,6 +111,8 @@ internal sealed class UiRenderer : IDisposable
 
         RectShader.Use();
         RectShader.SetUniform("g_vWindowSize", new Vector2(size.Width, size.Height));
+        RectShader.SetTexture("g_tGlyphs", Glyphs.Update());
+        RectShader.SetTexture("g_tColorGlyphs", ColorGlyphs.Update());
         VertexArray.Bind(RectVertexArray, RectShader);
 
         using (GraphicsContext.RenderState.Scope(
@@ -138,6 +148,8 @@ internal sealed class UiRenderer : IDisposable
 
     public void Dispose()
     {
+        Glyphs.Delete();
+        ColorGlyphs.Delete();
         VertexArray.Delete(RectVertexArray);
         RectBuffer.Delete();
         Backbuffer.Delete();

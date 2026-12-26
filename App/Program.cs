@@ -10,6 +10,7 @@ using Source2Viewer.Main;
 using Source2Viewer.Platform;
 using Source2Viewer.Shell;
 using Source2Viewer.UI.Base;
+using Source2Viewer.UI.Drawing;
 using ValveResourceFormat.Renderer;
 
 namespace Source2Viewer;
@@ -43,6 +44,7 @@ internal static class Program
         Automation.TakeSwitch(ref args);
 
         WindowsPlatform.StartVideo();
+        Theme.Current = WindowsPlatform.IsSystemDark() ? Theme.Dark : Theme.Light;
 
         if (!platform.TryCreateSharedContext(out var error))
         {
@@ -56,8 +58,8 @@ internal static class Program
 
         var uiThread = new UiThread(app);
 #if DEBUG
+        app.Windows[0].BuildPage = Gallery.Build;
         app.UiQueue.Post(_ => ColorView.Open(app, app.Windows[0]), null);
-        app.UiQueue.Post(_ => ColorView.Open(app, app.Windows[0], firstHue: 0.5f), null);
         StartAutomationServer(app, uiThread);
 #endif
         uiThread.Start();

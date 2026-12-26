@@ -5,12 +5,15 @@ using System.Threading.Tasks;
 using Source2Viewer.UI.Controls;
 using Source2Viewer.UI.Core;
 using Source2Viewer.UI.Drawing;
+using Source2Viewer.UI.Text;
 
 namespace Tests.Viewer
 {
     public class UiWindowTest
     {
         private static readonly Size WindowSize = new(300, 200);
+
+        private readonly Fonts fonts = new();
 
         private static TestBox AddBox(Ui ui, int width, int height, LayoutStyle style = default, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
         {
@@ -27,7 +30,7 @@ namespace Tests.Viewer
         {
             TestBox? left = null, right = null, wrapped = null, below = null;
 
-            var window = new UiWindow(ui =>
+            var window = new UiWindow(fonts, ui =>
             {
                 using (ui.Row())
                 {
@@ -62,7 +65,7 @@ namespace Tests.Viewer
         {
             TestBox? first = null, second = null;
 
-            var window = new UiWindow(ui =>
+            var window = new UiWindow(fonts, ui =>
             {
                 using (ui.Form())
                 {
@@ -87,11 +90,34 @@ namespace Tests.Viewer
         }
 
         [Test]
+        public async Task WidthLimitCountsOnceAndScales()
+        {
+            TestBox? limited = null, next = null;
+
+            var window = new UiWindow(fonts, ui =>
+            {
+                ui.NextMaxWidth(40);
+
+                using (ui.Column())
+                {
+                    limited = AddBox(ui, 90, 10);
+                }
+
+                next = AddBox(ui, 90, 10);
+            });
+
+            window.Build(WindowSize, 1.5f, TimeSpan.Zero);
+
+            await Assert.That(limited!.Place.Width).IsEqualTo(60);
+            await Assert.That(next!.Place.Width).IsEqualTo(90);
+        }
+
+        [Test]
         public async Task EnteredControlIsAroundItsChildren()
         {
             TestBox? parent = null, inside = null, behind = null;
 
-            var window = new UiWindow(ui =>
+            var window = new UiWindow(fonts, ui =>
             {
                 parent = AddBox(ui, 0, 0, new() { Padding = new Edges(5) });
 
@@ -122,7 +148,7 @@ namespace Tests.Viewer
                 ClipsY = true,
             };
 
-            var window = new UiWindow(ui =>
+            var window = new UiWindow(fonts, ui =>
             {
                 using (ui.Enter(AddBox(ui, 0, 0, style)))
                 {
@@ -145,7 +171,7 @@ namespace Tests.Viewer
             var line = 0;
             var isBroken = true;
 
-            var window = new UiWindow(ui =>
+            var window = new UiWindow(fonts, ui =>
             {
                 if (isInside)
                 {
@@ -180,7 +206,7 @@ namespace Tests.Viewer
         {
             TestBox? shown = null, empty = null, partly = null, outside = null;
 
-            var window = new UiWindow(ui =>
+            var window = new UiWindow(fonts, ui =>
             {
                 shown = AddBox(ui, 10, 150);
                 empty = AddBox(ui, 0, 10);
@@ -203,7 +229,7 @@ namespace Tests.Viewer
             var second = new TestViewport { PictureSize = new Size(500, 500) };
             var empty = new TestViewport();
 
-            var window = new UiWindow(ui =>
+            var window = new UiWindow(fonts, ui =>
             {
                 using (ui.Row())
                 {
@@ -236,7 +262,7 @@ namespace Tests.Viewer
         public async Task PainterScalesAndMultipliesWithAlpha()
         {
             var drawList = new DrawList();
-            var painter = new Painter(drawList);
+            var painter = new Painter(drawList, fonts);
 
             painter.Begin(WindowSize, new Scale(1.5f));
             painter.Box(new Rectangle(10, 20, 30, 40), Color.FromArgb(128, 255, 100, 0), radius: 5);
@@ -262,7 +288,7 @@ namespace Tests.Viewer
         {
             var second = TimeSpan.FromSeconds(1);
             var viewport = new TestViewport();
-            var window = new UiWindow(ui =>
+            var window = new UiWindow(fonts, ui =>
             {
                 ui.WakeAt(ui.Time + 3 * second);
                 ui.WakeAt(ui.Time + 2 * second);
@@ -296,13 +322,13 @@ namespace Tests.Viewer
         }
 
         [Test]
-        public async Task RepeatedBuildAllocatesNothing()
+        public void RepeatedBuildAllocatesNothing()
         {
             var viewport = new TestViewport { PictureSize = WindowSize };
             var page = new Page();
             var items = Enumerable.Range(0, 50).Select(number => $"Item {number}").ToArray();
 
-            var window = new UiWindow(ui =>
+            var window = new UiWindow(fonts, ui =>
             {
                 ui.TitleBar(40, new Rectangle(0, 0, 10, 10), new Rectangle(10, 0, 10, 10), new Rectangle(20, 0, 10, 10));
 
@@ -324,18 +350,11 @@ namespace Tests.Viewer
                 ui.Viewport("Viewer", viewport);
             });
 
-            // The first builds allocate, because they create the controls and compile methods
-            for (var i = 0; i < 3; i++)
+            RepeatedFrame.AllocatesNothing(() =>
             {
                 window.Build(WindowSize, 1, TimeSpan.Zero);
-            }
-
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            window.Build(WindowSize, 1, TimeSpan.Zero);
-            window.Build(new Size(120, 90), 2, TimeSpan.Zero);
-            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-
-            await Assert.That(allocated).IsEqualTo(0);
+                window.Build(new Size(120, 90), 2, TimeSpan.Zero);
+            });
         }
     }
 }

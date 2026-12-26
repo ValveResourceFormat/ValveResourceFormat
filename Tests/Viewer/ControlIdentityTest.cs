@@ -3,6 +3,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Source2Viewer.UI.Core;
+using Source2Viewer.UI.Text;
 
 namespace Tests.Viewer
 {
@@ -14,6 +15,7 @@ namespace Tests.Viewer
             public override int GetHashCode() => 1;
         }
 
+        private readonly Fonts fonts = new();
         private readonly List<Control> built = [];
 
         private void Add(Ui ui, string name = "", [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
@@ -33,7 +35,7 @@ namespace Tests.Viewer
             var shows = true;
             var name = "First";
 
-            var window = new UiWindow(ui =>
+            var window = new UiWindow(fonts, ui =>
             {
                 if (shows)
                 {
@@ -67,7 +69,7 @@ namespace Tests.Viewer
         {
             List<object> entries = [new Entry("Same"), new Entry("Same"), "text", new Entry("Other")];
 
-            var window = new UiWindow(ui =>
+            var window = new UiWindow(fonts, ui =>
             {
                 foreach (var entry in entries)
                 {
@@ -95,7 +97,7 @@ namespace Tests.Viewer
             var showsList = true;
             var showsEntry = true;
 
-            var window = new UiWindow(ui =>
+            var window = new UiWindow(fonts, ui =>
             {
                 if (!showsList)
                 {
@@ -134,7 +136,7 @@ namespace Tests.Viewer
         public async Task ClosedItemIsNotKeptInMemory()
         {
             var entries = new List<object>();
-            var window = new UiWindow(ui =>
+            var window = new UiWindow(fonts, ui =>
             {
                 foreach (var entry in entries)
                 {
@@ -176,7 +178,7 @@ namespace Tests.Viewer
                 Add(ui);
             }
 
-            var window = new UiWindow(ui =>
+            var window = new UiWindow(fonts, ui =>
             {
                 using (ui.Row())
                 {
@@ -200,7 +202,7 @@ namespace Tests.Viewer
             var onlyRight = Build(window);
 
             // A page keeps the controls when moved to another window
-            var secondWindow = new UiWindow(ui =>
+            var secondWindow = new UiWindow(fonts, ui =>
             {
                 using (ui.Page(left))
                 {
@@ -218,7 +220,7 @@ namespace Tests.Viewer
         public async Task SamePlaceTwiceThrowsInEveryBuildAndNamesTheLine()
         {
             var line = 0;
-            var window = new UiWindow(ui =>
+            var window = new UiWindow(fonts, ui =>
             {
                 for (var i = 0; i < 2; i++)
                 {
@@ -239,7 +241,7 @@ namespace Tests.Viewer
         [Test]
         public async Task SamePlaceIsAnotherControlUnderAnotherParent()
         {
-            var window = new UiWindow(ui =>
+            var window = new UiWindow(fonts, ui =>
             {
                 Control? parent = null;
 
@@ -264,7 +266,7 @@ namespace Tests.Viewer
         public async Task SamePlaceIsAnotherControlWithAnotherType()
         {
             var isBox = true;
-            var window = new UiWindow(ui =>
+            var window = new UiWindow(fonts, ui =>
             {
                 if (isBox)
                 {
