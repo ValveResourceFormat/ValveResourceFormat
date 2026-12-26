@@ -12,7 +12,7 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Emit;
 
-namespace Source2Viewer.Mcp;
+namespace ValveResourceFormat.App.Mcp;
 
 /// <summary>Compiles the C# statements of a script into a method.</summary>
 internal static class ScriptCompiler
@@ -98,8 +98,8 @@ internal static class ScriptCompiler
             using System.Numerics;
             using System.Text;
             using OpenTK.Graphics.OpenGL;
-            using Source2Viewer.Main;
             using ValveResourceFormat;
+            using ValveResourceFormat.App.Main;
             using ValveResourceFormat.Renderer;
             using ValveResourceFormat.Renderer.SceneNodes;
             {{"#line"}} 1 "{{fileName}}"
@@ -118,7 +118,7 @@ internal static class ScriptCompiler
 
             internal static class EvalScript
             {
-                private static object Run(App App, Dictionary<string, object> State)
+                private static object Run(Application App, Dictionary<string, object> State)
                 {
             {{"#line"}} {{bodyLine}} "{{fileName}}"
             {{body}}

@@ -1,4 +1,4 @@
-namespace Source2Viewer.Main;
+namespace ValveResourceFormat.App.Main;
 
 /// <summary>State of the content of a <see cref="Tab"/>.</summary>
 internal enum TabState

@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Button of an <see cref="InputEvent"/>.</summary>
 public enum MouseButton

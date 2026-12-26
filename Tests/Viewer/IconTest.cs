@@ -2,9 +2,9 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
-using Source2Viewer.Files;
-using Source2Viewer.UI.Drawing;
-using Source2Viewer.UI.Text;
+using ValveResourceFormat.App.Files;
+using ValveResourceFormat.UI.Drawing;
+using ValveResourceFormat.UI.Text;
 
 namespace Tests.Viewer
 {
@@ -26,7 +26,7 @@ namespace Tests.Viewer
                 await Assert.That(image.Pixels.Any(static value => value != 0)).IsTrue();
             }
 
-            await Assert.That(files).Contains("Source2Viewer.Icons.Logo.svg");
+            await Assert.That(files).Contains("ValveResourceFormat.App.Icons.Logo.svg");
         }
 
         // All tests share the theme
@@ -71,7 +71,7 @@ namespace Tests.Viewer
             await Assert.That(light.SequenceEqual(dark)).IsFalse();
 
             static byte[] RasterizeFile(string file)
-                => Rasterize(new SvgSource(() => typeof(AppIcons).Assembly.GetManifestResourceStream($"Source2Viewer.Icons.{file}")!), 24).Pixels;
+                => Rasterize(new SvgSource(() => typeof(AppIcons).Assembly.GetManifestResourceStream($"ValveResourceFormat.App.Icons.{file}")!), 24).Pixels;
         }
 
         [Test]

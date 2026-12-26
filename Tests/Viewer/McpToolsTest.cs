@@ -11,10 +11,10 @@ using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using SkiaSharp;
-using Source2Viewer.Files;
-using Source2Viewer.Main;
-using Source2Viewer.Mcp;
-using Source2Viewer.UI.Base;
+using ValveResourceFormat.App.Files;
+using ValveResourceFormat.App.Main;
+using ValveResourceFormat.App.Mcp;
+using ValveResourceFormat.UI.Base;
 
 namespace Tests.Viewer
 {

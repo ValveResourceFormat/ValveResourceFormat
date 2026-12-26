@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace Source2Viewer.UI.Text;
+namespace ValveResourceFormat.UI.Text;
 
 /// <summary>Finds the characters and words between which the caret moves. A character includes all marks and emoji parts.</summary>
 internal static class TextBoundaries

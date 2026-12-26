@@ -2,9 +2,9 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <RollForward>LatestMajor</RollForward>
-    <RootNamespace>Source2Viewer</RootNamespace>
+    <RootNamespace>ValveResourceFormat.App</RootNamespace>
     <AssemblyName>Source2Viewer</AssemblyName>
-    <StartupObject>Source2Viewer.Program</StartupObject>
+    <StartupObject>ValveResourceFormat.App.Program</StartupObject>
     <Description>Source 2 resource viewer</Description>
     <ApplicationIcon>Icons\source2viewer.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>

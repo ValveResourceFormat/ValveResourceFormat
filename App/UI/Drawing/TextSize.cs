@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Drawing;
+namespace ValveResourceFormat.UI.Drawing;
 
 /// <summary>Font size of a text, see <see cref="Theme.GetFontSize"/>.</summary>
 public enum TextSize

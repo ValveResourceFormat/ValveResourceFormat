@@ -1,7 +1,7 @@
 using SkiaSharp;
-using Source2Viewer.UI.Text;
+using ValveResourceFormat.UI.Text;
 
-namespace Source2Viewer.UI.Drawing;
+namespace ValveResourceFormat.UI.Drawing;
 
 /// <summary>Images of a triangle, half as wide as high. <see cref="GlyphKey.Id"/> is 0 for one that points to the left, and 1 for the right.</summary>
 internal sealed class TriangleSource : GlyphSource

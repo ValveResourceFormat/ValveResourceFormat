@@ -1,6 +1,6 @@
 using System.Drawing;
 
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Source of a picture for <c>ui.Viewport</c>, such as a viewer.</summary>
 public interface IViewport

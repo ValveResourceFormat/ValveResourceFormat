@@ -2,11 +2,11 @@
 using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
-using Source2Viewer.Files;
-using Source2Viewer.Main;
-using Source2Viewer.Mcp;
-using Source2Viewer.UI.Controls;
-using Source2Viewer.UI.Core;
+using ValveResourceFormat.App.Files;
+using ValveResourceFormat.App.Main;
+using ValveResourceFormat.App.Mcp;
+using ValveResourceFormat.UI.Controls;
+using ValveResourceFormat.UI.Core;
 
 namespace Tests.Viewer
 {

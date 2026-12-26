@@ -2,9 +2,9 @@
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
-using Source2Viewer.Main;
+using ValveResourceFormat.App.Main;
 
-namespace Source2Viewer.Mcp;
+namespace ValveResourceFormat.App.Mcp;
 
 /// <summary>Access of the tools to the state of the app, which belongs to the UI thread.</summary>
 internal static class UiCalls
@@ -15,7 +15,7 @@ internal static class UiCalls
     /// Runs <paramref name="callback"/> on the UI thread.
     /// A cancel or timeout drops a callback that has not started yet.
     /// </summary>
-    public static Task<T> OnUi<T>(this App app, Func<T> callback, CancellationToken cancellationToken, TimeSpan? timeout = null)
+    public static Task<T> OnUi<T>(this Application app, Func<T> callback, CancellationToken cancellationToken, TimeSpan? timeout = null)
         => LimitWait(token => app.UiQueue.Run(callback, token), cancellationToken, timeout);
 
     /// <summary>Awaits a call that waits for the UI thread, and fails when the thread does not respond in time.</summary>

@@ -1,6 +1,6 @@
 using System.Linq;
 
-namespace Source2Viewer.Main;
+namespace ValveResourceFormat.App.Main;
 
 /// <summary>Part of the main window: a bar with tabs and the selected tab below, or two panes beside each other.</summary>
 internal sealed class Pane

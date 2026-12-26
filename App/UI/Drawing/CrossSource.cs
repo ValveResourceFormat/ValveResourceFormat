@@ -1,7 +1,7 @@
 using SkiaSharp;
-using Source2Viewer.UI.Text;
+using ValveResourceFormat.UI.Text;
 
-namespace Source2Viewer.UI.Drawing;
+namespace ValveResourceFormat.UI.Drawing;
 
 /// <summary>Images of two crossed lines. <see cref="GlyphKey.Id"/> is the width of the lines in pixels.</summary>
 internal sealed class CrossSource : GlyphSource

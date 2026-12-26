@@ -1,8 +1,8 @@
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
-using Source2Viewer;
-using Source2Viewer.Configuration;
-using Source2Viewer.Main;
+using ValveResourceFormat.App;
+using ValveResourceFormat.App.Configuration;
+using ValveResourceFormat.App.Main;
 using ValveResourceFormat.Renderer;
 using ValveResourceFormat.ResourceTypes.ModelAnimation2;
 

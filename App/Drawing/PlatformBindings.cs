@@ -1,7 +1,7 @@
 using OpenTK;
-using Source2Viewer.Platform;
+using ValveResourceFormat.App.Platform;
 
-namespace Source2Viewer.Drawing;
+namespace ValveResourceFormat.App.Drawing;
 
 /// <summary>OpenGL function loader for OpenTK.</summary>
 internal sealed class PlatformBindings(IPlatform platform) : IBindingsContext

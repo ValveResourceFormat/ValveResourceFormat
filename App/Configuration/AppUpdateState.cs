@@ -1,4 +1,4 @@
-namespace Source2Viewer.Configuration;
+namespace ValveResourceFormat.App.Configuration;
 
 /// <summary>Settings and results of the application update checks.</summary>
 internal sealed record AppUpdateState

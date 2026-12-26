@@ -3,10 +3,10 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using SDL;
-using Source2Viewer.Configuration;
-using Source2Viewer.Platform;
-using Source2Viewer.Shell;
-using Source2Viewer.UI.Core;
+using ValveResourceFormat.App.Configuration;
+using ValveResourceFormat.App.Platform;
+using ValveResourceFormat.App.Shell;
+using ValveResourceFormat.UI.Core;
 
 namespace Tests.Viewer
 {

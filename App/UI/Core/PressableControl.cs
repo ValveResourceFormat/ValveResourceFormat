@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Control that Enter and automation press like a click.</summary>
 internal abstract class PressableControl : Control

@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
-using Source2Viewer.UI.Core;
+using ValveResourceFormat.UI.Core;
 
-namespace Source2Viewer.UI.Text;
+namespace ValveResourceFormat.UI.Text;
 
 /// <summary>Text with the places of all glyphs in em, which fit every font size.</summary>
 /// <param name="font">Font for the line height.</param>

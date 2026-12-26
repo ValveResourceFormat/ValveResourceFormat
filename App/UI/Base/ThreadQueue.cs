@@ -2,7 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Source2Viewer.UI.Base;
+namespace ValveResourceFormat.UI.Base;
 
 /// <summary>
 /// Work queue of one thread, in the order of posting.

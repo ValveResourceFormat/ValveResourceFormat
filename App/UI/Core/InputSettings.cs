@@ -1,6 +1,6 @@
 using System.Drawing;
 
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Mouse and keyboard settings of the system.</summary>
 /// <param name="DoubleClickTime">Longest time between the two presses of a double click.</param>

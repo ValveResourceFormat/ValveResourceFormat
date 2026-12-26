@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>State that decides the colors of a control.</summary>
 public enum ControlState

@@ -1,6 +1,6 @@
-using Source2Viewer.UI.Core;
+using ValveResourceFormat.UI.Core;
 
-namespace Source2Viewer.UI.Drawing;
+namespace ValveResourceFormat.UI.Drawing;
 
 /// <summary>Consecutive rectangles of a <see cref="DrawList"/> for one instanced draw call.</summary>
 /// <param name="First">Index of the first rectangle.</param>

@@ -1,7 +1,7 @@
 using System.Threading.Tasks;
-using Source2Viewer.UI.Core;
+using ValveResourceFormat.UI.Core;
 
-namespace Source2Viewer.Main;
+namespace ValveResourceFormat.App.Main;
 
 /// <summary>Content of a <see cref="Tab"/>. UI thread only.</summary>
 /// <param name="tab">Tab that owns the view.</param>

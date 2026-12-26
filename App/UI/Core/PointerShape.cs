@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Shape of the pointer over the content of a window.</summary>
 public enum PointerShape

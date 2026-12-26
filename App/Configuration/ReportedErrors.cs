@@ -1,7 +1,7 @@
 #if DEBUG
 using System.Threading;
 
-namespace Source2Viewer.Configuration;
+namespace ValveResourceFormat.App.Configuration;
 
 /// <summary>Errors reported to the agent in place of the error box.</summary>
 internal static class ReportedErrors

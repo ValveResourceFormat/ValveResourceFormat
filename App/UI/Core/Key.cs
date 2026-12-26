@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Key of an <see cref="InputEvent"/>. The platform drops all other keys.</summary>
 public enum Key

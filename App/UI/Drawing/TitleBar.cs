@@ -1,6 +1,6 @@
 using System.Drawing;
 
-namespace Source2Viewer.UI.Drawing;
+namespace ValveResourceFormat.UI.Drawing;
 
 /// <summary>Places in the title bar, in pixels of the window. All free space in the bar moves the window.</summary>
 public readonly record struct TitleBar

@@ -12,12 +12,12 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
-using Source2Viewer.Main;
+using ValveResourceFormat.App.Main;
 
-namespace Source2Viewer.Mcp;
+namespace ValveResourceFormat.App.Mcp;
 
 /// <summary>The tool that runs C# scripts inside of the viewer.</summary>
-internal sealed class EvalTool(App app)
+internal sealed class EvalTool(Application app)
 {
     private const int EvalResultLimit = 50_000;
 

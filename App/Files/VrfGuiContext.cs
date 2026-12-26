@@ -1,10 +1,10 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Threading.Tasks;
-using Source2Viewer.UI.Base;
 using ValvePak;
 using ValveResourceFormat.IO;
+using ValveResourceFormat.UI.Base;
 
-namespace Source2Viewer.Files;
+namespace ValveResourceFormat.App.Files;
 
 /// <summary>
 /// Loader for an opened file or package, which keeps all packages around that file open.

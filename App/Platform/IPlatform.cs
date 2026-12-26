@@ -1,8 +1,8 @@
 using System.Drawing;
 using System.Threading.Tasks;
-using Source2Viewer.UI.Core;
+using ValveResourceFormat.UI.Core;
 
-namespace Source2Viewer.Platform;
+namespace ValveResourceFormat.App.Platform;
 
 /// <summary>
 /// SDL and operating system calls that any thread can make.

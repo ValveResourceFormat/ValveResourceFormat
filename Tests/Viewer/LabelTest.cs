@@ -1,10 +1,10 @@
 using System.Drawing;
 using System.Linq;
 using System.Threading.Tasks;
-using Source2Viewer.UI.Controls;
-using Source2Viewer.UI.Core;
-using Source2Viewer.UI.Drawing;
-using Source2Viewer.UI.Text;
+using ValveResourceFormat.UI.Controls;
+using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Drawing;
+using ValveResourceFormat.UI.Text;
 
 namespace Tests.Viewer
 {

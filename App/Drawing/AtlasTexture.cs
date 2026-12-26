@@ -1,10 +1,10 @@
 using System.Runtime.InteropServices;
 using OpenTK.Graphics.OpenGL;
-using Source2Viewer.UI.Text;
 using ValveResourceFormat.CompiledShader;
 using ValveResourceFormat.Renderer;
+using ValveResourceFormat.UI.Text;
 
-namespace Source2Viewer.Drawing;
+namespace ValveResourceFormat.App.Drawing;
 
 /// <summary>Texture with the glyphs of a <see cref="GlyphAtlas"/>. UI thread only.</summary>
 /// <param name="atlas">Atlas with the glyphs.</param>

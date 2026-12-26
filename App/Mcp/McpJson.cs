@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 
-namespace Source2Viewer.Mcp;
+namespace ValveResourceFormat.App.Mcp;
 
 /// <summary>JSON format for the arguments and replies of the tools.</summary>
 internal static class McpJson

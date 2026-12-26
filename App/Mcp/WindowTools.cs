@@ -5,14 +5,14 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using SkiaSharp;
-using Source2Viewer.Main;
-using Source2Viewer.Shell;
+using ValveResourceFormat.App.Main;
+using ValveResourceFormat.App.Shell;
 using ValveResourceFormat.IO;
 
-namespace Source2Viewer.Mcp;
+namespace ValveResourceFormat.App.Mcp;
 
 /// <summary>Tools for the window as a whole.</summary>
-internal sealed class WindowTools(App app, UiThread uiThread)
+internal sealed class WindowTools(Application app, UiThread uiThread)
 {
     [Tool("Capture the whole window without the frame of the system, also while it is hidden behind others or minimized. Returns a downscaled JPEG. 'path' also writes the full resolution PNG.")]
     private async Task<object> ScreenshotWindow(

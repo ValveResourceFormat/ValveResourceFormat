@@ -3,7 +3,7 @@ using System.IO;
 using System.Linq;
 using ValveKeyValue;
 
-namespace Source2Viewer.Configuration;
+namespace ValveResourceFormat.App.Configuration;
 
 /// <summary>Format of the settings file. Mapped by hand, because the type mapping of ValveKeyValue fails with NativeAOT.</summary>
 internal static class SettingsFile

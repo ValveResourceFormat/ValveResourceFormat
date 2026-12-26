@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Popup that lies above the content of a <see cref="UiWindow"/>, and has the focus while open.</summary>
 /// <param name="focus">Focus of the window.</param>

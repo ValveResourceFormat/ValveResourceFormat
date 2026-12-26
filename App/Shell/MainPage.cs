@@ -1,19 +1,18 @@
 using System.Linq;
 using System.Threading.Tasks;
-using Source2Viewer.Files;
-using Source2Viewer.Main;
-using Source2Viewer.Platform;
-using Source2Viewer.UI.Base;
-using Source2Viewer.UI.Controls;
-using Source2Viewer.UI.Core;
-using ValveResourceFormat;
+using ValveResourceFormat.App.Files;
+using ValveResourceFormat.App.Main;
+using ValveResourceFormat.App.Platform;
 using ValveResourceFormat.IO;
+using ValveResourceFormat.UI.Base;
+using ValveResourceFormat.UI.Controls;
+using ValveResourceFormat.UI.Core;
 using ValveResourceFormat.Utils;
 
-namespace Source2Viewer.Shell;
+namespace ValveResourceFormat.App.Shell;
 
 /// <summary>Content of the main window: the title bar, and below it the tabs.</summary>
-internal sealed class MainPage(App app, AppWindow window)
+internal sealed class MainPage(Application app, AppWindow window)
 {
     /// <summary>Title of the window without tabs.</summary>
     private readonly string EmptyTitle = AppWindow.FormatTitle(null);

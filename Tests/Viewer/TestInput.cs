@@ -1,8 +1,8 @@
 using System.Drawing;
 using System.Text;
 using SDL;
-using Source2Viewer.Platform;
-using Source2Viewer.UI.Core;
+using ValveResourceFormat.App.Platform;
+using ValveResourceFormat.UI.Core;
 
 namespace Tests.Viewer
 {

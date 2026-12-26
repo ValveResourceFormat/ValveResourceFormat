@@ -1,9 +1,9 @@
 using System.Drawing;
 using System.Runtime.Versioning;
 using System.Threading.Tasks;
-using Source2Viewer.Platform;
-using Source2Viewer.UI.Drawing;
 using TUnit.Core.Enums;
+using ValveResourceFormat.App.Platform;
+using ValveResourceFormat.UI.Drawing;
 using Windows.Win32;
 using Windows.Win32.Graphics.Gdi;
 

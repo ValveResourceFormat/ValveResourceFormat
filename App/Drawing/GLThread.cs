@@ -1,12 +1,12 @@
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
-using Source2Viewer.Configuration;
-using Source2Viewer.Platform;
-using Source2Viewer.UI.Base;
+using ValveResourceFormat.App.Configuration;
+using ValveResourceFormat.App.Platform;
 using ValveResourceFormat.Renderer;
+using ValveResourceFormat.UI.Base;
 
-namespace Source2Viewer.Drawing;
+namespace ValveResourceFormat.App.Drawing;
 
 /// <summary>
 /// Thread with a separate OpenGL context that loads, draws and frees a viewer.

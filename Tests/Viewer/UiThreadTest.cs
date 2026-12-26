@@ -4,11 +4,11 @@ using System.Linq;
 using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
-using Source2Viewer.Main;
-using Source2Viewer.Platform;
-using Source2Viewer.Shell;
-using Source2Viewer.UI.Controls;
 using TUnit.Core.Enums;
+using ValveResourceFormat.App.Main;
+using ValveResourceFormat.App.Platform;
+using ValveResourceFormat.App.Shell;
+using ValveResourceFormat.UI.Controls;
 
 namespace Tests.Viewer
 {
@@ -20,7 +20,7 @@ namespace Tests.Viewer
         private readonly TestPlatform Platform = new();
         private readonly TestApp TestApp;
 
-        private App App => TestApp.App;
+        private Application App => TestApp.App;
         private PlatformWindow Window => TestApp.Window;
         private UiThread UiThread => TestApp.UiThread;
 

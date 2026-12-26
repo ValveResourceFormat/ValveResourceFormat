@@ -4,10 +4,10 @@ using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Source2Viewer.Shell;
-using Source2Viewer.UI.Core;
+using ValveResourceFormat.App.Shell;
+using ValveResourceFormat.UI.Core;
 
-namespace Source2Viewer.Mcp;
+namespace ValveResourceFormat.App.Mcp;
 
 /// <summary>Tools that find and operate any control of the window.</summary>
 internal sealed class ControlTools(ControlFinder finder)

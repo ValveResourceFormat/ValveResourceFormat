@@ -1,12 +1,12 @@
 using System.Threading.Tasks;
-using Source2Viewer.Files;
-using Source2Viewer.UI.Base;
-using Source2Viewer.UI.Controls;
-using Source2Viewer.UI.Core;
-using Source2Viewer.UI.Drawing;
 using ValvePak;
+using ValveResourceFormat.App.Files;
+using ValveResourceFormat.UI.Base;
+using ValveResourceFormat.UI.Controls;
+using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Drawing;
 
-namespace Source2Viewer.Main;
+namespace ValveResourceFormat.App.Main;
 
 /// <summary>Tab with content that loads once and in the background. UI thread only.</summary>
 internal sealed class Tab : ITabItem
@@ -18,7 +18,7 @@ internal sealed class Tab : ITabItem
 
     private View? View;
 
-    public App App { get; }
+    public Application App { get; }
 
     public string Title { get; }
 
@@ -55,7 +55,7 @@ internal sealed class Tab : ITabItem
     /// <param name="path">Path of the file or name of the content, for the title of the window.</param>
     /// <param name="icon">Icon of the tab.</param>
     /// <param name="open">Method that loads the content through the job, and creates the view.</param>
-    public Tab(App app, string title, string path, Icon icon, Func<Tab, Job, Task<View>> open)
+    public Tab(Application app, string title, string path, Icon icon, Func<Tab, Job, Task<View>> open)
     {
         App = app;
         Title = title;

@@ -1,9 +1,9 @@
 using System.IO;
 using SkiaSharp;
-using Source2Viewer.UI.Text;
 using Svg.Skia;
+using ValveResourceFormat.UI.Text;
 
-namespace Source2Viewer.UI.Drawing;
+namespace ValveResourceFormat.UI.Drawing;
 
 /// <summary>Square images of an SVG file, which is parsed once at the first use. Lives as long as the process.</summary>
 /// <param name="openFile">Callback that opens the file.</param>

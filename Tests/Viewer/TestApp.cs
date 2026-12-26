@@ -2,16 +2,16 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Threading;
 using System.Threading.Tasks;
-using Source2Viewer.Drawing;
-using Source2Viewer.Files;
-using Source2Viewer.FileTypes;
-using Source2Viewer.Main;
-using Source2Viewer.Platform;
-using Source2Viewer.Shell;
-using Source2Viewer.UI.Base;
-using Source2Viewer.UI.Controls;
-using Source2Viewer.UI.Core;
 using ValvePak;
+using ValveResourceFormat.App.Drawing;
+using ValveResourceFormat.App.Files;
+using ValveResourceFormat.App.FileTypes;
+using ValveResourceFormat.App.Main;
+using ValveResourceFormat.App.Platform;
+using ValveResourceFormat.App.Shell;
+using ValveResourceFormat.UI.Base;
+using ValveResourceFormat.UI.Controls;
+using ValveResourceFormat.UI.Core;
 
 namespace Tests.Viewer
 {
@@ -23,7 +23,7 @@ namespace Tests.Viewer
 
         public PlatformWindow Window { get; } = new(1, 1);
 
-        public App App { get; }
+        public Application App { get; }
 
         public UiThread UiThread { get; }
 
@@ -36,7 +36,7 @@ namespace Tests.Viewer
         public TestApp(IPlatform platform, Size size, Func<VrfGuiContext, PackageEntry?, Task<IViewer>>? loadViewer = null)
         {
             Window.RequestFrame(size, 1);
-            App = new App(platform, loadViewer ?? ViewerFactory.CreateAndLoadAsync);
+            App = new Application(platform, loadViewer ?? ViewerFactory.CreateAndLoadAsync);
             App.Windows.Add(new AppWindow(App, Window));
             UiThread = new UiThread(App);
             Input = new TestInput(Window);

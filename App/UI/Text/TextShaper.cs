@@ -4,7 +4,7 @@ using System.Text;
 using HarfBuzzSharp;
 using Buffer = HarfBuzzSharp.Buffer;
 
-namespace Source2Viewer.UI.Text;
+namespace ValveResourceFormat.UI.Text;
 
 /// <summary>Turns text into glyphs with HarfBuzz. UI thread only.</summary>
 /// <param name="mainFont">Font for all characters that it has.</param>

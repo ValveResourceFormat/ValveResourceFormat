@@ -1,6 +1,6 @@
 using System.Threading;
 
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Keyboard focus of a <see cref="UiWindow"/>. Moves by a mouse press, by Tab, and by a request of a <see cref="Page"/>.</summary>
 /// <param name="ui">Builder of the window, with the controls of the last build.</param>

@@ -1,6 +1,6 @@
 using System.Drawing;
 
-namespace Source2Viewer.UI.Text;
+namespace ValveResourceFormat.UI.Text;
 
 /// <summary>Pixels of a rasterized glyph, icon or mark, with the top row first and no space between the rows.</summary>
 /// <param name="Bounds">Place of the pixels relative to the origin of the glyph on the baseline. Empty for a space.</param>

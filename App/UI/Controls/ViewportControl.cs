@@ -1,8 +1,8 @@
 using System.Runtime.CompilerServices;
-using Source2Viewer.UI.Core;
-using Source2Viewer.UI.Drawing;
+using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Drawing;
 
-namespace Source2Viewer.UI.Controls;
+namespace ValveResourceFormat.UI.Controls;
 
 /// <summary>Shows the picture of an <see cref="IViewport"/>.</summary>
 public static class ViewportControl

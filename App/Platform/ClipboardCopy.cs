@@ -1,4 +1,4 @@
-namespace Source2Viewer.Platform;
+namespace ValveResourceFormat.App.Platform;
 
 /// <summary>Text waiting to be copied to the clipboard. Main thread only.</summary>
 internal sealed class ClipboardCopy(string text)

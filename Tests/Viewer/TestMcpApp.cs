@@ -6,8 +6,8 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
-using Source2Viewer.Main;
-using Source2Viewer.Mcp;
+using ValveResourceFormat.App.Main;
+using ValveResourceFormat.App.Mcp;
 
 namespace Tests.Viewer
 {
@@ -17,7 +17,7 @@ namespace Tests.Viewer
         private readonly TestApp TestApp = new(new TestPlatform(), new Size(765, 464));
         private readonly HttpClient Client = new();
 
-        public App App => TestApp.App;
+        public Application App => TestApp.App;
 
         public int Port { get; }
 

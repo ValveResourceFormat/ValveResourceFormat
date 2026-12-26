@@ -1,10 +1,10 @@
 using System.Diagnostics;
 using System.Threading;
 using SkiaSharp;
-using Source2Viewer.Drawing;
-using Source2Viewer.Main;
+using ValveResourceFormat.App.Drawing;
+using ValveResourceFormat.App.Main;
 
-namespace Source2Viewer.Shell;
+namespace ValveResourceFormat.App.Shell;
 
 /// <summary>Thread that draws and presents all windows, one frame per wake-up.</summary>
 internal sealed class UiThread
@@ -18,7 +18,7 @@ internal sealed class UiThread
     /// <summary>Longest wait for the tabs and viewers when the app closes, because a slow load may not stop.</summary>
     private static readonly TimeSpan ClosingTimeout = TimeSpan.FromSeconds(2);
 
-    private readonly App App;
+    private readonly Application App;
     private readonly Thread Thread;
 
     /// <summary>Start time of the last frame.</summary>
@@ -36,7 +36,7 @@ internal sealed class UiThread
     /// <summary>Event at the end of each frame, on the UI thread. A handler may change the content for the next frame.</summary>
     public event Action? FrameEnded;
 
-    public UiThread(App app)
+    public UiThread(Application app)
     {
         App = app;
 #pragma warning disable RS0030 // The UI thread starts here

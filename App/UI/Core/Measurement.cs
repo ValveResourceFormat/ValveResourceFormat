@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Size of the content of a control in pixels.</summary>
 /// <param name="Width">Width that shows all of the content.</param>

@@ -6,12 +6,12 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SDL;
-using Source2Viewer.UI.Base;
-using Source2Viewer.UI.Core;
 using ValveResourceFormat.Renderer;
+using ValveResourceFormat.UI.Base;
+using ValveResourceFormat.UI.Core;
 using static SDL.SDL3;
 
-namespace Source2Viewer.Platform;
+namespace ValveResourceFormat.App.Platform;
 
 /// <summary>SDL event loop, windows, input, pointer, OpenGL contexts and message boxes, and the clipboard. Created, run and disposed by the main thread.</summary>
 internal abstract unsafe class SdlPlatform : IPlatform, IDisposable

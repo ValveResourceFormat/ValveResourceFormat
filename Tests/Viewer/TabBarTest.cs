@@ -2,10 +2,10 @@ using System.Drawing;
 using System.Linq;
 using System.Threading.Tasks;
 using SDL;
-using Source2Viewer.Main;
-using Source2Viewer.UI.Controls;
-using Source2Viewer.UI.Core;
-using Source2Viewer.UI.Drawing;
+using ValveResourceFormat.App.Main;
+using ValveResourceFormat.UI.Controls;
+using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Drawing;
 
 namespace Tests.Viewer
 {
@@ -17,7 +17,7 @@ namespace Tests.Viewer
         private readonly TestPlatform Platform = new();
         private readonly TestApp TestApp;
 
-        private App App => TestApp.App;
+        private Application App => TestApp.App;
 
         private TabList Tabs => App.ActiveTabs;
 

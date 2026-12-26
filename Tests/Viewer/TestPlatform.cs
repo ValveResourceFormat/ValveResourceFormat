@@ -2,8 +2,8 @@ using System.Collections.Concurrent;
 using System.Drawing;
 using System.Threading;
 using System.Threading.Tasks;
-using Source2Viewer.Platform;
-using Source2Viewer.UI.Core;
+using ValveResourceFormat.App.Platform;
+using ValveResourceFormat.UI.Core;
 
 namespace Tests.Viewer
 {

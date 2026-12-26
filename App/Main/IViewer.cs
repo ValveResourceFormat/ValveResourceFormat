@@ -1,4 +1,4 @@
-namespace Source2Viewer.Main;
+namespace ValveResourceFormat.App.Main;
 
 /// <summary>Loaded file of a <see cref="Tab"/>. Created and loaded on the thread pool.</summary>
 internal interface IViewer : IDisposable

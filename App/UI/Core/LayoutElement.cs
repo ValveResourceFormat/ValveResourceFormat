@@ -1,6 +1,6 @@
 using System.Drawing;
 
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Box in the <see cref="Layout"/>. Index 0 is the root, so a child or sibling index of 0 means none.</summary>
 internal struct LayoutElement

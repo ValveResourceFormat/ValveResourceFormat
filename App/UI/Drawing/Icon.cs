@@ -1,6 +1,6 @@
 using System.IO;
 
-namespace Source2Viewer.UI.Drawing;
+namespace ValveResourceFormat.UI.Drawing;
 
 /// <summary>Icon from an SVG file, rasterized at the size in pixels at which the icon shows.</summary>
 /// <param name="openFile">Callback that opens the file, called on any thread.</param>

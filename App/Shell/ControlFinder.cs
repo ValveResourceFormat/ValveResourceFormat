@@ -4,13 +4,13 @@ using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using Source2Viewer.Main;
-using Source2Viewer.UI.Core;
+using ValveResourceFormat.App.Main;
+using ValveResourceFormat.UI.Core;
 
-namespace Source2Viewer.Shell;
+namespace ValveResourceFormat.App.Shell;
 
 /// <summary>Finds and operates controls of the main window like a user, for tests and automation. Any thread can call this class.</summary>
-internal sealed class ControlFinder(App app, UiThread uiThread)
+internal sealed class ControlFinder(Application app, UiThread uiThread)
 {
     /// <summary>Name for <c>group</c> that finds the controls outside of all groups.</summary>
     private const string NoGroup = "none";

@@ -2,10 +2,10 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Source2Viewer.Files;
-using Source2Viewer.UI.Base;
 using ValvePak;
+using ValveResourceFormat.App.Files;
 using ValveResourceFormat.IO;
+using ValveResourceFormat.UI.Base;
 
 namespace Tests.Viewer
 {

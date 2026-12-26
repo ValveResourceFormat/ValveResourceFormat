@@ -1,6 +1,6 @@
 using System.Drawing;
 
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>State of a control at the time of <see cref="UiWindow.Describe"/>, for automation and screen readers.</summary>
 public sealed class ControlEntry

@@ -1,7 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
-namespace Source2Viewer.Configuration;
+namespace ValveResourceFormat.App.Configuration;
 
 /// <summary>State of the <c>--mcp</c> switch. Only debug builds contain the automation server.</summary>
 internal static class Automation

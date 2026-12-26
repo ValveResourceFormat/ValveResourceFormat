@@ -5,11 +5,11 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
-using Source2Viewer.Main;
-using Source2Viewer.Shell;
-using Source2Viewer.UI.Base;
+using ValveResourceFormat.App.Main;
+using ValveResourceFormat.App.Shell;
+using ValveResourceFormat.UI.Base;
 
-namespace Source2Viewer.Mcp;
+namespace ValveResourceFormat.App.Mcp;
 
 /// <summary>
 /// Opt-in automation endpoint, enabled with <c>--mcp</c>. It serves one loopback HTTP endpoint that
@@ -40,7 +40,7 @@ internal sealed class McpServer : IDisposable
     private readonly int Port;
     private readonly ConcurrentDictionary<string, CancellationTokenSource> Running = new();
 
-    public McpServer(App app, UiThread uiThread, int port)
+    public McpServer(Application app, UiThread uiThread, int port)
     {
         Tools = new McpTools(app, uiThread);
         Stopping = app.Stopping;

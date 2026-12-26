@@ -5,13 +5,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using OpenTK.Graphics.OpenGL;
-using Source2Viewer.Drawing;
-using Source2Viewer.Main;
-using Source2Viewer.UI.Base;
-using Source2Viewer.UI.Drawing;
+using ValveResourceFormat.App.Drawing;
+using ValveResourceFormat.App.Main;
 using ValveResourceFormat.CompiledShader;
 using ValveResourceFormat.IO;
 using ValveResourceFormat.Renderer;
+using ValveResourceFormat.UI.Base;
+using ValveResourceFormat.UI.Drawing;
 
 namespace Tests.Viewer
 {
@@ -500,7 +500,7 @@ namespace Tests.Viewer
         }
 
         /// <summary>Adds a viewer with a separate thread to the first window of the app.</summary>
-        private TestViewer AddViewer(App app, Action<int> drawn)
+        private TestViewer AddViewer(Application app, Action<int> drawn)
         {
             ViewerPictures? viewerPictures = null;
             Framebuffer? frame = null;

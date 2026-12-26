@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace Source2Viewer.UI.Text;
+namespace ValveResourceFormat.UI.Text;
 
 /// <summary>Finds places where a line may break: after spaces, dashes and slashes, and between Chinese and Japanese characters.</summary>
 internal static class LineBreaks

@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Text;
+namespace ValveResourceFormat.UI.Text;
 
 /// <summary>Text on one line with a caret, a selection and one step of undo.</summary>
 internal sealed class TextEditor

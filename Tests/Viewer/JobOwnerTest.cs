@@ -1,5 +1,5 @@
 using System.Threading.Tasks;
-using Source2Viewer.UI.Base;
+using ValveResourceFormat.UI.Base;
 
 namespace Tests.Viewer
 {

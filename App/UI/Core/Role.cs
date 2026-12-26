@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
 
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Kind of a control, for automation and screen readers.</summary>
 public enum Role

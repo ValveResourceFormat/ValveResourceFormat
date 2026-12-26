@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>
 /// State of the controls in one view, kept while the page is hidden or moved to another window.

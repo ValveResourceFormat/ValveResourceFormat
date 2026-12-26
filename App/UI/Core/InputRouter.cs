@@ -1,6 +1,6 @@
 using System.Drawing;
 
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>
 /// Passes each input of a <see cref="UiWindow"/> to a control, and detects clicks and hover.

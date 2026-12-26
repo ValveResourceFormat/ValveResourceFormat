@@ -1,7 +1,7 @@
 using System.Drawing;
 using System.Linq;
 using System.Threading.Tasks;
-using Source2Viewer.UI.Core;
+using ValveResourceFormat.UI.Core;
 
 namespace Tests.Viewer
 {

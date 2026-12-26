@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Choice of the user in a <c>ui.TabBar</c>.</summary>
 /// <param name="Selected">Tab that the user selected, or null. Can be the one that is selected already.</param>

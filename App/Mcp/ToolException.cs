@@ -1,5 +1,5 @@
 #if DEBUG
-namespace Source2Viewer.Mcp;
+namespace ValveResourceFormat.App.Mcp;
 
 /// <summary>A failure worded for the caller.</summary>
 #pragma warning disable CA1032 // Implement standard exception constructors

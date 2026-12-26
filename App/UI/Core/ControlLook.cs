@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Input state of a control for drawing.</summary>
 /// <param name="State">State that decides the colors.</param>

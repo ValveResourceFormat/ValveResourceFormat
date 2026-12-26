@@ -1,7 +1,7 @@
 using System.ComponentModel;
-using Source2Viewer.UI.Base;
+using ValveResourceFormat.UI.Base;
 
-namespace Source2Viewer.Main;
+namespace ValveResourceFormat.App.Main;
 
 /// <summary>Web pages that the app opens in the browser.</summary>
 internal static class Links
@@ -9,7 +9,7 @@ internal static class Links
     public const string DiscordUrl = "https://discord.gg/s9QQ7Wg7r4";
 
     /// <summary>Opens a complete <c>https</c> address in the background. Any other address and a failure are only logged.</summary>
-    public static void OpenUrl(App app, string url)
+    public static void OpenUrl(Application app, string url)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
         {

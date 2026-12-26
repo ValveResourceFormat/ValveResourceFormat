@@ -2,7 +2,7 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using SkiaSharp;
 
-namespace Source2Viewer.UI.Text;
+namespace ValveResourceFormat.UI.Text;
 
 /// <summary>Draws glyphs, icons and marks into memory with Skia. Can be used from any thread.</summary>
 internal static class GlyphRasterizer

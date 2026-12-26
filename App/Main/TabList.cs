@@ -1,9 +1,9 @@
-using Source2Viewer.UI.Base;
+using ValveResourceFormat.UI.Base;
 
-namespace Source2Viewer.Main;
+namespace ValveResourceFormat.App.Main;
 
 /// <summary>Tabs of one bar, and the selected one. UI thread only.</summary>
-internal sealed class TabList(App app)
+internal sealed class TabList(Application app)
 {
     private readonly List<Tab> Items = [];
 
@@ -77,7 +77,7 @@ internal sealed class TabList(App app)
     /// <summary>Removes a tab at once, and closes the file after the frame. A selected tab passes the selection to <see cref="Tab.OpenedFrom"/> or to the neighbour.</summary>
     public void Close(Tab tab)
     {
-        Log.Info(nameof(App), $"Closing {tab.Title}");
+        Log.Info(nameof(Application), $"Closing {tab.Title}");
 
         var index = Items.IndexOf(tab);
         Items.RemoveAt(index);

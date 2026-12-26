@@ -1,8 +1,8 @@
 using System.Drawing;
 using System.Threading;
-using Source2Viewer.UI.Core;
+using ValveResourceFormat.UI.Core;
 
-namespace Source2Viewer.UI.Drawing;
+namespace ValveResourceFormat.UI.Drawing;
 
 /// <summary>Colors and sizes of the UI. The two themes differ only in the colors.</summary>
 public sealed class Theme

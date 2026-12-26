@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Direction and wrapping of the children in an element.</summary>
 internal enum Arrangement

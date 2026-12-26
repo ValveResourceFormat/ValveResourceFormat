@@ -1,4 +1,4 @@
-namespace Source2Viewer.Configuration;
+namespace ValveResourceFormat.App.Configuration;
 
 /// <summary>The channel that application updates are offered from. The numbers are stored in the settings file.</summary>
 internal enum UpdateChannel

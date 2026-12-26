@@ -3,8 +3,8 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
-using Source2Viewer.UI.Core;
-using Source2Viewer.UI.Drawing;
+using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Drawing;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Dwm;
@@ -14,7 +14,7 @@ using Windows.Win32.System.Memory;
 using Windows.Win32.System.Ole;
 using Windows.Win32.UI.WindowsAndMessaging;
 
-namespace Source2Viewer.Platform;
+namespace ValveResourceFormat.App.Platform;
 
 /// <summary>Main window placement, clipboard, and waking and blocking of the main thread on Windows.</summary>
 [SupportedOSPlatform("windows10.0.19041")]

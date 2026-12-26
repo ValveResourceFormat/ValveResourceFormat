@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Scale of the display that a window is on. Control sizes are at 100% scale until <see cref="ToPixels"/>.</summary>
 /// <param name="Factor">Pixels per unit of a size, 1 for 100%.</param>

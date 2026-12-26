@@ -1,9 +1,9 @@
 #if DEBUG
-using Source2Viewer.UI.Controls;
-using Source2Viewer.UI.Core;
-using Source2Viewer.UI.Drawing;
+using ValveResourceFormat.UI.Controls;
+using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Drawing;
 
-namespace Source2Viewer.Shell;
+namespace ValveResourceFormat.App.Shell;
 
 /// <summary>All shared controls in all states, to look at in debug builds.</summary>
 internal static class Gallery

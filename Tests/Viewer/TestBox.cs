@@ -1,5 +1,5 @@
-using Source2Viewer.UI.Core;
-using Source2Viewer.UI.Drawing;
+using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Drawing;
 
 namespace Tests.Viewer
 {

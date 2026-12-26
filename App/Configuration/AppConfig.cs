@@ -1,6 +1,6 @@
 using ValveResourceFormat.Utils;
 
-namespace Source2Viewer.Configuration;
+namespace ValveResourceFormat.App.Configuration;
 
 /// <summary>
 /// All persisted settings, replaced as a whole and never changed.

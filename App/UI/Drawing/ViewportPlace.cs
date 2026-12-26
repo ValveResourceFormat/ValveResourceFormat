@@ -1,7 +1,7 @@
 using System.Drawing;
-using Source2Viewer.UI.Core;
+using ValveResourceFormat.UI.Core;
 
-namespace Source2Viewer.UI.Drawing;
+namespace ValveResourceFormat.UI.Drawing;
 
 /// <summary>Viewport shown in a window, even before the first picture.</summary>
 /// <param name="Viewport">Owner of the picture.</param>

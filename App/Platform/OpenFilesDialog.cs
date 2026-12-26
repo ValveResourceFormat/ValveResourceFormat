@@ -4,7 +4,7 @@ using System.Threading.Tasks;
 using SDL;
 using static SDL.SDL3;
 
-namespace Source2Viewer.Platform;
+namespace ValveResourceFormat.App.Platform;
 
 /// <summary>Native dialog to choose files, which SDL runs on a thread of its own.</summary>
 internal sealed unsafe class OpenFilesDialog

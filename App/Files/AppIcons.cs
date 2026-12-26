@@ -1,14 +1,14 @@
 using System.IO;
 using System.Threading;
-using Source2Viewer.UI.Drawing;
 using ValveResourceFormat.IO;
+using ValveResourceFormat.UI.Drawing;
 
-namespace Source2Viewer.Files;
+namespace ValveResourceFormat.App.Files;
 
 /// <summary>Icons of the app, from the SVG files inside of the executable.</summary>
 internal static class AppIcons
 {
-    private const string Folder = "Source2Viewer.Icons.";
+    private const string Folder = "ValveResourceFormat.App.Icons.";
     private const string AssetTypesFolder = Folder + "AssetTypes.";
     private const string LightSuffix = "_light.svg";
 

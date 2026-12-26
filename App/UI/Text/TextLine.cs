@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Text;
+namespace ValveResourceFormat.UI.Text;
 
 /// <summary>Line of a <see cref="ShapedText"/> at a certain width.</summary>
 /// <param name="FirstGlyph">Index of the first glyph.</param>

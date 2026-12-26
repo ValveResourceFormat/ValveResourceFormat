@@ -1,8 +1,8 @@
 using SkiaSharp;
-using Source2Viewer.UI.Base;
-using Source2Viewer.UI.Drawing;
+using ValveResourceFormat.UI.Base;
+using ValveResourceFormat.UI.Drawing;
 
-namespace Source2Viewer.UI.Text;
+namespace ValveResourceFormat.UI.Text;
 
 /// <summary>Fonts of the app, with caches of shaped texts, glyphs and icons for all windows. UI thread only, except for the constructor.</summary>
 public sealed class Fonts

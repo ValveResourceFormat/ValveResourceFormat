@@ -1,6 +1,6 @@
 using System.Linq;
 using System.Threading.Tasks;
-using Source2Viewer.Configuration;
+using ValveResourceFormat.App.Configuration;
 
 namespace Tests.Viewer
 {

@@ -1,6 +1,6 @@
 using System.Threading.Tasks;
-using Source2Viewer.Main;
-using Source2Viewer.UI.Core;
+using ValveResourceFormat.App.Main;
+using ValveResourceFormat.UI.Core;
 
 namespace Tests.Viewer
 {

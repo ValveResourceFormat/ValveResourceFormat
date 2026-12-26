@@ -1,9 +1,9 @@
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using Source2Viewer.Configuration;
-using Source2Viewer.UI.Base;
+using ValveResourceFormat.App.Configuration;
 using ValveResourceFormat.IO;
+using ValveResourceFormat.UI.Base;
 
 namespace Tests.Viewer
 {

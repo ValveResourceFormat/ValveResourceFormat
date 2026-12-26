@@ -1,9 +1,9 @@
 using System.Diagnostics;
 using System.Runtime.ExceptionServices;
-using Source2Viewer.Platform;
+using ValveResourceFormat.App.Platform;
 using ValveResourceFormat.ResourceTypes.ModelAnimation2;
 
-namespace Source2Viewer.Main;
+namespace ValveResourceFormat.App.Main;
 
 /// <summary>
 /// Shows failed <see cref="Debug.Assert(bool)"/> calls in the error box before

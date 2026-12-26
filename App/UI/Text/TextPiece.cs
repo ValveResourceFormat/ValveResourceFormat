@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Text;
+namespace ValveResourceFormat.UI.Text;
 
 /// <summary>Glyphs between two possible line breaks, such as a word and the following spaces.</summary>
 /// <param name="FirstGlyph">Index of the first glyph.</param>

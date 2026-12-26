@@ -1,13 +1,13 @@
 using System.Drawing;
 using System.Threading;
 using OpenTK.Graphics.OpenGL;
-using Source2Viewer.Platform;
-using Source2Viewer.UI.Base;
-using Source2Viewer.UI.Core;
+using ValveResourceFormat.App.Platform;
 using ValveResourceFormat.CompiledShader;
 using ValveResourceFormat.Renderer;
+using ValveResourceFormat.UI.Base;
+using ValveResourceFormat.UI.Core;
 
-namespace Source2Viewer.Drawing;
+namespace ValveResourceFormat.App.Drawing;
 
 /// <summary>
 /// Pictures that a viewer fills and the UI thread shows, without either thread blocking the other.

@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Open container, item or page, which is closed by disposing. Always write <c>using (ui.Row())</c> with braces.</summary>
 public readonly ref struct Scope

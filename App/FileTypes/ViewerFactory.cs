@@ -1,10 +1,10 @@
 using System.IO;
 using System.Threading.Tasks;
-using Source2Viewer.Files;
-using Source2Viewer.Main;
 using ValvePak;
+using ValveResourceFormat.App.Files;
+using ValveResourceFormat.App.Main;
 
-namespace Source2Viewer.FileTypes;
+namespace ValveResourceFormat.App.FileTypes;
 
 /// <summary>Creates the viewer for a file.</summary>
 internal static class ViewerFactory

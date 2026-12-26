@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Text;
+namespace ValveResourceFormat.UI.Text;
 
 /// <summary>Identity of a rasterized glyph, icon or mark.</summary>
 /// <param name="Source">Font of the glyph, or source of another image.</param>

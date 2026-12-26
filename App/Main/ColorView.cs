@@ -1,18 +1,18 @@
 #if DEBUG
 using System.Threading.Tasks;
-using Source2Viewer.Configuration;
-using Source2Viewer.Drawing;
-using Source2Viewer.Files;
-using Source2Viewer.UI.Base;
+using ValveResourceFormat.App.Configuration;
+using ValveResourceFormat.App.Drawing;
+using ValveResourceFormat.App.Files;
 using ValveResourceFormat.IO;
 using ValveResourceFormat.Renderer;
+using ValveResourceFormat.UI.Base;
 
-namespace Source2Viewer.Main;
+namespace ValveResourceFormat.App.Main;
 
 /// <summary>View with a <see cref="ColorViewer"/>, to the right of the other viewers in a window. UI thread only.</summary>
 internal sealed class ColorView
 {
-    private readonly App App;
+    private readonly Application App;
     private readonly AppWindow Window;
 
     public ColorViewer Viewer { get; }
@@ -20,7 +20,7 @@ internal sealed class ColorView
     /// <summary>Task that ends when the viewer and all pictures are freed.</summary>
     private readonly Task Ended;
 
-    private ColorView(App app, AppWindow window, float firstHue)
+    private ColorView(Application app, AppWindow window, float firstHue)
     {
         App = app;
         Window = window;
@@ -35,7 +35,7 @@ internal sealed class ColorView
     /// <param name="app">App that waits for the viewer when closing.</param>
     /// <param name="window">Window that shows the pictures.</param>
     /// <param name="firstHue">Hue of the first frame, from 0 to 1.</param>
-    public static ColorView Open(App app, AppWindow window, float firstHue = 0)
+    public static ColorView Open(Application app, AppWindow window, float firstHue = 0)
         => new(app, window, firstHue);
 
     private async Task ShowAsync(GameFileLoader fileLoader)

@@ -1,9 +1,9 @@
 using System.Drawing;
 using SDL;
-using Source2Viewer.UI.Core;
-using Source2Viewer.UI.Drawing;
+using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Drawing;
 
-namespace Source2Viewer.Platform;
+namespace ValveResourceFormat.App.Platform;
 
 /// <summary>Converts SDL events to the input of a window. Main thread only, because SDL frees the text of an event with the next event.</summary>
 internal static class SdlInput

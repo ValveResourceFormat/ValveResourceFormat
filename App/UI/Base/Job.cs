@@ -2,7 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Source2Viewer.UI.Base;
+namespace ValveResourceFormat.UI.Base;
 
 /// <summary>
 /// Background work, written as a UI thread method that awaits everything through the job.

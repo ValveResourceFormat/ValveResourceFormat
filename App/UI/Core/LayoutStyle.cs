@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Layout options of an element, with all sizes at 100% scale. The default is a column with the size of the content.</summary>
 internal readonly record struct LayoutStyle

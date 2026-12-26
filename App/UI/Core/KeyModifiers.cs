@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Modifier keys of an <see cref="InputEvent"/>.</summary>
 [Flags]

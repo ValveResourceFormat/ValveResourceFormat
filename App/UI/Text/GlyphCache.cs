@@ -1,7 +1,7 @@
 using System.Threading.Tasks;
-using Source2Viewer.UI.Base;
+using ValveResourceFormat.UI.Base;
 
-namespace Source2Viewer.UI.Text;
+namespace ValveResourceFormat.UI.Text;
 
 /// <summary>Rasterized glyphs and icons in two atlases. UI thread only.</summary>
 /// <param name="jobs">Owner of the background work.</param>

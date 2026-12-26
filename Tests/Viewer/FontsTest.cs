@@ -2,8 +2,8 @@ using System.Drawing;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
-using Source2Viewer.UI.Core;
-using Source2Viewer.UI.Text;
+using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Text;
 
 namespace Tests.Viewer
 {

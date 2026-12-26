@@ -1,6 +1,6 @@
 using System.Drawing;
 
-namespace Source2Viewer.UI.Text;
+namespace ValveResourceFormat.UI.Text;
 
 /// <summary>Pixels to copy into the texture of a <see cref="GlyphAtlas"/>.</summary>
 /// <param name="Place">Place in the texture.</param>

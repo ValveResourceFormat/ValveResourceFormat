@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>
 /// Control, item or page root that keeps state between builds.

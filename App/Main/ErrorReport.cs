@@ -1,14 +1,14 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
-using Source2Viewer.Configuration;
-using Source2Viewer.Platform;
-using Source2Viewer.UI.Base;
+using ValveResourceFormat.App.Configuration;
+using ValveResourceFormat.App.Platform;
 using ValveResourceFormat.Renderer;
 using ValveResourceFormat.ResourceTypes.ModelAnimation2;
+using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.Utils;
 
-namespace Source2Viewer.Main;
+namespace ValveResourceFormat.App.Main;
 
 /// <summary>
 /// Shared wording and box for showing an error to the user.

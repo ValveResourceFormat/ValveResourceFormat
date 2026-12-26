@@ -1,8 +1,8 @@
 using System.Drawing;
 using System.Runtime.InteropServices;
-using Source2Viewer.UI.Core;
+using ValveResourceFormat.UI.Core;
 
-namespace Source2Viewer.UI.Drawing;
+namespace ValveResourceFormat.UI.Drawing;
 
 /// <summary>Content of a window as plain data in drawing order. Can be drawn several times.</summary>
 public sealed class DrawList

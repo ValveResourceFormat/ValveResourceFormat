@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Action of <see cref="UiWindow.Act"/>, for automation and screen readers.</summary>
 public enum ControlAction

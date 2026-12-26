@@ -2,19 +2,19 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using Source2Viewer.Drawing;
-using Source2Viewer.Files;
-using Source2Viewer.Platform;
-using Source2Viewer.UI.Base;
-using Source2Viewer.UI.Text;
 using ValvePak;
+using ValveResourceFormat.App.Drawing;
+using ValveResourceFormat.App.Files;
+using ValveResourceFormat.App.Platform;
 using ValveResourceFormat.IO;
+using ValveResourceFormat.UI.Base;
+using ValveResourceFormat.UI.Text;
 
-namespace Source2Viewer.Main;
+namespace ValveResourceFormat.App.Main;
 
 /// <summary>State of the app, owned by the UI thread.</summary>
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Lives as long as the process")]
-internal sealed class App
+internal sealed class Application
 {
     // Code that awaits the first frame must not run in the middle of that frame
     private readonly TaskCompletionSource FirstFrameDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -65,7 +65,7 @@ internal sealed class App
 
     /// <param name="platform">Platform of the app.</param>
     /// <param name="loadViewer">Method that loads a file on the thread pool. The entry is null for a file on disk.</param>
-    public App(IPlatform platform, Func<VrfGuiContext, PackageEntry?, Task<IViewer>> loadViewer)
+    public Application(IPlatform platform, Func<VrfGuiContext, PackageEntry?, Task<IViewer>> loadViewer)
     {
         Platform = platform;
         LoadViewer = loadViewer;
@@ -85,7 +85,7 @@ internal sealed class App
 
             if (file == null)
             {
-                Log.Error(nameof(App), $"File '{path}' does not exist.");
+                Log.Error(nameof(Application), $"File '{path}' does not exist.");
                 continue;
             }
 
@@ -106,7 +106,7 @@ internal sealed class App
 
         if (PackageFileNames.TryGetArchiveChunkDirectoryFile(fileName, out var fixedPackage))
         {
-            Log.Warn(nameof(App), $"You opened \"{Path.GetFileName(fileName)}\" but there is \"{Path.GetFileName(fixedPackage)}\"");
+            Log.Warn(nameof(Application), $"You opened \"{Path.GetFileName(fileName)}\" but there is \"{Path.GetFileName(fixedPackage)}\"");
             fileName = fixedPackage;
         }
 
@@ -116,7 +116,7 @@ internal sealed class App
     /// <summary>Opens a file on disk in a new tab.</summary>
     private void OpenFile(string fileName)
     {
-        Log.Info(nameof(App), $"Opening {fileName}");
+        Log.Info(nameof(Application), $"Opening {fileName}");
         Open(new VrfGuiContext(fileName, null), entry: null, openedFrom: null);
     }
 

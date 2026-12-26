@@ -3,7 +3,7 @@
 using System.Drawing;
 using System.Runtime.InteropServices;
 
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>
 /// Computes the place of each control: all widths, then the heights at the final widths, then the positions.

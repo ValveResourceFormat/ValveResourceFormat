@@ -1,10 +1,10 @@
 using System.Drawing;
 using System.Threading;
 using System.Threading.Tasks;
-using Source2Viewer.UI.Core;
-using Source2Viewer.UI.Drawing;
+using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Drawing;
 
-namespace Source2Viewer.Platform;
+namespace ValveResourceFormat.App.Platform;
 
 /// <summary>Native window. The main thread writes the state, and the UI thread reads the state and draws.</summary>
 /// <param name="handle">Pointer to the SDL window.</param>

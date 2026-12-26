@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Text;
+namespace ValveResourceFormat.UI.Text;
 
 /// <summary>Source of images for the <see cref="GlyphCache"/>, such as a font or an icon.</summary>
 internal abstract class GlyphSource

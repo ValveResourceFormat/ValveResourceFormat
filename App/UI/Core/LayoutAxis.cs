@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Sizes and position of a <see cref="LayoutElement"/> on the horizontal or vertical axis, in pixels.</summary>
 internal struct LayoutAxis

@@ -1,8 +1,8 @@
 using System.Drawing;
-using Source2Viewer.UI.Drawing;
-using Source2Viewer.UI.Text;
+using ValveResourceFormat.UI.Drawing;
+using ValveResourceFormat.UI.Text;
 
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Handles the input of a window, and builds, lays out and paints the content, without a native window or GPU. UI thread only.</summary>
 public sealed class UiWindow

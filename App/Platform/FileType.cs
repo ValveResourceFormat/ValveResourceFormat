@@ -1,4 +1,4 @@
-namespace Source2Viewer.Platform;
+namespace ValveResourceFormat.App.Platform;
 
 /// <summary>Type of files that a file dialog can show.</summary>
 /// <param name="Name">Text in the list of types.</param>

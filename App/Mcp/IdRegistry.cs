@@ -2,7 +2,7 @@
 using System.Runtime.CompilerServices;
 using System.Threading;
 
-namespace Source2Viewer.Mcp;
+namespace ValveResourceFormat.App.Mcp;
 
 /// <summary>Numbers that name objects in the replies of the tools. A number is never given again, and keeps no object in memory.</summary>
 internal sealed class IdRegistry<T>

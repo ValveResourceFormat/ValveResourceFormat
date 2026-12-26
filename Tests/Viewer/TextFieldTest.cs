@@ -3,9 +3,9 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using SDL;
-using Source2Viewer.UI.Controls;
-using Source2Viewer.UI.Core;
-using Source2Viewer.UI.Drawing;
+using ValveResourceFormat.UI.Controls;
+using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Drawing;
 using static SDL.SDL_Keycode;
 using static SDL.SDL_Keymod;
 

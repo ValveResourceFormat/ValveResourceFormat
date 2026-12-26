@@ -1,6 +1,6 @@
 using System.Drawing;
 
-namespace Source2Viewer.UI.Text;
+namespace ValveResourceFormat.UI.Text;
 
 /// <summary>Entry of the <see cref="GlyphCache"/>.</summary>
 internal sealed class Glyph

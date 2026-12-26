@@ -1,10 +1,10 @@
 using System.Drawing;
 using System.Runtime.CompilerServices;
-using Source2Viewer.UI.Core;
-using Source2Viewer.UI.Drawing;
-using Source2Viewer.UI.Text;
+using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Drawing;
+using ValveResourceFormat.UI.Text;
 
-namespace Source2Viewer.UI.Controls;
+namespace ValveResourceFormat.UI.Controls;
 
 /// <summary>Field for a text on one line.</summary>
 public static class TextFieldControl

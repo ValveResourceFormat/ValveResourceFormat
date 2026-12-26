@@ -2,12 +2,12 @@
 using System.Diagnostics;
 using OpenTK.Graphics.OpenGL;
 using OpenTK.Mathematics;
-using Source2Viewer.Platform;
-using Source2Viewer.UI.Base;
+using ValveResourceFormat.App.Platform;
 using ValveResourceFormat.CompiledShader;
 using ValveResourceFormat.Renderer;
+using ValveResourceFormat.UI.Base;
 
-namespace Source2Viewer.Drawing;
+namespace ValveResourceFormat.App.Drawing;
 
 /// <summary>Test viewer that fills the view with a changing color.</summary>
 internal sealed class ColorViewer : GLThread

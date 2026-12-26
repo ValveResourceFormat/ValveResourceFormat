@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Width or height of an element, at 100% scale. The default is the size of the content, without limits.</summary>
 /// <param name="Grows">Whether the element grows into the free space of the container.</param>

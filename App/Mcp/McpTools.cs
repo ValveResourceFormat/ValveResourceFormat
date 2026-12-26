@@ -6,22 +6,22 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
-using Source2Viewer.Main;
-using Source2Viewer.Shell;
-using Source2Viewer.UI.Base;
+using ValveResourceFormat.App.Main;
+using ValveResourceFormat.App.Shell;
+using ValveResourceFormat.UI.Base;
 
-namespace Source2Viewer.Mcp;
+namespace ValveResourceFormat.App.Mcp;
 
 /// <summary>The tools exposed over <see cref="McpServer"/>, declared by <see cref="ToolAttribute"/>.</summary>
 internal sealed class McpTools : IDisposable
 {
-    private readonly App App;
+    private readonly Application App;
     private readonly Dictionary<string, Tool> Tools = [];
 
     // The state the tools drive is global, so calls run one at a time unless marked concurrent
     private readonly SemaphoreSlim CallLock = new(1, 1);
 
-    public McpTools(App app, UiThread uiThread)
+    public McpTools(Application app, UiThread uiThread)
     {
         App = app;
 

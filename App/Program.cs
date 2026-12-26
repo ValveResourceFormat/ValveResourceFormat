@@ -5,17 +5,17 @@ using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Threading.Tasks;
-using Source2Viewer.Configuration;
-using Source2Viewer.Files;
-using Source2Viewer.FileTypes;
-using Source2Viewer.Main;
-using Source2Viewer.Platform;
-using Source2Viewer.Shell;
-using Source2Viewer.UI.Base;
-using Source2Viewer.UI.Drawing;
+using ValveResourceFormat.App.Configuration;
+using ValveResourceFormat.App.Files;
+using ValveResourceFormat.App.FileTypes;
+using ValveResourceFormat.App.Main;
+using ValveResourceFormat.App.Platform;
+using ValveResourceFormat.App.Shell;
 using ValveResourceFormat.Renderer;
+using ValveResourceFormat.UI.Base;
+using ValveResourceFormat.UI.Drawing;
 
-namespace Source2Viewer;
+namespace ValveResourceFormat.App;
 
 internal static class Program
 {
@@ -58,7 +58,7 @@ internal static class Program
 
         var platformWindow = platform.CreateMainWindow(AppWindow.FormatTitle(null), new Size(765, 464), new Size(347, 380), Automation.IsEnabled);
 
-        var app = new App(platform, ViewerFactory.CreateAndLoadAsync);
+        var app = new Application(platform, ViewerFactory.CreateAndLoadAsync);
         var window = new AppWindow(app, platformWindow);
         window.BuildContent = new MainPage(app, window).Build;
         app.Windows.Add(window);
@@ -124,7 +124,7 @@ internal static class Program
 
 #if DEBUG
     /// <summary>Starts the server when <c>--mcp</c> was given. Requests are answered before the window shows.</summary>
-    private static void StartAutomationServer(App app, UiThread uiThread)
+    private static void StartAutomationServer(Application app, UiThread uiThread)
     {
         if (Automation.Port is not { } port)
         {

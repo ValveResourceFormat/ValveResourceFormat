@@ -1,10 +1,10 @@
 using System.IO;
 using System.Threading.Tasks;
-using Source2Viewer.Configuration;
-using Source2Viewer.Platform;
-using Source2Viewer.UI.Base;
+using ValveResourceFormat.App.Configuration;
+using ValveResourceFormat.App.Platform;
+using ValveResourceFormat.UI.Base;
 
-namespace Source2Viewer.Main;
+namespace ValveResourceFormat.App.Main;
 
 /// <summary>Native file dialogs over the main window, which remember the last folder.</summary>
 internal static class AppFileDialogs
@@ -14,7 +14,7 @@ internal static class AppFileDialogs
     /// <param name="job">Job that waits for the dialog.</param>
     /// <param name="types">Types to choose from, of which the first one is selected.</param>
     /// <returns>Full paths in the order of the dialog, or none after a cancel.</returns>
-    public static async Task<IReadOnlyList<string>> OpenFiles(App app, Job job, IReadOnlyList<FileType> types)
+    public static async Task<IReadOnlyList<string>> OpenFiles(Application app, Job job, IReadOnlyList<FileType> types)
     {
         var window = app.Windows[0];
         window.Content.IsBlocked = true;

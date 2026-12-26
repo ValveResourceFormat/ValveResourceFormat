@@ -1,8 +1,8 @@
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
-using Source2Viewer.Files;
-using Log = Source2Viewer.UI.Base.Log;
+using ValveResourceFormat.App.Files;
+using Log = ValveResourceFormat.UI.Base.Log;
 
 namespace Tests.Viewer
 {

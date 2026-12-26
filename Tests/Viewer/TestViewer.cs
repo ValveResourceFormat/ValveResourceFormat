@@ -1,8 +1,8 @@
 using System.Threading;
 using Microsoft.Extensions.Logging.Abstractions;
 using OpenTK.Graphics.OpenGL;
-using Source2Viewer.Drawing;
-using Source2Viewer.Platform;
+using ValveResourceFormat.App.Drawing;
+using ValveResourceFormat.App.Platform;
 using ValveResourceFormat.IO;
 using ValveResourceFormat.Renderer;
 

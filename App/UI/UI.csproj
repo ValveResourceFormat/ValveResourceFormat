@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <RootNamespace>Source2Viewer.UI</RootNamespace>
-    <AssemblyName>Source2Viewer.UI</AssemblyName>
+    <RootNamespace>ValveResourceFormat.UI</RootNamespace>
+    <AssemblyName>ValveResourceFormat.UI</AssemblyName>
     <IsAotCompatible Condition="'$(Configuration)' != 'Debug'">true</IsAotCompatible>
     <NoWarn>$(NoWarn);NU1901;NU1902;NU1903</NoWarn>
   </PropertyGroup>

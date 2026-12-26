@@ -1,6 +1,6 @@
 using System.Drawing;
 
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Input of the user for a window. A window handles all inputs in the order of arrival.</summary>
 public readonly record struct InputEvent

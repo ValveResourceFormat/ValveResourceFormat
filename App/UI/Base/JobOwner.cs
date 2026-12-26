@@ -3,7 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Source2Viewer.UI.Base;
+namespace ValveResourceFormat.UI.Base;
 
 /// <summary>
 /// Starts all background work of a part of the app, such as a tab.

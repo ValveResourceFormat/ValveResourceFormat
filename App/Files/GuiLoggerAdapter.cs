@@ -1,6 +1,6 @@
 using Microsoft.Extensions.Logging;
 
-namespace Source2Viewer.Files;
+namespace ValveResourceFormat.App.Files;
 
 internal sealed class GuiLoggerAdapter : ILogger
 {

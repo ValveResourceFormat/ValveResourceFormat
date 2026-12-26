@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Core;
+namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Result of <see cref="Control.Slide"/>, in pixels.</summary>
 /// <param name="Offset">Distance that the content moves to the left.</param>

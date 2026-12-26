@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace Source2Viewer.UI.Drawing;
+namespace ValveResourceFormat.UI.Drawing;
 
 /// <summary>
 /// Instance data of a rectangle, the only shape that the UI draws. All sizes are in pixels of the window.

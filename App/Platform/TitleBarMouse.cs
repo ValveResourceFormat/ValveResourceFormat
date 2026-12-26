@@ -1,12 +1,12 @@
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using Source2Viewer.UI.Core;
+using ValveResourceFormat.UI.Core;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.Input.KeyboardAndMouse;
 
-namespace Source2Viewer.Platform;
+namespace ValveResourceFormat.App.Platform;
 
 /// <summary>
 /// Handles the mouse on the buttons in the title bar, for which Windows sends messages of the window frame.

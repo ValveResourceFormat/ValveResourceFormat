@@ -1,9 +1,9 @@
 using System.Text;
 using System.Threading.Tasks;
 using SkiaSharp;
-using Source2Viewer.UI.Base;
+using ValveResourceFormat.UI.Base;
 
-namespace Source2Viewer.UI.Text;
+namespace ValveResourceFormat.UI.Text;
 
 /// <summary>Fonts of the system for characters that our own font lacks, looked up in the background.</summary>
 /// <param name="mainFont">Font that shows a box for a character that no font has.</param>

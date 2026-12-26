@@ -7,14 +7,14 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
-using Source2Viewer.Configuration;
-using Source2Viewer.Main;
-using Source2Viewer.UI.Base;
+using ValveResourceFormat.App.Configuration;
+using ValveResourceFormat.App.Main;
+using ValveResourceFormat.UI.Base;
 
-namespace Source2Viewer.Mcp;
+namespace ValveResourceFormat.App.Mcp;
 
 /// <summary>Tools for the application and its log.</summary>
-internal sealed class AppTools(App app)
+internal sealed class AppTools(Application app)
 {
     /// <summary>Number of the newest log lines that <see cref="GetLog"/> can return.</summary>
     private const int LogCapacity = 20_000;

@@ -1,8 +1,8 @@
 using System.IO;
-using Source2Viewer.UI.Base;
 using ValveResourceFormat.IO;
+using ValveResourceFormat.UI.Base;
 
-namespace Source2Viewer.Configuration;
+namespace ValveResourceFormat.App.Configuration;
 
 /// <summary>
 /// Manages application settings.

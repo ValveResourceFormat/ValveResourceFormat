@@ -1,15 +1,15 @@
 using System.Drawing;
-using Source2Viewer.Configuration;
-using Source2Viewer.Drawing;
-using Source2Viewer.Platform;
-using Source2Viewer.UI.Core;
+using ValveResourceFormat.App.Configuration;
+using ValveResourceFormat.App.Drawing;
+using ValveResourceFormat.App.Platform;
+using ValveResourceFormat.UI.Core;
 
-namespace Source2Viewer.Main;
+namespace ValveResourceFormat.App.Main;
 
 /// <summary>Window of the app, owned by the UI thread.</summary>
 internal sealed class AppWindow
 {
-    private readonly App App;
+    private readonly Application App;
 
     /// <summary>Inputs of the current frame, in a list that every frame uses again.</summary>
     private readonly List<InputEvent> Inputs = [];
@@ -41,7 +41,7 @@ internal sealed class AppWindow
 
     /// <param name="app">App that contains the window.</param>
     /// <param name="window">Native window, with the title of an empty window.</param>
-    public AppWindow(App app, PlatformWindow window)
+    public AppWindow(Application app, PlatformWindow window)
     {
         App = app;
         Title = FormatTitle(null);

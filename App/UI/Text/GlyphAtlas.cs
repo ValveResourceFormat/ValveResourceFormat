@@ -2,7 +2,7 @@ using System.Drawing;
 using System.Linq;
 using System.Runtime.InteropServices;
 
-namespace Source2Viewer.UI.Text;
+namespace ValveResourceFormat.UI.Text;
 
 /// <summary>Packs glyphs into a square texture, which the renderer creates and updates from <see cref="Uploads"/>.</summary>
 public sealed class GlyphAtlas

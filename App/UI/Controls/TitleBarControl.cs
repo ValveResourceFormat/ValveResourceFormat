@@ -1,9 +1,9 @@
 using System.Drawing;
 using System.Runtime.CompilerServices;
-using Source2Viewer.UI.Core;
-using Source2Viewer.UI.Drawing;
+using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Drawing;
 
-namespace Source2Viewer.UI.Controls;
+namespace ValveResourceFormat.UI.Controls;
 
 /// <summary>Title bar that the app draws, with the logo at the left end.</summary>
 public static class TitleBarControl

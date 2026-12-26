@@ -1,8 +1,8 @@
 using System.Drawing;
-using Source2Viewer.UI.Core;
-using Source2Viewer.UI.Text;
+using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Text;
 
-namespace Source2Viewer.UI.Drawing;
+namespace ValveResourceFormat.UI.Drawing;
 
 /// <summary>Drawing functions for controls. Places and font sizes are in pixels of the window, and all other sizes at 100% scale.</summary>
 internal sealed class Painter(DrawList drawList, Fonts fonts)

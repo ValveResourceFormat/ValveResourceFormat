@@ -1,8 +1,8 @@
 using System.Threading;
 using System.Threading.Tasks;
-using Source2Viewer.UI.Base;
+using ValveResourceFormat.UI.Base;
 
-namespace Source2Viewer.Platform;
+namespace ValveResourceFormat.App.Platform;
 
 /// <summary>Copies text on the main thread, and retries while another program holds the clipboard.</summary>
 /// <param name="mainQueue">Queue of the main thread.</param>

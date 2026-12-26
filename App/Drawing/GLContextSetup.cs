@@ -1,10 +1,10 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using OpenTK.Graphics.OpenGL;
-using Source2Viewer.UI.Base;
 using ValveResourceFormat.Renderer;
+using ValveResourceFormat.UI.Base;
 
-namespace Source2Viewer.Drawing;
+namespace ValveResourceFormat.App.Drawing;
 
 /// <summary>Debug message logging and default render state of an OpenGL context.</summary>
 internal static class GLContextSetup

@@ -1,11 +1,11 @@
 #if DEBUG
 using System.Threading.Tasks;
-using Source2Viewer.Files;
-using Source2Viewer.Main;
-using Source2Viewer.UI.Controls;
-using Source2Viewer.UI.Core;
+using ValveResourceFormat.App.Files;
+using ValveResourceFormat.App.Main;
+using ValveResourceFormat.UI.Controls;
+using ValveResourceFormat.UI.Core;
 
-namespace Source2Viewer.Shell;
+namespace ValveResourceFormat.App.Shell;
 
 /// <summary>Tab with the <see cref="Gallery"/>, and all viewers of the main window beside it.</summary>
 internal sealed class GalleryView : View
@@ -34,7 +34,7 @@ internal sealed class GalleryView : View
         return args.Length < count;
     }
 
-    public static void Open(App app)
+    public static void Open(Application app)
         => app.ActiveTabs.Add(new Tab(app, "Gallery", "Gallery", AppIcons.ForExtension(""), static (tab, _) => Task.FromResult<View>(new GalleryView(tab))));
 
     public override void Build(Ui ui)

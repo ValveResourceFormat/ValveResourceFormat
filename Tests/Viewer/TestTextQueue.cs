@@ -1,13 +1,13 @@
 using System.Diagnostics;
 using System.Drawing;
 using System.Threading;
-using Source2Viewer.UI.Base;
-using Source2Viewer.UI.Core;
-using Source2Viewer.UI.Text;
+using ValveResourceFormat.UI.Base;
+using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Text;
 
 namespace Tests.Viewer
 {
-    /// <summary>Makes the calling thread a UI thread, on which <see cref="Source2Viewer.UI.Text.Fonts"/> can start background work.</summary>
+    /// <summary>Makes the calling thread a UI thread, on which <see cref="ValveResourceFormat.UI.Text.Fonts"/> can start background work.</summary>
     internal sealed class TestTextQueue : IDisposable
     {
         /// <summary>Time after which the background work counts as stuck.</summary>

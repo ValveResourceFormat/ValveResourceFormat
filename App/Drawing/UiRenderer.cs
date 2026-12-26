@@ -2,18 +2,17 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using OpenTK.Graphics.OpenGL;
 using SkiaSharp;
-using Source2Viewer.Files;
-using Source2Viewer.Platform;
-using Source2Viewer.UI.Drawing;
-using Source2Viewer.UI.Text;
-using ValveResourceFormat;
+using ValveResourceFormat.App.Files;
+using ValveResourceFormat.App.Platform;
 using ValveResourceFormat.CompiledShader;
 using ValveResourceFormat.IO;
 using ValveResourceFormat.Renderer;
 using ValveResourceFormat.Renderer.Buffers;
 using ValveResourceFormat.Renderer.Shaders;
+using ValveResourceFormat.UI.Drawing;
+using ValveResourceFormat.UI.Text;
 
-namespace Source2Viewer.Drawing;
+namespace ValveResourceFormat.App.Drawing;
 
 /// <summary>Draws all windows with one OpenGL context. UI thread only.</summary>
 internal sealed class UiRenderer : IDisposable

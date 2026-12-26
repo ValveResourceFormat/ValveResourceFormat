@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Drawing;
+namespace ValveResourceFormat.UI.Drawing;
 
 /// <summary>Texture of a <see cref="DrawRect"/>. The shader uses the same values.</summary>
 public enum TextureKind : uint

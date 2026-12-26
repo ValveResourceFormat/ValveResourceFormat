@@ -1,4 +1,4 @@
-namespace Source2Viewer.UI.Text;
+namespace ValveResourceFormat.UI.Text;
 
 /// <summary>Glyph of a <see cref="ShapedText"/>. All distances are in em from the left end of the baseline.</summary>
 /// <param name="Font">Font of the glyph, or null while the fallback font is looked up.</param>

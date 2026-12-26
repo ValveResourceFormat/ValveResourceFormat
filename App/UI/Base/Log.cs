@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Threading;
 
-namespace Source2Viewer.UI.Base;
+namespace ValveResourceFormat.UI.Base;
 
 /// <summary>All lines logged since the app started. Can be used from any thread.</summary>
 public static class Log

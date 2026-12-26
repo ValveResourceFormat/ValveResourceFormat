@@ -1,9 +1,9 @@
 #if DEBUG
 using System.Drawing;
 using System.Threading.Tasks;
-using Source2Viewer.Shell;
-using Source2Viewer.UI.Core;
-using Source2Viewer.UI.Text;
+using ValveResourceFormat.App.Shell;
+using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Text;
 
 namespace Tests.Viewer
 {

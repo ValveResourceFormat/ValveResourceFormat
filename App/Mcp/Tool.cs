@@ -9,7 +9,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Schema;
 using System.Threading;
 
-namespace Source2Viewer.Mcp;
+namespace ValveResourceFormat.App.Mcp;
 
 /// <summary>MCP tool that wraps a method with a <see cref="ToolAttribute"/>.</summary>
 internal sealed class Tool
