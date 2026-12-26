@@ -70,6 +70,7 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
         var hwnd = (HWND)GetSystemHandle(window);
 
         MainWindowProcedure.Attach(window, hwnd, minimumSize);
+        SetFrameTheme(hwnd);
 
         if (isAutomated)
         {
@@ -111,6 +112,13 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
 
         PInvoke.SetWindowPos(hwnd, HWND.HWND_BOTTOM, workArea.left, workArea.top, workArea.Width, workArea.Height, SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
         ShowWindowsWithoutFocus();
+    }
+
+    /// <summary>Makes Windows draw the frame of the window in <see cref="Theme.Current"/>.</summary>
+    internal static void SetFrameTheme(HWND hwnd)
+    {
+        BOOL isDark = Theme.Current == Theme.Dark;
+        PInvoke.DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE.DWMWA_USE_IMMERSIVE_DARK_MODE, &isDark, (uint)sizeof(BOOL));
     }
 
     /// <summary>Colors the border of the window. Only Windows 11 draws the color.</summary>

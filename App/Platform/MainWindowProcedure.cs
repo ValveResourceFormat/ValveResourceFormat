@@ -132,6 +132,11 @@ internal static unsafe class MainWindowProcedure
                 SdlPlatform.UpdateRefreshInterval(Window!);
                 break;
 
+            // SDL gives the frame the theme of Windows again
+            case PInvoke.WM_SETTINGCHANGE:
+                WindowsPlatform.SetFrameTheme(hwnd);
+                break;
+
             case PInvoke.WM_WINDOWPOSCHANGED:
                 SdlPlatform.UpdateRefreshInterval(Window!);
                 OnWindowPosChanged(hwnd, ((WINDOWPOS*)lParam.Value)->flags);

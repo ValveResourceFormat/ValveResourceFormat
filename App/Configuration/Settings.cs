@@ -3,11 +3,77 @@ using Source2Viewer.UI.Base;
 
 namespace Source2Viewer.Configuration;
 
-/// <summary>Settings folder override that keeps tests and automation away from the files of the user.</summary>
+/// <summary>
+/// Manages application settings.
+/// </summary>
 internal static class Settings
 {
-    /// <summary>Value of S2V_SETTINGS_FOLDER, or null to use the settings of the user.</summary>
+    private const int SettingsFileCurrentVersion = 18;
+
+    /// <summary>
+    /// Value of S2V_SETTINGS_FOLDER, or null to use the settings of the user.
+    /// The variable keeps tests and automation away from the files of the user.
+    /// </summary>
     public static readonly string? FolderOverride = Environment.GetEnvironmentVariable("S2V_SETTINGS_FOLDER");
+
+    /// <summary>Folder of the settings file and other persistent application data.</summary>
+    public static string SettingsFolder { get; } = FolderOverride ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Source2Viewer");
+
+    /// <summary>Active settings, read from any thread.</summary>
+    public static AppConfig Config { get; private set; } = new();
+
+    /// <summary>
+    /// Creates the settings folder, and reads <see cref="Config"/> from the settings file.
+    /// All settings keep their defaults when there is no file, or when reading fails.
+    /// </summary>
+    public static void Load()
+    {
+        Directory.CreateDirectory(SettingsFolder);
+
+        var config = ReadFile(Path.Combine(SettingsFolder, "settings.vdf")) ?? new AppConfig();
+        var fileVersion = config._VERSION_DO_NOT_MODIFY;
+
+        if (fileVersion is not (<= 0 or SettingsFileCurrentVersion))
+        {
+            Log.Info(nameof(Settings), $"Settings version changed: {fileVersion} -> {SettingsFileCurrentVersion}");
+        }
+
+        Config = config with { _VERSION_DO_NOT_MODIFY = SettingsFileCurrentVersion };
+    }
+
+    /// <summary>Reads the settings file, and logs any error.</summary>
+    /// <returns>The settings with the version of the file, or null without a valid file.</returns>
+    private static AppConfig? ReadFile(string path)
+    {
+        string text;
+
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            text = reader.ReadToEnd();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.Error(nameof(Settings), $"Failed to read '{path}', settings will not be saved.{Environment.NewLine}{e}");
+            return null;
+        }
+
+        try
+        {
+            return SettingsFile.Read(text);
+        }
+        catch (Exception e)
+        {
+            Log.Error(nameof(Settings), $"Failed to parse '{path}', is it corrupted?{Environment.NewLine}{e}");
+            return null;
+        }
+    }
 
     /// <summary>
     /// Tells the caller to skip a change outside of the settings folder while S2V_SETTINGS_FOLDER is set.

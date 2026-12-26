@@ -43,8 +43,10 @@ internal static class Program
 
         Automation.TakeSwitch(ref args);
 
+        Settings.Load();
+
         WindowsPlatform.StartVideo();
-        Theme.Current = WindowsPlatform.IsSystemDark() ? Theme.Dark : Theme.Light;
+        Theme.Current = GetTheme();
 
         if (!platform.TryCreateSharedContext(out var error))
         {
@@ -86,6 +88,14 @@ internal static class Program
 #pragma warning restore RS0030
 #endif
     }
+
+    /// <summary>Gets the theme from the settings, where an unknown number counts as <see cref="AppTheme.System"/>.</summary>
+    private static Theme GetTheme() => (AppTheme)Settings.Config.Theme switch
+    {
+        AppTheme.Light => Theme.Light,
+        AppTheme.Dark => Theme.Dark,
+        _ => WindowsPlatform.IsSystemDark() ? Theme.Dark : Theme.Light,
+    };
 
     /// <summary>Shows the error and ends the process, because the UI needs OpenGL too.</summary>
     [DoesNotReturn]

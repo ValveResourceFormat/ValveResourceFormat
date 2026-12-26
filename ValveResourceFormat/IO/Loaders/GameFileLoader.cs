@@ -75,7 +75,7 @@ namespace ValveResourceFormat.IO
         private readonly string? CurrentFileName;
 
         // File name the gameinfo of the current file is searched from. For a source file it is the compiled side.
-        private readonly string? GameSearchFileName;
+        private string? GameSearchFileName;
         private readonly ILogger Logger;
         private string? PreferredAddonFolderOnDisk;
         private string? WorkshopContentFolder;
@@ -96,22 +96,38 @@ namespace ValveResourceFormat.IO
         /// <param name="currentPackage">The current package to search for files in.</param>
         /// <param name="currentFileName">The path on disk to the current file that is being opened.</param>
         /// <param name="logger">Logger for the search paths that get mounted and the files that fail to load.</param>
+        /// <param name="mountGame">Whether to call <see cref="MountGame"/>, which reads files and can take a while.</param>
         /// <remarks>
         /// fileName is needed when used by GUI when package has not yet been resolved.
         /// </remarks>
-        public GameFileLoader(Package? currentPackage, string? currentFileName, ILogger? logger = null)
+        public GameFileLoader(Package? currentPackage, string? currentFileName, ILogger? logger = null, bool mountGame = true)
         {
             CurrentPackage = currentPackage;
             CurrentFileName = currentFileName;
-            GameSearchFileName = GetGamePathForContentFile(currentFileName);
             Logger = logger ?? NullLogger.Instance;
 
-            // Find gameinfo.gi by walking up from the current file, preload vpks and add folders to search paths
-            if (CurrentFileName != null)
+            if (mountGame)
             {
-                FindAndLoadSearchPaths();
-                FindAndLoadOfficialGameAddonPackage();
+                MountGame();
             }
+        }
+
+        /// <summary>
+        /// Finds the game of the current file, and adds the packages and folders of the game to the search paths.
+        /// Call once, before any file is searched, when the constructor got <c>mountGame: false</c>.
+        /// </summary>
+        public void MountGame()
+        {
+            if (CurrentFileName == null)
+            {
+                return;
+            }
+
+            GameSearchFileName = GetGamePathForContentFile(CurrentFileName);
+
+            // Find gameinfo.gi by walking up from the current file, preload vpks and add folders to search paths
+            FindAndLoadSearchPaths();
+            FindAndLoadOfficialGameAddonPackage();
 
 #if DEBUG_FILE_LOAD
             Logger.LogDebug("Current VPKs to search in order:");
