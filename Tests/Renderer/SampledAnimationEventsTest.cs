@@ -103,7 +103,7 @@ namespace Tests.Renderer
             var player = new AnimationPlayer(skeleton, [], new Matrix4x4[skeleton.Bones.Length], pose);
             var fired = new List<Event>();
 
-            player.ClipEventFired += fired.Add;
+            player.ClipEventFired += (_, clipEvent) => fired.Add(clipEvent);
             player.SetAnimation(animation, blendTime: 0f, looping: true);
 
             player.Update(0.1f, Matrix4x4.Identity);

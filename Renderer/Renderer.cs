@@ -369,6 +369,13 @@ public class Renderer : ISceneHost
     private SceneViewState? fogShadowState;
     private readonly Frustum fogShadowFrustum = new();
 
+    private UniformBuffer<SeasonalSnowConstants>? seasonalSnowBuffer;
+    private SeasonalSnow? seasonalSnow;
+    private bool? hasSeasonalSnow;
+    private SceneViewState? snowOcclusionState;
+    private readonly Frustum snowOcclusionFrustum = new();
+    private int? snowOcclusionNodeCount;
+
     private readonly Dictionary<DepthOnlyBucket, List<MeshBatchRenderer.Request>> shadowCasterDraws = SceneViewState.CreateDepthOnlyBuckets();
 
     private readonly WorldFogInfo skyFog = new();
@@ -381,6 +388,9 @@ public class Renderer : ISceneHost
 
     /// <summary>Gets the rendering toggles for all scenes. Each scene reads a copy that is refreshed once per frame in <see cref="Update"/>.</summary>
     public ref RenderSettings Settings => ref settings;
+
+    /// <summary>Gets whether the game has the seasonal snow that <see cref="RenderSettings.SeasonalSnow"/> draws.</summary>
+    public bool HasSeasonalSnow => hasSeasonalSnow ??= RendererContext.FileLoader.LoadFileCompiled(SeasonalSnow.MaterialName) != null;
 
     /// <summary>
     /// Width and height in texels of the shadow depth buffers.
@@ -899,6 +909,7 @@ public class Renderer : ISceneHost
     public void Initialize()
     {
         ViewBuffer = new UniformBuffer<ViewConstants>(ReservedBufferSlots.View);
+        seasonalSnowBuffer = new UniformBuffer<SeasonalSnowConstants>(ReservedBufferSlots.SeasonalSnow);
         Skybox2D = BaseBackground = new SceneBackground(Scene);
 
         ShadowDepthBuffer = Framebuffer.Prepare(nameof(ShadowDepthBuffer), ShadowTextureSize, ShadowTextureSize, 0, null, ImageFormat.D16);
@@ -1430,6 +1441,10 @@ public class Renderer : ISceneHost
         fogShadowState?.Delete();
         fogShadowState = null;
 
+        snowOcclusionState?.Delete();
+        snowOcclusionState = null;
+        snowOcclusionNodeCount = null;
+
         foreach (var states in allViewStates)
         {
             foreach (var state in states.Values)
@@ -1507,6 +1522,7 @@ public class Renderer : ISceneHost
         RenderSceneShadows(renderContext);
         RenderBarnLightShadows(renderContext);
         RenderFogLightShadows(renderContext);
+        RenderSnowOcclusion(renderContext);
 
         RenderScenesWithView(renderContext);
     }
@@ -1587,6 +1603,12 @@ public class Renderer : ISceneHost
 
             var withScreenSpaceAo = isMaterialPass && Settings.EnableScreenSpaceAo;
             RenderOpaqueLayer(mainView, ref renderContext, isMaterialPass ? depthOnlyShader : null, withScreenSpaceAo);
+
+            if (isStandardPass && !isWireframe && Settings.SeasonalSnow && seasonalSnow != null)
+            {
+                DrawThrough(mainView, mainState, ref renderContext);
+                seasonalSnow.RenderSnowfall(mainView.Camera, RendererContext.MeshBufferCache.EmptyVAO);
+            }
         }
 
         var skyOccluders = isMaterialPass && !isWireframe && renderContext.Framebuffer.DepthFormat == ImageFormat.D32FS8;
@@ -1994,6 +2016,79 @@ public class Renderer : ISceneHost
             // The draw overwrote the maps kept in the atlas
             volumetricFog.InvalidateShadows();
         }
+    }
+
+    /// <summary>
+    /// Renders the scene seen from straight above into the occlusion map of the seasonal snow, whenever the snow is
+    /// turned on or the static geometry changes.
+    /// </summary>
+    private void RenderSnowOcclusion(Scene.RenderContext renderContext)
+    {
+        Debug.Assert(ViewBuffer != null && seasonalSnowBuffer != null);
+
+        if (!Settings.SeasonalSnow || !HasSeasonalSnow)
+        {
+            if (seasonalSnow != null && snowOcclusionNodeCount != null)
+            {
+                seasonalSnowBuffer.Data = seasonalSnow.GetConstants(enabled: false);
+                snowOcclusionNodeCount = null;
+            }
+
+            return;
+        }
+
+        if (seasonalSnow == null)
+        {
+            seasonalSnow = SeasonalSnow.Load(Scene);
+            Debug.Assert(seasonalSnow != null);
+
+            Textures.AddRange(seasonalSnow.Textures);
+        }
+
+        if (snowOcclusionNodeCount == Scene.StaticSet.Count)
+        {
+            return;
+        }
+
+        var bounds = Scene.StaticSet.GetBounds();
+
+        if (bounds.Size.MaxComponent() <= 0f)
+        {
+            return;
+        }
+
+        snowOcclusionNodeCount = Scene.StaticSet.Count;
+        seasonalSnow.FitOcclusion(bounds);
+
+        using var _ = new GLDebugGroup("Seasonal Snow Occlusion");
+
+        if (snowOcclusionState == null)
+        {
+            snowOcclusionState = new SceneViewState(Scene, shadowCasters: true) { SnowOcclusion = true };
+            Scene.VisibilityBoxes.BuildView(snowOcclusionState.VisibilityBoxes, null);
+        }
+
+        using var occlusionState = GraphicsContext.RenderState.Scope(multisampleEnable: false, slopeScaledDepthBias: -2f, cullMode: RsCullMode.None);
+        using var occlusionDepth = GraphicsContext.RenderState.ScopeDynamic(DepthRange.Full);
+
+        var occlusionBuffer = seasonalSnow.OcclusionBuffer;
+        GraphicsContext.RenderState.SetViewport(0, 0, occlusionBuffer.Width, occlusionBuffer.Height);
+        occlusionBuffer.Bind(FramebufferTarget.Framebuffer);
+        GL.Clear(ClearBufferMask.DepthBufferBit);
+
+        renderContext.Scene = Scene;
+        Scene.BindDrawBuffers();
+
+        snowOcclusionFrustum.Update(seasonalSnow.WorldToOcclusionClip);
+        snowOcclusionState.CollectShadowCasters(snowOcclusionFrustum, includeStatic: true, snowOcclusionState.VisibilityBoxes, Vector3.Zero,
+            cullAggregatesOnGpu: false, renderContext.Camera);
+
+        ViewBuffer.Data.WorldToProjection = seasonalSnow.WorldToOcclusionClip;
+        ViewBuffer.Update();
+
+        snowOcclusionState.RenderShadowCasters(renderContext, depthOnlyShader, shadowCasterDraws);
+
+        seasonalSnowBuffer.Data = seasonalSnow.GetConstants(enabled: true);
     }
 
     private void UpdateMorphAtlas()
@@ -2523,6 +2618,7 @@ public class Renderer : ISceneHost
     public void Dispose()
     {
         ViewBuffer?.Delete();
+        seasonalSnowBuffer?.Delete();
 
         DeleteViewStates();
         DeleteSkyOverrides();
@@ -2542,6 +2638,7 @@ public class Renderer : ISceneHost
         ShadowDepthBuffer?.Delete();
         BarnLightShadowBuffer?.Delete();
         FogShadowBuffer?.Delete();
+        seasonalSnow?.Delete();
         Postprocess.Delete();
         WaterEffectsBuffer?.Delete();
         EffectsBloomBuffer?.Delete();

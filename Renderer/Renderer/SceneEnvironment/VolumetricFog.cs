@@ -153,7 +153,7 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
         private const float ClipmapDrawDistanceInCells = 649.6f;
         private const float ClipmapOuterCellScale = 5.2f;
 
-        // Fills the scene when its controller has no volume entities
+        // Fills the scene when its controller has 8 bit light storage and no volume entities
         private static readonly FogVolume[] DefaultVolumes = [new FogVolume(Matrix4x4.Identity, new Vector3(-50000f), new Vector3(50000f), 1f, 0.125f, 0, 0f, 0f, -1f, null, false)];
 
         private readonly List<FogVolume> volumes = [];
@@ -284,7 +284,7 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
 
         /// <summary>
         /// Gets or sets how many <c>env_volumetric_fog_volume</c> entities the scene has, including disabled ones.
-        /// A scene with none gets a default volume.
+        /// A scene with none gets a default volume with 8 bit light storage, and no fog otherwise.
         /// </summary>
         public int VolumeEntityCount { get; set; }
 
@@ -685,7 +685,7 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
             volumeGridSize = new Vector3(sizeX, sizeY, sizeZ);
         }
 
-        private bool CanRender => HasController && (volumes.Count > 0 || VolumeEntityCount == 0);
+        private bool CanRender => HasController && (volumes.Count > 0 || (VolumeEntityCount == 0 && lightStorageIs8Bit));
 
         /// <summary>Gets whether the fog has lights with shadow maps of their own, which need the fog shadow atlas.</summary>
         public bool UsesShadowAtlas => CanRender && lightStorageIs8Bit;

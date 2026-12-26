@@ -25,6 +25,8 @@ public enum ReservedBufferSlots
     ParticleTextureLayers = 6,
     /// <summary>Packed material properties.</summary>
     Globals = 7,
+    /// <summary>Seasonal snow constants UBO slot.</summary>
+    SeasonalSnow = 8,
 
     // ssbo: fixed slots stay bound across draws. Others bind a BufferSlotN just before their dispatch
     // or draw, so different passes can share a number.

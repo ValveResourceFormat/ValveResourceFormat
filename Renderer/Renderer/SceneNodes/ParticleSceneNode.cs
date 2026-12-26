@@ -273,10 +273,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
 
                     var attachmentPoint = entry.GetStringProperty("attachment_point") ?? string.Empty;
                     var attachmentTypeName = entry.GetStringProperty("attachment_type");
-                    // The keyvalue name is the enum member without the PATTACH_ prefix (e.g. point_follow).
-                    var attachmentType = Enum.TryParse<ParticleAttachment>("PATTACH_" + attachmentTypeName, ignoreCase: true, out var parsedType)
-                        ? parsedType
-                        : ParticleAttachment.PATTACH_INVALID;
+                    var attachmentType = ParseAttachmentType(attachmentTypeName) ?? ParticleAttachment.PATTACH_INVALID;
                     var offset = ReadDriverVector(entry, "attachment_offset");
 
                     if (attachmentType == ParticleAttachment.PATTACH_INVALID)
@@ -302,6 +299,127 @@ namespace ValveResourceFormat.Renderer.SceneNodes
 
             return nodes;
         }
+
+        /// <summary>
+        /// Creates an effect that an animation event of a model starts. The control points are placed by the
+        /// drivers of the named control point configuration, every entity they name resolving to the model,
+        /// or else by the event's own attachments. Control points of a follow type track the model unless
+        /// <paramref name="detached"/>.
+        /// </summary>
+        /// <param name="modelNode">The model that fired the event.</param>
+        /// <param name="particleName">The effect to create.</param>
+        /// <param name="configurationName">The control point configuration of the effect, or <see langword="null"/> to use the attachments.</param>
+        /// <param name="attachments">The attachment type and point of each control point, used without a configuration.</param>
+        /// <param name="detached">Whether the effect is placed once and then left where it is.</param>
+        /// <returns>The node, which the caller adds to the scene, or <see langword="null"/> when the effect does not load.</returns>
+        internal static ParticleSceneNode? CreateForModelEvent(ModelSceneNode modelNode, string particleName, string? configurationName,
+            (ParticleAttachment Type, string Point)[] attachments, bool detached)
+        {
+            var scene = modelNode.Scene;
+
+            if (scene.RendererContext.FileLoader.LoadFileCompiled(particleName)?.DataBlock is not ParticleSystem particleSystem)
+            {
+                return null;
+            }
+
+            var drivers = new List<(int ControlPoint, ParticleAttachment Type, string Point, Matrix4x4 Offset)>();
+
+            if (configurationName != null)
+            {
+                KVObject? configuration = null;
+
+                foreach (var candidate in particleSystem.GetUpgradedData().GetArray("m_controlPointConfigurations") ?? [])
+                {
+                    if (string.Equals(candidate.GetStringProperty("m_name"), configurationName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        configuration = candidate;
+                        break;
+                    }
+                }
+
+                foreach (var driver in configuration?.GetArray("m_drivers") ?? [])
+                {
+                    var type = driver.ContainsKey("m_iAttachType")
+                        ? driver.GetEnumValue<ParticleAttachment>("m_iAttachType")
+                        : ParticleAttachment.PATTACH_ABSORIGIN;
+                    var offset = EntityTransformHelper.ToRigidTransformationMatrix(ReadDriverVector(driver, "m_angOffset"), ReadDriverVector(driver, "m_vecOffset"));
+
+                    drivers.Add((driver.GetInt32Property("m_iControlPoint"), type, driver.GetStringProperty("m_attachmentName") ?? string.Empty, offset));
+                }
+            }
+            else
+            {
+                for (var i = 0; i < attachments.Length; i++)
+                {
+                    if (i == 0 || attachments[i].Point.Length > 0)
+                    {
+                        drivers.Add((i, attachments[i].Type, attachments[i].Point, Matrix4x4.Identity));
+                    }
+                }
+            }
+
+            if (!drivers.Exists(driver => driver.ControlPoint == 0))
+            {
+                drivers.Add((0, ParticleAttachment.PATTACH_ABSORIGIN_FOLLOW, string.Empty, Matrix4x4.Identity));
+            }
+
+            var node = new ParticleSceneNode(scene, particleSystem, playedByEntity: configurationName != null)
+            {
+                Name = particleName,
+            };
+
+            node.GetControlPoint(0).ModelObject = new ParticleModelNodeObject(modelNode.Model, modelNode, scene.RendererContext.FileLoader);
+
+            foreach (var (controlPoint, type, point, offset) in drivers)
+            {
+                if (type == ParticleAttachment.PATTACH_WORLDORIGIN)
+                {
+                    if (controlPoint == 0)
+                    {
+                        node.Transform = offset;
+                    }
+                    else
+                    {
+                        node.GetControlPoint(controlPoint).Position = offset.Translation;
+                    }
+
+                    continue;
+                }
+
+                var anchor = type is ParticleAttachment.PATTACH_POINT or ParticleAttachment.PATTACH_POINT_FOLLOW ? point : null;
+                var follows = !detached && type is ParticleAttachment.PATTACH_POINT_FOLLOW or ParticleAttachment.PATTACH_ABSORIGIN_FOLLOW
+                    or ParticleAttachment.PATTACH_CUSTOMORIGIN_FOLLOW or ParticleAttachment.PATTACH_EYES_FOLLOW or ParticleAttachment.PATTACH_OVERHEAD_FOLLOW
+                    or ParticleAttachment.PATTACH_ROOTBONE_FOLLOW or ParticleAttachment.PATTACH_RENDERORIGIN_FOLLOW or ParticleAttachment.PATTACH_CENTER_FOLLOW;
+
+                if (controlPoint == 0)
+                {
+                    if (follows)
+                    {
+                        node.SetParent(modelNode, anchor, offset);
+                    }
+                    else
+                    {
+                        node.Transform = offset * modelNode.GetChildFrame(anchor);
+                    }
+                }
+                else if (follows)
+                {
+                    node.BindControlPoint(controlPoint, () => offset * modelNode.GetChildFrame(anchor));
+                }
+                else
+                {
+                    node.SetControlPoint(controlPoint, offset * modelNode.GetChildFrame(anchor));
+                }
+            }
+
+            return node;
+        }
+
+        /// <summary>
+        /// Parses an attachment type keyvalue, which names the enum member without the PATTACH_ prefix, such as point_follow.
+        /// </summary>
+        internal static ParticleAttachment? ParseAttachmentType(string? name)
+            => Enum.TryParse<ParticleAttachment>("PATTACH_" + name, ignoreCase: true, out var type) ? type : null;
 
         // Custom and world origin are placed once, every other kind tracks the model or its named
         // attachment point.
@@ -438,22 +556,30 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         /// </summary>
         /// <param name="index">The index of the control point to place.</param>
         /// <param name="target">The entity the control point follows.</param>
-        public void BindControlPoint(int index, Entities.BaseEntity target)
+        public void BindControlPoint(int index, Entities.BaseEntity target) => BindControlPoint(index, () => target.Transform);
+
+        /// <summary>
+        /// Places a control point at a transform read again on every update, so it follows whatever the
+        /// transform comes from, such as an attachment point of an animated model.
+        /// </summary>
+        /// <param name="index">The index of the control point to place.</param>
+        /// <param name="transform">Gets the world transform the control point takes.</param>
+        public void BindControlPoint(int index, Func<Matrix4x4> transform)
         {
             controlPointBindings ??= [];
-            controlPointBindings.Add(new ControlPointBinding(index, target));
-            SetControlPoint(index, target.Transform);
+            controlPointBindings.Add(new ControlPointBinding(index, transform));
+            SetControlPoint(index, transform());
         }
 
         private List<ControlPointBinding>? controlPointBindings;
 
-        private readonly record struct ControlPointBinding(int Index, Entities.BaseEntity Target);
+        private readonly record struct ControlPointBinding(int Index, Func<Matrix4x4> Transform);
 
         private void UpdateBoundControlPoints()
         {
             foreach (var binding in controlPointBindings!)
             {
-                SetControlPoint(binding.Index, binding.Target.Transform);
+                SetControlPoint(binding.Index, binding.Transform());
             }
         }
 

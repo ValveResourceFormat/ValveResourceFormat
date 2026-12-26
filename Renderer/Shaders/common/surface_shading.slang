@@ -4,6 +4,7 @@
 #define VRF_SURFACE_SHADING_INCLUDE
 
 #include "snow_glint.slang"
+#include "citadel_snow.slang"
 
 // Lighting, output and render mode steps of main() that the lit surface shaders share, see surface_base_ps.slang.
 
@@ -214,7 +215,13 @@ MaterialProperties_t GetShadedMaterial()
     g_bCullFromShadedPosition = g_bFirstpersonLegsDistortion != 0;
 
     vec3 vertexNormal = SwitchCentroidNormal(vNormalOut, vCentroidNormalOut);
-    return GetMaterial(vTexCoordOut, vertexNormal);
+    MaterialProperties_t mat = GetMaterial(vTexCoordOut, vertexNormal);
+
+#if defined(SEASONAL_SNOW)
+    ApplySeasonalSnow(mat);
+#endif
+
+    return mat;
 }
 #endif
 
