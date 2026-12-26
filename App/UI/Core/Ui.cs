@@ -45,11 +45,22 @@ public sealed class Ui
     private ControlLook? FixedLook;
 
     /// <summary>Time of the frame, for delays and animations. Only the difference between two times is meaningful.</summary>
-    public TimeSpan Time { get; private set; }
+    public TimeSpan Time { get; internal set; }
 
     internal Fonts Fonts { get; }
 
     internal Scale Scale { get; private set; }
+
+    /// <inheritdoc cref="UiWindow.InputSettings"/>
+    internal InputSettings InputSettings { get; set; }
+
+    internal bool IsWindowActive { get; set; } = true;
+
+    /// <summary>Last text passed to <see cref="Copy"/>, or null.</summary>
+    internal string? CopiedText { get; set; }
+
+    /// <summary>Whether <see cref="EndComposition"/> was called.</summary>
+    internal bool HasEndedComposition { get; set; }
 
     /// <summary>Earliest time passed to <see cref="WakeAt"/> in the last build, or null.</summary>
     internal TimeSpan? WakeTime { get; private set; }
@@ -102,10 +113,17 @@ public sealed class Ui
 
     /// <summary>Arranges the content from left to right.</summary>
     /// <param name="wraps">Whether content that doesn't fit wraps to the next line. The lines are only as high as the content, without free height to grow into.</param>
-    public Scope Row(bool wraps = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    /// <param name="hasSpacing">Whether the content is a line of controls, with space between them and centered vertically.</param>
+    public Scope Row(bool wraps = false, bool hasSpacing = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
-        var arrangement = wraps ? Arrangement.WrappingRow : Arrangement.Row;
-        return OpenContainer(new LayoutStyle { Arrangement = arrangement }, file, line);
+        var style = new LayoutStyle { Arrangement = wraps ? Arrangement.WrappingRow : Arrangement.Row };
+
+        if (hasSpacing)
+        {
+            style = style with { Gap = Theme.Spacing, AlignY = Alignment.Center };
+        }
+
+        return OpenContainer(style, file, line);
     }
 
     /// <summary>Arranges the content from top to bottom.</summary>
@@ -116,9 +134,9 @@ public sealed class Ui
         return OpenContainer(new LayoutStyle { Arrangement = Arrangement.Column, Padding = new Edges(spacing), Gap = spacing }, file, line);
     }
 
-    /// <summary>Arranges rows from top to bottom, with all labels in one column.</summary>
+    /// <summary>Arranges rows from top to bottom, with the names of all rows in one column.</summary>
     public Scope Form([CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
-        => OpenContainer(new LayoutStyle { Arrangement = Arrangement.Form }, file, line);
+        => OpenContainer(new LayoutStyle { Arrangement = Arrangement.Form, Gap = Theme.Spacing }, file, line);
 
     /// <summary>Adds flexible space, which moves the following content to the end of a row.</summary>
     public void Space() => Layout.Add(new LayoutStyle { Width = Sizing.Grow });
@@ -173,6 +191,12 @@ public sealed class Ui
         }
     }
 
+    /// <summary>Copies a text to the clipboard after the frame.</summary>
+    internal void Copy(string text) => CopiedText = text;
+
+    /// <summary>Cancels the composition of the input method, after the control has inserted or dropped the incomplete text.</summary>
+    internal void EndComposition() => HasEndedComposition = true;
+
     /// <summary>Adds a control to the current container, with the state from the last build.</summary>
     /// <param name="role">Kind of the control.</param>
     /// <param name="name">Name for automation.</param>
@@ -183,6 +207,7 @@ public sealed class Ui
     {
         var control = GetNode<T>(file, line, item: null);
 
+        control.Page = CurrentPage;
         control.Role = role;
         control.Name = name;
         control.IsEnabled = !IsDisabled;

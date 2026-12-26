@@ -17,70 +17,143 @@ internal sealed class InputRouter(Ui ui, Focus focus)
     private Point? Pointer;
 
     /// <summary>Control on which the left button was pressed and is still held, or null.</summary>
-    private Control? Captured;
+    private Control? Captured
+    {
+        get;
+        set
+        {
+            field?.IsHeld = false;
+            field = value;
+            field?.IsHeld = true;
+        }
+    }
 
     /// <summary>Control under the pointer, or null. While the left button is held, only the pressed control counts.</summary>
     private Control? Hovered;
 
-    public PointerShape PointerShape => Hovered is { IsEnabled: true } ? PointerShape.Hand : PointerShape.Arrow;
+    /// <summary>Last press of the left button on <see cref="LastPressed"/>.</summary>
+    private InputEvent LastPress;
 
-    /// <summary>Handles an input.</summary>
-    /// <returns>Control that used the input and may have a result for the next build, or null.</returns>
-    public Control? Handle(in InputEvent input)
+    /// <summary>Control where another press makes a double click, or null.</summary>
+    private Control? LastPressed;
+
+    public PointerShape PointerShape => Hovered is { IsEnabled: true } ? Hovered.PointerShape : PointerShape.Arrow;
+
+    /// <summary>Handles an input. A control that loses the focus by the input can return a result first.</summary>
+    /// <param name="input">Input to handle.</param>
+    /// <param name="control">Control that may have a result for the next build, or null.</param>
+    /// <returns>False when <paramref name="control"/> only lost the focus, and the input has to be handled again after the build.</returns>
+    public bool Handle(in InputEvent input, out Control? control)
     {
+        control = null;
+
         switch (input.Kind)
         {
             case InputKind.PointerMoved:
                 Pointer = input.Position;
-                return null;
+                control = Send(Captured, input);
+                return true;
 
             case InputKind.PointerLeft:
                 Pointer = null;
-                return null;
+                return true;
 
             case InputKind.ButtonPressed:
                 Pointer = input.Position;
                 focus.IsKeyboardUsed = false;
-                return input.Button == MouseButton.Left ? Press() : null;
+                return input.Button != MouseButton.Left || Press(input, out control);
 
             case InputKind.ButtonReleased:
                 Pointer = input.Position;
-                return input.Button == MouseButton.Left ? Release() : null;
+
+                if (input.Button == MouseButton.Left)
+                {
+                    control = Release();
+                }
+
+                return true;
 
             case InputKind.KeyPressed:
-                focus.IsKeyboardUsed = true;
-                return PressKey(input);
+                // Shift and Ctrl also belong to clicks
+                focus.IsKeyboardUsed |= input.Key is not (Key.Shift or Key.Ctrl or Key.Alt);
+                return PressKey(input, out control);
 
             case InputKind.KeyReleased:
-                return input.Key == Key.Space ? ReleaseSpace() : null;
+                if (input.Key == Key.Space)
+                {
+                    control = ReleaseSpace();
+                }
+
+                return true;
+
+            case InputKind.TextTyped:
+            case InputKind.TextComposed:
+            case InputKind.TextPasted:
+                control = Send(focus.Control, input);
+                return true;
 
             case InputKind.WindowActivated:
-                focus.IsWindowActive = true;
-                return null;
+                ui.IsWindowActive = true;
+                return true;
 
             case InputKind.WindowDeactivated:
-                focus.IsWindowActive = false;
+                ui.IsWindowActive = false;
                 focus.IsSpaceHeld = false;
                 Captured = null;
-                return null;
+                control = Send(focus.Control, new InputEvent { Kind = InputKind.FocusLost });
+                return true;
 
             default:
                 throw new ArgumentOutOfRangeException(nameof(input));
         }
     }
 
-    private Control? Press()
-    {
-        var control = FindUnderPointer();
+    /// <summary>Passes an input to a control.</summary>
+    /// <returns>The control when the input was used, or null.</returns>
+    private Control? Send(Control? control, in InputEvent input) => control != null && control.OnInput(ui, input) ? control : null;
 
-        if (control == null || !ui.CanTakeInput(control))
+    /// <inheritdoc cref="Handle"/>
+    private bool Press(in InputEvent input, out Control? control)
+    {
+        var pressed = FindUnderPointer();
+
+        if (pressed == null || !ui.CanTakeInput(pressed))
         {
-            return null;
+            control = null;
+            return true;
         }
 
-        Captured = control;
-        focus.Set(control);
-        return control;
+        if (pressed != focus.Control)
+        {
+            control = focus.Lose();
+
+            if (control != null)
+            {
+                return false;
+            }
+        }
+
+        var isDoubleClick = pressed == LastPressed && IsDoubleClick(LastPress, input);
+        LastPressed = isDoubleClick ? null : pressed;
+        LastPress = input;
+
+        Captured = pressed;
+        focus.Set(pressed);
+        pressed.OnInput(ui, input with { IsDoubleClick = isDoubleClick });
+        control = pressed;
+        return true;
+    }
+
+    /// <summary>Whether two presses are close enough in time and place.</summary>
+    private bool IsDoubleClick(in InputEvent first, in InputEvent second)
+    {
+        var settings = ui.InputSettings;
+        var area = new Rectangle(first.Position, Size.Empty);
+        area.Inflate(ui.Scale.ToPixels(settings.DoubleClickSize.Width) / 2, ui.Scale.ToPixels(settings.DoubleClickSize.Height) / 2);
+
+        return second.Time - first.Time <= settings.DoubleClickTime
+            && second.Position.X >= area.Left && second.Position.X <= area.Right
+            && second.Position.Y >= area.Top && second.Position.Y <= area.Bottom;
     }
 
     private Control? Release()
@@ -98,26 +171,36 @@ internal sealed class InputRouter(Ui ui, Focus focus)
     }
 
     /// <summary>Offers the key to the control with the focus, before Space and Tab have their usual effect.</summary>
-    private Control? PressKey(in InputEvent input)
+    /// <inheritdoc cref="Handle"/>
+    private bool PressKey(in InputEvent input, out Control? control)
     {
-        var control = focus.Control;
+        control = Send(focus.Control, input);
 
-        if (control != null && control.OnInput(input))
+        if (control != null)
         {
-            return control;
+            return true;
         }
 
         switch (input.Key)
         {
-            case Key.Space when control != null && input.Modifiers == KeyModifiers.None && !input.IsRepeat:
-                focus.IsSpaceHeld = true;
-                return control;
+            case Key.Space when input.Modifiers == KeyModifiers.None && !input.IsRepeat:
+                focus.IsSpaceHeld = focus.Control != null;
+                control = focus.Control;
+                return true;
 
             case Key.Tab when (input.Modifiers & ~KeyModifiers.Shift) == 0:
-                return focus.Move(isBackwards: input.Modifiers == KeyModifiers.Shift);
+                control = focus.Lose();
+
+                if (control != null)
+                {
+                    return false;
+                }
+
+                control = focus.Move(isBackwards: input.Modifiers == KeyModifiers.Shift);
+                return true;
 
             default:
-                return null;
+                return true;
         }
     }
 
@@ -140,6 +223,11 @@ internal sealed class InputRouter(Ui ui, Focus focus)
         {
             Captured = null;
         }
+
+        if (LastPressed != null && !ui.IsBuilt(LastPressed))
+        {
+            LastPressed = null;
+        }
     }
 
     /// <summary>Remembers the controls of a shown build, and finds the one under the pointer at the new places.</summary>
@@ -159,7 +247,7 @@ internal sealed class InputRouter(Ui ui, Focus focus)
 
         if (Captured != null && Captured != Hovered)
         {
-            Hovered = null;
+            Hovered = Captured.DragsOutside ? Captured : null;
         }
     }
 
@@ -173,7 +261,7 @@ internal sealed class InputRouter(Ui ui, Focus focus)
         var isHovered = control == Hovered;
         var isSpaceHeld = control == focus.Control && focus.IsSpaceHeld;
 
-        if (isSpaceHeld || (isHovered && control == Captured))
+        if (isSpaceHeld || (isHovered && control.IsHeld))
         {
             return ControlState.Pressed;
         }

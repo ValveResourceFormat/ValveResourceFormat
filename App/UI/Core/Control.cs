@@ -11,13 +11,22 @@ internal class Control : Node
     /// <summary>Name for automation and screen readers, which some controls also show.</summary>
     public virtual string Name { get; set; } = string.Empty;
 
+    /// <summary>Page that contains the control. Null only before <see cref="Ui.Add"/>.</summary>
+    public Page? Page { get; set; }
+
     /// <summary>Index of the control in the <see cref="Layout"/> of the current build.</summary>
     public int Element { get; set; }
 
     public bool IsEnabled { get; set; }
 
     /// <summary>Whether the control takes the pointer and the focus.</summary>
-    public bool IsInteractive => Role == Role.Button;
+    public bool IsInteractive => Role is Role.Button or Role.TextField;
+
+    /// <summary>Whether the control has the focus, also while the window is inactive.</summary>
+    public bool IsFocused { get; set; }
+
+    /// <summary>Whether the left mouse button was pressed on the control and is still held.</summary>
+    public bool IsHeld { get; set; }
 
     /// <summary>Whether a click or a key pressed the control. True only in the build with that input.</summary>
     public bool IsClicked { get; set; }
@@ -34,6 +43,15 @@ internal class Control : Node
     /// <summary>Clip rectangle in pixels of the window, from the last painted build.</summary>
     public Rectangle Clip { get; private set; }
 
+    /// <summary>Shape of the pointer over the enabled control.</summary>
+    public virtual PointerShape PointerShape => PointerShape.Hand;
+
+    /// <summary>Whether a drag goes on outside of the control, such as the selection of a text.</summary>
+    public virtual bool DragsOutside => false;
+
+    /// <summary>Place of the caret in pixels of the window, or null for a control that takes no text.</summary>
+    public virtual Rectangle? CaretPlace => null;
+
     /// <summary>
     /// Measures the content of a control without children.
     /// Called once for the width without a limit, and once for the height at the final width.
@@ -46,9 +64,15 @@ internal class Control : Node
     {
     }
 
-    /// <summary>Handles a pressed key while the control has the focus.</summary>
-    /// <returns>Whether the control used the key, so that nothing else does.</returns>
-    public virtual bool OnInput(in InputEvent input) => false;
+    /// <summary>
+    /// Handles keys and texts for the focused control, and presses and drags with the left mouse button.
+    /// Also called when the control gains or loses the focus.
+    /// </summary>
+    /// <returns>Whether the control used the input, which then has no other effect.</returns>
+    public virtual bool OnInput(Ui ui, in InputEvent input) => false;
+
+    /// <summary>Resets the result of the last input, after the build that returned the result.</summary>
+    public virtual void ClearResult() => IsClicked = false;
 
     public void SetPlace(Rectangle place, Rectangle clip)
     {

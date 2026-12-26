@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using SDL;
 using Source2Viewer.Platform;
 using Source2Viewer.UI.Base;
+using Source2Viewer.UI.Core;
 
 namespace Tests.Viewer
 {
@@ -20,6 +21,8 @@ namespace Tests.Viewer
             public List<(int Thread, string Text)> Attempts { get; } = [];
 
             public string? SystemText { get; private set; }
+
+            public override InputSettings InputSettings => default;
 
             protected override string? TrySetClipboardText(string text)
             {

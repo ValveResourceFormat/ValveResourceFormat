@@ -27,6 +27,13 @@ namespace Tests.Viewer
 
         public PointerShape PointerShape { get; private set; }
 
+        public InputSettings InputSettings { get; set; } = new(TimeSpan.FromSeconds(0.5), new Size(4, 4), CaretBlinkTime: null);
+
+        /// <summary>Place of the caret, or null while the window takes no text.</summary>
+        public Rectangle? CaretPlace { get; private set; }
+
+        public int ClearedCompositions { get; private set; }
+
         public void ShowWindow(PlatformWindow window) => Calls.Enqueue(nameof(ShowWindow));
 
         public void HideWindow(PlatformWindow window) => Calls.Enqueue(nameof(HideWindow));
@@ -76,6 +83,14 @@ namespace Tests.Viewer
         }
 
         public void SetPointerShape(PointerShape shape) => PointerShape = shape;
+
+        public void SetTextInput(PlatformWindow window, Rectangle? caret)
+        {
+            window.TakesText = caret != null;
+            CaretPlace = caret;
+        }
+
+        public void ClearComposition(PlatformWindow window) => ClearedCompositions++;
 
         public Task SetClipboardText(string text)
         {

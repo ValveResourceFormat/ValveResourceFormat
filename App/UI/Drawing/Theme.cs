@@ -11,10 +11,12 @@ public sealed class Theme
     {
         App = Color.FromArgb(22, 25, 32),
         AppMiddle = Color.FromArgb(34, 39, 51),
+        AppSoft = Color.FromArgb(44, 49, 61),
 
         Border = Color.FromArgb(51, 57, 74),
 
         Contrast = Color.White,
+        ContrastSoft = Color.FromArgb(158, 159, 164),
 
         ControlBoxHighlight = Color.FromArgb(67, 67, 67),
         ControlBoxHighlightCloseButton = Color.FromArgb(240, 20, 20),
@@ -25,20 +27,25 @@ public sealed class Theme
         FrameLine = Color.FromArgb(83, 92, 119),
         HoveredFrameLine = Color.FromArgb(0, 95, 223),
         PressedFrameLine = Color.FromArgb(130, 180, 255),
+        FocusedFrameLine = Color.FromArgb(130, 180, 255),
         DisabledFrameLine = Color.FromArgb(64, 71, 91),
 
         DisabledButton = Color.FromArgb(28, 31, 40),
         DisabledButtonText = Color.FromArgb(136, 136, 136),
+
+        Placeholder = Color.FromArgb(150, 150, 150),
     };
 
     public static Theme Light { get; } = new()
     {
         App = Color.FromArgb(218, 218, 218),
         AppMiddle = Color.FromArgb(236, 236, 236),
+        AppSoft = Color.FromArgb(251, 251, 251),
 
         Border = Color.FromArgb(188, 188, 188),
 
         Contrast = Color.Black,
+        ContrastSoft = Color.FromArgb(80, 80, 80),
 
         ControlBoxHighlight = Color.FromArgb(170, 170, 170),
         ControlBoxHighlightCloseButton = Color.FromArgb(240, 20, 20),
@@ -49,10 +56,13 @@ public sealed class Theme
         FrameLine = Color.FromArgb(124, 124, 124),
         HoveredFrameLine = Color.FromArgb(6, 118, 255),
         PressedFrameLine = Color.FromArgb(0, 94, 234),
+        FocusedFrameLine = Color.FromArgb(0, 94, 234),
         DisabledFrameLine = Color.FromArgb(137, 137, 137),
 
         DisabledButton = Color.FromArgb(208, 208, 208),
         DisabledButtonText = Color.FromArgb(76, 76, 76),
+
+        Placeholder = Color.FromArgb(109, 109, 109),
     };
 
     // Declared after Light, because static members are initialized in this order
@@ -69,11 +79,17 @@ public sealed class Theme
     /// <summary>For elements which need to stand out from the background.</summary>
     public required Color AppMiddle { get; init; }
 
+    /// <summary>For elements which need to sit between <see cref="AppMiddle"/> and the foreground, standing out most from the background.</summary>
+    public required Color AppSoft { get; init; }
+
     /// <summary>For borders meant to visually separate parts of the interface, and for buttons.</summary>
     public required Color Border { get; init; }
 
     /// <summary>For any element which needs contrast from the background, like text</summary>
     public required Color Contrast { get; init; }
+
+    /// <summary>For text that stands out less, such as in a disabled field.</summary>
+    public required Color ContrastSoft { get; init; }
 
     /// <summary>For hover state of buttons in the control box except close, (_ [] buttons)</summary>
     public required Color ControlBoxHighlight { get; init; }
@@ -96,6 +112,12 @@ public sealed class Theme
     /// <summary>Line around a pressed button.</summary>
     public required Color PressedFrameLine { get; init; }
 
+    /// <summary>Line around a button or field with the focus. A shade of <see cref="Accent"/> that stands out from the background.</summary>
+    public required Color FocusedFrameLine { get; init; }
+
+    /// <summary>Outline around the line of a button or field with the focus.</summary>
+    public Color FocusOutline => Color.FromArgb(128, Accent);
+
     /// <summary>Line around a disabled button or field.</summary>
     public required Color DisabledFrameLine { get; init; }
 
@@ -105,14 +127,17 @@ public sealed class Theme
     /// <summary>Text of a disabled button.</summary>
     public required Color DisabledButtonText { get; init; }
 
+    /// <summary>Text in an empty field.</summary>
+    public required Color Placeholder { get; init; }
+
     /// <summary>Space around and between the controls of a page, in pixels at 100% scale.</summary>
     internal const int Spacing = 8;
 
     /// <summary>Corner radius of buttons and fields, in pixels at 100% scale.</summary>
     internal const int FrameRadius = 5;
 
-    /// <summary>Distance from the edge of a button to the focus ring, in pixels at 100% scale.</summary>
-    internal const int FocusRingInset = 2;
+    /// <summary>Width of the focus outline, in pixels at 100% scale.</summary>
+    internal const int FocusOutlineWidth = 3;
 
     /// <summary>Space between the edge and the content of buttons and fields, in pixels at 100% scale.</summary>
     internal static readonly Edges FramePadding = new(Left: 8, Top: 5, Right: 8, Bottom: 5);

@@ -108,6 +108,65 @@ internal sealed class ShapedText(FontFace font)
     public int GetWidth(TextLine line, int end, int fontSize)
         => end == line.FirstGlyph ? 0 : GetWidth(line.Start, AllGlyphs[end - 1].End, fontSize);
 
+    /// <summary>Gets the left end of a character in em, for a text on one line. An index behind the last character gives the right end.</summary>
+    public float GetPosition(int index)
+    {
+        var position = 0f;
+
+        foreach (var glyph in AllGlyphs)
+        {
+            if (glyph.Cluster >= index)
+            {
+                break;
+            }
+
+            position = glyph.End;
+        }
+
+        return position;
+    }
+
+    /// <summary>Finds the character under a position in em, for a text on one line.</summary>
+    /// <returns>Index of the character, or the length of the text.</returns>
+    public int GetIndexAt(float position)
+    {
+        foreach (var glyph in AllGlyphs)
+        {
+            if (position < glyph.End)
+            {
+                return glyph.Cluster;
+            }
+        }
+
+        return Characters.Count;
+    }
+
+    /// <summary>Finds the start of a character that is closest to a position in em, for a text on one line.</summary>
+    /// <returns>Index of the character, or the length of the text.</returns>
+    public int GetClosestIndex(float position)
+    {
+        var start = 0f;
+
+        for (var i = 0; i < AllGlyphs.Count; i++)
+        {
+            var glyph = AllGlyphs[i];
+
+            if (i + 1 < AllGlyphs.Count && AllGlyphs[i + 1].Cluster == glyph.Cluster)
+            {
+                continue;
+            }
+
+            if (position < (start + glyph.End) / 2)
+            {
+                return glyph.Cluster;
+            }
+
+            start = glyph.End;
+        }
+
+        return Characters.Count;
+    }
+
     /// <summary>Converts a distance in em to pixels, rounded up.</summary>
     private static int GetWidth(float start, float end, int fontSize) => (int)MathF.Ceiling((end - start) * fontSize);
 }

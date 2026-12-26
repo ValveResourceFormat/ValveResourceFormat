@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Text;
 using SDL;
 using Source2Viewer.Platform;
 using Source2Viewer.UI.Core;
@@ -6,31 +7,52 @@ using Source2Viewer.UI.Core;
 namespace Tests.Viewer
 {
     /// <summary>Mouse and keyboard that send the events of SDL to a window.</summary>
-    internal sealed class TestInput(PlatformWindow window)
+    internal sealed class TestInput
     {
         /// <summary>Scan code of a real key. SDL leaves the code out when SDL itself releases a key.</summary>
         private const ushort ScanCode = 1;
 
+        private readonly PlatformWindow Window;
+
         private Point Pointer;
+
+        /// <summary>Time of the next events.</summary>
+        public TimeSpan Time { get; set; }
+
+        /// <summary>Modifier keys that are held for the mouse.</summary>
+        public SDL_Keymod Held { get; set; }
+
+        /// <summary>Text of the clipboard.</summary>
+        public string ClipboardText { get; set; } = string.Empty;
+
+        // Not created for each event, because tests count allocations
+        private readonly Func<string> ReadClipboard;
+
+        public TestInput(PlatformWindow window)
+        {
+            Window = window;
+            ReadClipboard = () => ClipboardText;
+        }
 
         /// <summary>Sends an event the way the main thread does.</summary>
         public void Send(SDL_Event e)
         {
-            if (SdlInput.Convert(e) is { } input)
-            {
-                window.AddInput(input);
-            }
+            e.common.timestamp = (ulong)Time.TotalNanoseconds;
+            SdlInput.Send(e, Held, Window, ReadClipboard);
         }
 
         public void Send(SDL_EventType type) => Send(new SDL_Event { type = (uint)type });
 
         public void MoveTo(Point point)
         {
+            var distance = point - new Size(Pointer);
             Pointer = point;
 
             var e = new SDL_Event { type = (uint)SDL_EventType.SDL_EVENT_MOUSE_MOTION };
             e.motion.x = point.X + 0.5f;
             e.motion.y = point.Y + 0.5f;
+            e.motion.xrel = distance.X;
+            e.motion.yrel = distance.Y;
             Send(e);
         }
 
@@ -56,6 +78,42 @@ namespace Tests.Viewer
             e.button.y = Pointer.Y + 0.5f;
             Send(e);
         }
+
+        /// <summary>Presses the key of each character, and sends the text that the system makes of that key.</summary>
+        public void TypeText(string text)
+        {
+            foreach (var character in text)
+            {
+                // The codes of these keys are the characters
+                PressKey((SDL_Keycode)char.ToLowerInvariant(character));
+                SendText(character.ToString());
+            }
+        }
+
+        public unsafe void SendText(string text)
+        {
+            fixed (byte* bytes = GetTerminatedBytes(text))
+            {
+                var e = new SDL_Event { type = (uint)SDL_EventType.SDL_EVENT_TEXT_INPUT };
+                e.text.text = bytes;
+                Send(e);
+            }
+        }
+
+        /// <summary>Changes the incomplete text of an input method.</summary>
+        public unsafe void Compose(string text, int start = -1, int length = -1)
+        {
+            fixed (byte* bytes = GetTerminatedBytes(text))
+            {
+                var e = new SDL_Event { type = (uint)SDL_EventType.SDL_EVENT_TEXT_EDITING };
+                e.edit.text = bytes;
+                e.edit.start = start;
+                e.edit.length = length;
+                Send(e);
+            }
+        }
+
+        private static byte[] GetTerminatedBytes(string text) => Encoding.UTF8.GetBytes(text + '\0');
 
         public void PressKey(SDL_Keycode key, SDL_Keymod modifiers = SDL_Keymod.SDL_KMOD_NONE, bool isRepeat = false)
             => SendKey(SDL_EventType.SDL_EVENT_KEY_DOWN, key, modifiers, isRepeat, ScanCode);

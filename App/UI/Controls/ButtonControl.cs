@@ -18,11 +18,11 @@ public static class ButtonControl
         // The button can shrink to the frame, because Painter cuts the text
         public override Measurement Measure(int width) => Text!.Measure(FontSize, int.MaxValue) with { SmallestWidth = 0 };
 
-        public override bool OnInput(in InputEvent input)
+        public override bool OnInput(Ui ui, in InputEvent input)
         {
             var hasOtherModifiers = (input.Modifiers & ~KeyModifiers.Shift) != 0;
 
-            if (input.Key != Key.Enter || hasOtherModifiers)
+            if (input is not { Kind: InputKind.KeyPressed, Key: Key.Enter } || hasOtherModifiers)
             {
                 return false;
             }
@@ -44,13 +44,8 @@ public static class ButtonControl
                 _ => theme.Border,
             };
 
-            var content = painter.Frame(Place, fill, Look.State);
+            var content = painter.Frame(Place, fill, Look);
             painter.CenteredText(content, Text!, FontSize, textColor);
-
-            if (Look.HasFocusRing)
-            {
-                painter.FocusRing(Place);
-            }
         }
     }
 

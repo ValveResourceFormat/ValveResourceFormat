@@ -103,7 +103,7 @@ namespace Tests.Viewer
             Input.Type(SDL_Keycode.SDLK_RETURN);
             Input.Type(SDL_Keycode.SDLK_TAB);
             Input.Type(SDL_Keycode.SDLK_SPACE);
-            Input.Type(SDL_Keycode.SDLK_KP_ENTER);
+            Input.Type(SDL_Keycode.SDLK_RETURN);
             RunFrame();
 
             await AssertClicks("First First First Second Second");
@@ -881,6 +881,7 @@ namespace Tests.Viewer
             TestApp.Window.TakeInputs(inputs);
 
             await Assert.That(string.Join(' ', inputs.Select(input => input.Position.X))).IsEqualTo("2 2 4 4");
+            await Assert.That(string.Join(' ', inputs.Select(input => input.Distance.X))).IsEqualTo("2 0 2 0");
 
             TestApp.Window.TakeInputs(inputs);
             await Assert.That(inputs.Count).IsEqualTo(0);

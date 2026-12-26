@@ -60,10 +60,21 @@ public static class LabelControl
         text.Clear();
     }
 
-    private static State Add(Ui ui, TextSize size, bool wraps, string file, int line)
+    /// <summary>Arranges controls from left to right behind their visible name. In a form, all names have the same width.</summary>
+    /// <param name="ui">Builder of the content.</param>
+    /// <param name="name">Name of the controls, on one line.</param>
+    public static Scope Row(this Ui ui, string name, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    {
+        var row = ui.Row(hasSpacing: true, file: file, line: line);
+        var label = Add(ui, TextSize.Normal, wraps: false, file, line, new LayoutStyle { IsLabel = true });
+        label.Text = ui.Fonts.Shape(name);
+        return row;
+    }
+
+    private static State Add(Ui ui, TextSize size, bool wraps, string file, int line, in LayoutStyle style = default)
     {
         // The label has the text as its name
-        var label = ui.Add<State>(Role.Label, string.Empty, file, line);
+        var label = ui.Add<State>(Role.Label, string.Empty, file, line, style);
         label.FontSize = ui.Scale.ToFontPixels(Theme.GetFontSize(size));
         label.Wraps = wraps;
         return label;

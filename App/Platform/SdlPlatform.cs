@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Drawing;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -39,6 +40,9 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     /// <summary>Hand cursor of the system, or null until the first use. Freed by <c>SDL_Quit</c>.</summary>
     private SDL_Cursor* HandCursor;
 
+    /// <summary>Text cursor of the system, or null until the first use. Freed by <c>SDL_Quit</c>.</summary>
+    private SDL_Cursor* TextCursor;
+
     /// <summary>Task source that the first fatal error completes, before the error box opens.</summary>
     private readonly TaskCompletionSource ErrorShown = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -52,8 +56,10 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     /// <summary>Last text that was not copied because of <see cref="SkipOutsideChange"/>.</summary>
     public string? SkippedText { get; private set; }
 
+    public abstract InputSettings InputSettings { get; }
+
     /// <summary>Creates a platform that can already show and copy errors, such as a failure of <see cref="StartVideo"/>.</summary>
-    /// <param name="skipOutsideChange">Callback that returns whether to skip a change outside of the app, given as an imperative phrase.</param>
+    /// <param name="skipOutsideChange">Callback that returns whether to skip an access outside of the app, given as an imperative phrase.</param>
     protected SdlPlatform(Func<string, bool> skipOutsideChange)
     {
         SkipOutsideChange = skipOutsideChange;
@@ -71,6 +77,13 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
 
         // By default, a click that activates the window does nothing else
         SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1"u8);
+
+        // hide_numpad turns the keys of the number pad into digits or arrows, as Num Lock says.
+        // The other two options are the default.
+        SDL_SetHint(SDL_HINT_KEYCODE_OPTIONS, "french_numbers,hide_numpad,latin_letters"u8);
+
+        // Text fields show the incomplete text, and the system shows the candidates
+        SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "composition"u8);
 
         ThrowOnError(SDL_Init(SDL_InitFlags.SDL_INIT_VIDEO));
     }
@@ -206,9 +219,9 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
                 break;
 
             default:
-                if (SdlInput.Convert(e) is { } input)
+                if (FindWindow(e) is { } window)
                 {
-                    FindWindow(e)?.AddInput(input);
+                    SdlInput.Send(e, SDL_GetModState(), window, ReadClipboardText);
                 }
 
                 break;
@@ -271,21 +284,47 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
 
     public void SetPointerShape(PointerShape shape) => Queue.Post(_ => ThrowOnError(SDL_SetCursor(GetCursor(shape))), null);
 
-    private SDL_Cursor* GetCursor(PointerShape shape)
+    private SDL_Cursor* GetCursor(PointerShape shape) => shape switch
     {
-        if (shape == PointerShape.Arrow)
+        PointerShape.Hand => GetSystemCursor(ref HandCursor, SDL_SystemCursor.SDL_SYSTEM_CURSOR_POINTER),
+        PointerShape.Text => GetSystemCursor(ref TextCursor, SDL_SystemCursor.SDL_SYSTEM_CURSOR_TEXT),
+        _ => SDL_GetDefaultCursor(),
+    };
+
+    /// <summary>Creates a cursor of the system at the first use.</summary>
+    private static SDL_Cursor* GetSystemCursor(ref SDL_Cursor* cursor, SDL_SystemCursor kind)
+    {
+        if (cursor == null)
         {
-            return SDL_GetDefaultCursor();
+            cursor = SDL_CreateSystemCursor(kind);
+            ThrowOnError(cursor != null);
         }
 
-        if (HandCursor == null)
-        {
-            HandCursor = SDL_CreateSystemCursor(SDL_SystemCursor.SDL_SYSTEM_CURSOR_POINTER);
-            ThrowOnError(HandCursor != null);
-        }
-
-        return HandCursor;
+        return cursor;
     }
+
+    public void SetTextInput(PlatformWindow window, Rectangle? caret) => Queue.Post(_ =>
+    {
+        var handle = (SDL_Window*)window.Handle;
+
+        if (caret is not { } place)
+        {
+            window.TakesText = false;
+            ThrowOnError(SDL_StopTextInput(handle));
+            return;
+        }
+
+        var area = new SDL_Rect { x = place.X, y = place.Y, w = place.Width, h = place.Height };
+        ThrowOnError(SDL_SetTextInputArea(handle, &area, 0));
+
+        if (!window.TakesText)
+        {
+            window.TakesText = true;
+            ThrowOnError(SDL_StartTextInput(handle));
+        }
+    }, null);
+
+    public void ClearComposition(PlatformWindow window) => Queue.Post(_ => ThrowOnError(SDL_ClearComposition((SDL_Window*)window.Handle)), null);
 
     public Task SetClipboardText(string text)
     {
@@ -312,6 +351,13 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         }
 
         return TrySetClipboardText(text);
+    }
+
+    /// <summary>Reads the text of the clipboard, or <see cref="SkippedText"/> when <see cref="SkipOutsideChange"/> skips that.</summary>
+    private string ReadClipboardText()
+    {
+        var text = SkipOutsideChange("read the text of the clipboard") ? SkippedText : SDL_GetClipboardText();
+        return text ?? string.Empty;
     }
 
     /// <summary>Copies the text to the system clipboard. The text must stay there when the app ends.</summary>

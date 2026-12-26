@@ -12,8 +12,24 @@ public enum InputKind
     ButtonReleased,
     KeyPressed,
     KeyReleased,
+
+    /// <summary>A key or an input method completed a text.</summary>
+    TextTyped,
+
+    /// <summary>An input method changed the incomplete text at the caret. An empty text ends the composition.</summary>
+    TextComposed,
+
+    /// <summary>Text of the clipboard, in place of the key that pastes.</summary>
+    TextPasted,
+
     WindowActivated,
 
     /// <summary>Another window became active. Releases of held keys don't arrive any more.</summary>
     WindowDeactivated,
+
+    /// <summary>A control got the focus without a mouse press. Only controls get this input.</summary>
+    FocusGained,
+
+    /// <summary>A control lost the focus, or the window became inactive. Only controls get this input.</summary>
+    FocusLost,
 }

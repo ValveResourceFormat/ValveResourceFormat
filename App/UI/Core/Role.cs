@@ -7,4 +7,5 @@ internal enum Role
     Viewport,
     Label,
     Button,
+    TextField,
 }

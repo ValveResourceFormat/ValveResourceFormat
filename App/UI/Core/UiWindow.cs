@@ -8,10 +8,10 @@ namespace Source2Viewer.UI.Core;
 public sealed class UiWindow
 {
     private readonly Fonts Fonts;
-    private readonly Action<Ui> BuildContent;
+    private readonly Action? RunPosted;
 
-    /// <summary>Page of all controls that are not in another page.</summary>
-    private readonly Page Page = new();
+    /// <summary>Page with the whole content, and with all controls that are not in another page.</summary>
+    private readonly Page Page;
 
     private readonly Layout Layout = new();
     private readonly Ui Ui;
@@ -40,12 +40,24 @@ public sealed class UiWindow
     /// <summary>Shape of the pointer over the content of the last call of <see cref="Build"/>.</summary>
     public PointerShape PointerShape => Input.PointerShape;
 
+    /// <summary>Place of the caret in the last call of <see cref="Build"/>, or null when the focused control takes no text.</summary>
+    public Rectangle? CaretPlace => Focus.Control?.CaretPlace;
+
+    /// <summary>Mouse and keyboard settings of the system.</summary>
+    public InputSettings InputSettings
+    {
+        get => Ui.InputSettings;
+        set => Ui.InputSettings = value;
+    }
+
     /// <param name="fonts">Fonts of all windows.</param>
     /// <param name="buildContent">Callback that builds the content. Can run several times per frame, and must change state only for the result of a control.</param>
-    public UiWindow(Fonts fonts, Action<Ui> buildContent)
+    /// <param name="runPosted">Callback that runs the work that the content has posted, after each build with the result of a control.</param>
+    public UiWindow(Fonts fonts, Action<Ui> buildContent, Action? runPosted = null)
     {
         Fonts = fonts;
-        BuildContent = buildContent;
+        RunPosted = runPosted;
+        Page = new Page(buildContent);
         Ui = new Ui(Layout, fonts);
         Focus = new Focus(Ui);
         Input = new InputRouter(Ui, Focus);
@@ -61,28 +73,43 @@ public sealed class UiWindow
     /// </summary>
     /// <param name="input">Input to handle.</param>
     /// <param name="time">Time of the frame.</param>
-    /// <returns>Whether the content was built, which may have posted work.</returns>
-    public bool HandleInput(in InputEvent input, TimeSpan time)
+    public void HandleInput(in InputEvent input, TimeSpan time)
     {
-        if (IsOutdated)
+        Ui.Time = time;
+        bool isHandled;
+
+        do
         {
-            // Let the input reach a control that has just opened, and no control that is gone or disabled
-            BuildUnpainted(time);
-            IsOutdated = false;
-            UpdateFocus();
+            if (IsOutdated)
+            {
+                // Let the input reach a control that has just opened, and no control that is gone or disabled
+                BuildUnpainted(time);
+            }
+
+            isHandled = Input.Handle(input, out var control);
+
+            if (control != null)
+            {
+                ReturnResult(control, time);
+            }
         }
+        while (!isHandled);
+    }
 
-        var control = Input.Handle(input);
+    /// <summary>Takes the text that a control has copied since the last call, or null.</summary>
+    public string? TakeCopiedText()
+    {
+        var text = Ui.CopiedText;
+        Ui.CopiedText = null;
+        return text;
+    }
 
-        if (control == null)
-        {
-            return false;
-        }
-
-        BuildUnpainted(time);
-        IsOutdated = true;
-        control.IsClicked = false;
-        return true;
+    /// <summary>Whether a control has called <see cref="Ui.EndComposition"/> since the last call.</summary>
+    public bool TakeEndedComposition()
+    {
+        var hasEnded = Ui.HasEndedComposition;
+        Ui.HasEndedComposition = false;
+        return hasEnded;
     }
 
     /// <summary>
@@ -118,12 +145,15 @@ public sealed class UiWindow
     {
         Scale = scale;
 
-        LastPaintedBuild = Fonts.BeginBuild(LastPaintedBuild);
-        RunBuild(time, LastPaintedBuild);
-        IsOutdated = false;
-        Ui.RemoveOldItems();
-        UpdateFocus();
+        do
+        {
+            LastPaintedBuild = Fonts.BeginBuild(LastPaintedBuild);
+            RunBuild(Page, time, LastPaintedBuild);
+            Ui.RemoveOldItems();
+        }
+        while (UpdateFocus(time));
 
+        IsOutdated = false;
         Layout.Calculate(size);
         Input.OnShown();
         Paint(size);
@@ -136,23 +166,54 @@ public sealed class UiWindow
         AtlasVersion = Fonts.AtlasVersion;
     }
 
-    private void BuildUnpainted(TimeSpan time) => RunBuild(time, Fonts.BeginUnpaintedBuild());
+    /// <summary>Builds the content without input and without painting.</summary>
+    private void BuildUnpainted(TimeSpan time)
+    {
+        do
+        {
+            RunBuild(Page, time, Fonts.BeginUnpaintedBuild());
+        }
+        while (UpdateFocus(time));
 
-    private void RunBuild(TimeSpan time, long build)
+        IsOutdated = false;
+    }
+
+    /// <summary>Takes the focus and the mouse from removed and disabled controls. Only after a build without input.</summary>
+    /// <returns>Whether a control has returned a result, after which the content has to be built again.</returns>
+    private bool UpdateFocus(TimeSpan time)
+    {
+        Input.Update();
+
+        if (Focus.Update() is not { } control)
+        {
+            return false;
+        }
+
+        ReturnResult(control, time);
+        return true;
+    }
+
+    /// <summary>Builds the content with the result of a control, and runs the work that the view has posted.</summary>
+    private void ReturnResult(Control control, TimeSpan time)
+    {
+        // Build a page that is gone alone and out of sight
+        var page = control.Page!;
+        var builtPage = Ui.IsBuilt(page.Root) ? Page : page;
+
+        RunBuild(builtPage, time, Fonts.BeginUnpaintedBuild());
+        control.ClearResult();
+        IsOutdated = true;
+        RunPosted?.Invoke();
+    }
+
+    private void RunBuild(Page page, TimeSpan time, long build)
     {
         var scale = new Scale(Scale);
 
         Layout.Begin(scale);
-        Ui.Begin(Page, scale, time, build);
-        BuildContent(Ui);
+        Ui.Begin(page, scale, time, build);
+        page.Build?.Invoke(Ui);
         Ui.End();
-    }
-
-    /// <summary>Takes the focus and the mouse from removed and disabled controls. Only after a build without input.</summary>
-    private void UpdateFocus()
-    {
-        Input.Update();
-        Focus.Update();
     }
 
     private void Paint(Size size)
@@ -168,5 +229,7 @@ public sealed class UiWindow
                 Painter.Draw(control);
             }
         }
+
+        Painter.End();
     }
 }

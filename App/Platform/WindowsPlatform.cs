@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
+using Source2Viewer.UI.Core;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Gdi;
@@ -21,6 +22,22 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
     private const uint FrameTimeout = 50;
 
     private readonly MessageWindow MessageWindow;
+
+    public override InputSettings InputSettings
+    {
+        get
+        {
+            var width = PInvoke.GetSystemMetricsForDpi(SYSTEM_METRICS_INDEX.SM_CXDOUBLECLK, 96);
+            var height = PInvoke.GetSystemMetricsForDpi(SYSTEM_METRICS_INDEX.SM_CYDOUBLECLK, 96);
+            var blinkTime = PInvoke.GetCaretBlinkTime();
+            var isBlinking = blinkTime is not (0 or PInvoke.INFINITE);
+
+            return new InputSettings(
+                TimeSpan.FromMilliseconds(PInvoke.GetDoubleClickTime()),
+                new Size(width, height),
+                isBlinking ? TimeSpan.FromMilliseconds(blinkTime) : null);
+        }
+    }
 
     /// <inheritdoc cref="SdlPlatform(Func{string, bool})"/>
     public WindowsPlatform(Func<string, bool> skipOutsideChange) : base(skipOutsideChange)

@@ -25,32 +25,39 @@ namespace Tests.Viewer
         private static DrawRect[] GetBoxes(DrawRect[] rects) => [.. rects.Where(rect => rect.Texture == TextureKind.None)];
 
         [Test]
-        [Arguments(1f, 5, 1, 2)]
-        [Arguments(1.5f, 8, 2, 3)]
-        [Arguments(2f, 10, 2, 4)]
-        public async Task FrameAndFocusRingFollowTheScale(float scale, float radius, float lineWidth, float inset)
+        [Arguments(1f, 5, 1, 3)]
+        [Arguments(1.5f, 8, 2, 5)]
+        [Arguments(2f, 10, 2, 6)]
+        public async Task FrameAndFocusOutlineFollowTheScale(float scale, float radius, float lineWidth, float outlineWidth)
         {
             var boxes = GetBoxes(Draw(ui =>
             {
                 ui.NextLooks(new ControlLook(ControlState.Normal, HasFocusRing: true));
                 ui.Button("Text");
+                ui.Button("Neighbour");
             }, scale: scale));
 
             var fill = boxes[0];
             var line = boxes[1];
-            var ring = boxes[2];
+            var neighbour = boxes[2];
 
-            await Assert.That(boxes.Length).IsEqualTo(3);
+            // Over the neighbours
+            var outline = boxes[^1];
+
+            await Assert.That(boxes.Length).IsEqualTo(5);
             await Assert.That(fill.Radii).IsEqualTo(new Vector4(radius));
             await Assert.That(fill.LineWidth).IsEqualTo(0);
             await Assert.That(line.Place).IsEqualTo(fill.Place);
             await Assert.That(line.Radii).IsEqualTo(fill.Radii);
             await Assert.That(line.LineWidth).IsEqualTo(lineWidth);
-            await Assert.That(ring.Place).IsEqualTo(fill.Place + new Vector4(inset, inset, -inset, -inset));
-            await Assert.That(ring.LineWidth).IsEqualTo(lineWidth);
+            await Assert.That(outline.Place).IsEqualTo(fill.Place + new Vector4(-outlineWidth, -outlineWidth, outlineWidth, outlineWidth));
+            await Assert.That(outline.LineWidth).IsEqualTo(outlineWidth);
+            await Assert.That(outline.Radii).IsEqualTo(new Vector4(radius + outlineWidth));
+            await Assert.That(outline.TopLeftColor >> 24).IsEqualTo(128u);
+            await Assert.That(line.TopLeftColor).IsEqualTo(GetPixel(Theme.Current.FocusedFrameLine));
 
-            // The line at the edge stays visible beside the ring
-            await Assert.That(inset).IsGreaterThan(lineWidth);
+            // The outline takes no space
+            await Assert.That(neighbour.Place.Y).IsEqualTo(fill.Place.W);
         }
 
         [Test]
@@ -141,6 +148,11 @@ namespace Tests.Viewer
                 await Assert.That(GetContrast(theme.Contrast, theme.Border)).IsGreaterThan(4.5f);
                 await Assert.That(GetContrast(theme.Contrast, theme.HoverAccent)).IsGreaterThan(4.5f);
                 await Assert.That(GetContrast(theme.DisabledButtonText, theme.DisabledButton)).IsGreaterThan(4.5f);
+                await Assert.That(GetContrast(theme.Contrast, theme.AppSoft)).IsGreaterThan(4.5f);
+                await Assert.That(GetContrast(theme.ContrastSoft, theme.AppSoft)).IsGreaterThan(4.5f);
+
+                // The limit for lines
+                await Assert.That(GetContrast(theme.FocusedFrameLine, theme.AppMiddle)).IsGreaterThan(3f);
             }
         }
 

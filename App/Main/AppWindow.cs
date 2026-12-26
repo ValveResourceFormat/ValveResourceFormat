@@ -1,3 +1,4 @@
+using System.Drawing;
 using Source2Viewer.Drawing;
 using Source2Viewer.Platform;
 using Source2Viewer.UI.Controls;
@@ -15,6 +16,9 @@ internal sealed class AppWindow
 
     /// <summary>Last shape passed to <see cref="IPlatform.SetPointerShape"/>.</summary>
     private PointerShape PointerShape;
+
+    /// <summary>Last place passed to <see cref="IPlatform.SetTextInput"/>.</summary>
+    private Rectangle? CaretPlace;
 
     public PlatformWindow PlatformWindow { get; }
 
@@ -34,7 +38,7 @@ internal sealed class AppWindow
     {
         App = app;
         PlatformWindow = window;
-        Content = new UiWindow(app.Fonts, BuildContent);
+        Content = new UiWindow(app.Fonts, BuildContent, () => app.UiQueue.RunPending());
         window.FrameNeeded = app.UiQueue.Wake;
         window.CloseRequested = () =>
         {
@@ -46,7 +50,7 @@ internal sealed class AppWindow
 
     /// <summary>
     /// Takes the newest pictures of the viewers, handles the input, and builds outdated content again.
-    /// Then sets the shape of the pointer, and deletes the pictures of hidden viewers. An input can close the app.
+    /// Then sends the changes to the platform, and deletes the pictures of hidden viewers. An input can close the app.
     /// </summary>
     /// <param name="time">Time of the frame.</param>
     /// <param name="hasRunCode">Whether any code ran on the UI thread since the last frame, which may have changed the content.</param>
@@ -70,12 +74,17 @@ internal sealed class AppWindow
             Content.SetOutdated();
         }
 
+        Content.InputSettings = App.Platform.InputSettings;
         PlatformWindow.TakeInputs(Inputs);
-        HandleInputs(time);
 
-        if (App.IsClosed)
+        foreach (var input in Inputs)
         {
-            return;
+            Content.HandleInput(input, time);
+
+            if (App.IsClosed)
+            {
+                return;
+            }
         }
 
         if (hasRunCode || Inputs.Count > 0 || Content.NeedsBuild(PlatformWindow.Size, PlatformWindow.Scale, time))
@@ -83,11 +92,7 @@ internal sealed class AppWindow
             Build(time);
         }
 
-        if (Content.PointerShape != PointerShape)
-        {
-            PointerShape = Content.PointerShape;
-            App.Platform.SetPointerShape(PointerShape);
-        }
+        UpdatePlatform();
 
         foreach (var pictures in Pictures)
         {
@@ -98,20 +103,29 @@ internal sealed class AppWindow
         }
     }
 
-    /// <summary>Handles the inputs in order. Work that an input posts, such as the start of a job, runs before the next input.</summary>
-    private void HandleInputs(TimeSpan time)
+    /// <summary>Sends the pointer, the caret and copied text to the platform when they changed.</summary>
+    private void UpdatePlatform()
     {
-        foreach (var input in Inputs)
+        if (Content.PointerShape != PointerShape)
         {
-            if (Content.HandleInput(input, time))
-            {
-                App.UiQueue.RunPending();
-            }
+            PointerShape = Content.PointerShape;
+            App.Platform.SetPointerShape(PointerShape);
+        }
 
-            if (App.IsClosed)
-            {
-                return;
-            }
+        if (Content.TakeEndedComposition())
+        {
+            App.Platform.ClearComposition(PlatformWindow);
+        }
+
+        if (Content.CaretPlace != CaretPlace)
+        {
+            CaretPlace = Content.CaretPlace;
+            App.Platform.SetTextInput(PlatformWindow, CaretPlace);
+        }
+
+        if (Content.TakeCopiedText() is { } text)
+        {
+            App.Platform.SetClipboardText(text);
         }
     }
 

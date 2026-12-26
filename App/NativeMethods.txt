@@ -12,8 +12,10 @@ DestroyWindow
 DwmFlush
 EmptyClipboard
 EnableMenuItem
+GetCaretBlinkTime
 GetClientRect
 GetCursorPos
+GetDoubleClickTime
 GetDpiForWindow
 GetModuleHandle
 GetMonitorInfo

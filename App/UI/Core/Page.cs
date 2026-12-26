@@ -4,8 +4,15 @@ namespace Source2Viewer.UI.Core;
 /// State of the controls in one view, kept while the page is hidden or moved to another window.
 /// Pages never share a control, so the same view can show twice.
 /// </summary>
-public sealed class Page
+/// <param name="build">
+/// Callback that builds the controls of the page. Called once more, out of sight, after a page with the focus is gone.
+/// That build returns the last change of the focused control, which is lost without a callback.
+/// </param>
+public sealed class Page(Action<Ui>? build = null)
 {
+    /// <summary>Callback that builds the controls of the page, or null.</summary>
+    internal Action<Ui>? Build { get; } = build;
+
     /// <summary>Parent of all top level controls.</summary>
     internal Node Root { get; } = new();
 

@@ -5,4 +5,7 @@ public enum PointerShape
 {
     Arrow,
     Hand,
+
+    /// <summary>Vertical bar over text that can be selected.</summary>
+    Text,
 }

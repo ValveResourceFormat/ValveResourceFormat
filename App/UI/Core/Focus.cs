@@ -27,15 +27,17 @@ internal sealed class Focus(Ui ui)
     /// <summary>Whether the last press was a key and not a mouse button, which shows the focus ring.</summary>
     public bool IsKeyboardUsed { get; set; }
 
-    public bool IsWindowActive { get; set; } = true;
-
-    /// <summary>Whether a control shows the focus ring.</summary>
-    public bool HasRing(Control control) => control == Control && IsKeyboardUsed && IsWindowActive;
+    /// <summary>Whether a control shows the focus ring. Controls that take text also show the ring after a mouse press.</summary>
+    public bool HasRing(Control control)
+    {
+        var isShown = IsKeyboardUsed || control.CaretPlace != null;
+        return control == Control && isShown && ui.IsWindowActive;
+    }
 
     /// <summary>Gets a number for a focus move or request, higher than all before.</summary>
     public static long GetNextNumber() => Interlocked.Increment(ref LastNumber);
 
-    /// <summary>Moves the focus to a control, and cancels the pending requests of <see cref="Page.FocusMain"/>.</summary>
+    /// <summary>Moves the focus to a control, and cancels the pending requests of <see cref="Page.FocusMain"/>. Call <see cref="Lose"/> first.</summary>
     public void Set(Control control)
     {
         LastMove = GetNextNumber();
@@ -44,21 +46,40 @@ internal sealed class Focus(Ui ui)
 
     private void SetControl(Control control)
     {
-        if (control != Control)
+        Control = control;
+        Control.IsFocused = true;
+        Start = control;
+    }
+
+    /// <summary>Takes the focus from <see cref="Control"/>. Tab still continues from there.</summary>
+    /// <returns>Control with a result for the next build, or null.</returns>
+    public Control? Lose()
+    {
+        if (Control is not { } control)
         {
-            Control = control;
-            Start = control;
-            IsSpaceHeld = false;
+            return null;
         }
+
+        Control = null;
+        control.IsFocused = false;
+        IsSpaceHeld = false;
+
+        return control.OnInput(ui, new InputEvent { Kind = InputKind.FocusLost }) ? control : null;
     }
 
     /// <summary>Takes the focus from a removed or disabled control, and gives the focus to the page with the newest request.</summary>
-    public void Update()
+    /// <returns>Control with a result for the next build, or null when done. Call again after that build.</returns>
+    public Control? Update()
     {
-        if (Control != null && !ui.CanTakeInput(Control))
+        if (Control != null && !ui.CanTakeInput(Control) && Lose() is { } removed)
         {
-            Control = null;
-            IsSpaceHeld = false;
+            if (!ui.IsBuilt(removed.Page!.Root))
+            {
+                return removed;
+            }
+
+            // The view has removed or disabled only this control, and expects no more results
+            removed.ClearResult();
         }
 
         while (Start != null && !ui.IsBuilt(Start))
@@ -70,14 +91,32 @@ internal sealed class Focus(Ui ui)
         {
             if (page.FocusRequest > LastMove && page.Main != null && ui.CanTakeInput(page.Main))
             {
+                var isMove = page.Main != Control;
+
+                if (isMove && Lose() is { } previous)
+                {
+                    return previous;
+                }
+
                 LastMove = page.FocusRequest;
                 page.FocusRequest = 0;
-                SetControl(page.Main);
+
+                if (isMove)
+                {
+                    SetControl(page.Main);
+
+                    if (page.Main.OnInput(ui, new InputEvent { Kind = InputKind.FocusGained }))
+                    {
+                        return page.Main;
+                    }
+                }
             }
         }
+
+        return null;
     }
 
-    /// <summary>Moves the focus to the next or previous control in build order, and starts over after the last one.</summary>
+    /// <summary>Moves the focus to the next or previous control in build order, and starts over after the last one. Call <see cref="Lose"/> first.</summary>
     /// <returns>Control with the focus, or null when no control takes the focus.</returns>
     public Control? Move(bool isBackwards)
     {
@@ -94,6 +133,7 @@ internal sealed class Focus(Ui ui)
             if (nodes[index] is Control { IsInteractive: true, IsEnabled: true } control)
             {
                 Set(control);
+                control.OnInput(ui, new InputEvent { Kind = InputKind.FocusGained });
                 break;
             }
         }

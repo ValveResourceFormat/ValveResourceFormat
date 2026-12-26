@@ -10,12 +10,28 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     private Scale Scale;
     private Rectangle Clip;
 
+    /// <summary>Outlines of the controls with the focus, which <see cref="End"/> draws over all controls.</summary>
+    private readonly List<DrawRect> FocusOutlines = [];
+
+    /// <summary>Width of a thin line in pixels, which is 1 at 100% scale.</summary>
+    public int LineWidth => Scale.ToPixels(1);
+
     /// <summary>Clears the draw list for a new build.</summary>
     public void Begin(Size window, Scale scale)
     {
         drawList.Begin(window);
         Scale = scale;
         Clip = new Rectangle(Point.Empty, window);
+        FocusOutlines.Clear();
+    }
+
+    /// <summary>Draws what lies over all controls. Call after the last control.</summary>
+    public void End()
+    {
+        foreach (var outline in FocusOutlines)
+        {
+            drawList.Add(outline);
+        }
     }
 
     /// <summary>Draws a control, unless the control is fully clipped.</summary>
@@ -28,6 +44,9 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
             control.Draw(this);
         }
     }
+
+    /// <summary>Clips the rest of the current control to a rectangle.</summary>
+    public void ClipTo(Rectangle place) => Clip.Intersect(place);
 
     /// <summary>Fills a rectangle.</summary>
     /// <param name="place">Place of the rectangle in the window.</param>
@@ -45,14 +64,15 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     /// <summary>Draws the rounded frame that buttons and fields share.</summary>
     /// <param name="place">Place of the control in the window.</param>
     /// <param name="fill">Color inside the line.</param>
-    /// <param name="state">State that decides the color of the line.</param>
+    /// <param name="look">Look that decides the color of the line, and whether the frame has the focus outline.</param>
     /// <returns>Place of the content, inside <see cref="Theme.FramePadding"/>.</returns>
-    public Rectangle Frame(Rectangle place, Color fill, ControlState state)
+    public Rectangle Frame(Rectangle place, Color fill, ControlLook look)
     {
         var theme = Theme.Current;
 
-        var line = state switch
+        var line = look.State switch
         {
+            _ when look.HasFocusRing => theme.FocusedFrameLine,
             ControlState.Hovered => theme.HoveredFrameLine,
             ControlState.Pressed => theme.PressedFrameLine,
             ControlState.Disabled => theme.DisabledFrameLine,
@@ -61,6 +81,11 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
 
         Box(place, fill, Theme.FrameRadius);
         Border(place, line, radius: Theme.FrameRadius);
+
+        if (look.HasFocusRing)
+        {
+            AddFocusOutline(place);
+        }
 
         var padding = Theme.FramePadding;
         var left = place.Left + Scale.ToPixels(padding.Left);
@@ -71,12 +96,16 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
         return Rectangle.FromLTRB(left, top, right, bottom);
     }
 
-    /// <summary>Draws the line that shows the keyboard focus, inside the line of <see cref="Frame"/>.</summary>
-    /// <param name="place">Place of the control in the window.</param>
-    public void FocusRing(Rectangle place)
+    /// <summary>Adds the focus outline around a frame. The outline lies over the neighbours of the control.</summary>
+    private void AddFocusOutline(Rectangle place)
     {
-        var inset = Scale.ToPixels(Theme.FocusRingInset);
-        Border(Rectangle.Inflate(place, -inset, -inset), Theme.Current.Contrast, radius: Theme.FrameRadius - Theme.FocusRingInset);
+        var width = Scale.ToPixels(Theme.FocusOutlineWidth);
+
+        FocusOutlines.Add(CreateRect(Rectangle.Inflate(place, width, width), Theme.Current.FocusOutline) with
+        {
+            Radii = new Vector4(Scale.ToPixels(Theme.FrameRadius) + width),
+            LineWidth = width,
+        });
     }
 
     /// <summary>
@@ -126,6 +155,16 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
             piece = line.EndPiece;
         }
     }
+
+    /// <summary>Shapes a text for <see cref="UncutText"/>. Creates no objects after the first call.</summary>
+    /// <inheritdoc cref="Fonts.ShapeChanging"/>
+    public ShapedText Shape(string text, ShapedText? last) => fonts.ShapeChanging(text, last);
+
+    /// <summary>Draws a text of one line that only the clip cuts.</summary>
+    /// <param name="position">Upper left corner of the text in the window.</param>
+    /// <inheritdoc cref="Text"/>
+    public void UncutText(Point position, ShapedText text, int fontSize, Color color)
+        => Text(new Rectangle(position, new Size(int.MaxValue, 0)), text, fontSize, color);
 
     /// <summary>Draws a text of one line, centered in the place. A text that is too wide is cut with "...".</summary>
     /// <inheritdoc cref="Text"/>

@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Threading.Tasks;
 using Source2Viewer.UI.Core;
 
@@ -9,6 +10,9 @@ namespace Source2Viewer.Platform;
 /// </summary>
 internal interface IPlatform
 {
+    /// <summary>Mouse and keyboard settings of the system, which can change at any time.</summary>
+    InputSettings InputSettings { get; }
+
     void ShowWindow(PlatformWindow window);
 
     void HideWindow(PlatformWindow window);
@@ -42,6 +46,14 @@ internal interface IPlatform
 
     /// <summary>Changes the shape of the pointer over the content of all windows.</summary>
     void SetPointerShape(PointerShape shape);
+
+    /// <summary>Starts or stops the text input of the window, and moves the input method to the caret.</summary>
+    /// <param name="window">Window with the caret.</param>
+    /// <param name="caret">Place of the caret in pixels of the window, or null when the focused control takes no text.</param>
+    void SetTextInput(PlatformWindow window, Rectangle? caret);
+
+    /// <summary>Makes the input method drop the incomplete text of the window.</summary>
+    void ClearComposition(PlatformWindow window);
 
     /// <summary>
     /// Copies the text to the clipboard. Retries for about a second, also while the app closes.

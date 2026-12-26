@@ -84,6 +84,9 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
         set => Volatile.Write(ref field, value);
     }
 
+    /// <summary>Whether the focused control takes text, so that keys can paste. Main thread only.</summary>
+    public bool TakesText { get; set; }
+
     /// <summary>Sets the size and scale, and requests a new frame.</summary>
     public void RequestFrame(Size newSize, float newScale)
     {
@@ -97,14 +100,14 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
         FrameNeeded?.Invoke();
     }
 
-    /// <summary>Queues an input for the UI thread, and requests a new frame. A move replaces the move right before.</summary>
+    /// <summary>Queues an input for the UI thread, and requests a new frame. A move replaces the move right before, and adds that distance.</summary>
     public void AddInput(in InputEvent input)
     {
         lock (StateLock)
         {
             if (input.Kind == InputKind.PointerMoved && Inputs.Count > 0 && Inputs[^1].Kind == InputKind.PointerMoved)
             {
-                Inputs[^1] = input;
+                Inputs[^1] = input with { Distance = Inputs[^1].Distance + input.Distance };
             }
             else
             {
