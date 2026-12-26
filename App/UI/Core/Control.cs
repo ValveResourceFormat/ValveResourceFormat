@@ -22,6 +22,9 @@ internal class Control : Node
     /// <summary>Whether <see cref="Ui.Hide"/> hides the control, which is then neither laid out nor painted.</summary>
     public bool IsHidden { get; set; }
 
+    /// <summary>Whether the control is in a popup, and so painted above all controls that are not.</summary>
+    public bool IsInPopup { get; set; }
+
     /// <summary>Title of the innermost group around the control, or null.</summary>
     public string? GroupName { get; set; }
 
@@ -31,8 +34,14 @@ internal class Control : Node
     /// <summary>Value for automation and screen readers, or null for a control without one.</summary>
     public virtual string? Value => null;
 
+    /// <summary>Text of the key that does the same as the control, or null.</summary>
+    public virtual string? ShortcutText => null;
+
+    /// <summary>Whether the control can be the <see cref="Layers.Opener"/> of a popup.</summary>
+    public virtual bool OpensPopup => false;
+
     /// <summary>Whether the control takes the pointer.</summary>
-    public bool IsInteractive => Role is Role.Button or Role.TextField or Role.TabList or Role.Tab;
+    public bool IsInteractive => Role is Role.Button or Role.TextField or Role.TabList or Role.Tab or Role.Menu or Role.MenuItem;
 
     /// <summary>Whether the control is the selected one of several, such as a tab.</summary>
     public bool IsSelected { get; set; }
@@ -121,7 +130,7 @@ internal class Control : Node
         }
     }
 
-    /// <summary>Handles the release of a mouse button on the same control as the press.</summary>
+    /// <summary>Handles the release of a mouse button on the control. The press was on the same control, or was dragged to an item of a menu.</summary>
     public virtual void OnClick(in InputEvent input) => IsClicked = true;
 
     /// <summary>Handles an action other than <see cref="ControlAction.Focus"/>, with the same result as the input of a user.</summary>

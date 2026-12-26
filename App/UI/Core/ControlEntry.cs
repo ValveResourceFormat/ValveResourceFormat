@@ -18,10 +18,16 @@ public sealed class ControlEntry
     /// <summary>Text of a field, or null for a control without a value.</summary>
     public string? Value { get; }
 
+    /// <summary>Key that does the same as the control, such as "Ctrl+O", or null.</summary>
+    public string? Shortcut { get; }
+
     public bool IsEnabled { get; }
 
     /// <summary>Whether <see cref="Ui.Hide"/> hides the control.</summary>
     public bool IsHidden { get; }
+
+    /// <summary>Whether the control is behind an open popup, which keeps the user from it.</summary>
+    public bool IsCovered { get; }
 
     public bool IsFocused { get; }
 
@@ -37,15 +43,17 @@ public sealed class ControlEntry
     /// <summary>Place in pixels of the window. Outdated for a hidden control.</summary>
     public Rectangle Bounds { get; }
 
-    internal ControlEntry(Control control)
+    internal ControlEntry(Control control, bool isCovered)
     {
         Control = control;
         Role = control.Role;
         Name = GetName(control);
         Group = control.GroupName;
         Value = control.Value;
+        Shortcut = control.ShortcutText;
         IsEnabled = control.IsEnabled;
         IsHidden = control.IsHidden;
+        IsCovered = isCovered;
         IsFocused = control.IsFocused;
         IsSelected = control.IsSelected;
         Position = control.Position;

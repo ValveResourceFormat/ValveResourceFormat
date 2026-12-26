@@ -10,7 +10,7 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     private Scale Scale;
     private Rectangle Clip;
 
-    /// <summary>Outlines of the controls with the focus, which <see cref="End"/> draws over all controls.</summary>
+    /// <summary>Outlines of the controls with the focus, which <see cref="EndLayer"/> draws over all controls of the layer.</summary>
     private readonly List<DrawRect> FocusOutlines = [];
 
     /// <summary>Whether an icon of the current build is still rasterized in the background.</summary>
@@ -32,17 +32,18 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
         drawList.Begin(window);
         Scale = scale;
         Clip = new Rectangle(Point.Empty, window);
-        FocusOutlines.Clear();
         LacksIcons = false;
     }
 
-    /// <summary>Draws what lies over all controls. Call after the last control.</summary>
-    public void End()
+    /// <summary>Draws what lies over all controls of a layer. Call after the last one.</summary>
+    public void EndLayer()
     {
         foreach (var outline in FocusOutlines)
         {
             drawList.Add(outline);
         }
+
+        FocusOutlines.Clear();
     }
 
     /// <summary>Draws a control, unless the control is fully clipped.</summary>
@@ -80,6 +81,22 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     /// <param name="width">Width of the line.</param>
     /// <param name="radius">Radius of all four corners.</param>
     public void Border(Rectangle place, Color color, int width = 1, int radius = 0) => Add(place, color, radius, width);
+
+    /// <summary>Draws the soft shadow of a popup, a little below the place.</summary>
+    /// <param name="place">Place of the popup in the window.</param>
+    /// <param name="radius">Radius of all four corners.</param>
+    public void Shadow(Rectangle place, int radius)
+    {
+        var width = Scale.ToPixels(Theme.ShadowWidth);
+        var shadow = Rectangle.Inflate(place, width, width);
+        shadow.Offset(0, Scale.ToPixels(Theme.ShadowOffset));
+
+        drawList.Add(CreateRect(shadow, Theme.Shadow) with
+        {
+            Radii = new Vector4(Scale.ToPixels(radius) + width),
+            FadeWidth = width * 2,
+        });
+    }
 
     /// <summary>Fills the shape of a selected tab, whose lower corners curve outwards beside the place.</summary>
     /// <param name="place">Place of the tab in the window.</param>
@@ -343,7 +360,7 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     /// <param name="icon">Icon to draw.</param>
     public void Icon(Rectangle place, Icon icon)
     {
-        var glyph = fonts.GetGlyph(new GlyphKey(icon.Picture, Id: 0, place.Width, Step: 0), isUrgent: false);
+        var glyph = fonts.GetIcon(icon, place.Width);
         LacksIcons |= glyph.Image == null;
         DrawImage(glyph, place.Location, Color.White);
     }

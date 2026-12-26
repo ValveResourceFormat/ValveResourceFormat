@@ -36,6 +36,12 @@ internal static class TitleBarMouse
                 MoveTo(hwnd, window, null, PlatformWindow.Outside);
                 return false;
 
+            // Close the open menu with a press outside of all controls
+            case PInvoke.WM_NCLBUTTONDOWN or PInvoke.WM_NCLBUTTONDBLCLK or PInvoke.WM_NCRBUTTONDOWN or PInvoke.WM_NCMBUTTONDOWN when !window.TitleBar.OpenMenu.IsEmpty:
+                window.AddInput(new InputEvent { Kind = InputKind.ButtonPressed, Button = MouseButton.Left, Position = PlatformWindow.Outside });
+                window.AddInput(new InputEvent { Kind = InputKind.ButtonReleased, Button = MouseButton.Left, Position = PlatformWindow.Outside });
+                return true;
+
             case PInvoke.WM_NCLBUTTONDOWN when IsButton((uint)wParam.Value):
             case PInvoke.WM_NCLBUTTONDBLCLK when IsButton((uint)wParam.Value):
                 Press(hwnd, window, (uint)wParam.Value, ToContent(hwnd, lParam));

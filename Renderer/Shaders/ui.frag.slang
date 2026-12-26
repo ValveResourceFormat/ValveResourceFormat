@@ -17,6 +17,7 @@ flat in vec4 vColorBottomLeft;
 flat in vec4 vColorBottomRight;
 flat in vec4 vRadii;
 flat in float flLineWidth;
+flat in float flFadeWidth;
 flat in vec2 vTextureOrigin;
 flat in uint nTexture;
 
@@ -75,6 +76,11 @@ void main()
     if (flLineWidth > 0.0)
     {
         coverage = min(coverage, saturate(0.5 + distance + flLineWidth));
+    }
+
+    if (flFadeWidth > 0.0)
+    {
+        coverage = smoothstep(0.0, flFadeWidth, -distance);
     }
 
     outputColor = color * coverage;

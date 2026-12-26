@@ -231,10 +231,12 @@ internal static unsafe class MainWindowProcedure
     /// <param name="width">Width of the content in pixels.</param>
     /// <param name="isMaximized">Whether the window is maximized, without edges to resize. The top row of pixels moves the window then.</param>
     /// <param name="dpi">Scale of the window in DPI.</param>
-    /// <returns>Answer to <c>WM_NCHITTEST</c>, or null for the logo and below the title bar.</returns>
+    /// <returns>Answer to <c>WM_NCHITTEST</c>, or null for the logo, the menu bar, the open menu and below the title bar.</returns>
     internal static uint? HitTest(TitleBar titleBar, Point point, int width, bool isMaximized, uint dpi)
     {
-        if (!titleBar.IsHandledBySystem(point))
+        var isOnMenuBar = titleBar.MenuBar.Contains(point);
+
+        if (!isOnMenuBar && !titleBar.IsHandledBySystem(point))
         {
             return null;
         }
@@ -265,6 +267,12 @@ internal static unsafe class MainWindowProcedure
             {
                 return PInvoke.HTRIGHT;
             }
+        }
+
+        // Check after the edges, which resize the window over the menu bar too
+        if (isOnMenuBar)
+        {
+            return null;
         }
 
         if (titleBar.Close.Contains(point))

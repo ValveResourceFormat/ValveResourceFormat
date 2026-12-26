@@ -14,6 +14,7 @@ public sealed class UiWindow
     private readonly Page Page;
 
     private readonly Layout Layout = new();
+    private readonly Layout PopupLayout = new();
     private readonly Ui Ui;
     private readonly Focus Focus;
     private readonly InputRouter Input;
@@ -53,6 +54,17 @@ public sealed class UiWindow
         set => Ui.InputSettings = value;
     }
 
+    /// <summary>Whether the window takes no input of the mouse and keyboard, because a native dialog is open.</summary>
+    public bool IsBlocked
+    {
+        get => Input.IsBlocked;
+        set
+        {
+            Input.IsBlocked = value;
+            IsOutdated = true;
+        }
+    }
+
     /// <param name="fonts">Fonts of all windows.</param>
     /// <param name="buildContent">Callback that builds the content. Can run several times per frame, and must change state only for the result of a control.</param>
     /// <param name="runPosted">Callback that runs the work that the content has posted, after each build with the result of a control.</param>
@@ -61,9 +73,9 @@ public sealed class UiWindow
         Fonts = fonts;
         RunPosted = runPosted;
         Page = new Page(buildContent);
-        Ui = new Ui(Layout, fonts);
-        Focus = new Focus(Ui);
-        Input = new InputRouter(Ui, Focus);
+        Ui = new Ui(Layout, PopupLayout, fonts);
+        Focus = Ui.Focus;
+        Input = new InputRouter(Ui, Focus, Ui.Layers);
         Painter = new Painter(DrawList, fonts);
     }
 
@@ -89,9 +101,10 @@ public sealed class UiWindow
                 BuildUnpainted(time);
             }
 
+            var opener = Ui.Layers.Opener;
             isHandled = Input.Handle(input, out var control);
 
-            IsOutdated |= HasFailedPage();
+            IsOutdated |= HasFailedPage() || Ui.Layers.Opener != opener;
 
             if (control != null)
             {
@@ -135,7 +148,7 @@ public sealed class UiWindow
                 continue;
             }
 
-            var entry = new ControlEntry(control);
+            var entry = new ControlEntry(control, Ui.Layers.Covers(control));
 
             // Leave out empty labels, and the label with the name of a row
             if (entry.Name.Length > 0)
@@ -247,6 +260,12 @@ public sealed class UiWindow
             Ui.RemoveOldItems();
             IsOutdated = false;
             Layout.Calculate(size);
+
+            if (Ui.Layers.Opener is { } opener)
+            {
+                PopupLayout.CalculatePopup(size, new Point(opener.Place.Left, opener.Place.Bottom));
+            }
+
             Input.OnShown();
             Paint(size);
 
@@ -292,7 +311,12 @@ public sealed class UiWindow
     {
         Input.Update();
 
-        if (Focus.Update() is not { } control)
+        if (Ui.Layers.Opener is { } opener && !Ui.CanTakeInput(opener))
+        {
+            Ui.Layers.Close();
+        }
+
+        if (Focus.Update(Ui.Layers.Opener) is not { } control)
         {
             return false;
         }
@@ -304,6 +328,12 @@ public sealed class UiWindow
     /// <summary>Builds the content with the result of a control, and runs the work that the view has posted.</summary>
     private void ReturnResult(Control control, TimeSpan time)
     {
+        if (control is { Role: Role.MenuItem, IsClicked: true })
+        {
+            // The command runs for the control that had the focus before the menu
+            Ui.Layers.Close();
+        }
+
         // Build a page that is gone alone and out of sight
         var page = control.Page!;
         var builtPage = Ui.IsBuilt(page.Root) ? Page : page;
@@ -349,14 +379,20 @@ public sealed class UiWindow
             }
         }
 
+        PaintLayer(isPopup: false);
+        PaintLayer(isPopup: true);
+    }
+
+    private void PaintLayer(bool isPopup)
+    {
         foreach (var node in Ui.Nodes)
         {
-            if (node is Control { IsHidden: false } control)
+            if (node is Control { IsHidden: false } control && control.IsInPopup == isPopup)
             {
                 Painter.Draw(control);
             }
         }
 
-        Painter.End();
+        Painter.EndLayer();
     }
 }

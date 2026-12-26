@@ -119,6 +119,18 @@ namespace Tests.Viewer
             }
         }
 
+        /// <summary>File types and folder of each file dialog.</summary>
+        public ConcurrentQueue<(IReadOnlyList<FileType> Types, string Folder)> FileDialogs { get; } = [];
+
+        /// <summary>Callback that returns the paths of a file dialog, which are none after a cancel.</summary>
+        public Func<Task<IReadOnlyList<string>>> ChooseFiles { get; set; } = static () => Task.FromResult<IReadOnlyList<string>>([]);
+
+        public Task<IReadOnlyList<string>> OpenFiles(PlatformWindow window, IReadOnlyList<FileType> types, string folder)
+        {
+            FileDialogs.Enqueue((types, folder));
+            return ChooseFiles();
+        }
+
         public void OpenSystemMenu(PlatformWindow window) => Calls.Enqueue(nameof(OpenSystemMenu));
 
         public int ShowErrorBox(string title, string text, params ReadOnlySpan<string> buttons)

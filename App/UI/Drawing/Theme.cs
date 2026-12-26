@@ -142,6 +142,21 @@ public sealed class Theme
     /// <summary>Circle behind a close button under the pointer, on any other tab.</summary>
     public required Color HoveredTabCloseButton { get; init; }
 
+    /// <summary>Soft shadow around a popup.</summary>
+    internal static Color Shadow => Color.FromArgb(96, Color.Black);
+
+    /// <summary>Distance that the shadow reaches beyond a popup, in pixels at 100% scale.</summary>
+    internal const int ShadowWidth = 12;
+
+    /// <summary>Distance that the shadow is moved down, in pixels at 100% scale.</summary>
+    internal const int ShadowOffset = 4;
+
+    /// <summary>Corner radius of menus, in pixels at 100% scale.</summary>
+    internal const int MenuRadius = 8;
+
+    /// <summary>Height of the buttons and menus in the title bar, in pixels at 100% scale.</summary>
+    internal const int TitleBarButtonHeight = 35;
+
     /// <summary>Space around and between the controls of a page, in pixels at 100% scale.</summary>
     internal const int Spacing = 8;
 

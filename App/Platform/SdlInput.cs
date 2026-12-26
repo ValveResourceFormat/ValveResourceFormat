@@ -43,7 +43,7 @@ internal static class SdlInput
         window.AddInput(input);
     }
 
-    /// <summary>Whether a mouse event is on the title bar, except for the logo. A drag from the content goes on there.</summary>
+    /// <summary>Whether a mouse event is on the title bar, except for the logo, the menu bar and the open menu. A drag from the content goes on there.</summary>
     private static bool IsOnTitleBar(in SDL_Event e, in InputEvent input, TitleBar titleBar)
     {
         if (input.Kind is not (InputKind.PointerMoved or InputKind.ButtonPressed or InputKind.ButtonReleased))

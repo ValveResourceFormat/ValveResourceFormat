@@ -345,6 +345,60 @@ namespace Tests.Viewer
             await Assert.That(string.Join(' ', kept)).IsEqualTo("True True True True True True False");
         }
 
+        private bool IsMenuOpen => Content.Describe().Exists(static entry => entry.Role == Role.Menu);
+
+        private void OpenMenu()
+        {
+            Input.Click(Find("File"));
+            TestApp.RunFrame();
+        }
+
+        [Test]
+        [Arguments(PInvoke.WM_NCLBUTTONDOWN)]
+        [Arguments(PInvoke.WM_NCLBUTTONDBLCLK)]
+        [Arguments(PInvoke.WM_NCRBUTTONDOWN)]
+        [Arguments(PInvoke.WM_NCMBUTTONDOWN)]
+        public async Task PressOnTheFrameOnlyClosesAnOpenMenu(uint message)
+        {
+            bool wasOpen, isKept, isOpen, isKeptWithoutMenu;
+
+            using (var window = ShowWindow())
+            {
+                OpenMenu();
+                wasOpen = IsMenuOpen;
+                isKept = window.IsKeptFromSdl(message);
+                TestApp.RunFrame();
+                isOpen = IsMenuOpen;
+                isKeptWithoutMenu = window.IsKeptFromSdl(message);
+            }
+
+            await Assert.That(wasOpen).IsTrue();
+            await Assert.That(isKept).IsTrue();
+            await Assert.That(isOpen).IsFalse();
+            await Assert.That(isKeptWithoutMenu).IsFalse();
+        }
+
+        [Test]
+        public async Task ClickOnCloseOnlyClosesAnOpenMenu()
+        {
+            bool closedWithMenu, isOpen, closedWithoutMenu;
+
+            using (var window = ShowWindow())
+            {
+                var close = GetMiddle("Close");
+
+                OpenMenu();
+                closedWithMenu = window.ClosesByClick(close, close);
+                TestApp.RunFrame();
+                isOpen = IsMenuOpen;
+                closedWithoutMenu = window.ClosesByClick(close, close);
+            }
+
+            await Assert.That(closedWithMenu).IsFalse();
+            await Assert.That(isOpen).IsFalse();
+            await Assert.That(closedWithoutMenu).IsTrue();
+        }
+
         [Test]
         public async Task PressLeavesTheFocus()
         {

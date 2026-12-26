@@ -11,6 +11,7 @@ in vec4 vCOLOR_BOTTOM_LEFT;
 in vec4 vCOLOR_BOTTOM_RIGHT;
 in vec4 vRADII; // upper left, upper right, lower right, lower left
 in float flLINE_WIDTH; // 0 fills the rectangle
+in float flFADE_WIDTH; // 0 for sharp edges
 in vec2 vTEXTURE_ORIGIN; // texel at the upper left corner
 in uint nTEXTURE;
 
@@ -21,6 +22,7 @@ flat out vec4 vColorBottomLeft;
 flat out vec4 vColorBottomRight;
 flat out vec4 vRadii;
 flat out float flLineWidth;
+flat out float flFadeWidth;
 flat out vec2 vTextureOrigin;
 flat out uint nTexture;
 
@@ -42,6 +44,7 @@ void main()
     vColorBottomRight = vCOLOR_BOTTOM_RIGHT;
     vRadii = vRADII;
     flLineWidth = flLINE_WIDTH;
+    flFadeWidth = flFADE_WIDTH;
     vTextureOrigin = vTEXTURE_ORIGIN;
     nTexture = nTEXTURE;
 }

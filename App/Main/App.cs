@@ -73,18 +73,19 @@ internal sealed class App
         Pane = new Pane(ActiveTabs);
     }
 
-    /// <summary>Opens the files of a command line one after another, each in a tab. A file that doesn't exist is only logged.</summary>
-    public void OpenCommandLineArgFiles(string[] args) => Jobs.Start("Open files", job => OpenCommandLineArgFilesAsync(args, job));
+    /// <summary>Starts <see cref="OpenFilesAsync"/> for the files of a command line.</summary>
+    public void OpenCommandLineArgFiles(string[] args) => Jobs.Start("Open files", job => OpenFilesAsync(args, job));
 
-    private async Task OpenCommandLineArgFilesAsync(string[] args, Job job)
+    /// <summary>Opens files one after another, each in a tab. A file that doesn't exist is only logged.</summary>
+    public async Task OpenFilesAsync(IReadOnlyList<string> paths, Job job)
     {
-        foreach (var arg in args)
+        foreach (var path in paths)
         {
-            var file = await job.Run(() => FindFile(arg));
+            var file = await job.Run(() => FindFile(path));
 
             if (file == null)
             {
-                Log.Error(nameof(App), $"File '{arg}' does not exist.");
+                Log.Error(nameof(App), $"File '{path}' does not exist.");
                 continue;
             }
 

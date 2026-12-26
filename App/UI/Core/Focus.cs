@@ -94,12 +94,30 @@ internal sealed class Focus(Ui ui)
 
     private bool CanFocus(Control? control) => control is { TakesFocus: true } && ui.CanTakeInput(control);
 
+    /// <summary>Returns the focus from the opener of a popup to the control that had it before.</summary>
+    public void Return(Control opener)
+    {
+        if (Control != opener)
+        {
+            return;
+        }
+
+        opener.IsFocused = false;
+        Control = null;
+
+        if (Start is Control before && CanFocus(before))
+        {
+            SetControl(before);
+        }
+    }
+
     /// <summary>
     /// Takes the focus from a control that was removed, disabled or hidden, or that takes no focus any more.
-    /// Then gives the focus to the page with the newest request.
+    /// Then gives the focus to the opener of the open popup, or to the page with the newest request.
     /// </summary>
+    /// <param name="opener">Control that opened the popup, or null without a popup. The requests of pages wait for its end.</param>
     /// <returns>Control with a result for the next build, or null when done. Call again after that build.</returns>
-    public Control? Update()
+    public Control? Update(Control? opener)
     {
         if (Control != null && !CanFocus(Control) && Lose() is { } removed)
         {
@@ -115,6 +133,23 @@ internal sealed class Focus(Ui ui)
         while (Start != null && !ui.IsBuilt(Start))
         {
             Start = Start.Parent;
+        }
+
+        if (opener != null)
+        {
+            if (opener != Control)
+            {
+                if (Lose() is { } previous)
+                {
+                    return previous;
+                }
+
+                // Keep Start for Return
+                Control = opener;
+                opener.IsFocused = true;
+            }
+
+            return null;
         }
 
         foreach (var page in ui.Pages)

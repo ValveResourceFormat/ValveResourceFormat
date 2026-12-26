@@ -10,7 +10,6 @@ public static class TitleBarButtonControl
 {
     // Sizes in pixels at 100% scale
     private const int ButtonWidth = 45;
-    private const int ButtonHeight = 35;
     private const int IconSize = 16;
     private const int MarkSize = 10;
 
@@ -28,7 +27,7 @@ public static class TitleBarButtonControl
         public override Measurement Measure(int width)
         {
             var buttonWidth = Scale.ToFramePixels(ButtonWidth);
-            return new Measurement(buttonWidth, Scale.ToFramePixels(ButtonHeight), SmallestWidth: buttonWidth);
+            return new Measurement(buttonWidth, Scale.ToFramePixels(Theme.TitleBarButtonHeight), SmallestWidth: buttonWidth);
         }
 
         /// <summary>Fills the button while hovered or pressed.</summary>

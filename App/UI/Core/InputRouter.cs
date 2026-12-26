@@ -8,7 +8,8 @@ namespace Source2Viewer.UI.Core;
 /// </summary>
 /// <param name="ui">Builder of the window, with the controls of the last build.</param>
 /// <param name="focus">Focus of the window.</param>
-internal sealed class InputRouter(Ui ui, Focus focus)
+/// <param name="layers">Popup of the window.</param>
+internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
 {
     /// <summary>Interactive controls of the last shown build, in drawing order.</summary>
     private readonly List<Control> Shown = [];
@@ -31,7 +32,7 @@ internal sealed class InputRouter(Ui ui, Focus focus)
     /// <summary>Control under the pointer at the press of <see cref="HeldButton"/>, or null for empty space.</summary>
     private Control? PressedOn;
 
-    /// <summary>Control under the pointer, or null. While a button is held, only <see cref="PressedOn"/> counts.</summary>
+    /// <summary>Control under the pointer, or null. While a button is held, only <see cref="PressedOn"/> and the controls of <see cref="Layers.TakesDrag"/> count.</summary>
     private Control? Hovered;
 
     /// <summary>Last press on <see cref="LastPressed"/>.</summary>
@@ -39,6 +40,19 @@ internal sealed class InputRouter(Ui ui, Focus focus)
 
     /// <summary>Control where another press makes a double click, or null.</summary>
     private Control? LastPressed;
+
+    /// <summary>Whether the window takes no input of the mouse and keyboard, because a native dialog is open.</summary>
+    public bool IsBlocked
+    {
+        get;
+        set
+        {
+            field = value;
+            ui.Pointer = null;
+            focus.IsSpaceHeld = false;
+            EndPress();
+        }
+    }
 
     public PointerShape PointerShape => Hovered is { IsEnabled: true } ? Hovered.PointerShape : PointerShape.Arrow;
 
@@ -50,15 +64,22 @@ internal sealed class InputRouter(Ui ui, Focus focus)
     {
         control = null;
 
+        if (IsBlocked && input.Kind is not (InputKind.WindowActivated or InputKind.WindowDeactivated))
+        {
+            return true;
+        }
+
         switch (input.Kind)
         {
             case InputKind.PointerMoved:
                 ui.Pointer = input.Position;
+                layers.FollowPointer(FindUnderPointer());
                 control = Send(Captured, input);
                 return true;
 
             case InputKind.PointerLeft:
                 ui.Pointer = null;
+                layers.FollowPointer(null);
                 return true;
 
             case InputKind.ButtonPressed:
@@ -103,6 +124,7 @@ internal sealed class InputRouter(Ui ui, Focus focus)
                 ui.IsWindowActive = false;
                 focus.IsSpaceHeld = false;
                 EndPress();
+                layers.Close();
                 control = Send(focus.Control, new InputEvent { Kind = InputKind.FocusLost });
                 return true;
 
@@ -129,6 +151,11 @@ internal sealed class InputRouter(Ui ui, Focus focus)
         var pressed = FindUnderPointer();
         HeldButton = input.Button;
         PressedOn = pressed;
+
+        if (pressed != layers.Opener && pressed is not { IsInPopup: true })
+        {
+            layers.Close();
+        }
 
         if (pressed == null || !ui.CanTakeInput(pressed) || !pressed.TakesButton(input.Button))
         {
@@ -175,16 +202,18 @@ internal sealed class InputRouter(Ui ui, Focus focus)
 
     private Control? Release(in InputEvent input)
     {
-        var control = Captured;
+        var pressed = Captured;
+        var released = FindUnderPointer();
+        var isDragged = released is { IsInPopup: true };
         EndPress();
 
-        if (control == null || control != FindUnderPointer())
+        if (pressed == null || released == null || !ui.CanTakeInput(released) || (released != pressed && !isDragged))
         {
             return null;
         }
 
-        control.OnClick(input);
-        return control;
+        released.OnClick(input);
+        return released;
     }
 
     private void EndPress()
@@ -198,6 +227,19 @@ internal sealed class InputRouter(Ui ui, Focus focus)
     /// <inheritdoc cref="Handle"/>
     private bool PressKey(in InputEvent input, out Control? control)
     {
+        if (layers.Opener != null)
+        {
+            control = null;
+
+            if (input.Key == Key.Escape || ui.PressShortcut(input))
+            {
+                layers.Close();
+            }
+
+            return true;
+        }
+
+        layers.Close();
         control = Send(focus.Control, input);
 
         if (control != null || ui.PressShortcut(input))
@@ -269,7 +311,7 @@ internal sealed class InputRouter(Ui ui, Focus focus)
 
         Hovered = FindUnderPointer();
 
-        if (HeldButton != null && Hovered != PressedOn)
+        if (HeldButton != null && Hovered != PressedOn && !layers.TakesDrag(Hovered))
         {
             Hovered = Captured is { DragsOutside: true } ? Captured : null;
         }
@@ -305,7 +347,7 @@ internal sealed class InputRouter(Ui ui, Focus focus)
         {
             var control = Shown[i];
 
-            if (control.Place.Contains(position) && control.Clip.Contains(position))
+            if (control.Place.Contains(position) && control.Clip.Contains(position) && !layers.Covers(control))
             {
                 return control;
             }

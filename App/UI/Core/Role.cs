@@ -21,4 +21,13 @@ public enum Role
     TabList,
 
     Tab,
+
+    /// <summary>Row of <see cref="MenuItem"/> controls, some of which open a <see cref="Menu"/>.</summary>
+    [JsonStringEnumMemberName("menubar")]
+    MenuBar,
+
+    Menu,
+
+    [JsonStringEnumMemberName("menuitem")]
+    MenuItem,
 }

@@ -30,6 +30,9 @@ public readonly record struct DrawRect
     /// <summary>Width of the line along the edges, or 0 to fill the rectangle.</summary>
     public float LineWidth { get; init; }
 
+    /// <summary>Distance from the edges inwards over which the color fades in, or 0 for sharp edges.</summary>
+    public float FadeWidth { get; init; }
+
     /// <summary>Texel at the upper left corner. The texture is never scaled.</summary>
     public Vector2 TextureOrigin { get; init; }
 

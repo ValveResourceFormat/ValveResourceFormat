@@ -19,10 +19,12 @@ public sealed class Ui
     /// <param name="RowName">Row name of the controls after the scope, or null.</param>
     /// <param name="IsDisabled">Whether the controls after the scope are disabled.</param>
     /// <param name="IsHidden">Whether the controls after the scope are hidden.</param>
+    /// <param name="IsInPopup">Whether the controls after the scope are in the popup.</param>
     /// <param name="IsContainer">Whether the scope has an element in the layout.</param>
-    private readonly record struct OpenScope(string File, int Line, Node Parent, Page Page, string? GroupName, string? RowName, bool IsDisabled, bool IsHidden, bool IsContainer);
+    private readonly record struct OpenScope(string File, int Line, Node Parent, Page Page, string? GroupName, string? RowName, bool IsDisabled, bool IsHidden, bool IsInPopup, bool IsContainer);
 
     private readonly Layout ShownLayout;
+    private readonly Layout PopupLayout;
 
     /// <summary>Layout of the hidden controls, which is never calculated.</summary>
     private readonly Layout HiddenLayout = new();
@@ -32,7 +34,7 @@ public sealed class Ui
     private readonly List<Page> BuiltPages = [];
 
     /// <summary>Parent of the controls that are built next.</summary>
-    private Node Parent = new();
+    internal Node Parent { get; private set; } = new();
 
     /// <summary>Page of the controls that are built next.</summary>
     private Page CurrentPage = new();
@@ -43,7 +45,21 @@ public sealed class Ui
     /// <summary>Whether the controls that are built next are hidden.</summary>
     private bool IsHidden;
 
-    private Layout Layout => IsHidden ? HiddenLayout : ShownLayout;
+    /// <summary>Whether the controls that are built next are in the popup.</summary>
+    private bool IsInPopup;
+
+    private Layout Layout
+    {
+        get
+        {
+            if (IsHidden)
+            {
+                return HiddenLayout;
+            }
+
+            return IsInPopup ? PopupLayout : ShownLayout;
+        }
+    }
 
     /// <summary>Number of the current build. Unique across all windows, because a page can move to another window.</summary>
     private long Build;
@@ -77,6 +93,10 @@ public sealed class Ui
 
     internal Fonts Fonts { get; }
 
+    internal Focus Focus { get; }
+
+    internal Layers Layers { get; }
+
     internal Scale Scale { get; private set; }
 
     /// <inheritdoc cref="UiWindow.InputSettings"/>
@@ -102,10 +122,16 @@ public sealed class Ui
     /// <summary>All pages of the last build, in build order.</summary>
     internal ReadOnlySpan<Page> Pages => CollectionsMarshal.AsSpan(BuiltPages);
 
-    internal Ui(Layout layout, Fonts fonts)
+    /// <param name="layout">Layout of the content.</param>
+    /// <param name="popupLayout">Layout of the open popup.</param>
+    /// <param name="fonts">Fonts of all windows.</param>
+    internal Ui(Layout layout, Layout popupLayout, Fonts fonts)
     {
         ShownLayout = layout;
+        PopupLayout = popupLayout;
         Fonts = fonts;
+        Focus = new Focus(this);
+        Layers = new Layers(Focus);
     }
 
     /// <summary>Builds a page as the content of the window.</summary>
@@ -120,9 +146,11 @@ public sealed class Ui
         FixedLook = null;
         IsDisabled = false;
         IsHidden = false;
+        IsInPopup = false;
         GroupName = null;
         RowName = null;
         ShownLayout.Begin(scale);
+        PopupLayout.Begin(scale);
         HiddenLayout.Begin(scale);
         OpenScopes.Clear();
         BuiltNodes.Clear();
@@ -345,6 +373,7 @@ public sealed class Ui
         control.Name = name;
         control.IsEnabled = !IsDisabled;
         control.IsHidden = IsHidden;
+        control.IsInPopup = IsInPopup;
         control.GroupName = GroupName;
         control.RowName = RowName;
         control.FixedLook = FixedLook;
@@ -369,6 +398,33 @@ public sealed class Ui
         return scope;
     }
 
+    /// <summary>Makes a control the parent of the next controls, which are not laid out inside of it.</summary>
+    internal Scope EnterParent(Control control, string file, int line)
+    {
+        var scope = Open(file, line, isContainer: false);
+        Parent = control;
+        return scope;
+    }
+
+    /// <summary>Adds the popup of a control as the current container. The popup is laid out in the window, below its opener.</summary>
+    /// <param name="opener">Control that opened the popup.</param>
+    /// <param name="role">Kind of the popup.</param>
+    /// <param name="name">Name for automation.</param>
+    /// <param name="style">Layout options of the popup.</param>
+    /// <param name="file">Source file of the view that builds the popup.</param>
+    /// <param name="line">Line of the view that builds the popup.</param>
+    internal Scope OpenPopup<T>(Control opener, Role role, string name, LayoutStyle style, string file, int line) where T : Control, new()
+    {
+        var scope = Open(file, line, isContainer: true);
+        IsInPopup = true;
+        Parent = opener;
+
+        var popup = Add<T>(role, name, file, line, style);
+        Layout.Enter(popup.Element);
+        Parent = popup;
+        return scope;
+    }
+
     /// <summary>Adds a container with any layout, for containers that belong to a control.</summary>
     internal Scope OpenContainer(LayoutStyle style, string file, int line)
     {
@@ -390,7 +446,7 @@ public sealed class Ui
 
     private Scope Open(string file, int line, bool isContainer)
     {
-        OpenScopes.Add(new OpenScope(file, line, Parent, CurrentPage, GroupName, RowName, IsDisabled, IsHidden, isContainer));
+        OpenScopes.Add(new OpenScope(file, line, Parent, CurrentPage, GroupName, RowName, IsDisabled, IsHidden, IsInPopup, isContainer));
         return new Scope(this, OpenScopes.Count);
     }
 
@@ -402,17 +458,20 @@ public sealed class Ui
 
         var scope = OpenScopes[^1];
         OpenScopes.RemoveAt(OpenScopes.Count - 1);
+
+        if (scope.IsContainer)
+        {
+            // Before the state changes, which selects the layout
+            Layout.Leave();
+        }
+
         Parent = scope.Parent;
         CurrentPage = scope.Page;
         GroupName = scope.GroupName;
         RowName = scope.RowName;
         IsDisabled = scope.IsDisabled;
         IsHidden = scope.IsHidden;
-
-        if (scope.IsContainer)
-        {
-            Layout.Leave();
-        }
+        IsInPopup = scope.IsInPopup;
     }
 
     private void ThrowIfOpen(int depth)

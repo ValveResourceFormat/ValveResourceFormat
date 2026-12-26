@@ -29,6 +29,7 @@ internal sealed class UiRenderer : IDisposable
         new VertexAttribute("vCOLOR_BOTTOM_RIGHT", DXGI_FORMAT.R8G8B8A8_UNORM),
         new VertexAttribute("vRADII", DXGI_FORMAT.R32G32B32A32_FLOAT),
         new VertexAttribute("flLINE_WIDTH", DXGI_FORMAT.R32_FLOAT),
+        new VertexAttribute("flFADE_WIDTH", DXGI_FORMAT.R32_FLOAT),
         new VertexAttribute("vTEXTURE_ORIGIN", DXGI_FORMAT.R32G32_FLOAT),
         new VertexAttribute("nTEXTURE", DXGI_FORMAT.R32_UINT));
 

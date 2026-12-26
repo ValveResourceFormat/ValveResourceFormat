@@ -75,7 +75,14 @@ internal sealed class Layout
 
     /// <summary>Lays out all elements, and sets the places of the controls.</summary>
     /// <param name="window">Size of the window in pixels.</param>
-    public void Calculate(Size window)
+    public void Calculate(Size window) => Calculate(window, popupOrigin: null);
+
+    /// <summary>Lays out all elements with the size of their content, for a popup.</summary>
+    /// <param name="window">Size of the window in pixels, which clips the popup.</param>
+    /// <param name="origin">Upper left corner of the popup in the window.</param>
+    public void CalculatePopup(Size window, Point origin) => Calculate(window, origin);
+
+    private void Calculate(Size window, Point? popupOrigin)
     {
         var elements = CollectionsMarshal.AsSpan(Elements);
 
@@ -84,7 +91,10 @@ internal sealed class Layout
             AddUp(elements, i, isHorizontal: true);
         }
 
-        elements[0].Horizontal.Size = window.Width;
+        if (popupOrigin == null)
+        {
+            elements[0].Horizontal.Size = window.Width;
+        }
 
         for (var i = 0; i < elements.Length; i++)
         {
@@ -96,11 +106,20 @@ internal sealed class Layout
             AddUp(elements, i, isHorizontal: false);
         }
 
-        elements[0].Vertical.Size = window.Height;
+        if (popupOrigin == null)
+        {
+            elements[0].Vertical.Size = window.Height;
+        }
 
         for (var i = 0; i < elements.Length; i++)
         {
             SizeChildren(elements, i, isHorizontal: false);
+        }
+
+        if (popupOrigin is { } origin)
+        {
+            elements[0].Horizontal.Position = origin.X;
+            elements[0].Vertical.Position = origin.Y;
         }
 
         elements[0].Clip = new Rectangle(Point.Empty, window);

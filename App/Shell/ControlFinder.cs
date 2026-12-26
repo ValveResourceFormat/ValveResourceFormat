@@ -162,6 +162,16 @@ internal sealed class ControlFinder(App app, UiThread uiThread)
             throw new ArgumentException($"'{name}' is {state}, so a user cannot change it.");
         }
 
+        if (control.IsCovered)
+        {
+            throw new ArgumentException($"'{name}' is behind an open menu, so a user cannot reach it.");
+        }
+
+        if (Window.IsBlocked)
+        {
+            throw new ArgumentException($"A file dialog is open, so a user cannot reach '{name}'.");
+        }
+
         return control;
     }
 
@@ -180,12 +190,12 @@ internal sealed class ControlFinder(App app, UiThread uiThread)
                 return matches[0];
             }
 
-            // A hidden control with the same name does not count
-            var visible = matches.FindAll(static match => !match.IsHidden);
+            // Neither a hidden control counts, nor an open menu, which has the name of its title and no actions
+            var usable = matches.FindAll(static match => !match.IsHidden && match.Role != Role.Menu);
 
-            if (visible.Count == 1)
+            if (usable.Count == 1)
             {
-                return visible[0];
+                return usable[0];
             }
 
             if (matches.Exists(match => match.Group != matches[0].Group))

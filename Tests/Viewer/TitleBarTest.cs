@@ -1,7 +1,10 @@
 using System.Drawing;
+using System.Linq;
 using System.Runtime.Versioning;
 using System.Threading.Tasks;
+using SDL;
 using Source2Viewer.Platform;
+using Source2Viewer.UI.Core;
 using Source2Viewer.UI.Drawing;
 using TUnit.Core.Enums;
 using Windows.Win32;
@@ -30,6 +33,11 @@ namespace Tests.Viewer
         [Arguments(4, 8, false, null)]
         [Arguments(35, 39, false, null)]
         [Arguments(36, 20, false, PInvoke.HTCAPTION)]
+        [Arguments(41, 4, false, PInvoke.HTTOP)]
+        [Arguments(41, 5, false, null)]
+        [Arguments(41, 34, false, null)]
+        [Arguments(41, 35, false, PInvoke.HTCAPTION)]
+        [Arguments(41, 0, true, null)]
         [Arguments(1263, 20, false, PInvoke.HTCLOSE)]
         [Arguments(1264, 20, false, PInvoke.HTRIGHT)]
         [Arguments(1271, 47, false, PInvoke.HTRIGHT)]
@@ -62,10 +70,14 @@ namespace Tests.Viewer
         [RunOn(OS.Windows)]
         [SupportedOSPlatform("windows10.0.19041")]
         [Arguments(5, 6, PInvoke.HTTOPLEFT)]
+        [Arguments(61, 6, PInvoke.HTTOP)]
+        [Arguments(61, 7, null)]
+        [Arguments(61, 51, null)]
+        [Arguments(61, 52, PInvoke.HTCAPTION)]
         [Arguments(6, 6, PInvoke.HTTOP)]
         [Arguments(1266, 0, PInvoke.HTTOP)]
         [Arguments(1267, 0, PInvoke.HTTOPRIGHT)]
-        [Arguments(600, 7, PInvoke.HTCAPTION)]
+        [Arguments(800, 7, PInvoke.HTCAPTION)]
         [Arguments(11, 11, PInvoke.HTLEFT)]
         [Arguments(12, 11, PInvoke.HTCAPTION)]
         [Arguments(5, 20, PInvoke.HTLEFT)]
@@ -97,6 +109,35 @@ namespace Tests.Viewer
         }
 
         [Test]
+        [RunOn(OS.Windows)]
+        [SupportedOSPlatform("windows10.0.19041")]
+        [Arguments(96u)]
+        [Arguments(144u)]
+        public async Task OpenMenuCountsAsContent(uint dpi)
+        {
+            using var app = new TestApp(new TestPlatform(), Size.Empty);
+            app.Window.RequestFrame(new Size(1272, 796), dpi / 96f);
+            app.ShowMainPage();
+            var content = app.App.Windows[0].Content;
+
+            app.Input.Click(content.Describe().Single(static entry => entry.Name == "File").Control);
+            app.RunFrame();
+            var menu = content.Describe().Single(static entry => entry.Role == Role.Menu).Bounds;
+            var inMenu = (HitTest(menu.Left, menu.Top), HitTest(menu.Right - 1, app.Window.TitleBar.Height - 1));
+            var besideMenu = HitTest(menu.Right, menu.Top);
+
+            app.Input.Type(SDL_Keycode.SDLK_ESCAPE);
+            app.RunFrame();
+            var afterwards = HitTest(menu.Left, menu.Top);
+
+            await Assert.That(inMenu).IsEqualTo((null, null));
+            await Assert.That(besideMenu).IsEqualTo(PInvoke.HTCAPTION);
+            await Assert.That(afterwards).IsEqualTo(PInvoke.HTCAPTION);
+
+            uint? HitTest(int x, int y) => MainWindowProcedure.HitTest(app.Window.TitleBar, new Point(x, y), 1272, isMaximized: false, dpi);
+        }
+
+        [Test]
         public async Task HitsGoByTheLastPresentedFrame()
         {
             using var app = new TestApp(new TestPlatform(), new Size(765, 464));
@@ -117,6 +158,7 @@ namespace Tests.Viewer
             {
                 Height = 48,
                 Logo = new Rectangle(4, 8, 32, 32),
+                MenuBar = new Rectangle(40, 0, first.MenuBar.Width, 35),
                 AppButton = new Rectangle(585, 0, 45, 35),
                 Minimize = new Rectangle(630, 0, 45, 35),
                 Maximize = new Rectangle(675, 0, 45, 35),
@@ -129,6 +171,7 @@ namespace Tests.Viewer
             {
                 Height = 72,
                 Logo = new Rectangle(6, 12, 48, 48),
+                MenuBar = new Rectangle(60, 0, presented.MenuBar.Width, 52),
                 AppButton = new Rectangle(932, 0, 67, 52),
                 Minimize = new Rectangle(999, 0, 67, 52),
                 Maximize = new Rectangle(1066, 0, 67, 52),

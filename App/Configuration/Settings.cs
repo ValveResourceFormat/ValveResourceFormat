@@ -1,5 +1,6 @@
 using System.IO;
 using Source2Viewer.UI.Base;
+using ValveResourceFormat.IO;
 
 namespace Source2Viewer.Configuration;
 
@@ -38,8 +39,22 @@ internal static class Settings
             Log.Info(nameof(Settings), $"Settings version changed: {fileVersion} -> {SettingsFileCurrentVersion}");
         }
 
+        if (config.OpenDirectory.Length == 0)
+        {
+            var steamPath = Path.Join(GameFolderLocator.SteamPath, "steamapps", "common");
+
+            if (Directory.Exists(steamPath))
+            {
+                config = config with { OpenDirectory = steamPath };
+            }
+        }
+
         Config = config with { _VERSION_DO_NOT_MODIFY = SettingsFileCurrentVersion };
     }
+
+    /// <summary>Replaces <see cref="Config"/> with a changed copy. UI thread only.</summary>
+    // TODO: Save the change to the settings file
+    public static void Change(Func<AppConfig, AppConfig> change) => Config = change(Config);
 
     /// <summary>Reads the settings file, and logs any error.</summary>
     /// <returns>The settings with the version of the file, or null without a valid file.</returns>

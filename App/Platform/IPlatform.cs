@@ -65,6 +65,16 @@ internal interface IPlatform
     /// <returns>Task that ends after the copy, already completed on the main thread. A failure is only logged.</returns>
     Task SetClipboardText(string text);
 
+    /// <summary>
+    /// Shows the native dialog to choose files that exist, and adds them to the recent files of the system.
+    /// The window goes on drawing, but takes no input until the dialog closes.
+    /// </summary>
+    /// <param name="window">Window that owns the dialog.</param>
+    /// <param name="types">Types to choose from, of which the first one is selected.</param>
+    /// <param name="folder">Folder that shows first. The system chooses one when the folder is empty or doesn't exist.</param>
+    /// <returns>Task that ends with the full paths, or without any after a cancel. Fails when no dialog can show.</returns>
+    Task<IReadOnlyList<string>> OpenFiles(PlatformWindow window, IReadOnlyList<FileType> types, string folder);
+
     /// <summary>Opens the system menu of the window below the logo in the title bar.</summary>
     void OpenSystemMenu(PlatformWindow window);
 

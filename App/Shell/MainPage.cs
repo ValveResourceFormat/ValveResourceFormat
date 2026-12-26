@@ -1,7 +1,14 @@
+using System.Linq;
+using System.Threading.Tasks;
 using Source2Viewer.Files;
 using Source2Viewer.Main;
+using Source2Viewer.Platform;
+using Source2Viewer.UI.Base;
 using Source2Viewer.UI.Controls;
 using Source2Viewer.UI.Core;
+using ValveResourceFormat;
+using ValveResourceFormat.IO;
+using ValveResourceFormat.Utils;
 
 namespace Source2Viewer.Shell;
 
@@ -10,6 +17,12 @@ internal sealed class MainPage(App app, AppWindow window)
 {
     /// <summary>Title of the window without tabs.</summary>
     private readonly string EmptyTitle = AppWindow.FormatTitle(null);
+
+    private static readonly FileType[] OpenFileTypes =
+    [
+        new("Valve Resource Format (*.*_c, *.vpk)", GetExtensions()),
+        new("All files (*.*)", "*"),
+    ];
 
     public void Build(Ui ui)
     {
@@ -29,6 +42,7 @@ internal sealed class MainPage(App app, AppWindow window)
                 app.Platform.OpenSystemMenu(window.PlatformWindow);
             }
 
+            BuildMenuBar(ui);
             ui.Space();
 
             if (ui.TitleBarButton(AppIcons.Icons["Discord"], "Discord"))
@@ -38,6 +52,45 @@ internal sealed class MainPage(App app, AppWindow window)
 
             ui.WindowButtons(window.IsMaximized);
         }
+    }
+
+    private void BuildMenuBar(Ui ui)
+    {
+        using (ui.MenuBar("Menu bar"))
+        {
+            using (ui.Menu("File", AppIcons.Icons["Folder"]))
+            {
+                if (ui.MenuItem("Open", AppIcons.Icons["Open"], new(Key.O, Ctrl: true)))
+                {
+                    app.Jobs.Start("Open files", OpenFilesAsync);
+                }
+            }
+
+            // TODO: Open the explorer, find, settings and about
+            ui.MenuItem("Explorer", AppIcons.Icons["Explorer"]);
+            ui.MenuItem("Find", AppIcons.Icons["Find"]);
+            ui.MenuItem("Settings", AppIcons.Icons["Settings"]);
+            ui.MenuItem("About", AppIcons.Icons["About"]);
+        }
+    }
+
+    /// <summary>Opens the files that the user chooses in a dialog, each in a tab.</summary>
+    private async Task OpenFilesAsync(Job job)
+    {
+        var files = await AppFileDialogs.OpenFiles(app, job, OpenFileTypes);
+        await app.OpenFilesAsync(files, job);
+    }
+
+    /// <summary>Lists the extensions of all files that the app can open. The dialog has no pattern for all compiled resources.</summary>
+    private static string GetExtensions()
+    {
+        var extensions = Enum.GetValues<ResourceType>()
+            .Select(static type => type.GetExtension())
+            .OfType<string>()
+            .Distinct()
+            .Select(static extension => extension + GameFileLoader.CompiledFileSuffix);
+
+        return string.Join(';', [.. extensions, "vpk", "vcs"]);
     }
 
     /// <summary>Handles the keys that select and close main tabs, wherever the focus is.</summary>

@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Source2Viewer.Configuration;
 using Source2Viewer.UI.Base;
+using ValveResourceFormat.IO;
 
 namespace Tests.Viewer
 {
@@ -62,6 +63,21 @@ namespace Tests.Viewer
             await Assert.That(Settings.Config.TextViewerFontSize).IsEqualTo(10);
             await Assert.That(Settings.Config._VERSION_DO_NOT_MODIFY).IsEqualTo(18);
             await Assert.That(GetLines(first)).IsEmpty();
+        }
+
+        [Test]
+        [NotInParallel([nameof(Settings), nameof(Log)])]
+        [Arguments("")]
+        [Arguments("C:/missing/folder")]
+        public async Task OnlyAnEmptyOpenDirectoryBecomesTheOneOfSteam(string saved)
+        {
+            WriteSettings($"\"ValveResourceFormat\" {{ \"OpenDirectory\" \"{saved}\" }}");
+            var steam = Path.Join(GameFolderLocator.SteamPath, "steamapps", "common");
+            var expected = saved.Length == 0 && Directory.Exists(steam) ? steam : saved;
+
+            Settings.Load();
+
+            await Assert.That(Settings.Config.OpenDirectory).IsEqualTo(expected);
         }
 
         [Test]

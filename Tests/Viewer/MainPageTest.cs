@@ -102,8 +102,8 @@ namespace Tests.Viewer
             }, null);
             TestApp.RunFrame();
 
-            await Assert.That(JoinNames(entries)).IsEqualTo("Title bar, System menu, Discord, Minimize, Maximize, Close, Tabs");
-            await Assert.That(JoinNames(pressed)).IsEqualTo("System menu, Discord");
+            await Assert.That(JoinNames(entries)).IsEqualTo("Title bar, System menu, Menu bar, File, Explorer, Find, Settings, About, Discord, Minimize, Maximize, Close, Tabs");
+            await Assert.That(JoinNames(pressed)).IsEqualTo("System menu, File, Explorer, Find, Settings, About, Discord");
             await Assert.That(JoinNames(focused)).IsEqualTo("Discord");
 
             static string JoinNames(List<ControlEntry> entries) => string.Join(", ", entries.Select(static entry => entry.Name));

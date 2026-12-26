@@ -367,6 +367,13 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     /// <returns>Reason why the copy failed, or null.</returns>
     protected abstract string? TrySetClipboardText(string text);
 
+    public Task<IReadOnlyList<string>> OpenFiles(PlatformWindow window, IReadOnlyList<FileType> types, string folder)
+    {
+        var dialog = new OpenFilesDialog();
+        Queue.Post(_ => dialog.Open(window, types, folder), null);
+        return dialog.Files;
+    }
+
     public abstract void OpenSystemMenu(PlatformWindow window);
 
     public void OpenUrl(string url)
