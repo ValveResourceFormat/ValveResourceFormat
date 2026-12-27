@@ -31,6 +31,19 @@ internal static class TitleBarMouse
             PressTime = null;
         }
 
+        if (msg is PInvoke.WM_NCLBUTTONDOWN or PInvoke.WM_NCLBUTTONDBLCLK or PInvoke.WM_NCRBUTTONDOWN or PInvoke.WM_NCMBUTTONDOWN)
+        {
+            // Read before the UI thread closes the menu
+            var hasMenu = !window.TitleBar.OpenMenu.IsEmpty;
+            CloseMenus(window);
+
+            if (hasMenu)
+            {
+                // A press that closes a menu does nothing else
+                return true;
+            }
+        }
+
         switch (msg)
         {
             case PInvoke.WM_NCMOUSEMOVE:
@@ -46,12 +59,6 @@ internal static class TitleBarMouse
             case PInvoke.WM_MOUSELEAVE:
                 OnWindowChanged(hwnd, window);
                 return false;
-
-            // Close the open menu with a press outside of all controls
-            case PInvoke.WM_NCLBUTTONDOWN or PInvoke.WM_NCLBUTTONDBLCLK or PInvoke.WM_NCRBUTTONDOWN or PInvoke.WM_NCMBUTTONDOWN when !window.TitleBar.OpenMenu.IsEmpty:
-                window.AddInput(new InputEvent { Kind = InputKind.ButtonPressed, Button = MouseButton.Left, Position = PlatformWindow.Outside });
-                window.AddInput(new InputEvent { Kind = InputKind.ButtonReleased, Button = MouseButton.Left, Position = PlatformWindow.Outside });
-                return true;
 
             case PInvoke.WM_NCLBUTTONDOWN when IsButton((uint)wParam.Value):
             case PInvoke.WM_NCLBUTTONDBLCLK when IsButton((uint)wParam.Value):
@@ -92,6 +99,16 @@ internal static class TitleBarMouse
 
             default:
                 return false;
+        }
+    }
+
+    /// <summary>Closes the open menu and leaves the menu bar, with a click outside of all controls.</summary>
+    public static void CloseMenus(PlatformWindow window)
+    {
+        if (window.TitleBar.IsMenuActive)
+        {
+            window.AddInput(new InputEvent { Kind = InputKind.ButtonPressed, Button = MouseButton.Left, Position = PlatformWindow.Outside });
+            window.AddInput(new InputEvent { Kind = InputKind.ButtonReleased, Button = MouseButton.Left, Position = PlatformWindow.Outside });
         }
     }
 

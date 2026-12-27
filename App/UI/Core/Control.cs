@@ -37,7 +37,10 @@ internal class Control : Node
     /// <summary>Text of the key that does the same as the control, or null.</summary>
     public virtual string? ShortcutText => null;
 
-    /// <summary>Whether the control can be the <see cref="Layers.Opener"/> of a popup.</summary>
+    /// <summary>Letter in upper case that presses the control in a menu or the menu bar, or null.</summary>
+    public char? AccessKey { get; set; }
+
+    /// <summary>Whether the control is an item of the menu bar that opens a menu.</summary>
     public virtual bool OpensPopup => false;
 
     /// <summary>Whether the control takes the pointer.</summary>
@@ -66,6 +69,9 @@ internal class Control : Node
 
     /// <summary>Whether a mouse button was pressed on the control and is still held.</summary>
     public bool IsHeld { get; set; }
+
+    /// <summary>Whether the control is <see cref="Layers.Chosen"/>, which can also be a disabled item.</summary>
+    public bool IsChosenItem { get; set; }
 
     /// <summary>Whether a click or a key pressed the control. True only in the build with that input.</summary>
     public bool IsClicked { get; set; }

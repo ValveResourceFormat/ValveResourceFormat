@@ -79,14 +79,32 @@ internal sealed class Layout
 
     /// <summary>Lays out all elements, and sets the places of the controls.</summary>
     /// <param name="window">Size of the window in pixels.</param>
-    public void Calculate(Size window) => Calculate(window, popupOrigin: null);
+    public void Calculate(Size window) => Calculate(window, popupAnchor: null);
 
     /// <summary>Lays out all elements with the size of their content, for a popup.</summary>
     /// <param name="window">Size of the window in pixels, which clips the popup.</param>
-    /// <param name="origin">Upper left corner of the popup in the window.</param>
-    public void CalculatePopup(Size window, Point origin) => Calculate(window, origin);
+    /// <param name="anchor">Place in the window that the popup opens below, or above where the popup doesn't fit below.</param>
+    public void CalculatePopup(Size window, Rectangle anchor) => Calculate(window, anchor);
 
-    private void Calculate(Size window, Point? popupOrigin)
+    /// <summary>Gets the left or top edge of a popup, so that the popup stays inside of the window.</summary>
+    /// <param name="start">Usual edge.</param>
+    /// <param name="flippedEnd">Opposite edge of a popup that doesn't fit at <paramref name="start"/>.</param>
+    /// <param name="size">Size of the popup.</param>
+    /// <param name="available">Size of the window.</param>
+    private static int GetPopupStart(int start, int flippedEnd, int size, int available)
+    {
+        var flippedStart = flippedEnd - size;
+
+        if (start + size > available && flippedStart >= 0)
+        {
+            start = flippedStart;
+        }
+
+        // The anchor can be outside, such as a tab that is scrolled out of view
+        return Math.Max(Math.Min(start, available - size), 0);
+    }
+
+    private void Calculate(Size window, Rectangle? popupAnchor)
     {
         var elements = CollectionsMarshal.AsSpan(Elements);
 
@@ -95,7 +113,7 @@ internal sealed class Layout
             AddUp(elements, i, isHorizontal: true);
         }
 
-        if (popupOrigin == null)
+        if (popupAnchor == null)
         {
             elements[0].Horizontal.Size = window.Width;
         }
@@ -110,7 +128,7 @@ internal sealed class Layout
             AddUp(elements, i, isHorizontal: false);
         }
 
-        if (popupOrigin == null)
+        if (popupAnchor == null)
         {
             elements[0].Vertical.Size = window.Height;
         }
@@ -120,10 +138,11 @@ internal sealed class Layout
             SizeChildren(elements, i, isHorizontal: false);
         }
 
-        if (popupOrigin is { } origin)
+        if (popupAnchor is { } anchor)
         {
-            elements[0].Horizontal.Position = origin.X;
-            elements[0].Vertical.Position = origin.Y;
+            var popup = elements[elements[0].FirstChild];
+            elements[0].Horizontal.Position = GetPopupStart(anchor.Left, anchor.Right, popup.Horizontal.Size, window.Width);
+            elements[0].Vertical.Position = GetPopupStart(anchor.Bottom, anchor.Top, popup.Vertical.Size, window.Height);
         }
 
         elements[0].Clip = new Rectangle(Point.Empty, window);

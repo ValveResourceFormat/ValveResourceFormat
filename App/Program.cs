@@ -34,7 +34,7 @@ internal static class Program
 
         WindowsPlatform.LimitDllFolders();
 
-        using var platform = new WindowsPlatform(Settings.SkipOutsideChange);
+        using var platform = new WindowsPlatform(Settings.SkipOutsideChange) { KeepsCopiedText = Settings.SkipsOutsideChanges };
         HandleErrors(platform);
 
         LoadVersion();

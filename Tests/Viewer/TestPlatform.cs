@@ -103,6 +103,13 @@ namespace Tests.Viewer
             return Task.CompletedTask;
         }
 
+        /// <summary>Text of the clipboard for <see cref="PasteText"/>, or null for none.</summary>
+        public string? ClipboardText { get; set; }
+
+        public bool HasClipboardText => ClipboardText != null;
+
+        public void PasteText(PlatformWindow window) => window.AddInput(new InputEvent { Kind = InputKind.TextPasted, Text = ClipboardText });
+
         /// <summary>Addresses that were opened in the browser.</summary>
         public ConcurrentQueue<string> OpenedUrls { get; } = [];
 

@@ -299,6 +299,18 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     public void UncutText(Point position, ShapedText text, int fontSize, Color color)
         => Text(new Rectangle(position, new Size(int.MaxValue, 0)), text, fontSize, color);
 
+    /// <summary>Draws a line below one character of a text on one line.</summary>
+    /// <param name="index">Index of the character in the text.</param>
+    /// <inheritdoc cref="UncutText"/>
+    public void Underline(Point position, ShapedText text, int fontSize, int index, Color color)
+    {
+        var left = position.X + (int)MathF.Round(text.GetPosition(index) * fontSize);
+        var right = position.X + (int)MathF.Round(text.GetPosition(index + 1) * fontSize);
+        var top = position.Y + text.Font.GetBaseline(fontSize) + LineWidth;
+
+        Box(new Rectangle(left, top, right - left, LineWidth), color);
+    }
+
     /// <summary>Draws a text of one line, centered in the place. A text that is too wide is cut with "...".</summary>
     /// <inheritdoc cref="Text"/>
     public void CenteredText(Rectangle place, ShapedText text, int fontSize, Color color)

@@ -94,6 +94,7 @@ internal sealed class AppWindow
         }
 
         Content.InputSettings = App.Platform.InputSettings;
+        Content.CanPaste = App.Platform.HasClipboardText;
         PlatformWindow.TakeInputs(Inputs);
 
         foreach (var input in Inputs)
@@ -122,7 +123,7 @@ internal sealed class AppWindow
         }
     }
 
-    /// <summary>Sends the title, the pointer, the caret and copied text to the platform when they changed.</summary>
+    /// <summary>Sends the title, the pointer and the caret to the platform when they changed, and then copies and pastes text.</summary>
     private void UpdatePlatform()
     {
         if (Title != SentTitle)
@@ -151,6 +152,11 @@ internal sealed class AppWindow
         if (Content.TakeCopiedText() is { } text)
         {
             App.Platform.SetClipboardText(text);
+        }
+
+        if (Content.TakeRequestedPaste())
+        {
+            App.Platform.PasteText(PlatformWindow);
         }
     }
 

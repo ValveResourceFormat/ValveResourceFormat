@@ -90,6 +90,9 @@ internal static class Settings
         }
     }
 
+    /// <summary>Whether S2V_SETTINGS_FOLDER is set, so that <see cref="SkipOutsideChange"/> skips every change.</summary>
+    public static bool SkipsOutsideChanges => FolderOverride != null;
+
     /// <summary>
     /// Tells the caller to skip a change outside of the settings folder while S2V_SETTINGS_FOLDER is set.
     /// Skipped changes are written to the log and to skipped.log in the settings folder.

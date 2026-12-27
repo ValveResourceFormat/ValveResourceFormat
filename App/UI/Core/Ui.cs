@@ -82,6 +82,9 @@ public sealed class Ui
     /// <summary>Control that took the last input or action, or null. Set only for the build that returns the result.</summary>
     internal Control? UsedControl { get; set; }
 
+    /// <summary>Menu that the chosen item has just closed, or null. Set only for the build that returns the result.</summary>
+    internal ShownMenu? ChosenMenu { get; set; }
+
     /// <summary>Time of the frame, for delays and animations. Only the difference between two times is meaningful.</summary>
     public TimeSpan Time { get; internal set; }
 
@@ -109,6 +112,15 @@ public sealed class Ui
 
     /// <summary>Last text passed to <see cref="Copy"/>, or null.</summary>
     internal string? CopiedText { get; set; }
+
+    /// <summary>Whether the clipboard has a text to paste.</summary>
+    internal bool CanPaste { get; set; }
+
+    /// <summary>Whether <see cref="Paste"/> was called.</summary>
+    internal bool HasRequestedPaste { get; set; }
+
+    /// <summary>Control that gets the next pasted text, or null for the one with the focus.</summary>
+    internal Control? PasteTarget { get; set; }
 
     /// <summary>Whether <see cref="EndComposition"/> was called.</summary>
     internal bool HasEndedComposition { get; set; }
@@ -366,6 +378,13 @@ public sealed class Ui
     /// <summary>Copies a text to the clipboard after the frame.</summary>
     internal void Copy(string text) => CopiedText = text;
 
+    /// <summary>Reads the clipboard after the frame, and passes the text to a control as an input.</summary>
+    internal void Paste(Control target)
+    {
+        PasteTarget = target;
+        HasRequestedPaste = true;
+    }
+
     /// <summary>Cancels the composition of the input method, after the control has inserted or dropped the incomplete text.</summary>
     internal void EndComposition() => HasEndedComposition = true;
 
@@ -417,22 +436,33 @@ public sealed class Ui
         return scope;
     }
 
-    /// <summary>Adds the popup of a control as the current container. The popup is laid out in the window, below its opener.</summary>
+    /// <summary>
+    /// Gets the menu that a control has opened, or null.
+    /// The control builds the menu then, also when the build returns the item that has just closed the menu.
+    /// </summary>
+    internal ShownMenu? GetMenu(Control opener)
+    {
+        var menu = Layers.Menu ?? ChosenMenu;
+        return menu?.Opener == opener ? menu : null;
+    }
+
+    /// <summary>Adds the popup of a control as the current container. The popup is laid out in the window, and has the name of the opener.</summary>
     /// <param name="opener">Control that opened the popup.</param>
     /// <param name="role">Kind of the popup.</param>
-    /// <param name="name">Name for automation.</param>
     /// <param name="style">Layout options of the popup.</param>
     /// <param name="file">Source file of the view that builds the popup.</param>
     /// <param name="line">Line of the view that builds the popup.</param>
-    internal Scope OpenPopup<T>(Control opener, Role role, string name, LayoutStyle style, string file, int line) where T : Control, new()
+    internal Scope OpenPopup<T>(Control opener, Role role, LayoutStyle style, string file, int line) where T : Control, new()
     {
         var scope = Open(file, line, isContainer: true);
         IsInPopup = true;
         Parent = opener;
 
-        var popup = Add<T>(role, name, file, line, style);
+        var popup = Add<T>(role, opener.Name, file, line, style);
         Layout.Enter(popup.Element);
         Parent = popup;
+        GroupName = null;
+        RowName = null;
         return scope;
     }
 

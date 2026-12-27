@@ -17,8 +17,14 @@ public readonly record struct TitleBar
     /// <summary>All tabs with the buttons that scroll them, which take the mouse like the content of the window. Spans both tab bars of two panes.</summary>
     public Rectangle Tabs { get; init; }
 
-    /// <summary>Open menu, which begins inside the title bar and takes the mouse, or empty without one.</summary>
+    /// <summary>Open menu, which takes the mouse where it covers the title bar, or empty without one.</summary>
     public Rectangle OpenMenu { get; init; }
+
+    /// <summary>Whether the menu bar has the focus, without an open menu.</summary>
+    public bool IsMenuBarFocused { get; init; }
+
+    /// <summary>Whether a menu is open or the menu bar has the focus.</summary>
+    public bool IsMenuActive => IsMenuBarFocused || !OpenMenu.IsEmpty;
 
     /// <summary>Button of the app, beside the three buttons of the system.</summary>
     public Rectangle AppButton { get; init; }

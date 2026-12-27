@@ -26,6 +26,9 @@ public static class TabBarControl
     private const int ArrowSpace = 2;
     private const int ArrowMarkSize = 8;
 
+    /// <summary>Tab that the context menu was opened for, with the position at that time.</summary>
+    private sealed record MenuTarget(ITabItem Tab, int Position, int Total);
+
     /// <summary>Background of all tabs, with the arrow buttons that scroll them. Has the focus for all tabs.</summary>
     private sealed class Bar : Control
     {
@@ -250,6 +253,16 @@ public static class TabBarControl
                 return true;
             }
 
+            if (input.IsMenuKey)
+            {
+                if (!input.IsRepeat)
+                {
+                    Tabs[SelectedIndex].OpenMenu();
+                }
+
+                return true;
+            }
+
             if (input is not { Kind: InputKind.KeyPressed, Modifiers: KeyModifiers.None })
             {
                 return false;
@@ -297,6 +310,11 @@ public static class TabBarControl
 
         public Bar? Bar { get; set; }
 
+        public ITabItem? Item { get; set; }
+
+        /// <summary>Whether the context menu of the tab is open, which keeps the highlight.</summary>
+        public bool HasMenu { get; set; }
+
         public Icon? Icon { get; set; }
 
         public ShapedText? Title { get; set; }
@@ -310,7 +328,9 @@ public static class TabBarControl
         /// <summary>Whether the user closed the tab. True only in the build with that input.</summary>
         public bool IsClosed { get; private set; }
 
-        private bool IsHovered => Look.State is ControlState.Hovered or ControlState.Pressed;
+        private bool IsUnderPointer => Look.State is ControlState.Hovered or ControlState.Pressed;
+
+        private bool IsHovered => HasMenu || IsUnderPointer;
 
         /// <summary>Whether the tab has another background than the bar. Such a tab has no separators at the sides.</summary>
         public bool HasShape => IsSelected || IsHovered;
@@ -319,7 +339,7 @@ public static class TabBarControl
 
         public override PointerShape PointerShape => PointerShape.Arrow;
 
-        public override bool TakesButton(MouseButton button) => button is MouseButton.Left or MouseButton.Middle;
+        public override bool TakesButton(MouseButton button) => true;
 
         public override Measurement Measure(int width)
         {
@@ -336,14 +356,21 @@ public static class TabBarControl
                 return false;
             }
 
-            IsClosePressed = CloseButton.Contains(input.Position);
+            // The first press of a double click can select the tab, which then shows the close button under the pointer
+            var hasJustSelected = input.IsDoubleClick && !IsClosePressed;
+
+            IsClosePressed = CloseButton.Contains(input.Position) && !hasJustSelected;
             IsChosen = input.Button == MouseButton.Left && !IsClosePressed;
             return true;
         }
 
         public override void OnClick(in InputEvent input)
         {
-            if (input.Button == MouseButton.Middle)
+            if (input.Button == MouseButton.Right)
+            {
+                OpenMenu(new Rectangle(input.Position, Size.Empty), isByKey: false);
+            }
+            else if (input.Button == MouseButton.Middle)
             {
                 IsClosed = true;
             }
@@ -354,8 +381,19 @@ public static class TabBarControl
             }
         }
 
+        /// <summary>Opens the context menu below the tab, for a key.</summary>
+        public void OpenMenu() => OpenMenu(Place, isByKey: true);
+
+        private void OpenMenu(Rectangle anchor, bool isByKey) => Page!.OpenMenu(Bar!, anchor, isByKey, new MenuTarget(Item!, Position, Total));
+
         public override bool OnAction(Ui ui, ControlAction action, string? value)
         {
+            if (action == ControlAction.Menu)
+            {
+                OpenMenu();
+                return true;
+            }
+
             IsChosen = action == ControlAction.Select;
             IsClosed = action == ControlAction.Close;
             return IsChosen || IsClosed;
@@ -434,9 +472,9 @@ public static class TabBarControl
 
         private void DrawCloseButton(Painter painter, Color color)
         {
-            var isUnderPointer = IsHovered && Bar!.Pointer is { } position && CloseButton.Contains(position);
+            var isHovered = IsUnderPointer && Bar!.Pointer is { } position && CloseButton.Contains(position);
 
-            if (isUnderPointer && (!IsHeld || IsClosePressed))
+            if (isHovered && (!IsHeld || IsClosePressed))
             {
                 var circle = IsSelected ? Theme.Current.SelectedTabCloseButton : Theme.Current.HoveredTabCloseButton;
                 painter.Box(CloseButton, circle, CloseButtonSize / 2);
@@ -452,7 +490,7 @@ public static class TabBarControl
 
     /// <summary>
     /// Shows the tabs beside each other over the whole width. A press selects a tab, and so do the arrow keys while the bar has the focus.
-    /// The caller changes the tabs according to the result.
+    /// The caller changes the tabs according to the result, and builds the context menu of a tab.
     /// </summary>
     /// <param name="ui">Builder of the content.</param>
     /// <param name="name">Name for automation.</param>
@@ -477,6 +515,12 @@ public static class TabBarControl
         var fontSize = ui.Scale.ToFontPixels(Theme.GetFontSize(TextSize.Normal));
         T? chosen = null;
         T? closed = null;
+        TabBarMenu<T>? menu = null;
+
+        if (ui.GetMenu(bar)?.Target is MenuTarget target)
+        {
+            menu = new TabBarMenu<T>((T)target.Tab, target.Position, target.Total);
+        }
 
         using (ui.Enter(bar, file, line))
         {
@@ -489,6 +533,8 @@ public static class TabBarControl
                     var tab = ui.Add<TabButton>(Role.Tab, item.Title, file, line);
 
                     tab.Bar = bar;
+                    tab.Item = item;
+                    tab.HasMenu = item == menu?.Tab;
                     tab.IsSelected = item == selected;
                     tab.Position = i + 1;
                     tab.Total = tabs.Count;
@@ -516,6 +562,6 @@ public static class TabBarControl
             }
         }
 
-        return new TabBarResult<T>(chosen, closed, IsByKey: bar.KeyTarget != null);
+        return new TabBarResult<T>(chosen, closed, IsByKey: bar.KeyTarget != null, menu);
     }
 }

@@ -235,8 +235,16 @@ namespace Tests.Viewer
         {
             ShowField("one");
 
-            // Ctrl+A alone would select all
-            Input.PressKey(SDLK_A, SDL_KMOD_LCTRL | SDL_KMOD_RALT);
+            // Ctrl+A alone would select all. Some people hold Ctrl and Alt in place of AltGr.
+            Input.PressKey(SDLK_A, SDL_KMOD_LCTRL | SDL_KMOD_LALT);
+            Input.SendText("ą");
+            RunFrame();
+            await AssertText("oneą");
+
+            TestApp.Window.HasAltGr = true;
+            Input.PressKey(SDLK_RALT, SDL_KMOD_RALT);
+            Input.PressKey(SDLK_BACKSPACE);
+            Input.PressKey(SDLK_A, SDL_KMOD_RALT);
             Input.SendText("ą");
             RunFrame();
             await AssertText("oneą");

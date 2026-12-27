@@ -18,6 +18,12 @@ internal sealed class Focus(Ui ui)
     /// </summary>
     private Node? Start;
 
+    /// <summary>Whether <see cref="Control"/> has the focus only for the menu bar or a menu, until <see cref="Return"/>.</summary>
+    private bool IsTemporary;
+
+    /// <summary>Value of <see cref="Start"/> before the focus became temporary, or null.</summary>
+    private Node? Before;
+
     /// <summary>Control that gets the keys, or null.</summary>
     public Control? Control { get; private set; }
 
@@ -30,25 +36,41 @@ internal sealed class Focus(Ui ui)
     /// <summary>Whether a control shows the focus ring. Controls that take text also show the ring after a mouse press.</summary>
     public bool HasRing(Control control)
     {
-        var isShown = IsKeyboardUsed || control.CaretPlace != null;
+        var isShown = control.CaretPlace != null || (IsKeyboardUsed && !IsTemporary);
         return control == Control && isShown && ui.IsWindowActive;
     }
 
     /// <summary>Gets a number for a focus move or request, higher than all before.</summary>
     public static long GetNextNumber() => Interlocked.Increment(ref LastNumber);
 
-    /// <summary>Moves the focus to a control, and cancels the pending requests of all pages. Call <see cref="Lose"/> first.</summary>
+    /// <summary>Moves the focus to a control. Cancels the pending requests of all pages, unless the control is the menu bar. Call <see cref="Lose"/> first.</summary>
     public void Set(Control control)
     {
-        LastMove = GetNextNumber();
-        SetControl(control);
+        var isBar = control.Role == Role.MenuBar;
+
+        if (!isBar)
+        {
+            LastMove = GetNextNumber();
+        }
+
+        SetControl(control, isTemporary: isBar);
     }
 
-    private void SetControl(Control control)
+    private void SetControl(Control control, bool isTemporary)
     {
+        if (!isTemporary)
+        {
+            Before = null;
+            control.Page!.LastFocused = control;
+        }
+        else if (!IsTemporary)
+        {
+            Before = Start;
+        }
+
+        IsTemporary = isTemporary;
         Control = control;
         Control.IsFocused = true;
-        Control.Page!.LastFocused = control;
         Start = control;
     }
 
@@ -94,28 +116,31 @@ internal sealed class Focus(Ui ui)
 
     private bool CanFocus(Control? control) => control is { TakesFocus: true } && ui.CanTakeInput(control);
 
-    /// <summary>Returns the focus from the opener of a popup to the control that had it before.</summary>
-    public void Return(Control opener)
+    /// <summary>Returns the focus from the menu bar or the opener of a menu to the control that had it before.</summary>
+    public void Return()
     {
-        if (Control != opener)
+        if (!IsTemporary)
         {
             return;
         }
 
-        opener.IsFocused = false;
+        Control?.IsFocused = false;
         Control = null;
+        IsTemporary = false;
+        Start = Before;
+        Before = null;
 
         if (Start is Control before && CanFocus(before))
         {
-            SetControl(before);
+            SetControl(before, isTemporary: false);
         }
     }
 
     /// <summary>
     /// Takes the focus from a control that was removed, disabled or hidden, or that takes no focus any more.
-    /// Then gives the focus to the opener of the open popup, or to the page with the newest request.
+    /// Then gives the focus to the opener of the open menu, or to the page with the newest request.
     /// </summary>
-    /// <param name="opener">Control that opened the popup, or null without a popup. The requests of pages wait for its end.</param>
+    /// <param name="opener">Control that opened the menu, or null without a menu. The requests of pages wait until the menu closes.</param>
     /// <returns>Control with a result for the next build, or null when done. Call again after that build.</returns>
     public Control? Update(Control? opener)
     {
@@ -144,11 +169,15 @@ internal sealed class Focus(Ui ui)
                     return previous;
                 }
 
-                // Keep Start for Return
-                Control = opener;
-                opener.IsFocused = true;
+                SetControl(opener, isTemporary: true);
             }
 
+            return null;
+        }
+
+        // The requests of pages also wait for the menu bar
+        if (Control != null && IsTemporary)
+        {
             return null;
         }
 
@@ -169,7 +198,7 @@ internal sealed class Focus(Ui ui)
                 if (isMove)
                 {
                     var isReturn = page.WantsLastFocused && target == page.LastFocused;
-                    SetControl(target);
+                    SetControl(target, isTemporary: false);
 
                     // A text field that gets the focus back keeps the caret
                     if (!isReturn && target.Send(ui, new InputEvent { Kind = InputKind.FocusGained }))

@@ -8,9 +8,11 @@ namespace ValveResourceFormat.UI.Core;
 /// </summary>
 /// <param name="ui">Builder of the window, with the controls of the last build.</param>
 /// <param name="focus">Focus of the window.</param>
-/// <param name="layers">Popup of the window.</param>
+/// <param name="layers">Open menu of the window.</param>
 internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
 {
+    private readonly MenuKeys MenuKeys = new(ui, focus, layers);
+
     /// <summary>Interactive controls of the last shown build, in drawing order.</summary>
     private readonly List<Control> Shown = [];
 
@@ -41,6 +43,12 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
     /// <summary>Control where another press makes a double click, or null.</summary>
     private Control? LastPressed;
 
+    /// <summary>Whether Alt is held and nothing else was pressed since.</summary>
+    private bool IsAltAlone;
+
+    /// <summary>Held key that a menu has used, or null. No field may get the text of that key, also not when the menu is closed.</summary>
+    private Key? KeyOfMenu;
+
     /// <summary>Whether the window takes no input of the mouse and keyboard, because a native dialog is open.</summary>
     public bool IsBlocked
     {
@@ -49,7 +57,9 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
         {
             field = value;
             ui.Pointer = null;
+            ui.PasteTarget = null;
             focus.IsSpaceHeld = false;
+            IsAltAlone = false;
             EndPress();
         }
     }
@@ -72,8 +82,15 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
         switch (input.Kind)
         {
             case InputKind.PointerMoved:
+                var hasMoved = input.Position != ui.Pointer;
                 ui.Pointer = input.Position;
-                layers.FollowPointer(FindUnderPointer());
+
+                // A change of the window repeats the position of a resting pointer
+                if (hasMoved)
+                {
+                    layers.FollowPointer(FindTarget());
+                }
+
                 control = Send(Captured, input);
                 return true;
 
@@ -85,6 +102,7 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
             case InputKind.ButtonPressed:
                 ui.Pointer = input.Position;
                 focus.IsKeyboardUsed = false;
+                IsAltAlone = false;
                 return Press(input, out control);
 
             case InputKind.ButtonReleased:
@@ -98,22 +116,35 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
                 return true;
 
             case InputKind.KeyPressed:
-                // Shift and Ctrl also belong to clicks
-                focus.IsKeyboardUsed |= input.Key is not (Key.Shift or Key.Ctrl or Key.Alt);
+                // Modifiers also belong to clicks, and an unknown key can be a media key
+                focus.IsKeyboardUsed |= input.Key is not (Key.Shift or Key.Ctrl or Key.Alt or Key.Other);
+                TrackAlt(input);
                 return PressKey(input, out control);
 
             case InputKind.KeyReleased:
+                if (input.Key == KeyOfMenu)
+                {
+                    KeyOfMenu = null;
+                }
+
                 if (input.Key == Key.Space)
                 {
                     control = ReleaseSpace();
+                }
+                else if (input.Key == Key.Alt && IsAltAlone)
+                {
+                    return PressBarKey(out control);
                 }
 
                 return true;
 
             case InputKind.TextTyped:
             case InputKind.TextComposed:
+                control = KeyOfMenu == null ? Send(focus.Control, input) : null;
+                return true;
+
             case InputKind.TextPasted:
-                control = Send(focus.Control, input);
+                control = Paste(input);
                 return true;
 
             case InputKind.WindowActivated:
@@ -123,6 +154,8 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
             case InputKind.WindowDeactivated:
                 ui.IsWindowActive = false;
                 focus.IsSpaceHeld = false;
+                IsAltAlone = false;
+                KeyOfMenu = null;
                 EndPress();
                 layers.Close();
                 control = Send(focus.Control, new InputEvent { Kind = InputKind.FocusLost });
@@ -137,6 +170,15 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
     /// <returns>The control when the input was used, or null.</returns>
     private Control? Send(Control? control, in InputEvent input) => control != null && control.Send(ui, input) ? control : null;
 
+    /// <summary>Passes a pasted text to the field whose menu has asked for the text, or to the focused control.</summary>
+    private Control? Paste(in InputEvent input)
+    {
+        var target = ui.PasteTarget ?? focus.Control;
+        ui.PasteTarget = null;
+
+        return target != null && ui.CanTakeInput(target) ? Send(target, input) : null;
+    }
+
     /// <inheritdoc cref="Handle"/>
     private bool Press(in InputEvent input, out Control? control)
     {
@@ -149,13 +191,20 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
         }
 
         var pressed = FindUnderPointer();
-        HeldButton = input.Button;
-        PressedOn = pressed;
 
-        if (pressed != layers.Opener && pressed is not { IsInPopup: true })
+        if (pressed == null || (pressed != layers.Opener && !pressed.IsInPopup))
         {
             layers.Close();
+
+            if (input.Button == MouseButton.Right)
+            {
+                // Open the menu of the control that the closed menu has covered
+                pressed = FindUnderPointer();
+            }
         }
+
+        HeldButton = input.Button;
+        PressedOn = pressed;
 
         if (pressed == null || !ui.CanTakeInput(pressed) || !pressed.TakesButton(input.Button))
         {
@@ -195,7 +244,8 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
         var area = new Rectangle(first.Position, Size.Empty);
         area.Inflate(ui.Scale.ToPixels(settings.DoubleClickSize.Width) / 2, ui.Scale.ToPixels(settings.DoubleClickSize.Height) / 2);
 
-        return second.Time - first.Time <= settings.DoubleClickTime
+        return first.Button == second.Button
+            && second.Time - first.Time <= settings.DoubleClickTime
             && second.Position.X >= area.Left && second.Position.X <= area.Right
             && second.Position.Y >= area.Top && second.Position.Y <= area.Bottom;
     }
@@ -204,7 +254,7 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
     {
         var pressed = Captured;
         var released = FindUnderPointer();
-        var isDragged = released is { IsInPopup: true };
+        var isDragged = pressed is { OpensPopup: true } && released is { IsInPopup: true };
         EndPress();
 
         if (pressed == null || released == null || !ui.CanTakeInput(released) || (released != pressed && !isDragged))
@@ -227,19 +277,23 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
     /// <inheritdoc cref="Handle"/>
     private bool PressKey(in InputEvent input, out Control? control)
     {
-        if (layers.Opener != null)
+        control = null;
+
+        if (input.IsRepeat && input.Key == KeyOfMenu && !layers.IsActive)
         {
-            control = null;
-
-            if (input.Key == Key.Escape || ui.PressShortcut(input))
-            {
-                layers.Close();
-            }
-
+            // The key has closed the menu, and can only repeat a shortcut
+            ui.PressShortcut(input);
             return true;
         }
 
-        layers.Close();
+        if (layers.IsActive && MenuKeys.Press(input, out control))
+        {
+            KeyOfMenu = input.Key;
+            return true;
+        }
+
+        KeyOfMenu = null;
+        layers.StopFollowing();
         control = Send(focus.Control, input);
 
         if (control != null || ui.PressShortcut(input))
@@ -265,9 +319,44 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
                 control = focus.Move(isBackwards: input.Modifiers == KeyModifiers.Shift);
                 return true;
 
+            case Key.F10 when input.Modifiers == KeyModifiers.None && !input.IsRepeat:
+                return MenuKeys.FocusBar(out control);
+
             default:
+                if (input.Modifiers == KeyModifiers.Alt && !input.IsRepeat)
+                {
+                    control = MenuKeys.PressAccessKey(input);
+                }
+
                 return true;
         }
+    }
+
+    /// <summary>Notes whether Alt was pressed without any other key. Windows repeats the press of a held Alt.</summary>
+    private void TrackAlt(in InputEvent input)
+    {
+        if (input.Key != Key.Alt)
+        {
+            IsAltAlone = false;
+        }
+        else if (!input.IsRepeat)
+        {
+            IsAltAlone = (input.Modifiers & ~KeyModifiers.Alt) == 0;
+        }
+    }
+
+    /// <summary>Gives the focus to the menu bar, or leaves the menu bar and open menus.</summary>
+    /// <inheritdoc cref="Handle"/>
+    private bool PressBarKey(out Control? control)
+    {
+        if (!layers.IsActive)
+        {
+            return MenuKeys.FocusBar(out control);
+        }
+
+        control = null;
+        layers.Close();
+        return true;
     }
 
     private Control? ReleaseSpace()
@@ -282,7 +371,7 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
         return focus.Control;
     }
 
-    /// <summary>Releases the captured control when the last build removed, disabled or hid the control.</summary>
+    /// <summary>Releases the captured control when the last build removed, disabled or hid the control. Then updates the chosen item of a menu.</summary>
     public void Update()
     {
         if (Captured != null && !ui.CanTakeInput(Captured))
@@ -294,6 +383,8 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
         {
             LastPressed = null;
         }
+
+        MenuKeys.Update();
     }
 
     /// <summary>Remembers the controls of a shown build, and finds the one under the pointer at the new places.</summary>
@@ -309,12 +400,20 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
             }
         }
 
-        Hovered = FindUnderPointer();
+        Hovered = FindTarget();
+    }
 
-        if (HeldButton != null && Hovered != PressedOn && !layers.TakesDrag(Hovered))
+    /// <summary>Finds the control under the pointer that can react there. A held button leaves out most controls.</summary>
+    private Control? FindTarget()
+    {
+        var control = FindUnderPointer();
+
+        if (HeldButton == null || control == PressedOn || layers.TakesDrag(PressedOn, control))
         {
-            Hovered = Captured is { DragsOutside: true } ? Captured : null;
+            return control;
         }
+
+        return Captured is { DragsOutside: true } ? Captured : null;
     }
 
     public ControlState GetState(Control control)
@@ -324,7 +423,9 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
             return ControlState.Disabled;
         }
 
-        var isHovered = control == Hovered;
+        // A key can choose another item than the one under the pointer
+        var isItem = control.Role == Role.MenuItem && layers.IsActive && control != layers.Opener;
+        var isHovered = isItem ? control.IsChosenItem : control == Hovered;
         var isSpaceHeld = control == focus.Control && focus.IsSpaceHeld;
 
         if (isSpaceHeld || (isHovered && control.IsHeld))

@@ -1,3 +1,5 @@
+using System.Drawing;
+
 namespace ValveResourceFormat.UI.Core;
 
 /// <summary>
@@ -32,6 +34,9 @@ public sealed class Page(Action<Ui>? build = null, Action<Exception>? onError = 
     /// <summary>Whether <see cref="FocusRequest"/> is from <see cref="FocusLast"/> and not from <see cref="FocusMain"/>.</summary>
     internal bool WantsLastFocused { get; private set; }
 
+    /// <summary>Menu from <see cref="OpenMenu"/> that opens before the next build, or null.</summary>
+    internal ShownMenu? RequestedMenu { get; set; }
+
     /// <summary>Whether an error interrupted the page since the start of its last build.</summary>
     internal bool HasFailed { get; set; }
 
@@ -51,6 +56,14 @@ public sealed class Page(Action<Ui>? build = null, Action<Exception>? onError = 
         WantsLastFocused = true;
         FocusRequest = Focus.GetNextNumber();
     }
+
+    /// <summary>Opens a context menu, in place of any other menu.</summary>
+    /// <param name="opener">Control of the page that builds the menu while <see cref="Ui.GetMenu"/> returns it.</param>
+    /// <param name="anchor">Place in pixels of the window that the menu opens beside. Empty at the pointer.</param>
+    /// <param name="isByKey">Whether a key opens the menu, which starts with the first item chosen.</param>
+    /// <param name="target">Object that the menu is for, or null.</param>
+    internal void OpenMenu(Control opener, Rectangle anchor, bool isByKey, object? target = null)
+        => RequestedMenu = new ShownMenu(opener, isByKey, anchor, target);
 
     /// <summary>Cancels a pending request for the focus.</summary>
     public void CancelFocus() => FocusRequest = 0;

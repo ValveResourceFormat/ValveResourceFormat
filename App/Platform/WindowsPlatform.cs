@@ -164,6 +164,8 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
 
     public override void OpenSystemMenu(PlatformWindow window) => Queue.Post(_ => MainWindowProcedure.OpenSystemMenuBelowLogo((HWND)GetSystemHandle(window)), null);
 
+    protected override bool HasSystemClipboardText => PInvoke.IsClipboardFormatAvailable((uint)CLIPBOARD_FORMAT.CF_UNICODETEXT);
+
     protected override string? TrySetClipboardText(string text)
     {
         // Don't use SDL, which can't copy an error when SDL itself failed to start

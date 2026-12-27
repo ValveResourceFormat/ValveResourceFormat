@@ -26,6 +26,11 @@ namespace Tests.Viewer
 
             public override void OpenSystemMenu(PlatformWindow window) => throw new NotSupportedException();
 
+            protected override bool HasSystemClipboardText => SystemText != null || HasForeignText;
+
+            /// <summary>Whether another program has copied a text.</summary>
+            public bool HasForeignText { get; set; }
+
             protected override string? TrySetClipboardText(string text)
             {
                 Attempts.Add((Environment.CurrentManagedThreadId, text));
@@ -61,14 +66,14 @@ namespace Tests.Viewer
         }
 
         /// <summary>Creates the platform on a new main thread, and runs the action there.</summary>
-        private static async Task<(ClipboardPlatform Platform, int MainThread, TimeSpan Elapsed)> RunOnMain(Action<ClipboardPlatform> action, int failingAttempts = 0, Func<string, bool>? skip = null)
+        private static async Task<(ClipboardPlatform Platform, int MainThread, TimeSpan Elapsed)> RunOnMain(Action<ClipboardPlatform> action, int failingAttempts = 0, Func<string, bool>? skip = null, bool keepsCopiedText = false)
         {
             var done = new TaskCompletionSource<(ClipboardPlatform, int, TimeSpan)>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             void Run()
             {
 #pragma warning disable CA2000 // Dispose shuts down the SDL video subsystem, which was never started
-                var platform = new ClipboardPlatform(skip ?? (_ => false)) { FailingAttempts = failingAttempts };
+                var platform = new ClipboardPlatform(skip ?? (_ => false)) { FailingAttempts = failingAttempts, KeepsCopiedText = keepsCopiedText };
 #pragma warning restore CA2000
                 var started = Stopwatch.GetTimestamp();
 
@@ -198,6 +203,42 @@ namespace Tests.Viewer
             });
 
             await Assert.That(changes.Single()).IsEqualTo($"open {Missing}");
+        }
+
+        [Test]
+        [Arguments(false, "True True")]
+        [Arguments(true, "False True")]
+        public async Task ClipboardHasATextOfAnotherProgramUnlessCopiesStayInTheApp(bool keepsCopiedText, string expected)
+        {
+            var results = new List<bool>();
+
+            await RunOnMain(platform =>
+            {
+                platform.HasForeignText = true;
+                results.Add(platform.HasClipboardText);
+                platform.SetClipboardText("a text").Wait();
+                results.Add(platform.HasClipboardText);
+            }, skip: _ => keepsCopiedText, keepsCopiedText: keepsCopiedText);
+
+            await Assert.That(string.Join(' ', results)).IsEqualTo(expected);
+        }
+
+        [Test]
+        public async Task PastedTextIsAnInputOfTheWindow()
+        {
+            using var window = new PlatformWindow(1, 1);
+            var inputs = new List<InputEvent>();
+
+            await RunOnMain(platform =>
+            {
+                platform.SetClipboardText("a text").Wait();
+                platform.PasteText(window);
+                platform.RunQueue();
+                window.TakeInputs(inputs);
+            }, skip: static _ => true, keepsCopiedText: true);
+
+            await Assert.That(inputs.Single().Kind).IsEqualTo(InputKind.TextPasted);
+            await Assert.That(inputs.Single().Text).IsEqualTo("a text");
         }
 
         [Test]

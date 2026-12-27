@@ -124,6 +124,23 @@ namespace Tests.Viewer
         }
 
         [Test]
+        public async Task RightAltWithCtrlIsAltGr()
+        {
+            var results = new List<bool>();
+
+            using (var window = new HiddenWindow(Bounds, isMaximized: false))
+            {
+                foreach (var holdsCtrl in new[] { false, true, false })
+                {
+                    window.PressRightAlt(holdsCtrl);
+                    results.Add(window.Window.HasAltGr);
+                }
+            }
+
+            await Assert.That(string.Join(' ', results)).IsEqualTo("False True False");
+        }
+
+        [Test]
         public async Task PaintMessageNeedsAFrame()
         {
             var frames = 0;

@@ -314,10 +314,11 @@ namespace Tests.Viewer
             Input.TypeText("x");
             Input.Type(SDL_Keycode.SDLK_BACKSPACE);
             Input.Type(SDL_Keycode.SDLK_SPACE);
-            Input.Type(SDL_Keycode.SDLK_TAB);
             TestApp.RunFrame();
             var open = OpenItems;
 
+            // Close the menu, and leave the bar
+            Input.Type(SDL_Keycode.SDLK_ESCAPE);
             Input.Type(SDL_Keycode.SDLK_ESCAPE);
             Input.TypeText("y");
             TestApp.RunFrame();

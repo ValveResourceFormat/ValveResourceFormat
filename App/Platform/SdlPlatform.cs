@@ -32,6 +32,9 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
 
     private readonly Func<string, bool> SkipOutsideChange;
 
+    // Not a method group in OnEvent, which would create a delegate for each event
+    private readonly Func<string> ReadClipboard;
+
     private readonly Dictionary<SDL_WindowID, PlatformWindow> Windows = [];
 
     /// <summary>Hidden window whose context never draws. Stays current on the main thread, because SDL shares new contexts with the current one.</summary>
@@ -57,6 +60,9 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     /// <summary>Last text that was not copied because of <see cref="SkipOutsideChange"/>.</summary>
     public string? SkippedText { get; private set; }
 
+    /// <summary>Whether <see cref="SkipOutsideChange"/> skips every change, so that copied text stays in the app.</summary>
+    public bool KeepsCopiedText { get; init; }
+
     public abstract InputSettings InputSettings { get; }
 
     /// <summary>Creates a platform that can already show and copy errors, such as a failure of <see cref="StartVideo"/>.</summary>
@@ -64,6 +70,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     protected SdlPlatform(Func<string, bool> skipOutsideChange)
     {
         SkipOutsideChange = skipOutsideChange;
+        ReadClipboard = ReadClipboardText;
         Queue = new ThreadQueue(WakeMain);
         Clipboard = new AppClipboard(Queue, TryCopyText);
         SynchronizationContext.SetSynchronizationContext(Queue);
@@ -222,7 +229,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
             default:
                 if (FindWindow(e) is { } window)
                 {
-                    SdlInput.Send(e, SDL_GetModState(), window, ReadClipboardText);
+                    SdlInput.Send(e, SDL_GetModState(), window, ReadClipboard);
                 }
 
                 break;
@@ -363,6 +370,14 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         return text ?? string.Empty;
     }
 
+    public bool HasClipboardText => KeepsCopiedText ? SkippedText != null : HasSystemClipboardText;
+
+    /// <summary>Whether the system clipboard has a text. Any thread.</summary>
+    protected abstract bool HasSystemClipboardText { get; }
+
+    public void PasteText(PlatformWindow window)
+        => Queue.Post(_ => window.AddInput(new InputEvent { Kind = InputKind.TextPasted, Text = ReadClipboardText() }), null);
+
     /// <summary>Copies the text to the system clipboard. The text must stay there when the app ends.</summary>
     /// <returns>Reason why the copy failed, or null.</returns>
     protected abstract string? TrySetClipboardText(string text);
@@ -375,6 +390,9 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     }
 
     public abstract void OpenSystemMenu(PlatformWindow window);
+
+    /// <summary>Makes SDL forget the held keys, whose release a menu of the system has taken.</summary>
+    internal static void ReleaseKeys() => SDL_ResetKeyboard();
 
     public void OpenUrl(string url)
     {

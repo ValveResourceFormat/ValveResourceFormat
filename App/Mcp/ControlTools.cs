@@ -50,7 +50,7 @@ internal sealed class ControlTools(ControlFinder finder)
     [Tool("Operate one control of the window as a user would, and return its state after the next frame. The reply is empty when the control is gone by then. For a later result, call find_controls with 'wait'.")]
     private async Task<object> UseControl(
         [Description("Name from find_controls, ignoring case.")] string name,
-        [Description("'press' a button or an item of a menu, 'set' or 'submit' the text of a textbox, 'select' or 'close' a tab, or 'focus' a control.")] ControlAction action,
+        [Description("'press' a button or an item of a menu, 'set' or 'submit' the text of a textbox, 'select' or 'close' a tab, open its 'menu', or 'focus' a control.")] ControlAction action,
         [Description("Group from find_controls, or 'none'. Only needed when two controls share a name.")] string? group = null,
         [Description("Kind from find_controls. Only needed when two controls share a name and a group.")] Role? kind = null,
         [Description("Index in the reply of find_controls for the same name, group and kind. Only needed when several controls share all three.")][Range(0, int.MaxValue)] int? index = null,

@@ -6,7 +6,7 @@ using ValveResourceFormat.UI.Text;
 
 namespace ValveResourceFormat.UI.Controls;
 
-/// <summary>Menu bar in the title bar, and the menus that open from it.</summary>
+/// <summary>Menu bar in the title bar, its menus, and context menus.</summary>
 public static class MenuControl
 {
     // Sizes in pixels at 100% scale
@@ -18,6 +18,8 @@ public static class MenuControl
     private const int RowHeight = 30;
     private const int RowIconLeft = 3;
     private const int RowTextLeft = 42;
+    private const int RowHeightWithoutIcon = 22;
+    private const int RowTextLeftWithoutIcon = 33;
     private const int RowSpaceRight = 29;
     private const int ShortcutSpaceLeft = 15;
     private const int ShortcutSpaceRight = 8;
@@ -28,9 +30,12 @@ public static class MenuControl
     /// <summary>Space around the rows of a menu, including the line at the edge.</summary>
     private const int MenuPadding = 2;
 
+    /// <summary>Background of the items. Has the focus while keys choose an item.</summary>
     private sealed class Bar : Control
     {
-        public override void Draw(Painter painter) => painter.TitleBar = painter.TitleBar with { MenuBar = Place };
+        public override bool TakesFocus => true;
+
+        public override void Draw(Painter painter) => painter.TitleBar = painter.TitleBar with { MenuBar = Place, IsMenuBarFocused = IsFocused };
     }
 
     private abstract class Item : PressableControl
@@ -43,6 +48,9 @@ public static class MenuControl
         public int FontSize { get; set; }
 
         public Scale Scale { get; set; }
+
+        /// <summary>Whether the <see cref="Control.AccessKey"/> is underlined.</summary>
+        public bool ShowsAccessKey { get; set; }
 
         public override bool TakesFocus => false;
 
@@ -61,8 +69,37 @@ public static class MenuControl
         /// <summary>Draws a text, centered vertically. The left edge is in pixels of the window.</summary>
         protected void DrawText(Painter painter, ShapedText text, int left, Color color)
         {
-            var top = Place.Y + (Place.Height - text.Font.GetLineHeight(FontSize)) / 2;
-            painter.UncutText(new Point(left, top), text, FontSize, color);
+            painter.UncutText(GetTextOrigin(text, left), text, FontSize, color);
+        }
+
+        private Point GetTextOrigin(ShapedText text, int left)
+            => new(left, Place.Y + (Place.Height - text.Font.GetLineHeight(FontSize)) / 2);
+
+        /// <summary>Draws <see cref="Text"/> with the access key, centered vertically. The left edge is in pixels of the window.</summary>
+        protected void DrawText(Painter painter, int left, Color color)
+        {
+            DrawText(painter, Text!, left, color);
+
+            if (ShowsAccessKey && AccessKey is { } letter)
+            {
+                painter.Underline(GetTextOrigin(Text!, left), Text!, FontSize, FindLetter(Name, letter), color);
+            }
+        }
+
+        /// <summary>Finds a letter in a text, at the start of a word if possible.</summary>
+        private static int FindLetter(string text, char letter)
+        {
+            for (var i = 0; i < text.Length; i++)
+            {
+                var startsWord = i == 0 || text[i - 1] == ' ';
+
+                if (startsWord && char.ToUpperInvariant(text[i]) == letter)
+                {
+                    return i;
+                }
+            }
+
+            return text.IndexOf(letter, StringComparison.OrdinalIgnoreCase);
         }
     }
 
@@ -92,7 +129,7 @@ public static class MenuControl
 
             if (Place.Width >= FullWidth)
             {
-                DrawText(painter, Text!, Place.X + TextLeft, theme.Contrast);
+                DrawText(painter, Place.X + TextLeft, theme.Contrast);
             }
         }
     }
@@ -144,7 +181,7 @@ public static class MenuControl
             }
             else
             {
-                ui.Layers.Open(this);
+                ui.Layers.Open(new ShownMenu(this, IsByKey: false));
             }
         }
 
@@ -161,7 +198,7 @@ public static class MenuControl
         public void DrawOpen(Painter painter) => Draw(painter, ControlState.Hovered);
     }
 
-    /// <summary>Background and title of an open menu.</summary>
+    /// <summary>Background of an open menu, and the title of a menu in the bar.</summary>
     private sealed class Popup : Control
     {
         public override bool TakesFocus => false;
@@ -171,13 +208,16 @@ public static class MenuControl
         public override void Draw(Painter painter)
         {
             var theme = Theme.Current;
-            var title = (Title)Parent!;
 
             painter.TitleBar = painter.TitleBar with { OpenMenu = Place };
             painter.Shadow(Place, Theme.MenuRadius);
             painter.Box(Place, theme.AppMiddle, Theme.MenuRadius);
             painter.Border(Place, theme.Border, radius: Theme.MenuRadius);
-            title.DrawOpen(painter);
+
+            if (Parent is Title title)
+            {
+                title.DrawOpen(painter);
+            }
         }
     }
 
@@ -187,6 +227,9 @@ public static class MenuControl
         private Shortcut? Shortcut;
         private string? Keys;
         private ShapedText? KeysText;
+
+        /// <summary>Distance between the left edge and the text in pixels.</summary>
+        private int TextLeft => Icon == null ? Scale.ToPixels(RowTextLeftWithoutIcon) : Scale.ToPixels(RowTextLeft);
 
         public override string? ShortcutText => Keys;
 
@@ -204,7 +247,7 @@ public static class MenuControl
 
         public override Measurement Measure(int width)
         {
-            var rowWidth = Scale.ToPixels(RowTextLeft) + GetWidth(Text!);
+            var rowWidth = TextLeft + GetWidth(Text!);
 
             if (KeysText == null)
             {
@@ -221,16 +264,26 @@ public static class MenuControl
         public override void Draw(Painter painter)
         {
             var theme = Theme.Current;
-            var isHighlighted = Look.State != ControlState.Normal;
+            var isDisabled = Look.State == ControlState.Disabled;
+            var isHighlighted = IsChosenItem && !isDisabled;
 
             if (isHighlighted)
             {
                 painter.Box(Place, theme.HoverAccent, RowRadius);
+            }
+
+            if (IsChosenItem)
+            {
                 painter.Border(Place, theme.Accent, radius: RowRadius);
             }
 
-            DrawIcon(painter, RowIconLeft, IconSize);
-            DrawText(painter, Text!, Place.X + Scale.ToPixels(RowTextLeft), theme.Contrast);
+            if (Icon != null)
+            {
+                DrawIcon(painter, RowIconLeft, IconSize);
+            }
+
+            var textColor = isDisabled ? theme.ContrastSoft : theme.Contrast;
+            DrawText(painter, Place.X + TextLeft, textColor);
 
             if (KeysText != null)
             {
@@ -253,52 +306,71 @@ public static class MenuControl
     /// <param name="ui">Builder of the content.</param>
     /// <param name="text">Text of the item, which is also the name of the menu for automation.</param>
     /// <param name="icon">Icon before the text.</param>
-    public static Scope Menu(this Ui ui, string text, Icon icon, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    /// <param name="accessKey">Letter in upper case that opens the menu together with Alt, or null.</param>
+    public static Scope Menu(this Ui ui, string text, Icon icon, char? accessKey = null, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
-        var title = Add<Title>(ui, text, icon, file, line);
+        var title = Add<Title>(ui, text, icon, accessKey, file, line);
         title.IsOpen = ui.Layers.Opener == title;
 
-        // A menu closes before the build that returns the chosen item
-        var hasChosenItem = ui.UsedControl?.Parent is Popup popup && popup.Parent == title;
-
-        if (!title.IsOpen && !hasChosenItem)
+        if (ui.GetMenu(title) == null)
         {
             return ui.EnterParent(title, file, line);
         }
 
-        return ui.OpenPopup<Popup>(title, Role.Menu, text, new LayoutStyle { Padding = new Edges(MenuPadding) }, file, line);
+        return OpenPopup(ui, title, file, line);
     }
+
+    /// <summary>Shows the open context menu. Call only while a control such as <c>ui.TabBar</c> returns the menu.</summary>
+    public static Scope ContextMenu(this Ui ui, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    {
+        var menu = ui.Layers.Menu ?? ui.ChosenMenu;
+        return OpenPopup(ui, menu!.Opener, file, line);
+    }
+
+    private static Scope OpenPopup(Ui ui, Control opener, string file, int line)
+        => ui.OpenPopup<Popup>(opener, Role.Menu, new LayoutStyle { Padding = new Edges(MenuPadding) }, file, line);
 
     /// <summary>Shows an item of a menu, or a button in the menu bar.</summary>
     /// <param name="ui">Builder of the content.</param>
     /// <param name="text">Text of the item, which is also the name for automation.</param>
-    /// <param name="icon">Icon before the text.</param>
-    /// <param name="shortcut">Key that does the same wherever the focus is, or null.</param>
+    /// <param name="icon">Icon before the text, or null for none. The menu bar needs one.</param>
+    /// <param name="shortcut">Key that does the same wherever the focus is, or null. A context menu only shows the key.</param>
+    /// <param name="accessKey">Letter in upper case that chooses the item, or null for the first letter of the text.</param>
     /// <returns>Whether the user chose the item or pressed the key. The menu is closed then, and the focus is back.</returns>
-    public static bool MenuItem(this Ui ui, string text, Icon icon, Shortcut? shortcut = null, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    public static bool MenuItem(this Ui ui, string text, Icon? icon = null, Shortcut? shortcut = null, char? accessKey = null, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
-        var isPressed = shortcut is { } key && ui.Shortcut(key);
+        var isInContextMenu = ui.Parent is Popup { Parent: not Title };
+        var isPressed = !isInContextMenu && shortcut is { } key && ui.Shortcut(key);
 
         if (ui.Parent is Title)
         {
-            // Rasterize the icon of a closed menu ahead, or it would show later than the menu
-            ui.Fonts.GetIcon(icon, ui.Scale.ToPixels(IconSize));
+            if (icon != null)
+            {
+                ui.PrepareMenuIcon(icon);
+            }
+
             return isPressed;
         }
 
         if (ui.Parent is Bar)
         {
-            return Add<BarItem>(ui, text, icon, file, line).IsClicked || isPressed;
+            return Add<BarItem>(ui, text, icon, accessKey, file, line).IsClicked || isPressed;
         }
 
-        var row = Add<Row>(ui, text, icon, file, line, new LayoutStyle { Width = Sizing.Grow, Height = Sizing.Fixed(RowHeight) });
+        var height = icon == null ? RowHeightWithoutIcon : RowHeight;
+        var row = Add<Row>(ui, text, icon, accessKey, file, line, new LayoutStyle { Width = Sizing.Grow, Height = Sizing.Fixed(height) });
         row.SetShortcut(ui, shortcut);
         return row.IsClicked || isPressed;
     }
 
-    private static T Add<T>(Ui ui, string text, Icon icon, string file, int line, in LayoutStyle style = default) where T : Item, new()
+    /// <summary>Rasterizes the icon of an item in a closed menu ahead, or the icon would show later than the menu. Call in each build.</summary>
+    public static void PrepareMenuIcon(this Ui ui, Icon icon) => ui.Fonts.GetIcon(icon, ui.Scale.ToPixels(IconSize));
+
+    private static T Add<T>(Ui ui, string text, Icon? icon, char? accessKey, string file, int line, in LayoutStyle style = default) where T : Item, new()
     {
         var item = ui.Add<T>(Role.MenuItem, text, file, line, style);
+        item.AccessKey = accessKey;
+        item.ShowsAccessKey = ui.Layers.ShowsAccessKey(item);
         item.Icon = icon;
         item.Text = ui.Fonts.Shape(text);
         item.FontSize = ui.Scale.ToFontPixels(Theme.GetFontSize(TextSize.Small));

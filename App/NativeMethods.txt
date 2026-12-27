@@ -19,6 +19,7 @@ GetClientRect
 GetCursorPos
 GetDoubleClickTime
 GetDpiForWindow
+GetKeyState
 GetMessageTime
 GetModuleHandle
 GetMonitorInfo
@@ -41,9 +42,11 @@ HTTOPRIGHT
 HWND_BOTTOM
 HWND_MESSAGE
 INFINITE
+IsClipboardFormatAvailable
 IsIconic
 IsWindowVisible
 IsZoomed
+KF_EXTENDED
 MINMAXINFO
 MonitorFromPoint
 MonitorFromRect
@@ -81,6 +84,7 @@ WM_CLOSE
 WM_DISPLAYCHANGE
 WM_GETDPISCALEDSIZE
 WM_GETMINMAXINFO
+WM_KEYDOWN
 WM_LBUTTONDOWN
 WM_LBUTTONUP
 WM_MBUTTONDOWN

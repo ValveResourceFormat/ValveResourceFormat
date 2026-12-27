@@ -8,6 +8,7 @@ using ValveResourceFormat.IO;
 using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Controls;
 using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Drawing;
 using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.App.Shell;
@@ -27,6 +28,20 @@ internal sealed class MainPage(Application app, AppWindow window)
         new("All files (*.*)", "*"),
     ];
 
+    /// <summary>Icons in the context menu of a tab.</summary>
+    private static readonly Icon[] TabMenuIcons =
+    [
+        AppIcons.Icons["CloseTab"],
+        AppIcons.Icons["CloseOtherTabs"],
+        AppIcons.Icons["CloseAllTabs"],
+        AppIcons.Icons["CloseAllTabsRight"],
+        AppIcons.Icons["CloseAllTabsLeft"],
+    ];
+
+    private static readonly Shortcut CloseTab = new(Key.W, Ctrl: true);
+    private static readonly Shortcut CloseAllTabs = new(Key.Q, Ctrl: true);
+    private static readonly Shortcut CloseTabsToRight = new(Key.E, Ctrl: true);
+
     public void Build(Ui ui)
     {
         HandleTabShortcuts(ui);
@@ -38,6 +53,11 @@ internal sealed class MainPage(Application app, AppWindow window)
 
     private void BuildTitleBar(Ui ui)
     {
+        foreach (var icon in TabMenuIcons)
+        {
+            ui.PrepareMenuIcon(icon);
+        }
+
         using (ui.TitleBar())
         {
             if (ui.TitleBarLogo(AppIcons.Icons["Logo"], "System menu"))
@@ -73,9 +93,9 @@ internal sealed class MainPage(Application app, AppWindow window)
     {
         using (ui.MenuBar("Menu bar"))
         {
-            using (ui.Menu("File", AppIcons.Icons["Folder"]))
+            using (ui.Menu("File", AppIcons.Icons["Folder"], accessKey: 'I'))
             {
-                if (ui.MenuItem("Open", AppIcons.Icons["Open"], new(Key.O, Ctrl: true)))
+                if (ui.MenuItem("Open", AppIcons.Icons["Open"], new(Key.O, Ctrl: true), accessKey: 'O'))
                 {
                     app.Jobs.Start("Open files", OpenFilesAsync);
                 }
@@ -83,7 +103,7 @@ internal sealed class MainPage(Application app, AppWindow window)
 
             // TODO: Open the explorer, find, settings and about
             ui.MenuItem("Explorer", AppIcons.Icons["Explorer"]);
-            ui.MenuItem("Find", AppIcons.Icons["Find"]);
+            ui.MenuItem("Find", AppIcons.Icons["Find"], accessKey: 'F');
             ui.MenuItem("Settings", AppIcons.Icons["Settings"]);
             ui.MenuItem("About", AppIcons.Icons["About"]);
         }
@@ -113,12 +133,22 @@ internal sealed class MainPage(Application app, AppWindow window)
     {
         var tabs = app.ActiveTabs;
 
-        var closes = ui.Shortcut(new(Key.W, Ctrl: true));
+        var closes = ui.Shortcut(CloseTab);
         closes |= ui.Shortcut(new(Key.F4, Ctrl: true));
 
         if (closes && tabs.Selected != null)
         {
             tabs.Close(tabs.Selected);
+        }
+
+        if (ui.Shortcut(CloseAllTabs))
+        {
+            tabs.CloseAll();
+        }
+
+        if (ui.Shortcut(CloseTabsToRight) && tabs.Selected != null)
+        {
+            tabs.CloseToRight(tabs.Selected);
         }
 
         var selectsNext = ui.Shortcut(new(Key.Tab, Ctrl: true), repeats: true);
@@ -178,6 +208,43 @@ internal sealed class MainPage(Application app, AppWindow window)
             if (result.Closed != null)
             {
                 tabs.Close(result.Closed);
+            }
+
+            if (result.Menu is { } menu)
+            {
+                BuildTabMenu(ui, tabs, menu);
+            }
+        }
+    }
+
+    /// <summary>Builds the context menu of a tab. The shortcuts belong to the selected tab, and only show here.</summary>
+    private static void BuildTabMenu(Ui ui, TabList tabs, TabBarMenu<Tab> menu)
+    {
+        using (ui.ContextMenu())
+        {
+            if (ui.MenuItem("Close tab", AppIcons.Icons["CloseTab"], CloseTab, accessKey: 'T'))
+            {
+                tabs.Close(menu.Tab);
+            }
+
+            if (menu.Total > 1 && ui.MenuItem("Close all other tabs", AppIcons.Icons["CloseOtherTabs"], accessKey: 'O'))
+            {
+                tabs.CloseOthers(menu.Tab);
+            }
+
+            if (ui.MenuItem("Close all tabs", AppIcons.Icons["CloseAllTabs"], CloseAllTabs, accessKey: 'A'))
+            {
+                tabs.CloseAll();
+            }
+
+            if (menu.Position < menu.Total && ui.MenuItem("Close all tabs to right", AppIcons.Icons["CloseAllTabsRight"], CloseTabsToRight, accessKey: 'R'))
+            {
+                tabs.CloseToRight(menu.Tab);
+            }
+
+            if (menu.Position > 1 && ui.MenuItem("Close all tabs to left", AppIcons.Icons["CloseAllTabsLeft"], accessKey: 'L'))
+            {
+                tabs.CloseToLeft(menu.Tab);
             }
         }
     }

@@ -89,10 +89,19 @@ internal static unsafe class MainWindowProcedure
                 OpenSystemMenu(hwnd, ToPoint(lParam));
                 return default;
 
+            // For AltGr, Windows also holds the left Ctrl key, which SDL leaves out
+            case PInvoke.WM_KEYDOWN or PInvoke.WM_SYSKEYDOWN when wParam == (nuint)VIRTUAL_KEY.VK_MENU && IsRightKey(lParam):
+                Window!.HasAltGr = PInvoke.GetKeyState((int)VIRTUAL_KEY.VK_LCONTROL) < 0;
+                break;
+
             // SDL ignores Alt+Space, which opens the system menu
             case PInvoke.WM_SYSCOMMAND when (wParam & 0xFFF0) == PInvoke.SC_KEYMENU && lParam == ' ':
+                TitleBarMouse.CloseMenus(Window!);
                 PInvoke.DefWindowProc(hwnd, msg, wParam, lParam);
                 DropPressThatClosedMenu(hwnd);
+
+                // Otherwise all keys after the menu would count as pressed with Alt
+                SdlPlatform.ReleaseKeys();
                 return default;
 
             // SDL ignores Alt+F4 when an open menu took the press of Alt
@@ -148,6 +157,9 @@ internal static unsafe class MainWindowProcedure
 
     /// <summary>Reads the position of a mouse message, which can be negative.</summary>
     internal static Point ToPoint(LPARAM lParam) => new(unchecked((int)lParam.Value));
+
+    /// <summary>Whether a message is about the right one of two Ctrl or Alt keys, which has the extended flag.</summary>
+    private static bool IsRightKey(LPARAM lParam) => (lParam.Value >> 16 & PInvoke.KF_EXTENDED) != 0;
 
     /// <summary>Shrinks the window bounds to the content, which starts at the top edge.</summary>
     /// <param name="hwnd">Handle of the window, which already has the new state and scale.</param>

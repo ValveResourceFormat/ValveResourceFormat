@@ -28,6 +28,10 @@ public readonly record struct InputEvent
     /// <summary>Modifiers that were held with <see cref="Key"/> or <see cref="Button"/>.</summary>
     public KeyModifiers Modifiers { get; init; }
 
+    /// <summary>Whether the press is of a key that opens the context menu of the focused control.</summary>
+    internal bool IsMenuKey => Kind == InputKind.KeyPressed
+        && this is { Key: Key.Menu, Modifiers: KeyModifiers.None } or { Key: Key.F10, Modifiers: KeyModifiers.Shift };
+
     /// <summary>Whether the system repeats the press of a held key.</summary>
     public bool IsRepeat { get; init; }
 

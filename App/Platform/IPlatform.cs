@@ -65,6 +65,12 @@ internal interface IPlatform
     /// <returns>Task that ends after the copy, already completed on the main thread. A failure is only logged.</returns>
     Task SetClipboardText(string text);
 
+    /// <summary>Whether the clipboard has a text.</summary>
+    bool HasClipboardText { get; }
+
+    /// <summary>Reads the text of the clipboard, and queues the text as an input of the window.</summary>
+    void PasteText(PlatformWindow window);
+
     /// <summary>
     /// Shows the native dialog to choose files that exist, and adds them to the recent files of the system.
     /// The window goes on drawing, but takes no input until the dialog closes.

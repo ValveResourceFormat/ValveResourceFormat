@@ -18,6 +18,9 @@ public enum ControlAction
     /// <summary>Closes a tab.</summary>
     Close,
 
+    /// <summary>Opens the context menu of a tab.</summary>
+    Menu,
+
     /// <summary>Moves the keyboard focus to the control.</summary>
     Focus,
 }

@@ -232,10 +232,11 @@ namespace Tests.Viewer
         }
 
         [Test]
-        public async Task NarrowTabIsSelectedAndNotClosed()
+        public async Task NarrowTabIsSelectedAndNotClosedByADoubleClick()
         {
             OpenTabs(20);
 
+            Click(GetCloseButton("e"));
             Click(GetCloseButton("e"));
 
             await Assert.That(GetPlace("e").Width).IsLessThan(40);
@@ -243,6 +244,7 @@ namespace Tests.Viewer
             await Assert.That(Tabs.Tabs.Count).IsEqualTo(20);
 
             // The selected one keeps the close button
+            Input.Time += TimeSpan.FromSeconds(1);
             Click(GetCloseButton("e"));
             await Assert.That(Tabs.Tabs.Count).IsEqualTo(19);
         }
@@ -319,6 +321,7 @@ namespace Tests.Viewer
             OpenTabs(23);
             var place = GetPlace("m");
             Click(GetMiddle(place));
+            Input.Time += TimeSpan.FromSeconds(1);
             Click(GetCloseButton("m"));
             var next = GetPlace("n");
             var hidden = GetPlace("a").X;
@@ -546,7 +549,7 @@ namespace Tests.Viewer
             await Assert.That(Platform.WindowTitle).IsEqualTo("Source 2 Viewer");
 
             Type(SDL_Keycode.SDLK_TAB);
-            await Assert.That(GetFocused()).IsEqualTo("Discord");
+            await Assert.That(GetFocused()).IsEqualTo("Menu bar");
         }
 
         [Test]

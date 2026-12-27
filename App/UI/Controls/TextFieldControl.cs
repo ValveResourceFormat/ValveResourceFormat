@@ -40,6 +40,9 @@ public static class TextFieldControl
         /// <summary>Place of the caret in the last painted build, in pixels of the window.</summary>
         private Rectangle Caret;
 
+        /// <summary>Whether the left button is held since a press on the field, so that the pointer selects text.</summary>
+        private bool IsSelecting;
+
         /// <summary>Last pointer position while the field is held.</summary>
         private Point Pointer;
 
@@ -75,6 +78,12 @@ public static class TextFieldControl
         public override PointerShape PointerShape => PointerShape.Text;
 
         public override bool DragsOutside => true;
+
+        public bool HasSelection => Editor.HasSelection;
+
+        public bool IsAllSelected => Editor.SelectionStart == 0 && Editor.SelectionEnd == Text.Length;
+
+        public override bool TakesButton(MouseButton button) => button is MouseButton.Left or MouseButton.Right;
 
         public override Rectangle? CaretPlace => Caret;
 
@@ -137,9 +146,35 @@ public static class TextFieldControl
             return true;
         }
 
-        /// <summary>Updates what depends on the text and the caret, after an input or action.</summary>
+        /// <summary>Opens the context menu at the pointer after a click with the right button.</summary>
+        public override void OnClick(in InputEvent input)
+        {
+            if (input.Button == MouseButton.Right)
+            {
+                Page!.OpenMenu(this, new Rectangle(input.Position, Size.Empty), isByKey: false);
+            }
+        }
+
+        public void Copy(Ui ui)
+        {
+            if (Editor.HasSelection)
+            {
+                ui.Copy(Editor.SelectedText);
+            }
+        }
+
+        public void Delete(Ui ui)
+        {
+            var before = Editor.Text;
+            Editor.DeleteSelection();
+            FinishChange(ui, before);
+        }
+
+        public void SelectAll() => Editor.SelectAll();
+
+        /// <summary>Updates what depends on the text and the caret, after an input, an action or an item of the menu.</summary>
         /// <param name="ui">Builder of the window.</param>
-        /// <param name="before">Text before the input or action.</param>
+        /// <param name="before">Text before the change.</param>
         private void FinishChange(Ui ui, string before)
         {
             BlinkStart = ui.Time;
@@ -177,10 +212,20 @@ public static class TextFieldControl
 
                 case InputKind.ButtonPressed:
                     CompleteComposition(ui);
-                    Press(input);
+                    IsSelecting = input.Button == MouseButton.Left;
+
+                    if (IsSelecting)
+                    {
+                        Press(input);
+                    }
+                    else
+                    {
+                        PressRight(input.Position);
+                    }
+
                     return true;
 
-                case InputKind.PointerMoved:
+                case InputKind.PointerMoved when IsSelecting:
                     Drag(input.Position);
                     return true;
 
@@ -199,6 +244,16 @@ public static class TextFieldControl
         /// <summary>Handles a key while no text is composed.</summary>
         private bool PressKey(Ui ui, in InputEvent input)
         {
+            if (input.IsMenuKey)
+            {
+                if (!input.IsRepeat)
+                {
+                    Page!.OpenMenu(this, Caret, isByKey: true);
+                }
+
+                return true;
+            }
+
             // Ctrl and Alt together type characters on some keyboards
             if (input.Modifiers.HasFlag(KeyModifiers.Alt))
             {
@@ -274,14 +329,6 @@ public static class TextFieldControl
         private static bool IsCharacter(Key key)
             => key is Key.Space or Key.Plus or Key.Minus or (>= Key.D0 and <= Key.D9) or (>= Key.A and <= Key.Z);
 
-        private void Copy(Ui ui)
-        {
-            if (Editor.HasSelection)
-            {
-                ui.Copy(Editor.SelectedText);
-            }
-        }
-
         private void Compose(in InputEvent input)
         {
             if (input.Text!.Length > 0)
@@ -321,6 +368,17 @@ public static class TextFieldControl
             else
             {
                 Editor.MoveTo(index, extends: input.Modifiers.HasFlag(KeyModifiers.Shift));
+            }
+        }
+
+        /// <summary>Moves the caret to the pointer, unless the pointer is on the selection.</summary>
+        private void PressRight(Point position)
+        {
+            var character = GetIndex(position, byWord: true);
+
+            if (character < Editor.SelectionStart || character >= Editor.SelectionEnd)
+            {
+                Editor.MoveTo(GetIndex(position, byWord: false), extends: false);
             }
         }
 
@@ -375,7 +433,7 @@ public static class TextFieldControl
         /// <summary>Scrolls while the pointer is held beside the field, lets the caret blink, and requests the frames for both.</summary>
         public void Animate(Ui ui)
         {
-            if (IsHeld && IsBeside(Pointer))
+            if (IsHeld && IsSelecting && IsBeside(Pointer))
             {
                 if (ui.Time >= NextScroll)
                 {
@@ -515,6 +573,11 @@ public static class TextFieldControl
         field.FontSize = ui.Scale.ToFontPixels(Theme.GetFontSize(size));
         field.Placeholder = ui.Fonts.Shape(placeholder);
 
+        if (ui.GetMenu(field) != null)
+        {
+            BuildMenu(ui, field);
+        }
+
         if (field.IsChanged)
         {
             text = field.Text;
@@ -526,5 +589,50 @@ public static class TextFieldControl
 
         field.Animate(ui);
         return field;
+    }
+
+    /// <summary>Builds the context menu, whose items change the field.</summary>
+    private static void BuildMenu(Ui ui, State field)
+    {
+        using (ui.ContextMenu())
+        {
+            using (ui.Disable(!field.HasSelection))
+            {
+                if (ui.MenuItem("Cut", accessKey: 'T'))
+                {
+                    field.Copy(ui);
+                    field.Delete(ui);
+                }
+
+                if (ui.MenuItem("Copy", accessKey: 'C'))
+                {
+                    field.Copy(ui);
+                }
+            }
+
+            using (ui.Disable(!ui.CanPaste))
+            {
+                if (ui.MenuItem("Paste", accessKey: 'P'))
+                {
+                    ui.Paste(field);
+                }
+            }
+
+            using (ui.Disable(!field.HasSelection))
+            {
+                if (ui.MenuItem("Delete", accessKey: 'D'))
+                {
+                    field.Delete(ui);
+                }
+            }
+
+            using (ui.Disable(field.IsAllSelected))
+            {
+                if (ui.MenuItem("Select all", accessKey: 'A'))
+                {
+                    field.SelectAll();
+                }
+            }
+        }
     }
 }

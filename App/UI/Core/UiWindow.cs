@@ -44,14 +44,21 @@ public sealed class UiWindow
     /// <summary>Shape of the pointer over the content of the last call of <see cref="Build"/>.</summary>
     public PointerShape PointerShape => Input.PointerShape;
 
-    /// <summary>Place of the caret in the last call of <see cref="Build"/>, or null when the focused control takes no text.</summary>
-    public Rectangle? CaretPlace => Focus.Control?.CaretPlace;
+    /// <summary>Place of the caret in the last call of <see cref="Build"/>. Null when the focused control takes no text, or while a menu is open.</summary>
+    public Rectangle? CaretPlace => Ui.Layers.Menu == null ? Focus.Control?.CaretPlace : null;
 
     /// <summary>Mouse and keyboard settings of the system.</summary>
     public InputSettings InputSettings
     {
         get => Ui.InputSettings;
         set => Ui.InputSettings = value;
+    }
+
+    /// <summary>Whether the clipboard has a text to paste.</summary>
+    public bool CanPaste
+    {
+        get => Ui.CanPaste;
+        set => Ui.CanPaste = value;
     }
 
     /// <summary>Whether the window takes no input of the mouse and keyboard, because a native dialog is open.</summary>
@@ -101,10 +108,10 @@ public sealed class UiWindow
                 BuildUnpainted(time);
             }
 
-            var opener = Ui.Layers.Opener;
+            var menu = Ui.Layers.Menu;
             isHandled = Input.Handle(input, out var control);
 
-            IsOutdated |= HasFailedPage() || Ui.Layers.Opener != opener;
+            IsOutdated |= HasFailedPage() || Ui.Layers.Menu != menu;
 
             if (control != null)
             {
@@ -126,6 +133,14 @@ public sealed class UiWindow
         var text = Ui.CopiedText;
         Ui.CopiedText = null;
         return text;
+    }
+
+    /// <summary>Whether a control has called <see cref="Ui.Paste"/> since the last call.</summary>
+    public bool TakeRequestedPaste()
+    {
+        var hasRequested = Ui.HasRequestedPaste;
+        Ui.HasRequestedPaste = false;
+        return hasRequested;
     }
 
     /// <summary>Whether a control has called <see cref="Ui.EndComposition"/> since the last call.</summary>
@@ -247,6 +262,7 @@ public sealed class UiWindow
     public void Build(Size size, float scale, TimeSpan time)
     {
         Scale = scale;
+        OpenRequestedMenu();
 
         do
         {
@@ -261,9 +277,9 @@ public sealed class UiWindow
             IsOutdated = false;
             Layout.Calculate(size);
 
-            if (Ui.Layers.Opener is { } opener)
+            if (Ui.Layers.Menu is { } menu)
             {
-                PopupLayout.CalculatePopup(size, new Point(opener.Place.Left, opener.Place.Bottom));
+                PopupLayout.CalculatePopup(size, menu.Anchor ?? menu.Opener.Place);
             }
 
             Input.OnShown();
@@ -277,6 +293,18 @@ public sealed class UiWindow
         while (HasFailedPage());
 
         AtlasVersion = Fonts.AtlasVersion;
+    }
+
+    private void OpenRequestedMenu()
+    {
+        foreach (var page in Ui.Pages)
+        {
+            if (page.RequestedMenu is { } menu)
+            {
+                page.RequestedMenu = null;
+                Ui.Layers.Open(menu);
+            }
+        }
     }
 
     /// <summary>Whether an error interrupted a page since that page was built, so that the page has to show the error.</summary>
@@ -296,6 +324,8 @@ public sealed class UiWindow
     /// <summary>Builds the content without input and without painting.</summary>
     private void BuildUnpainted(TimeSpan time)
     {
+        OpenRequestedMenu();
+
         do
         {
             RunUnpainted(Page, time);
@@ -306,19 +336,21 @@ public sealed class UiWindow
     }
 
     /// <summary>Takes the focus and the mouse from removed, disabled and hidden controls. Only after a build without input.</summary>
-    /// <returns>Whether a control has returned a result, after which the content has to be built again.</returns>
+    /// <returns>Whether the content has to be built again, because a control has returned a result or a menu has closed.</returns>
     private bool UpdateFocus(TimeSpan time)
     {
         Input.Update();
 
-        if (Ui.Layers.Opener is { } opener && !Ui.CanTakeInput(opener))
+        var closesMenu = Ui.Layers.Opener is { } opener && !Ui.CanTakeInput(opener);
+
+        if (closesMenu)
         {
             Ui.Layers.Close();
         }
 
         if (Focus.Update(Ui.Layers.Opener) is not { } control)
         {
-            return false;
+            return closesMenu;
         }
 
         ReturnResult(control, time);
@@ -331,6 +363,7 @@ public sealed class UiWindow
         if (control is { Role: Role.MenuItem, IsClicked: true })
         {
             // The command runs for the control that had the focus before the menu
+            Ui.ChosenMenu = Ui.Layers.Menu;
             Ui.Layers.Close();
         }
 
@@ -347,6 +380,10 @@ public sealed class UiWindow
             // Automation continues after an error in the view. The next build must not return the result again.
             control.ClearResult();
             Ui.UsedControl = null;
+
+            // The item can have changed the text of the field that has opened the menu
+            Ui.ChosenMenu?.Opener.ClearResult();
+            Ui.ChosenMenu = null;
             IsOutdated = true;
         }
 

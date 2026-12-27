@@ -74,12 +74,74 @@ internal sealed class TabList(Application app)
         }
     }
 
-    /// <summary>Removes a tab at once, and closes the file after the frame. A selected tab passes the selection to <see cref="Tab.OpenedFrom"/> or to the neighbour.</summary>
+    /// <summary>Closes all tabs, from the last to the first.</summary>
+    public void CloseAll() => CloseRange(0, Items.Count);
+
+    /// <summary>Closes all tabs but one. Does nothing for a tab that is closed already.</summary>
+    public void CloseOthers(Tab tab)
+    {
+        CloseToRight(tab);
+        CloseToLeft(tab);
+    }
+
+    /// <summary>Closes all tabs to the left of a tab, which gets selected in place of a closed one.</summary>
+    /// <inheritdoc cref="CloseOthers"/>
+    public void CloseToLeft(Tab tab)
+    {
+        var index = Items.IndexOf(tab);
+
+        if (index < 0)
+        {
+            return;
+        }
+
+        if (Items.IndexOf(Selected!) < index)
+        {
+            Show(tab);
+        }
+
+        CloseRange(0, index);
+    }
+
+    /// <summary>Closes all tabs to the right of a tab, which gets selected in place of a closed one.</summary>
+    /// <inheritdoc cref="CloseOthers"/>
+    public void CloseToRight(Tab tab)
+    {
+        var index = Items.IndexOf(tab);
+
+        if (index < 0)
+        {
+            return;
+        }
+
+        if (Items.IndexOf(Selected!) > index)
+        {
+            Show(tab);
+        }
+
+        CloseRange(index + 1, Items.Count);
+    }
+
+    /// <summary>Closes the tabs from <paramref name="end"/>, which is excluded, down to <paramref name="start"/>.</summary>
+    private void CloseRange(int start, int end)
+    {
+        for (var i = end - 1; i >= start; i--)
+        {
+            Close(Items[i]);
+        }
+    }
+
+    /// <summary>Removes a tab at once, and closes the file after the frame. Does nothing for a tab that is closed already.</summary>
     public void Close(Tab tab)
     {
-        Log.Info(nameof(Application), $"Closing {tab.Title}");
-
         var index = Items.IndexOf(tab);
+
+        if (index < 0)
+        {
+            return;
+        }
+
+        Log.Info(nameof(Application), $"Closing {tab.Title}");
         Items.RemoveAt(index);
 
         if (Items.Count == 0)
@@ -88,9 +150,9 @@ internal sealed class TabList(Application app)
         }
         else if (tab == Selected)
         {
+            // Prefer the tab that opened this one, unless that tab is in another pane
             var next = tab.OpenedFrom;
 
-            // The other tab can be in another pane
             if (next == null || !Items.Contains(next))
             {
                 next = Items[Math.Min(index, Items.Count - 1)];

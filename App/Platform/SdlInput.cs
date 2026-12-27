@@ -21,7 +21,7 @@ internal static class SdlInput
             return;
         }
 
-        if (Convert(e, held) is not { } input)
+        if (Convert(e, held, window.HasAltGr) is not { } input)
         {
             return;
         }
@@ -60,7 +60,7 @@ internal static class SdlInput
     or { Kind: InputKind.KeyPressed, Key: Key.Insert, Modifiers: KeyModifiers.Shift };
 
     /// <summary>Converts an event, or returns null for an event that no window handles.</summary>
-    private static InputEvent? Convert(in SDL_Event e, SDL_Keymod held)
+    private static InputEvent? Convert(in SDL_Event e, SDL_Keymod held, bool hasAltGr)
     {
         switch (e.Type)
         {
@@ -76,18 +76,18 @@ internal static class SdlInput
                 return new InputEvent { Kind = InputKind.PointerLeft };
 
             case SDL_EventType.SDL_EVENT_MOUSE_BUTTON_DOWN:
-                return ConvertButton(e.button, InputKind.ButtonPressed, held);
+                return ConvertButton(e.button, InputKind.ButtonPressed, ToModifiers(held, hasAltGr));
 
             case SDL_EventType.SDL_EVENT_MOUSE_BUTTON_UP:
-                return ConvertButton(e.button, InputKind.ButtonReleased, held);
+                return ConvertButton(e.button, InputKind.ButtonReleased, ToModifiers(held, hasAltGr));
 
             case SDL_EventType.SDL_EVENT_KEY_DOWN:
-                return ConvertKey(e.key, InputKind.KeyPressed);
+                return ConvertKey(e.key, InputKind.KeyPressed, ToModifiers(e.key.mod, hasAltGr));
 
             // SDL releases held keys before the window loses the focus, without a scan code.
             // Ignore such a release, or Space would press a button.
             case SDL_EventType.SDL_EVENT_KEY_UP when e.key.raw != 0:
-                return ConvertKey(e.key, InputKind.KeyReleased);
+                return ConvertKey(e.key, InputKind.KeyReleased, ToModifiers(e.key.mod, hasAltGr));
 
             case SDL_EventType.SDL_EVENT_TEXT_INPUT:
                 return new InputEvent { Kind = InputKind.TextTyped, Text = e.text.GetText() ?? string.Empty };
@@ -106,7 +106,7 @@ internal static class SdlInput
         }
     }
 
-    private static InputEvent? ConvertButton(SDL_MouseButtonEvent e, InputKind kind, SDL_Keymod held)
+    private static InputEvent? ConvertButton(SDL_MouseButtonEvent e, InputKind kind, KeyModifiers modifiers)
     {
         MouseButton? button = e.Button switch
         {
@@ -121,20 +121,13 @@ internal static class SdlInput
             return null;
         }
 
-        return new InputEvent { Kind = kind, Position = ToPoint(e.x, e.y), Button = button.Value, Modifiers = ToModifiers(held) };
+        return new InputEvent { Kind = kind, Position = ToPoint(e.x, e.y), Button = button.Value, Modifiers = modifiers };
     }
 
-    private static InputEvent? ConvertKey(SDL_KeyboardEvent e, InputKind kind)
-    {
-        if (ToKey(e.key) is not { } key)
-        {
-            return null;
-        }
+    private static InputEvent ConvertKey(SDL_KeyboardEvent e, InputKind kind, KeyModifiers modifiers)
+        => new() { Kind = kind, Key = ToKey(e.key), Modifiers = modifiers, IsRepeat = e.repeat };
 
-        return new InputEvent { Kind = kind, Key = key, Modifiers = ToModifiers(e.mod), IsRepeat = e.repeat };
-    }
-
-    private static Key? ToKey(SDL_Keycode key) => key switch
+    private static Key ToKey(SDL_Keycode key) => key switch
     {
         SDL_Keycode.SDLK_TAB => Key.Tab,
         SDL_Keycode.SDLK_RETURN => Key.Enter,
@@ -160,10 +153,11 @@ internal static class SdlInput
         >= SDL_Keycode.SDLK_0 and <= SDL_Keycode.SDLK_9 => Key.D0 + (int)(key - SDL_Keycode.SDLK_0),
         >= SDL_Keycode.SDLK_A and <= SDL_Keycode.SDLK_Z => Key.A + (int)(key - SDL_Keycode.SDLK_A),
         >= SDL_Keycode.SDLK_F1 and <= SDL_Keycode.SDLK_F12 => Key.F1 + (int)(key - SDL_Keycode.SDLK_F1),
-        _ => null,
+        _ => Key.Other,
     };
 
-    private static KeyModifiers ToModifiers(SDL_Keymod held)
+    /// <summary>Converts the held modifier keys. AltGr counts as Ctrl and Alt, as in Windows.</summary>
+    private static KeyModifiers ToModifiers(SDL_Keymod held, bool hasAltGr)
     {
         var modifiers = KeyModifiers.None;
 
@@ -172,7 +166,9 @@ internal static class SdlInput
             modifiers |= KeyModifiers.Shift;
         }
 
-        if ((held & SDL_Keymod.SDL_KMOD_CTRL) != 0)
+        var isAltGrHeld = hasAltGr && (held & SDL_Keymod.SDL_KMOD_RALT) != 0;
+
+        if ((held & SDL_Keymod.SDL_KMOD_CTRL) != 0 || isAltGrHeld)
         {
             modifiers |= KeyModifiers.Ctrl;
         }

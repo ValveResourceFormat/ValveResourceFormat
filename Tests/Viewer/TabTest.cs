@@ -211,7 +211,7 @@ namespace Tests.Viewer
             TestApp.RunUntil(() => slow.State == TabState.Ready);
             TestApp.RunFrame();
 
-            await Assert.That(Content.Describe().Single(static entry => entry.IsFocused).Name).IsEqualTo("Discord");
+            await Assert.That(Content.Describe().Single(static entry => entry.IsFocused).Name).IsEqualTo("Menu bar");
         }
 
         [Test]

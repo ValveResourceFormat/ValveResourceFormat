@@ -379,6 +379,32 @@ namespace Tests.Viewer
         }
 
         [Test]
+        [Arguments(PInvoke.WM_NCLBUTTONDOWN)]
+        [Arguments(PInvoke.WM_NCRBUTTONDOWN)]
+        [Arguments(PInvoke.WM_NCMBUTTONDOWN)]
+        public async Task PressOnTheFrameLeavesTheMenuBarAndStillWorks(uint message)
+        {
+            string? focused, afterPress;
+            bool isKept;
+
+            using (var window = ShowWindow())
+            {
+                Input.Type(SDL_Keycode.SDLK_F10);
+                TestApp.RunFrame();
+                focused = GetFocused();
+                isKept = window.IsKeptFromSdl(message, PInvoke.HTCAPTION);
+                TestApp.RunFrame();
+                afterPress = GetFocused();
+            }
+
+            await Assert.That(focused).IsEqualTo("Menu bar");
+            await Assert.That(isKept).IsFalse();
+            await Assert.That(afterPress).IsNull();
+
+            string? GetFocused() => Content.Describe().Find(static entry => entry.IsFocused)?.Name;
+        }
+
+        [Test]
         public async Task ClickOnCloseOnlyClosesAnOpenMenu()
         {
             bool closedWithMenu, isOpen, closedWithoutMenu;

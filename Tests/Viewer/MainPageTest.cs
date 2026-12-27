@@ -59,6 +59,7 @@ namespace Tests.Viewer
         public async Task DiscordOpensTheInvitationByKeys()
         {
             Input.Type(SDL_Keycode.SDLK_TAB);
+            Input.Type(SDL_Keycode.SDLK_TAB);
             Input.Type(SDL_Keycode.SDLK_RETURN);
             Input.Type(SDL_Keycode.SDLK_SPACE);
             TestApp.RunFrame();
@@ -69,14 +70,14 @@ namespace Tests.Viewer
         }
 
         [Test]
-        public async Task TabGoesFromDiscordToTheTabsAndIntoTheContent()
+        public async Task TabGoesFromTheMenuBarToTheTabsAndIntoTheContent()
         {
             TestApp.OpenTab("First", static ui => ui.Button("Page"));
             Input.Click(Find("System menu"));
 
             var focused = new List<string>();
 
-            for (var i = 0; i < 4; i++)
+            for (var i = 0; i < 5; i++)
             {
                 Input.Type(SDL_Keycode.SDLK_TAB);
                 TestApp.RunFrame();
@@ -89,7 +90,7 @@ namespace Tests.Viewer
             TestApp.RunFrame();
             focused.Add(GetFocused());
 
-            await Assert.That(string.Join(' ', focused)).IsEqualTo("Discord Tabs Page Discord Page");
+            await Assert.That(string.Join(' ', focused)).IsEqualTo("Menu bar Discord Tabs Page Menu bar Page");
         }
 
         [Test]
@@ -108,7 +109,7 @@ namespace Tests.Viewer
 
             await Assert.That(JoinNames(entries)).IsEqualTo("Title bar, System menu, Menu bar, File, Explorer, Find, Settings, About, Discord, Minimize, Maximize, Close, Tabs");
             await Assert.That(JoinNames(pressed)).IsEqualTo("System menu, File, Explorer, Find, Settings, About, Discord");
-            await Assert.That(JoinNames(focused)).IsEqualTo("Discord");
+            await Assert.That(JoinNames(focused)).IsEqualTo("Menu bar, Discord");
 
             static string JoinNames(List<ControlEntry> entries) => string.Join(", ", entries.Select(static entry => entry.Name));
         }
@@ -222,6 +223,7 @@ namespace Tests.Viewer
         public async Task FocusOfDiscordShowsAsALineInside()
         {
             var before = GetBoxes("Discord");
+            Input.Type(SDL_Keycode.SDLK_TAB);
             Input.Type(SDL_Keycode.SDLK_TAB);
             TestApp.RunFrame();
             var focused = GetBoxes("Discord");

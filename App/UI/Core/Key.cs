@@ -1,8 +1,11 @@
 namespace ValveResourceFormat.UI.Core;
 
-/// <summary>Key of an <see cref="InputEvent"/>. The platform drops all other keys.</summary>
+/// <summary>Key of an <see cref="InputEvent"/>.</summary>
 public enum Key
 {
+    /// <summary>Any key that is not in the list.</summary>
+    Other,
+
     Tab,
     Enter,
     Escape,

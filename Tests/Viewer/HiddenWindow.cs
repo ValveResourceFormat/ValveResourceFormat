@@ -5,6 +5,7 @@ using System.Runtime.Versioning;
 using ValveResourceFormat.App.Platform;
 using Windows.Win32;
 using Windows.Win32.Foundation;
+using Windows.Win32.UI.Input.KeyboardAndMouse;
 using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Tests.Viewer
@@ -14,7 +15,7 @@ namespace Tests.Viewer
     /// Points of the mouse are in pixels of the content.
     /// </summary>
     [SupportedOSPlatform("windows10.0.19041")]
-    internal sealed unsafe class HiddenWindow : IDisposable
+    internal sealed unsafe partial class HiddenWindow : IDisposable
     {
         private readonly HWND Handle;
 
@@ -112,6 +113,28 @@ namespace Tests.Viewer
 
         /// <summary>Sends a message without parameters to the window.</summary>
         public void Send(uint message) => PInvoke.SendMessage(Handle, message, 0, 0);
+
+        /// <summary>Presses the right Alt key.</summary>
+        /// <param name="holdsCtrl">Whether Windows holds the left Ctrl key too, as for AltGr.</param>
+        public void PressRightAlt(bool holdsCtrl)
+        {
+            var keys = new byte[256];
+
+            if (holdsCtrl)
+            {
+                keys[(int)VIRTUAL_KEY.VK_LCONTROL] = 0x80;
+            }
+
+            // Changes only the keys that this thread sees
+            SetKeyboardState(keys);
+            PInvoke.SendMessage(Handle, PInvoke.WM_KEYDOWN, (nuint)VIRTUAL_KEY.VK_MENU, 0x1380001);
+            SetKeyboardState(new byte[256]);
+        }
+
+        [LibraryImport("user32.dll")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool SetKeyboardState(ReadOnlySpan<byte> keys);
 
         public void Dispose()
         {
