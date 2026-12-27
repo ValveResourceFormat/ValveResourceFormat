@@ -43,11 +43,16 @@ public sealed class ControlEntry
     /// <summary>Place in pixels of the window. Outdated for a hidden control.</summary>
     public Rectangle Bounds { get; }
 
+#if DEBUG
+    /// <summary>Call that builds the control.</summary>
+    public SourceLine Source => Control.Source;
+#endif
+
     internal ControlEntry(Control control, bool isCovered)
     {
         Control = control;
         Role = control.Role;
-        Name = GetName(control);
+        Name = GetName(control.Role, control.Name, control.RowName);
         Group = control.GroupName;
         Value = control.Value;
         Shortcut = control.ShortcutText;
@@ -62,18 +67,21 @@ public sealed class ControlEntry
     }
 
     /// <summary>Joins the name of the row and the text of the control.</summary>
+    /// <param name="role">Kind of the control, or null for a container.</param>
+    /// <param name="name">Text or name of the control.</param>
+    /// <param name="rowName">Name of the row around the control, or null.</param>
     /// <returns>Name, or an empty text for a label that only shows the name of the row.</returns>
-    private static string GetName(Control control)
+    internal static string GetName(Role? role, string name, string? rowName)
     {
-        var name = control.Name.ReplaceLineEndings(", ");
-        var rowName = control.RowName?.TrimEnd(':');
+        name = name.ReplaceLineEndings(", ");
+        rowName = rowName?.TrimEnd(':');
 
         if (rowName == null)
         {
             return name;
         }
 
-        if (control.Role == Role.Label)
+        if (role == Role.Label)
         {
             return name.TrimEnd(':') == rowName ? string.Empty : name;
         }

@@ -52,7 +52,7 @@ namespace Tests.Viewer
             return ((IPEndPoint)listener.LocalEndpoint).Port;
         }
 
-        public void SetSize(Size size) => TestApp.Window.RequestFrame(size, 1);
+        public void SetSize(Size size, float scale = 1) => TestApp.Window.RequestFrame(size, scale);
 
         /// <summary>Waits until the app has closed.</summary>
         public void Join() => TestApp.UiThread.Join();

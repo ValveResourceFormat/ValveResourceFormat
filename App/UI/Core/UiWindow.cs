@@ -20,6 +20,10 @@ public sealed class UiWindow
     private readonly InputRouter Input;
     private readonly Painter Painter;
 
+#if DEBUG
+    private readonly LayoutInspector Inspector;
+#endif
+
     /// <summary><see cref="Fonts.AtlasVersion"/> that <see cref="DrawList"/> was painted with.</summary>
     private int AtlasVersion;
 
@@ -84,6 +88,9 @@ public sealed class UiWindow
         Focus = Ui.Focus;
         Input = new InputRouter(Ui, Focus, Ui.Layers);
         Painter = new Painter(DrawList, fonts);
+#if DEBUG
+        Inspector = new LayoutInspector(Ui, Layout, PopupLayout);
+#endif
     }
 
     /// <summary>Makes the next input or frame build the content. Call after other code has run, which may have changed the content.</summary>
@@ -97,6 +104,14 @@ public sealed class UiWindow
     /// <param name="time">Time of the frame.</param>
     public void HandleInput(in InputEvent input, TimeSpan time)
     {
+#if DEBUG
+        if (Inspector.Handle(input))
+        {
+            IsOutdated = true;
+            return;
+        }
+#endif
+
         Ui.Time = time;
         bool isHandled;
 
@@ -174,6 +189,16 @@ public sealed class UiWindow
 
         return entries;
     }
+
+#if DEBUG
+    /// <summary>Describes the innermost box at a position in pixels of the window, as of the last call of <see cref="Build"/>.</summary>
+    /// <returns>Null outside of the window.</returns>
+    public LayoutInspection? InspectLayout(Point position) => Inspector.Inspect(position);
+
+    /// <summary>Describes the box of a control, as of the last call of <see cref="Build"/>.</summary>
+    /// <param name="entry">Entry of a control that is not hidden.</param>
+    public LayoutInspection InspectLayout(ControlEntry entry) => Inspector.Inspect(entry.Control);
+#endif
 
     /// <summary>
     /// Performs an action on a control, and builds the content once to return the result to the view.
@@ -418,6 +443,9 @@ public sealed class UiWindow
 
         PaintLayer(isPopup: false);
         PaintLayer(isPopup: true);
+#if DEBUG
+        Inspector.Paint(Painter);
+#endif
     }
 
     private void PaintLayer(bool isPopup)

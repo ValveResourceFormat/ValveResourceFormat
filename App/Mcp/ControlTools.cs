@@ -12,7 +12,7 @@ namespace ValveResourceFormat.App.Mcp;
 /// <summary>Tools that find and operate any control of the window.</summary>
 internal sealed class ControlTools(ControlFinder finder)
 {
-    [Tool("List the controls of the whole window in reading order. 'bounds' is [x, y, width, height] in pixels of the window. 'position' of a tab counts from 1 to 'total' in its bar.")]
+    [Tool("List the controls of the whole window in reading order. 'bounds' is [x, y, width, height] in pixels of the window. 'source' is the line of code that builds the control. 'position' of a tab counts from 1 to 'total' in its bar.")]
     private async Task<object> FindControls(
         [Description("Whole name, ignoring case. A control in a named row has the name of the row in front.")] string? name = null,
         [Description("Title of the group around the control, or 'none' for controls outside of all groups.")] string? group = null,
@@ -79,6 +79,7 @@ internal sealed class ControlTools(ControlFinder finder)
         Position = control.Total > 0 ? control.Position : (int?)null,
         Total = control.Total > 0 ? control.Total : (int?)null,
         Bounds = control.IsHidden ? null : new[] { control.Bounds.X, control.Bounds.Y, control.Bounds.Width, control.Bounds.Height },
+        Source = control.Source.ToString(),
     };
 }
 #endif

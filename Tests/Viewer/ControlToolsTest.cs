@@ -72,7 +72,7 @@ namespace Tests.Viewer
             var nothing = await App.Call("find_controls", new() { ["name"] = "Nope" });
 
             await Assert.That(field).StartsWith("""{"kind":"textbox","name":"File name","group":"World","value":"","focused":true,"bounds":[""");
-            await Assert.That(hidden).IsEqualTo("""[{"kind":"button","name":"Stop","group":"World","hidden":true}]""");
+            await Assert.That(hidden).StartsWith("""[{"kind":"button","name":"Stop","group":"World","hidden":true,"source":"Tests/Viewer/ControlToolsTest.cs:""");
             await Assert.That(nothing).IsEqualTo("[]");
         }
 

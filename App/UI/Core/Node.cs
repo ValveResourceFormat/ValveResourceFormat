@@ -26,6 +26,11 @@ internal class Node
     /// <summary>Number of the last build that contained the node.</summary>
     public long LastBuild { get; set; }
 
+#if DEBUG
+    /// <summary>Call that builds the node.</summary>
+    public SourceLine Source => new(File, Line);
+#endif
+
     /// <summary>Finds the child of an earlier build, or creates a new one.</summary>
     /// <param name="file">Source file of the call that builds the child.</param>
     /// <param name="line">Source line of the call that builds the child.</param>

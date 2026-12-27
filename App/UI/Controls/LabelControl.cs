@@ -15,8 +15,21 @@ public static class LabelControl
         /// <summary>Text that is not in the cache of <see cref="Fonts"/>, or null until the label shows a formatted text.</summary>
         public ShapedText? ChangingText { get; set; }
 
-        /// <summary>Whole text, as a new string for each call.</summary>
-        public override string Name => Text!.Text.ToString();
+        private string LastName = string.Empty;
+
+        /// <summary>Whole text, as the same string until the text changes.</summary>
+        public override string Name
+        {
+            get
+            {
+                if (!Text!.Text.SequenceEqual(LastName))
+                {
+                    LastName = Text.Text.ToString();
+                }
+
+                return LastName;
+            }
+        }
 
         /// <summary>Font size in pixels per em.</summary>
         public int FontSize { get; set; }

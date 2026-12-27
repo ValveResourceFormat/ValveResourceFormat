@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.ExceptionServices;
@@ -131,6 +132,45 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
         return controls.Find(control => control.IsSameControl(used));
     }
 
+#if DEBUG
+    /// <summary>Describes the innermost box at a position after the next frame.</summary>
+    /// <param name="position">Position in pixels of the window.</param>
+    /// <param name="cancellationToken">Token that ends the wait.</param>
+    /// <exception cref="ArgumentException">The position is outside of the window.</exception>
+    public Task<LayoutInspection> InspectLayout(Point position, CancellationToken cancellationToken = default)
+    {
+        return WaitFor(() =>
+        {
+            if (Window.InspectLayout(position) is { } layout)
+            {
+                return layout;
+            }
+
+            var size = Window.DrawList.Size;
+            throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"The point {position.X}, {position.Y} is outside of the window. 'x' must be from 0 to {size.Width - 1}, and 'y' from 0 to {size.Height - 1}."));
+        }, cancellationToken);
+    }
+
+    /// <summary>Describes the box of a control after the next frame. The control can be disabled or behind a menu.</summary>
+    /// <returns>Box of the control, with the boxes around and inside.</returns>
+    /// <exception cref="ArgumentException">No single control fits, or the control is hidden.</exception>
+    /// <inheritdoc cref="Use"/>
+    public Task<LayoutInspection> InspectLayout(string name, string? group = null, Role? role = null, int? index = null, CancellationToken cancellationToken = default)
+    {
+        return WaitFor(() =>
+        {
+            var control = FindSingle(name, group, role, index);
+
+            if (control.IsHidden)
+            {
+                throw new ArgumentException($"'{name}' is hidden, so it has no place in the layout.");
+            }
+
+            return Window.InspectLayout(control);
+        }, cancellationToken);
+    }
+#endif
+
     private List<ControlEntry> GetMatches(string? name, string? group, Role? role)
         => Window.Describe().FindAll(control => Fits(control, name, group, role));
 
@@ -141,8 +181,7 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
         return fitsName && fitsGroup && (role == null || control.Role == role);
     }
 
-    /// <summary>Finds the control that fits, and checks that a user could operate the control.</summary>
-    private ControlEntry FindReachable(string name, string? group, Role? role, int? index)
+    private ControlEntry FindSingle(string name, string? group, Role? role, int? index)
     {
         var matches = GetMatches(name, group, role);
 
@@ -154,7 +193,13 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
             throw new ArgumentException($"No control{ofRole} named '{name}'{inGroup}. This tab has: {string.Join(", ", changeable)}.");
         }
 
-        var control = Select(matches, name, index);
+        return Select(matches, name, index);
+    }
+
+    /// <summary>Finds the control that fits, and checks that a user could operate the control.</summary>
+    private ControlEntry FindReachable(string name, string? group, Role? role, int? index)
+    {
+        var control = FindSingle(name, group, role, index);
 
         if (control.IsHidden || !control.IsEnabled)
         {

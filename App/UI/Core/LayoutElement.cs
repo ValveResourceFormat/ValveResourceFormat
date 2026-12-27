@@ -42,5 +42,13 @@ internal struct LayoutElement
     public LayoutAxis Horizontal;
     public LayoutAxis Vertical;
 
+#if DEBUG
+    /// <summary>Call that added a container or space, or null for the root and for a control.</summary>
+    public SourceLine? Source { get; set; }
+#endif
+
+    /// <summary>Place in pixels of the window.</summary>
+    public readonly Rectangle Place => new(Horizontal.Position, Vertical.Position, Horizontal.Size, Vertical.Size);
+
     public readonly bool IsRow => Arrangement is Arrangement.Row or Arrangement.WrappingRow;
 }

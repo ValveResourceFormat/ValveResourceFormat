@@ -17,6 +17,11 @@ internal sealed class Layout
     /// <summary>Indices of the children in a line that can still grow or shrink.</summary>
     private readonly List<int> Resizable = [];
 
+#if DEBUG
+    /// <inheritdoc cref="Elements"/>
+    public ReadOnlySpan<LayoutElement> AllElements => CollectionsMarshal.AsSpan(Elements);
+#endif
+
     private Scale Scale;
 
     /// <summary>Index of the container that gets the next element.</summary>
@@ -71,6 +76,11 @@ internal sealed class Layout
         return index;
     }
 
+#if DEBUG
+    /// <summary>Sets <see cref="LayoutElement.Source"/> of the last added element.</summary>
+    public void SetSource(string file, int line) => CollectionsMarshal.AsSpan(Elements)[^1].Source = new SourceLine(file, line);
+#endif
+
     /// <summary>Makes an element the current container.</summary>
     public void Enter(int element) => Container = element;
 
@@ -91,7 +101,7 @@ internal sealed class Layout
     /// <param name="flippedEnd">Opposite edge of a popup that doesn't fit at <paramref name="start"/>.</param>
     /// <param name="size">Size of the popup.</param>
     /// <param name="available">Size of the window.</param>
-    private static int GetPopupStart(int start, int flippedEnd, int size, int available)
+    public static int GetPopupStart(int start, int flippedEnd, int size, int available)
     {
         var flippedStart = flippedEnd - size;
 
@@ -115,7 +125,7 @@ internal sealed class Layout
 
         if (popupAnchor == null)
         {
-            elements[0].Horizontal.Size = window.Width;
+            elements[0].Horizontal.SetFixed(window.Width);
         }
 
         for (var i = 0; i < elements.Length; i++)
@@ -130,7 +140,7 @@ internal sealed class Layout
 
         if (popupAnchor == null)
         {
-            elements[0].Vertical.Size = window.Height;
+            elements[0].Vertical.SetFixed(window.Height);
         }
 
         for (var i = 0; i < elements.Length; i++)
@@ -150,7 +160,7 @@ internal sealed class Layout
         for (var i = 0; i < elements.Length; i++)
         {
             ref var element = ref elements[i];
-            element.Control?.SetPlace(new Rectangle(element.Horizontal.Position, element.Vertical.Position, element.Horizontal.Size, element.Vertical.Size), element.Clip);
+            element.Control?.SetPlace(element.Place, element.Clip);
 
             PlaceChildren(elements, i);
         }

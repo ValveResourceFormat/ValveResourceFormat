@@ -246,7 +246,13 @@ public sealed class Ui
         => OpenContainer(new LayoutStyle { Width = Sizing.Grow, Height = Sizing.Grow, IgnoresContent = true }, file, line);
 
     /// <summary>Adds flexible space, which moves the following content to the end of a row.</summary>
-    public void Space() => Layout.Add(new LayoutStyle { Width = Sizing.Grow });
+    public void Space([CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    {
+        Layout.Add(new LayoutStyle { Width = Sizing.Grow });
+#if DEBUG
+        Layout.SetSource(file, line);
+#endif
+    }
 
     /// <summary>Limits the width of the next control or container, in pixels at 100% scale.</summary>
     public void NextMaxWidth(int width) => MaxWidth = width;
@@ -470,6 +476,9 @@ public sealed class Ui
     internal Scope OpenContainer(LayoutStyle style, string file, int line)
     {
         Layout.Enter(AddElement(style));
+#if DEBUG
+        Layout.SetSource(file, line);
+#endif
         return Open(file, line, isContainer: true);
     }
 
