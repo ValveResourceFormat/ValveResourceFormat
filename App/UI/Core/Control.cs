@@ -19,6 +19,9 @@ internal class Control : Node
 
     public bool IsEnabled { get; set; }
 
+    /// <summary>Text from <see cref="Ui.Disable"/> that says why the interactive control is disabled, or null.</summary>
+    public string? DisabledReason { get; set; }
+
     /// <summary>
     /// Whether <see cref="Ui.Hide"/> or a row that is too narrow hides the control, which is then neither placed nor painted.
     /// For the row, known only after the layout, see <see cref="LayoutStyle.HideOrder"/>.
@@ -47,7 +50,16 @@ internal class Control : Node
     public virtual bool OpensPopup => false;
 
     /// <summary>Whether the control takes the pointer.</summary>
-    public bool IsInteractive => Role is Role.Button or Role.TextField or Role.TabList or Role.Tab or Role.Menu or Role.MenuItem;
+    public bool IsInteractive => Role is Role.Button or Role.TextField or Role.TabList or Role.Tab or Role.Menu or Role.MenuItem or Role.ScrollArea;
+
+    /// <summary>Whether <see cref="Painter"/> has cut a text of the control with "...".</summary>
+    public bool IsCut { get; set; }
+
+    /// <summary>Text that the control doesn't show completely, or null. A control that shows only an icon returns <see cref="Name"/>.</summary>
+    protected virtual string? HiddenText => IsCut ? Name : null;
+
+    /// <summary>Text for the <see cref="Tooltip"/>, or an empty text for none.</summary>
+    public string TooltipText => DisabledReason ?? HiddenText ?? string.Empty;
 
     /// <summary>Whether the control is the selected one of several, such as a tab.</summary>
     public bool IsSelected { get; set; }
@@ -60,6 +72,9 @@ internal class Control : Node
 
     /// <summary>Whether Tab and automation can move the focus to the control.</summary>
     public virtual bool TakesFocus => IsInteractive;
+
+    /// <summary>Part that shows the focus of the control, such as the selected tab of a bar.</summary>
+    public virtual Control FocusedPart => this;
 
     /// <summary>Whether a mouse press moves the focus to the control.</summary>
     public virtual bool TakesFocusOnPress => TakesFocus;
@@ -114,7 +129,7 @@ internal class Control : Node
 
     /// <summary>
     /// Measures the content of a control without children.
-    /// Called once for the width without a limit, and once for the height at the final width.
+    /// Called for the width without a limit, and for the height at the final width. A scrollbar that has to be added repeats both.
     /// </summary>
     /// <param name="width">Largest width in pixels, or <see cref="int.MaxValue"/> without a limit.</param>
     public virtual Measurement Measure(int width) => default;
@@ -129,6 +144,17 @@ internal class Control : Node
     /// <param name="contentWidth">Width of all children in pixels, gaps and padding included.</param>
     public virtual ContentSlide Slide(int contentWidth) => new(0, Place.Width);
 
+    /// <summary>
+    /// Scrolls the content of a control with <see cref="LayoutStyle.ScrollsY"/>.
+    /// Called once <see cref="Place"/> and the heights of all children are known.
+    /// </summary>
+    /// <param name="contentHeight">Height of all children in pixels, gaps included.</param>
+    /// <returns>Distance in pixels that the content moves up.</returns>
+    public virtual int ScrollContent(int contentHeight) => 0;
+
+    /// <summary>Sets <see cref="IsCut"/> after <see cref="Painter"/> has cut a text. A part of a control, such as the title of a tab, calls the parent instead.</summary>
+    public virtual void OnTextCut() => IsCut = true;
+
     /// <summary>Paints the control at <see cref="Place"/>, before the controls inside.</summary>
     public virtual void Draw(Painter painter)
     {
@@ -136,7 +162,8 @@ internal class Control : Node
 
     /// <summary>
     /// Handles keys and texts for the focused control, and presses and drags with a mouse button that the control takes.
-    /// Also called when the control gains or loses the focus.
+    /// Also called when the control gains or loses the focus, and for keys that a focused control inside doesn't use.
+    /// Only a <see cref="ScrollArea"/> gets the wheel.
     /// </summary>
     /// <returns>Whether the control used the input, which then has no other effect.</returns>
     public virtual bool OnInput(Ui ui, in InputEvent input) => false;

@@ -28,6 +28,8 @@ public static class TitleBarControl
     {
         public Icon? Icon { get; set; }
 
+        protected override string HiddenText => Name;
+
         public override bool TakesFocus => false;
 
         public override bool TakesButton(MouseButton button) => button is MouseButton.Left or MouseButton.Right;

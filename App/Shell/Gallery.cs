@@ -32,6 +32,7 @@ internal static class Gallery
 
     public static void Build(Ui ui)
     {
+        using (ui.Scroll("All controls"))
         using (ui.Row())
         {
             BuildButtons(ui);
@@ -67,7 +68,7 @@ internal static class Gallery
             ui.NextLooks(new ControlLook(ControlState.Pressed, HasFocusRing: true));
             ui.Button("Pressed by key");
 
-            using (ui.Disable(true))
+            using (ui.Disable(true, "Tooltip of a disabled button"))
             {
                 ui.Button("Disabled");
             }

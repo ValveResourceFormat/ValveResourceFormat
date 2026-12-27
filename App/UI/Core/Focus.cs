@@ -16,7 +16,7 @@ internal sealed class Focus(Ui ui)
     /// Node from which Tab continues, or null for the start of the window.
     /// Usually <see cref="Control"/>, or the closest remaining parent after that control was removed.
     /// </summary>
-    private Node? Start;
+    public Node? Start { get; private set; }
 
     /// <summary>Whether <see cref="Control"/> has the focus only for the menu bar or a menu, until <see cref="Return"/>.</summary>
     private bool IsTemporary;
@@ -105,7 +105,7 @@ internal sealed class Focus(Ui ui)
 
         foreach (var node in ui.Nodes)
         {
-            if (node is Control control && control.Page == page && CanFocus(control))
+            if (node is Control control && control.Page == page && IsStop(control))
             {
                 return control;
             }
@@ -115,6 +115,38 @@ internal sealed class Focus(Ui ui)
     }
 
     private bool CanFocus(Control? control) => control is { TakesFocus: true } && ui.CanTakeInput(control);
+
+    /// <summary>Whether Tab stops at a control. A scroll area is a stop only when no control inside can pass on unused keys.</summary>
+    private bool IsStop(Control control)
+    {
+        if (!CanFocus(control))
+        {
+            return false;
+        }
+
+        return control is not ScrollArea area || !HasFocusableContent(area);
+    }
+
+    private bool HasFocusableContent(ScrollArea area)
+    {
+        foreach (var node in ui.Nodes)
+        {
+            if (node is not Control control || !CanFocus(control))
+            {
+                continue;
+            }
+
+            for (var around = Ui.FindArea(control); around != null; around = Ui.FindArea(around))
+            {
+                if (around == area)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Returns the focus from the menu bar or the opener of a menu to the control that had it before.</summary>
     public void Return()
@@ -200,6 +232,11 @@ internal sealed class Focus(Ui ui)
                     var isReturn = page.WantsLastFocused && target == page.LastFocused;
                     SetControl(target, isTemporary: false);
 
+                    if (!isReturn && IsKeyboardUsed)
+                    {
+                        ui.ScrollIntoView(target, isSmooth: true);
+                    }
+
                     // A text field that gets the focus back keeps the caret
                     if (!isReturn && target.Send(ui, new InputEvent { Kind = InputKind.FocusGained }))
                     {
@@ -210,6 +247,26 @@ internal sealed class Focus(Ui ui)
         }
 
         return null;
+    }
+
+    /// <summary>Whether a page has a request that <see cref="Update"/> can fulfill now. Call after the layout, which decides whether a scroll area takes the focus.</summary>
+    /// <param name="opener">Control that opened the menu, or null without a menu.</param>
+    public bool HasNewTarget(Control? opener)
+    {
+        if (opener != null || IsTemporary)
+        {
+            return false;
+        }
+
+        foreach (var page in ui.Pages)
+        {
+            if (page.FocusRequest > LastMove && FindTarget(page) != null)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Moves the focus to the next or previous control in build order, and starts over after the last one. Call <see cref="Lose"/> first.</summary>
@@ -226,9 +283,11 @@ internal sealed class Focus(Ui ui)
         {
             index = (index + step) % nodes.Length;
 
-            if (nodes[index] is Control control && CanFocus(control))
+            if (nodes[index] is Control control && IsStop(control))
             {
                 Set(control);
+                ui.ScrollIntoView(control, isSmooth: true);
+                ui.Layers.Tooltip.FollowFocus(ui);
                 control.Send(ui, new InputEvent { Kind = InputKind.FocusGained });
                 break;
             }

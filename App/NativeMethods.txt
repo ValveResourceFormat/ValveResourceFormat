@@ -70,6 +70,7 @@ SetWindowPos
 SetWindowSubclass
 SHAppBarMessage
 ShowWindow
+SystemParametersInfo
 TrackMouseEvent
 TrackPopupMenu
 UnregisterClass

@@ -1,4 +1,5 @@
 using System.Drawing;
+using ValveResourceFormat.UI.Drawing;
 
 namespace ValveResourceFormat.UI.Core;
 
@@ -8,7 +9,7 @@ namespace ValveResourceFormat.UI.Core;
 /// </summary>
 /// <param name="ui">Builder of the window, with the controls of the last build.</param>
 /// <param name="focus">Focus of the window.</param>
-/// <param name="layers">Open menu of the window.</param>
+/// <param name="layers">Menu and tooltip of the window.</param>
 internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
 {
     private readonly MenuKeys MenuKeys = new(ui, focus, layers);
@@ -49,6 +50,9 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
     /// <summary>Held key that a menu has used, or null. No field may get the text of that key, also not when the menu is closed.</summary>
     private Key? KeyOfMenu;
 
+    /// <summary>Whether the wheel has scrolled the open menu since the last key. The item under the resting pointer gets chosen then.</summary>
+    private bool IsMenuScrolledByWheel;
+
     /// <summary>Whether the window takes no input of the mouse and keyboard, because a native dialog is open.</summary>
     public bool IsBlocked
     {
@@ -56,6 +60,7 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
         set
         {
             field = value;
+            layers.Tooltip.Hide();
             ui.Pointer = null;
             ui.PasteTarget = null;
             focus.IsSpaceHeld = false;
@@ -103,6 +108,7 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
                 ui.Pointer = input.Position;
                 focus.IsKeyboardUsed = false;
                 IsAltAlone = false;
+                HideTooltip();
                 return Press(input, out control);
 
             case InputKind.ButtonReleased:
@@ -115,7 +121,21 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
 
                 return true;
 
+            case InputKind.WheelTurned:
+                IsAltAlone = false;
+                HideTooltip();
+
+                var area = FindAreaUnderPointer();
+                IsMenuScrolledByWheel = area is { IsInPopup: true };
+
+                // Scrolling is no result for the view
+                area?.Send(ui, input);
+                return true;
+
             case InputKind.KeyPressed:
+                IsMenuScrolledByWheel = false;
+                HideTooltip();
+
                 // Modifiers also belong to clicks, and an unknown key can be a media key
                 focus.IsKeyboardUsed |= input.Key is not (Key.Shift or Key.Ctrl or Key.Alt or Key.Other);
                 TrackAlt(input);
@@ -157,6 +177,7 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
                 IsAltAlone = false;
                 KeyOfMenu = null;
                 EndPress();
+                HideTooltip();
                 layers.Close();
                 control = Send(focus.Control, new InputEvent { Kind = InputKind.FocusLost });
                 return true;
@@ -169,6 +190,26 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
     /// <summary>Passes an input to a control.</summary>
     /// <returns>The control when the input was used, or null.</returns>
     private Control? Send(Control? control, in InputEvent input) => control != null && control.Send(ui, input) ? control : null;
+
+    /// <summary>
+    /// Passes a key to the focused control, and then outwards to the controls around until one uses the key.
+    /// After the focused control was removed or disabled, only the scroll areas around get the key.
+    /// </summary>
+    /// <returns>Control that used the key, or null.</returns>
+    private Control? SendKey(in InputEvent input)
+    {
+        for (var node = focus.Control ?? focus.Start; node != null; node = node.Parent)
+        {
+            var getsKey = focus.Control != null || node is ScrollArea;
+
+            if (getsKey && node is Control control && ui.CanTakeInput(control) && control.Send(ui, input))
+            {
+                return control;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>Passes a pasted text to the field whose menu has asked for the text, or to the focused control.</summary>
     private Control? Paste(in InputEvent input)
@@ -279,7 +320,7 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
         Captured = null;
     }
 
-    /// <summary>Offers the key to the focused control, then to the shortcuts. Space and Tab have their usual effect after that.</summary>
+    /// <summary>Offers the key to the focused control, to the controls around, and then to the shortcuts. Space and Tab have their usual effect after that.</summary>
     /// <inheritdoc cref="Handle"/>
     private bool PressKey(in InputEvent input, out Control? control)
     {
@@ -300,7 +341,7 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
 
         KeyOfMenu = null;
         layers.StopFollowing();
-        control = Send(focus.Control, input);
+        control = SendKey(input);
 
         if (control != null || ui.PressShortcut(input))
         {
@@ -407,6 +448,83 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
         }
 
         Hovered = FindTarget();
+
+        // Outside of the menu, FollowPointer could close or switch the menu that is laid out already
+        if (IsMenuScrolledByWheel && Hovered is { IsInPopup: true })
+        {
+            layers.FollowPointer(Hovered);
+        }
+    }
+
+    /// <summary>Tells the tooltip which control is under the pointer, unless a button is held.</summary>
+    public void UpdateTooltip()
+    {
+        if (HeldButton != null)
+        {
+            return;
+        }
+
+        layers.Tooltip.FollowPointer(ui, FindTooltipOwner());
+
+        if (FindUnderPointer() is { TitleBarPart: not TitleBarPart.Control })
+        {
+            // The system shows a tooltip of its own there, also while a control has the focus
+            layers.Tooltip.Hide();
+        }
+    }
+
+    /// <summary>
+    /// Hides the tooltip until the pointer goes to another control.
+    /// Finds the control under the pointer first, after moves of the same frame.
+    /// </summary>
+    private void HideTooltip()
+    {
+        UpdateTooltip();
+        layers.Tooltip.Hide();
+    }
+
+    /// <summary>Finds the innermost control under the pointer with a tooltip, also a disabled one or a label. An open menu leaves out all controls outside.</summary>
+    private Control? FindTooltipOwner()
+    {
+        if (ui.Pointer is not { } position)
+        {
+            return null;
+        }
+
+        var nodes = ui.Nodes;
+
+        for (var i = nodes.Length - 1; i >= 0; i--)
+        {
+            if (nodes[i] is Control { IsHidden: false } control
+                && control.IsInPopup == (layers.Menu != null)
+                && control.PointerPlace.Contains(position)
+                && control.Clip.Contains(position)
+                && control.TooltipText.Length > 0)
+            {
+                return control;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Finds the innermost area under the pointer that can scroll.</summary>
+    private ScrollArea? FindAreaUnderPointer()
+    {
+        if (ui.Pointer is not { } position)
+        {
+            return null;
+        }
+
+        for (var i = Shown.Count - 1; i >= 0; i--)
+        {
+            if (Shown[i] is ScrollArea { CanScroll: true } area && area.Place.Contains(position) && area.Clip.Contains(position) && !layers.Covers(area))
+            {
+                return area;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Finds the control under the pointer that can react there. A held button leaves out most controls.</summary>

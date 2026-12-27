@@ -111,6 +111,8 @@ public static class TabBarControl
 
         public override bool TakesFocus => Tabs.Count > 0;
 
+        public override Control FocusedPart => Tabs[SelectedIndex];
+
         public override bool TakesFocusOnPress => false;
 
         public override PointerShape PointerShape => PointerShape.Arrow;
@@ -279,7 +281,13 @@ public static class TabBarControl
                 _ => null,
             };
 
-            return KeyTarget != null;
+            if (KeyTarget == null)
+            {
+                return false;
+            }
+
+            ui.Layers.Tooltip.FollowFocus(ui);
+            return true;
         }
 
         /// <summary>Scrolls by one tab after a click on an arrow button.</summary>
@@ -326,6 +334,16 @@ public static class TabBarControl
 
         /// <summary>Whether the tab has another background than the bar. Such a tab has no separators at the sides.</summary>
         public bool HasShape => IsSelected || IsHovered;
+
+        /// <summary>Path of the file, unless the whole title shows and says the same.</summary>
+        protected override string? HiddenText
+        {
+            get
+            {
+                var showsPath = Item!.Path == Item.Title && !Title!.IsHidden && !IsCut;
+                return showsPath ? null : Item.Path;
+            }
+        }
 
         public override bool TakesFocus => false;
 

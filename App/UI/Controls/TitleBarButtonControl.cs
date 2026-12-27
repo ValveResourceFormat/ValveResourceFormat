@@ -27,6 +27,8 @@ public static class TitleBarButtonControl
 
     private sealed class IconButton : BarButton
     {
+        protected override string HiddenText => Name;
+
         public override void Draw(Painter painter)
         {
             var theme = Theme.Current;
@@ -40,7 +42,7 @@ public static class TitleBarButtonControl
         }
     }
 
-    /// <summary>Button of the system. The platform handles the clicks, and the control only draws.</summary>
+    /// <summary>Button of the system. The platform handles the clicks and shows the tooltip, and the control only draws.</summary>
     private abstract class SystemButton : BarButton
     {
         /// <summary>Width of the lines in pixels.</summary>

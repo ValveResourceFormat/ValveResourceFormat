@@ -37,6 +37,13 @@ public sealed class Theme
 
         SelectedTabCloseButton = Color.FromArgb(68, 79, 102),
         HoveredTabCloseButton = Color.FromArgb(0, 95, 223),
+
+        ScrollTrack = Color.FromArgb(23, 23, 23),
+        ScrollThumb = Color.FromArgb(149, 149, 149),
+
+        Tooltip = Color.FromArgb(43, 43, 43),
+        TooltipLine = Color.FromArgb(118, 118, 118),
+        TooltipText = Color.White,
     };
 
     public static Theme Light { get; } = new()
@@ -69,6 +76,13 @@ public sealed class Theme
 
         SelectedTabCloseButton = Color.FromArgb(156, 156, 156),
         HoveredTabCloseButton = Color.FromArgb(6, 118, 255),
+
+        ScrollTrack = Color.FromArgb(240, 240, 240),
+        ScrollThumb = Color.FromArgb(133, 133, 133),
+
+        Tooltip = Color.FromArgb(249, 249, 249),
+        TooltipLine = Color.FromArgb(229, 229, 229),
+        TooltipText = Color.FromArgb(87, 87, 87),
     };
 
     // Declared after Light, because static members are initialized in this order
@@ -142,6 +156,20 @@ public sealed class Theme
     /// <summary>Circle behind a close button under the pointer, on any other tab.</summary>
     public required Color HoveredTabCloseButton { get; init; }
 
+    /// <summary>Background of a scrollbar.</summary>
+    public required Color ScrollTrack { get; init; }
+
+    /// <summary>Part of a scrollbar that can be dragged.</summary>
+    public required Color ScrollThumb { get; init; }
+
+    /// <summary>Background of a tooltip.</summary>
+    public required Color Tooltip { get; init; }
+
+    /// <summary>Line around a tooltip.</summary>
+    public required Color TooltipLine { get; init; }
+
+    public required Color TooltipText { get; init; }
+
     /// <summary>Soft shadow around a popup.</summary>
     internal static Color Shadow => Color.FromArgb(96, Color.Black);
 
@@ -165,6 +193,15 @@ public sealed class Theme
 
     /// <summary>Width and height of the icons in menus and tabs, in pixels at 100% scale.</summary>
     internal const int IconSize = 24;
+
+    /// <summary>Width of a scrollbar, in pixels at 100% scale.</summary>
+    internal const int ScrollbarWidth = 17;
+
+    /// <summary>Space below and right of the pointer position that the arrow covers, in pixels at 100% scale.</summary>
+    internal const int PointerSize = 20;
+
+    /// <summary>Width at which a text beside the pointer wraps or is cut, in pixels at 100% scale.</summary>
+    internal const int LargestHintWidth = 400;
 
     /// <summary>Corner radius of buttons and fields, in pixels at 100% scale.</summary>
     internal const int FrameRadius = 5;

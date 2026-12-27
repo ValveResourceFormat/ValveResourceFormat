@@ -809,7 +809,9 @@ namespace Tests.Viewer
         public async Task CaretBlinksInTheTimeOfTheSystem()
         {
             var second = TimeSpan.FromSeconds(1);
-            Platform.InputSettings = Platform.InputSettings with { CaretBlinkTime = second };
+
+            // The tooltip shows at once, and needs no frame later
+            Platform.InputSettings = Platform.InputSettings with { CaretBlinkTime = second, HoverTime = TimeSpan.Zero };
             ShowField();
 
             var shown = new List<bool>();

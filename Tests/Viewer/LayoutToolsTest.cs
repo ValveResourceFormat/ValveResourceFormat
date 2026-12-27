@@ -76,6 +76,7 @@ namespace Tests.Viewer
             await Show(ui =>
             {
                 using (ui.TitleBar())
+                using (ui.TitleRow())
                 using (ui.MenuBar("Menu bar"))
                 using (ui.Menu("File", icon))
                 {

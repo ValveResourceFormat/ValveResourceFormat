@@ -23,4 +23,19 @@ public enum ControlAction
 
     /// <summary>Moves the keyboard focus to the control.</summary>
     Focus,
+
+    /// <summary>Scrolls all areas around the control until the control shows.</summary>
+    ScrollIntoView,
+
+    /// <summary>Scrolls an area up by a line.</summary>
+    LineUp,
+
+    /// <summary>Scrolls an area down by a line.</summary>
+    LineDown,
+
+    /// <summary>Scrolls an area up by its height.</summary>
+    PageUp,
+
+    /// <summary>Scrolls an area down by its height.</summary>
+    PageDown,
 }

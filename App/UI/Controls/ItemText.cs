@@ -44,6 +44,9 @@ internal sealed class ItemText : Control
         return whole with { SmallestWidth = Math.Min(whole.Width, cutWidth) };
     }
 
+    /// <summary>Gives the tooltip to the control around the text.</summary>
+    public override void OnTextCut() => ((Control)Parent!).OnTextCut();
+
     public override void Draw(Painter painter)
     {
         var color = IsSoft ? Theme.Current.ContrastSoft : Theme.Current.Contrast;

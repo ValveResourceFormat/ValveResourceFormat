@@ -2,6 +2,7 @@
 
 using System.Drawing;
 using System.Runtime.InteropServices;
+using ValveResourceFormat.UI.Drawing;
 
 namespace ValveResourceFormat.UI.Core;
 
@@ -51,13 +52,14 @@ internal sealed class Layout
             Arrangement = style.Arrangement,
             IsLabel = style.IsLabel,
             Slides = style.SlidesX,
+            Scrolls = style.ScrollsY,
             Collapses = style.CollapsesX,
             HideOrder = style.HideOrder,
             MovesToEnd = style.MovesToEndX,
             Gap = Scale.ToPixels(style.Gap),
             Parent = Container,
             Horizontal = new LayoutAxis(style.Width, style.Padding.Left, style.Padding.Right, style.AlignX, style.ClipsX, ignoresWidth, Scale),
-            Vertical = new LayoutAxis(style.Height, style.Padding.Top, style.Padding.Bottom, style.AlignY, style.ClipsY, style.IgnoresContent, Scale),
+            Vertical = new LayoutAxis(style.Height, style.Padding.Top, style.Padding.Bottom, style.AlignY, style.ClipsY || style.ScrollsY, style.IgnoresContent, Scale),
         });
 
         var elements = CollectionsMarshal.AsSpan(Elements);
@@ -93,7 +95,10 @@ internal sealed class Layout
 
     /// <summary>Lays out all elements with the size of their content, for a popup.</summary>
     /// <param name="window">Size of the window in pixels, which clips the popup.</param>
-    /// <param name="anchor">Place in the window that the popup opens below, or above where the popup doesn't fit below.</param>
+    /// <param name="anchor">
+    /// Place in the window that the popup opens below, or above where the popup doesn't fit below.
+    /// The popup is never higher than the space on one side, unless the anchor is a single point.
+    /// </param>
     public void CalculatePopup(Size window, Rectangle anchor) => Calculate(window, anchor);
 
     /// <summary>Gets the width in pixels that an element never shrinks below, as of the last calculation.</summary>
@@ -121,8 +126,67 @@ internal sealed class Layout
     {
         var elements = CollectionsMarshal.AsSpan(Elements);
 
+        do
+        {
+            SetSizes(elements, window, popupAnchor);
+        }
+        while (AddScrollbars(elements));
+
+        if (popupAnchor is { } anchor)
+        {
+            var popup = elements[elements[0].FirstChild];
+            elements[0].Horizontal.Position = GetPopupStart(anchor.Left, anchor.Right, popup.Horizontal.Size, window.Width);
+            elements[0].Vertical.Position = GetPopupStart(anchor.Bottom, anchor.Top, popup.Vertical.Size, window.Height);
+        }
+
+        elements[0].Clip = new Rectangle(Point.Empty, window);
+
+        for (var i = 0; i < elements.Length; i++)
+        {
+            ref var element = ref elements[i];
+            element.IsHidden |= elements[element.Parent].IsHidden;
+            element.Control?.IsHidden = element.IsHidden;
+
+            if (element.IsHidden)
+            {
+                element.Control?.SetPlace(Rectangle.Empty, Rectangle.Empty, Rectangle.Empty);
+                continue;
+            }
+
+            element.Control?.SetPlace(element.Place, element.ContentPlace, element.Clip);
+            PlaceChildren(elements, i);
+        }
+    }
+
+    /// <summary>Adds the space of a scrollbar to each element that scrolls and has children that are too high.</summary>
+    /// <returns>Whether all sizes have to be set again. Narrower text gets higher, so no scrollbar ever becomes unnecessary.</returns>
+    private bool AddScrollbars(Span<LayoutElement> elements)
+    {
+        var hasAdded = false;
+
+        foreach (ref var element in elements)
+        {
+            if (element.Scrolls && !element.HasScrollbar && GetContentHeight(elements, in element) > element.Vertical.InnerSize)
+            {
+                element.HasScrollbar = true;
+                element.Horizontal.AddPadding(Scale.ToPixels(Theme.ScrollbarWidth));
+                hasAdded = true;
+            }
+        }
+
+        return hasAdded;
+    }
+
+    /// <summary>Gets the height of all children of a column, gaps included.</summary>
+    private static int GetContentHeight(Span<LayoutElement> elements, in LayoutElement column)
+        => GetSum(elements, column.FirstChild, 0, column.Gap, isHorizontal: false).Size;
+
+    /// <summary>Sets the final size of all elements.</summary>
+    private void SetSizes(Span<LayoutElement> elements, Size window, Rectangle? popupAnchor)
+    {
         for (var i = elements.Length - 1; i >= 0; i--)
         {
+            elements[i].IsHidden = false;
             AddUp(elements, i, isHorizontal: true);
         }
 
@@ -147,7 +211,14 @@ internal sealed class Layout
             AddUp(elements, i, isHorizontal: false);
         }
 
-        if (popupAnchor == null)
+        if (popupAnchor is { } anchor)
+        {
+            // A menu below its title must not cover the title, or the release of the mouse would choose an item
+            var largestHeight = anchor.Height == 0 ? window.Height : Math.Max(anchor.Top, window.Height - anchor.Bottom);
+            var popupHeight = elements[elements[0].FirstChild].Vertical.Size;
+            elements[0].Vertical.SetFixed(Math.Min(popupHeight, largestHeight));
+        }
+        else
         {
             elements[0].Vertical.SetFixed(window.Height);
         }
@@ -155,31 +226,6 @@ internal sealed class Layout
         for (var i = 0; i < elements.Length; i++)
         {
             SizeChildren(elements, i, isHorizontal: false);
-        }
-
-        if (popupAnchor is { } anchor)
-        {
-            var popup = elements[elements[0].FirstChild];
-            elements[0].Horizontal.Position = GetPopupStart(anchor.Left, anchor.Right, popup.Horizontal.Size, window.Width);
-            elements[0].Vertical.Position = GetPopupStart(anchor.Bottom, anchor.Top, popup.Vertical.Size, window.Height);
-        }
-
-        elements[0].Clip = new Rectangle(Point.Empty, window);
-
-        for (var i = 0; i < elements.Length; i++)
-        {
-            ref var element = ref elements[i];
-            element.IsHidden |= elements[element.Parent].IsHidden;
-
-            if (element.IsHidden)
-            {
-                element.Control?.IsHidden = true;
-                element.Control?.SetPlace(Rectangle.Empty, Rectangle.Empty, Rectangle.Empty);
-                continue;
-            }
-
-            element.Control?.SetPlace(element.Place, element.ContentPlace, element.Clip);
-            PlaceChildren(elements, i);
         }
     }
 
@@ -677,6 +723,11 @@ internal sealed class Layout
             clip.Intersect(clip with { X = along.Position, Width = slide.VisibleWidth });
         }
 
+        if (parent.Scrolls)
+        {
+            start -= parent.Control!.ScrollContent(GetContentHeight(elements, in parent));
+        }
+
         var linePosition = across.Position + across.PaddingStart;
         var first = parent.FirstChild;
 
@@ -726,6 +777,11 @@ internal sealed class Layout
     private static Rectangle GetClipOfChildren(in LayoutElement parent)
     {
         var clip = parent.Clip;
+
+        if (parent.Scrolls)
+        {
+            clip.Intersect(parent.ContentPlace);
+        }
 
         if (parent.Horizontal.Clips)
         {

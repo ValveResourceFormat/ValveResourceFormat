@@ -10,7 +10,7 @@ namespace ValveResourceFormat.App.Platform;
 /// </summary>
 internal interface IPlatform
 {
-    /// <summary>Mouse and keyboard settings of the system, which can change at any time.</summary>
+    /// <summary>Settings of the system for mouse, keyboard and transitions, which can change at any time.</summary>
     InputSettings InputSettings { get; }
 
     void ShowWindow(PlatformWindow window);

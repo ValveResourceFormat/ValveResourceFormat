@@ -23,6 +23,9 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
     /// <summary>Longest wait of the main thread for a frame, in milliseconds.</summary>
     private const uint FrameTimeout = 50;
 
+    /// <summary>Number of wheel lines that stands for a page, <c>WHEEL_PAGESCROLL</c>.</summary>
+    private const uint WholePage = uint.MaxValue;
+
     private readonly MessageWindow MessageWindow;
 
     public override InputSettings InputSettings
@@ -37,8 +40,32 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
             return new InputSettings(
                 TimeSpan.FromMilliseconds(PInvoke.GetDoubleClickTime()),
                 new Size(width, height),
-                isBlinking ? TimeSpan.FromMilliseconds(blinkTime) : null);
+                isBlinking ? TimeSpan.FromMilliseconds(blinkTime) : null)
+            {
+                HoverTime = TimeSpan.FromMilliseconds(GetParameter(SYSTEM_PARAMETERS_INFO_ACTION.SPI_GETMOUSEHOVERTIME)),
+                RepeatDelay = ToRepeatDelay(GetParameter(SYSTEM_PARAMETERS_INFO_ACTION.SPI_GETKEYBOARDDELAY)),
+                RepeatInterval = ToRepeatInterval(GetParameter(SYSTEM_PARAMETERS_INFO_ACTION.SPI_GETKEYBOARDSPEED)),
+                WheelLines = ToWheelLines(GetParameter(SYSTEM_PARAMETERS_INFO_ACTION.SPI_GETWHEELSCROLLLINES)),
+                RunsTransitions = GetParameter(SYSTEM_PARAMETERS_INFO_ACTION.SPI_GETCLIENTAREAANIMATION) != 0,
+            };
         }
+    }
+
+    /// <summary>Converts a delay from 0 to 3, which stands for 250 to 1000 ms.</summary>
+    internal static TimeSpan ToRepeatDelay(uint delay) => TimeSpan.FromMilliseconds((delay + 1) * 250);
+
+    /// <summary>Converts a speed from 0 to 31, which stands for 2.5 to 30 repeats per second.</summary>
+    internal static TimeSpan ToRepeatInterval(uint speed) => TimeSpan.FromSeconds(1 / float.Lerp(2.5f, 30, speed / 31f));
+
+    /// <summary>Converts the lines of a notch, or <see cref="WholePage"/> to null.</summary>
+    internal static int? ToWheelLines(uint lines) => lines == WholePage ? null : (int)lines;
+
+    /// <summary>Reads a setting of the system that is a number or a flag.</summary>
+    private static uint GetParameter(SYSTEM_PARAMETERS_INFO_ACTION action)
+    {
+        uint value = 0;
+        PInvoke.SystemParametersInfo(action, 0, &value, 0);
+        return value;
     }
 
     /// <inheritdoc cref="SdlPlatform(Func{string, bool})"/>

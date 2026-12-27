@@ -31,6 +31,12 @@ internal readonly record struct LayoutStyle
     public bool ClipsY { get; init; }
 
     /// <summary>
+    /// Whether <see cref="Control.ScrollContent"/> moves children that are too high, with space for a scrollbar beside them.
+    /// The children are clipped at the padding. Only for a control with <see cref="Arrangement.Column"/> or <see cref="Arrangement.Form"/>.
+    /// </summary>
+    public bool ScrollsY { get; init; }
+
+    /// <summary>
     /// Whether the children don't change the size of the element, in both directions.
     /// Children that can't shrink enough are clipped.
     /// </summary>

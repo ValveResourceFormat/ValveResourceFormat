@@ -87,6 +87,14 @@ internal static class SdlInput
             case SDL_EventType.SDL_EVENT_MOUSE_BUTTON_UP:
                 return ConvertButton(e.button, InputKind.ButtonReleased, ToModifiers(held, hasAltGr));
 
+            case SDL_EventType.SDL_EVENT_MOUSE_WHEEL:
+                return new InputEvent
+                {
+                    Kind = InputKind.WheelTurned,
+                    Wheel = new Vector2(e.wheel.x, e.wheel.y),
+                    Modifiers = ToModifiers(held, hasAltGr),
+                };
+
             case SDL_EventType.SDL_EVENT_KEY_DOWN:
                 return ConvertKey(e.key, InputKind.KeyPressed, ToModifiers(e.key.mod, hasAltGr));
 

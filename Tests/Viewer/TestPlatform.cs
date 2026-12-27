@@ -27,7 +27,13 @@ namespace Tests.Viewer
 
         public PointerShape PointerShape { get; private set; }
 
-        public InputSettings InputSettings { get; set; } = new(TimeSpan.FromSeconds(0.5), new Size(4, 4), CaretBlinkTime: null);
+        public InputSettings InputSettings { get; set; } = new(TimeSpan.FromSeconds(0.5), new Size(4, 4), CaretBlinkTime: null)
+        {
+            HoverTime = TimeSpan.FromSeconds(0.4),
+            RepeatDelay = TimeSpan.FromSeconds(0.25),
+            RepeatInterval = TimeSpan.FromSeconds(0.05),
+            WheelLines = 3,
+        };
 
         /// <summary>Place of the caret, or null while the window takes no text.</summary>
         public Rectangle? CaretPlace { get; private set; }

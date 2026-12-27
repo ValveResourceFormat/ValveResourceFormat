@@ -249,6 +249,23 @@ namespace Tests.Viewer
         }
 
         [Test]
+        [Arguments("About")]
+        [Arguments("Edit")]
+        public async Task WheelOverTheBarKeepsTheMenu(string rested)
+        {
+            MoveTo(rested);
+            Input.Type(SDL_Keycode.SDLK_F10);
+            Input.Type(SDL_Keycode.SDLK_DOWN);
+            TestApp.RunFrame();
+            Input.TurnWheel(-1);
+            TestApp.RunFrame();
+
+            await Assert.That(Ui!.Layers.Opener?.Name).IsEqualTo("File");
+            await Assert.That(Ui.Layers.Chosen?.Name).IsEqualTo("Open");
+            await Assert.That(OpenItems).IsEqualTo("Open Save");
+        }
+
+        [Test]
         public async Task OpenMenuFollowsThePointerAlongTheBar()
         {
             Click("Field");

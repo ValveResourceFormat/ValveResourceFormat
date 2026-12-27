@@ -1,6 +1,6 @@
 namespace ValveResourceFormat.UI.Core;
 
-/// <summary>Menu that lies above the content of a <see cref="UiWindow"/>, and the item that the pointer or a key has chosen.</summary>
+/// <summary>Menu and tooltip above the content of a <see cref="UiWindow"/>, and the item that the pointer or a key has chosen.</summary>
 /// <param name="focus">Focus of the window.</param>
 internal sealed class Layers(Focus focus)
 {
@@ -12,6 +12,11 @@ internal sealed class Layers(Focus focus)
 
     /// <summary>Open menu, or null.</summary>
     public ShownMenu? Menu { get; private set; }
+
+    /// <summary>Number of menus opened so far. Tells a new menu from the last one of the same control.</summary>
+    public int MenuCount { get; private set; }
+
+    public Tooltip Tooltip { get; } = new();
 
     /// <summary>Control that opened the menu, or null without a menu.</summary>
     public Control? Opener => Menu?.Opener;
@@ -50,6 +55,7 @@ internal sealed class Layers(Focus focus)
     public void Open(ShownMenu menu)
     {
         Menu = menu;
+        MenuCount++;
         ActiveBar = menu.Opener.OpensPopup ? menu.Opener.Parent : null;
         Pointed = null;
         Chosen = null;

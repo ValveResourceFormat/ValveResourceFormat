@@ -86,6 +86,9 @@ public sealed class Fonts
         return shaped;
     }
 
+    /// <inheritdoc cref="FontFace.GetLineHeight"/>
+    internal int GetLineHeight(int fontSize) => MainFont.GetLineHeight(fontSize);
+
     /// <inheritdoc cref="GlyphCache.Get"/>
     internal Glyph GetGlyph(GlyphKey key, bool isUrgent) => Glyphs.Get(key, isUrgent);
 

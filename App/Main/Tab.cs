@@ -22,6 +22,8 @@ internal sealed class Tab : ITabItem
 
     public string Title { get; }
 
+    public string Path { get; }
+
     public Icon Icon { get; }
 
     /// <summary>Title of the window while the tab is selected.</summary>
@@ -52,13 +54,14 @@ internal sealed class Tab : ITabItem
 
     /// <param name="app">App that contains the tab.</param>
     /// <param name="title">Text of the tab.</param>
-    /// <param name="path">Path of the file or name of the content, for the title of the window.</param>
+    /// <param name="path">Path of the file or name of the content, for the tooltip and the title of the window.</param>
     /// <param name="icon">Icon of the tab.</param>
     /// <param name="open">Method that loads the content through the job, and creates the view.</param>
     public Tab(Application app, string title, string path, Icon icon, Func<Tab, Job, Task<View>> open)
     {
         App = app;
         Title = title;
+        Path = path;
         WindowTitle = AppWindow.FormatTitle(path);
         Icon = icon;
         Open = open;

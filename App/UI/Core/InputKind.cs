@@ -10,6 +10,10 @@ public enum InputKind
 
     ButtonPressed,
     ButtonReleased,
+
+    /// <summary>The wheel turned, or two fingers moved on a touchpad.</summary>
+    WheelTurned,
+
     KeyPressed,
     KeyReleased,
 

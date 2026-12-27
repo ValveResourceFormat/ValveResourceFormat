@@ -7,5 +7,8 @@ public interface ITabItem
 {
     string Title { get; }
 
+    /// <summary>Full path of the file or name of the content, for the tooltip.</summary>
+    string Path { get; }
+
     Icon Icon { get; }
 }

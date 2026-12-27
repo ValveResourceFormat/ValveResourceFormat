@@ -107,6 +107,34 @@ namespace Tests.Viewer
         }
 
         [Test]
+        public async Task ScrollsToADisabledControlAndSaysWhenNothingScrolls()
+        {
+            await App.App.OnUi(() => App.App.Windows[0].BuildContent = static ui =>
+            {
+                using (ui.Scroll("Area"))
+                {
+                    ui.Add<TestBox>(Role.Icon, "Box", nameof(ControlToolsTest), 1).SetSize(50, 1000);
+
+                    using (ui.Disable(true, "The reason"))
+                    {
+                        ui.Button("Disabled");
+                    }
+                }
+            }, default);
+
+            var button = await App.Call("use_control", new() { ["name"] = "Disabled", ["action"] = "scroll_into_view" });
+            var press = await App.Call("use_control", new() { ["name"] = "Disabled", ["action"] = "press" });
+            await App.Call("use_control", new() { ["name"] = "Area", ["action"] = "page_down" });
+            var end = await App.Call("use_control", new() { ["name"] = "Area", ["action"] = "page_down" });
+            var area = JsonNode.Parse(await App.Call("find_controls", new() { ["name"] = "Area" }))![0]!;
+
+            await Assert.That(button).StartsWith("""{"kind":"button","name":"Disabled","description":"The reason","disabled":true,"bounds":[""");
+            await Assert.That(press).IsEqualTo("ERROR 'Disabled' is disabled, so a user cannot change it.");
+            await Assert.That(end).IsEqualTo("ERROR 'Area' does not scroll any further.");
+            await Assert.That((int)area["scroll"]![0]!).IsEqualTo((int)area["scroll"]![1]!);
+        }
+
+        [Test]
         public async Task WaitsForAControlThatShowsLater()
         {
             await ShowPage();

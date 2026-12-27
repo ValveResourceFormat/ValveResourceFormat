@@ -17,11 +17,12 @@ public sealed class Ui
     /// <param name="Page">Page of the controls after the scope.</param>
     /// <param name="GroupName">Group name of the controls after the scope, or null.</param>
     /// <param name="RowName">Row name of the controls after the scope, or null.</param>
+    /// <param name="DisabledReason">Text that says why the controls after the scope are disabled, or null.</param>
     /// <param name="IsDisabled">Whether the controls after the scope are disabled.</param>
     /// <param name="IsHidden">Whether the controls after the scope are hidden.</param>
     /// <param name="IsInPopup">Whether the controls after the scope are in the popup.</param>
     /// <param name="IsContainer">Whether the scope has an element in the layout.</param>
-    private readonly record struct OpenScope(string File, int Line, Node Parent, Page Page, string? GroupName, string? RowName, bool IsDisabled, bool IsHidden, bool IsInPopup, bool IsContainer);
+    private readonly record struct OpenScope(string File, int Line, Node Parent, Page Page, string? GroupName, string? RowName, string? DisabledReason, bool IsDisabled, bool IsHidden, bool IsInPopup, bool IsContainer);
 
     private readonly Layout ShownLayout;
     private readonly Layout PopupLayout;
@@ -41,6 +42,9 @@ public sealed class Ui
 
     /// <summary>Whether the controls that are built next are disabled.</summary>
     private bool IsDisabled;
+
+    /// <summary>Tooltip of the controls that are built next, which says why they are disabled, or null.</summary>
+    private string? DisabledReason;
 
     /// <summary>Whether the controls that are built next are hidden.</summary>
     private bool IsHidden;
@@ -125,6 +129,9 @@ public sealed class Ui
     /// <summary>Whether <see cref="EndComposition"/> was called.</summary>
     internal bool HasEndedComposition { get; set; }
 
+    /// <summary>Control to scroll to after the next layout, and whether in a transition. Null for none.</summary>
+    private (Control Control, bool IsSmooth)? ScrollTarget;
+
     /// <summary>Earliest time passed to <see cref="WakeAt"/> in the last build, or null.</summary>
     internal TimeSpan? WakeTime { get; private set; }
 
@@ -157,6 +164,7 @@ public sealed class Ui
         IsMainNext = false;
         FixedLook = null;
         IsDisabled = false;
+        DisabledReason = null;
         IsHidden = false;
         IsInPopup = false;
         GroupName = null;
@@ -265,10 +273,17 @@ public sealed class Ui
 
     /// <summary>Disables all controls inside, which stay visible but take no input.</summary>
     /// <param name="isDisabled">Whether to disable the controls. False changes nothing, also inside of a disabled scope.</param>
-    public Scope Disable(bool isDisabled, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    /// <param name="reason">Tooltip of the disabled controls that says why, or null to keep the usual tooltips.</param>
+    public Scope Disable(bool isDisabled, string? reason = null, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var scope = Open(file, line, isContainer: false);
-        IsDisabled |= isDisabled;
+
+        if (isDisabled)
+        {
+            IsDisabled = true;
+            DisabledReason = reason ?? DisabledReason;
+        }
+
         return scope;
     }
 
@@ -381,6 +396,60 @@ public sealed class Ui
         }
     }
 
+    /// <summary>Scrolls all areas around a control after the next layout, so that the control shows.</summary>
+    /// <param name="control">Control to show.</param>
+    /// <param name="isSmooth">Whether to scroll in a transition. False for steps that a held key repeats.</param>
+    internal void ScrollIntoView(Control control, bool isSmooth) => ScrollTarget = (control, isSmooth);
+
+    /// <summary>Scrolls to the control of the last <see cref="ScrollIntoView"/>. Call after the layout.</summary>
+    /// <returns>Whether the layout has to be calculated again.</returns>
+    internal bool ScrollToTarget()
+    {
+        if (ScrollTarget is not { } target)
+        {
+            return false;
+        }
+
+        ScrollTarget = null;
+
+        if (!IsBuilt(target.Control) || target.Control.IsHidden)
+        {
+            return false;
+        }
+
+        var place = target.Control.Place;
+        var hasScrolled = false;
+
+        for (var area = FindArea(target.Control); area != null; area = FindArea(area))
+        {
+            var position = area.ScrollPosition;
+            place = area.ScrollIntoView(place, target.IsSmooth);
+            hasScrolled |= area.ScrollPosition != position;
+        }
+
+        if (hasScrolled && target.IsSmooth && InputSettings.RunsTransitions)
+        {
+            // The transition moves from the next frame on
+            WakeAt(Time);
+        }
+
+        return hasScrolled;
+    }
+
+    /// <summary>Finds the innermost area that scrolls a control, or null. The control that opened a popup doesn't scroll the popup.</summary>
+    internal static ScrollArea? FindArea(Control control)
+    {
+        for (var node = control.Parent; node != null; node = node.Parent)
+        {
+            if (node is ScrollArea area && area.IsInPopup == control.IsInPopup)
+            {
+                return area;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>Copies a text to the clipboard after the frame.</summary>
     internal void Copy(string text) => CopiedText = text;
 
@@ -408,6 +477,10 @@ public sealed class Ui
         control.Role = role;
         control.Name = name;
         control.IsEnabled = !IsDisabled;
+
+        // Not for labels, or for the icon and text of a button, which would take the tooltip from the button
+        control.DisabledReason = control.IsInteractive ? DisabledReason : null;
+
         control.IsHidden = IsHidden;
         control.IsInPopup = IsInPopup;
         control.GroupName = GroupName;
@@ -496,7 +569,7 @@ public sealed class Ui
 
     private Scope Open(string file, int line, bool isContainer)
     {
-        OpenScopes.Add(new OpenScope(file, line, Parent, CurrentPage, GroupName, RowName, IsDisabled, IsHidden, IsInPopup, isContainer));
+        OpenScopes.Add(new OpenScope(file, line, Parent, CurrentPage, GroupName, RowName, DisabledReason, IsDisabled, IsHidden, IsInPopup, isContainer));
         return new Scope(this, OpenScopes.Count);
     }
 
@@ -519,6 +592,7 @@ public sealed class Ui
         CurrentPage = scope.Page;
         GroupName = scope.GroupName;
         RowName = scope.RowName;
+        DisabledReason = scope.DisabledReason;
         IsDisabled = scope.IsDisabled;
         IsHidden = scope.IsHidden;
         IsInPopup = scope.IsInPopup;

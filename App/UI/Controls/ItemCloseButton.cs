@@ -20,6 +20,8 @@ internal sealed class ItemCloseButton : PressableControl
     /// <summary>Color of the circle under the pointer. Set by the control around the button, which is drawn first.</summary>
     public Color CircleColor { get; set; }
 
+    protected override string HiddenText => Name;
+
     public override bool TakesFocus => false;
 
     public override bool IsPartOfParent => true;

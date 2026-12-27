@@ -106,7 +106,7 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
             // The content of a tab that has failed already only shows the error
             tab = app.ActiveTab is { Error: null } ? app.ActiveTab : null;
 
-            var control = FindReachable(name, group, role, index);
+            var control = FindReachable(name, action, group, role, index);
             ThrowIfInvalid(control, name, action, value);
 
             // Show the change, even when the action fails halfway or nobody waits for the next frame
@@ -115,7 +115,7 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
             if (!Window.Act(control, action, value))
             {
                 // Name the reason when the last change of another control has removed, disabled or hidden this one
-                FindReachable(name, group, role, index);
+                FindReachable(name, action, group, role, index);
                 throw new ArgumentException($"'{name}' has no action '{JsonNamingPolicy.SnakeCaseLower.ConvertName(action.ToString())}'.");
             }
 
@@ -196,12 +196,14 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
         return Select(matches, name, index);
     }
 
-    /// <summary>Finds the control that fits, and checks that a user could operate the control.</summary>
-    private ControlEntry FindReachable(string name, string? group, Role? role, int? index)
+    /// <summary>Finds the control that fits, and checks that a user could do the action. Scrolling also reaches a disabled control.</summary>
+    private ControlEntry FindReachable(string name, ControlAction action, string? group, Role? role, int? index)
     {
         var control = FindSingle(name, group, role, index);
 
-        if (control.IsHidden || !control.IsEnabled)
+        var isDisabled = !control.IsEnabled && action != ControlAction.ScrollIntoView;
+
+        if (control.IsHidden || isDisabled)
         {
             var state = control.IsHidden ? "hidden" : "disabled";
             throw new ArgumentException($"'{name}' is {state}, so a user cannot change it.");
@@ -254,7 +256,7 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
 
     private static void ThrowIfInvalid(ControlEntry control, string name, ControlAction action, string? value)
     {
-        if (control.Role == Role.Label)
+        if (control.Role == Role.Label && action != ControlAction.ScrollIntoView)
         {
             throw new ArgumentException($"'{name}' is read-only text.");
         }
@@ -262,6 +264,18 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
         if (control.Role == Role.TextField && action == ControlAction.Set && value == null)
         {
             throw new ArgumentException($"'value' must be a string for '{name}'.");
+        }
+
+        var isAtEnd = action switch
+        {
+            ControlAction.LineUp or ControlAction.PageUp => control.ScrollPosition == 0,
+            ControlAction.LineDown or ControlAction.PageDown => control.ScrollPosition == control.ScrollRange,
+            _ => false,
+        };
+
+        if (isAtEnd && control.Role is Role.ScrollArea or Role.Menu)
+        {
+            throw new ArgumentException($"'{name}' does not scroll any further.");
         }
     }
 }

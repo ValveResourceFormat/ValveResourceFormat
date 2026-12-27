@@ -91,6 +91,15 @@ namespace Tests.Viewer
             Send(e);
         }
 
+        /// <summary>Turns the wheel by notches, positive to the right and away from the user.</summary>
+        public void TurnWheel(float y, float x = 0)
+        {
+            var e = new SDL_Event { type = (uint)SDL_EventType.SDL_EVENT_MOUSE_WHEEL };
+            e.wheel.x = x;
+            e.wheel.y = y;
+            Send(e);
+        }
+
         /// <summary>Presses the key of each character, and sends the text that the system makes of that key.</summary>
         public void TypeText(string text)
         {

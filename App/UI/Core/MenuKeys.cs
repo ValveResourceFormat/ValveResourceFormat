@@ -3,7 +3,7 @@ namespace ValveResourceFormat.UI.Core;
 /// <summary>Handles the keys of the menu bar and of open menus in a <see cref="UiWindow"/>.</summary>
 /// <param name="ui">Builder of the window, with the controls of the last build.</param>
 /// <param name="focus">Focus of the window.</param>
-/// <param name="layers">Open menu of the window.</param>
+/// <param name="layers">Menu and tooltip of the window.</param>
 internal sealed class MenuKeys(Ui ui, Focus focus, Layers layers)
 {
     /// <summary>Items of the last <see cref="FindItems"/>, in build order.</summary>
@@ -24,6 +24,7 @@ internal sealed class MenuKeys(Ui ui, Focus focus, Layers layers)
         }
 
         var isOpen = layers.Menu != null;
+        var previous = layers.Chosen;
         var step = input.Key is Key.Up or Key.Left ? -1 : 1;
         FindItems();
 
@@ -70,6 +71,18 @@ internal sealed class MenuKeys(Ui ui, Focus focus, Layers layers)
                 break;
         }
 
+        if (layers.Chosen == null)
+        {
+            return true;
+        }
+
+        ui.ScrollIntoView(layers.Chosen, isSmooth: false);
+
+        if (layers.Chosen != previous)
+        {
+            layers.Tooltip.FollowFocus(ui);
+        }
+
         return true;
     }
 
@@ -111,6 +124,7 @@ internal sealed class MenuKeys(Ui ui, Focus focus, Layers layers)
         // At once, for the next key of the same frame
         FindItemsOf(bar);
         layers.FocusBar(bar, Items[0]);
+        layers.Tooltip.FollowFocus(ui);
         return true;
     }
 
@@ -135,6 +149,7 @@ internal sealed class MenuKeys(Ui ui, Focus focus, Layers layers)
         {
             layers.Chosen = Items[0];
             layers.ChoosesFirst = false;
+            layers.Tooltip.FollowFocus(ui);
         }
     }
 

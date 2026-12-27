@@ -12,7 +12,7 @@ internal struct LayoutAxis
     public int PaddingStart { get; }
 
     /// <summary>Sum of the padding on both sides.</summary>
-    public int Padding { get; }
+    public int Padding { get; private set; }
 
     public Alignment Alignment { get; }
 
@@ -76,6 +76,9 @@ internal struct LayoutAxis
         Size = Math.Max(size, SmallestSize);
         LargestSize = Size;
     }
+
+    /// <summary>Adds padding at the right or bottom. Call before <see cref="SetContent"/>.</summary>
+    public void AddPadding(int size) => Padding += size;
 
     /// <summary>Sets a size that neither grows nor shrinks.</summary>
     public void SetFixed(int size)

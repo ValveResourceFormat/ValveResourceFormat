@@ -16,13 +16,6 @@ namespace ValveResourceFormat.UI.Core;
 /// <param name="popupLayout">Layout of the open popup.</param>
 internal sealed class LayoutInspector(Ui ui, Layout layout, Layout popupLayout)
 {
-    // Sizes in pixels at 100% scale
-    private const int LargestLabelWidth = 400;
-    private const int LabelDistance = 4;
-
-    /// <summary>Space below and right of the pointer position that the arrow covers.</summary>
-    private const int PointerSize = 20;
-
     private static readonly JsonSerializerOptions NameOptions = new() { Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) } };
     private static readonly string[] RoleNames = GetNames<Role>();
     private static readonly string[] ArrangementNames = GetNames<Arrangement>();
@@ -205,7 +198,8 @@ internal sealed class LayoutInspector(Ui ui, Layout layout, Layout popupLayout)
         var fontSize = ui.Scale.ToFontPixels(Theme.GetFontSize(TextSize.Small));
         var padding = ui.Scale.ToPixels(Theme.Spacing);
         var text = Label.Measure(fontSize, int.MaxValue);
-        var width = Math.Min(text.Width + padding * 2, Math.Min(ui.Scale.ToPixels(LargestLabelWidth), window.Width));
+        var textWidth = Math.Min(text.Width, ui.Scale.ToPixels(Theme.LargestHintWidth));
+        var width = Math.Min(textWidth + padding * 2, window.Width);
         var place = GetLabelPlace(new Size(width, text.Height + padding * 2), box.Place, pointer, window);
 
         var theme = Theme.Current;
@@ -219,8 +213,8 @@ internal sealed class LayoutInspector(Ui ui, Layout layout, Layout popupLayout)
     /// <summary>Places the label in the window, beside the box if there is space, else beside the pointer.</summary>
     private Rectangle GetLabelPlace(Size label, Rectangle box, Point pointer, Rectangle window)
     {
-        var distance = ui.Scale.ToPixels(LabelDistance);
-        var arrowSize = ui.Scale.ToPixels(PointerSize);
+        var distance = ui.Scale.ToPixels(Theme.SmallSpacing);
+        var arrowSize = ui.Scale.ToPixels(Theme.PointerSize);
 
         var arrow = new Rectangle(pointer, new Size(arrowSize, arrowSize));
         var shownBox = Rectangle.Union(Rectangle.Intersect(box, window), arrow);

@@ -16,6 +16,9 @@ public readonly record struct InputEvent
     /// <summary>Distance of a move in pixels, added up over joined moves.</summary>
     public Vector2 Distance { get; init; }
 
+    /// <summary>Notches that the wheel turned, positive to the right and away from the user. Touchpads and fine wheels turn by parts of a notch.</summary>
+    public Vector2 Wheel { get; init; }
+
     /// <summary>Pressed or released mouse button.</summary>
     public MouseButton Button { get; init; }
 
@@ -25,7 +28,7 @@ public readonly record struct InputEvent
     /// <summary>Pressed or released key.</summary>
     public Key Key { get; init; }
 
-    /// <summary>Modifiers that were held with <see cref="Key"/> or <see cref="Button"/>.</summary>
+    /// <summary>Modifiers that were held with <see cref="Key"/>, <see cref="Button"/> or <see cref="Wheel"/>.</summary>
     public KeyModifiers Modifiers { get; init; }
 
     /// <summary>Whether the press is of a key that opens the context menu of the focused control.</summary>

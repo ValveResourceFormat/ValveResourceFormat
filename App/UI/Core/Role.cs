@@ -31,4 +31,6 @@ public enum Role
 
     [JsonStringEnumMemberName("menuitem")]
     MenuItem,
+
+    ScrollArea,
 }

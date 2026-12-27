@@ -15,6 +15,7 @@ public sealed class UiWindow
 
     private readonly Layout Layout = new();
     private readonly Layout PopupLayout = new();
+    private readonly Layout TooltipLayout = new();
     private readonly Ui Ui;
     private readonly Focus Focus;
     private readonly InputRouter Input;
@@ -51,7 +52,7 @@ public sealed class UiWindow
     /// <summary>Place of the caret in the last call of <see cref="Build"/>. Null when the focused control takes no text, or while a menu is open.</summary>
     public Rectangle? CaretPlace => Ui.Layers.Menu == null ? Focus.Control?.CaretPlace : null;
 
-    /// <summary>Mouse and keyboard settings of the system.</summary>
+    /// <summary>Settings of the system for mouse, keyboard and transitions.</summary>
     public InputSettings InputSettings
     {
         get => Ui.InputSettings;
@@ -178,7 +179,7 @@ public sealed class UiWindow
                 continue;
             }
 
-            var entry = new ControlEntry(control, Ui.Layers.Covers(control));
+            var entry = new ControlEntry(control, GetFinalPlace(control), Ui.Layers.Covers(control));
 
             // Leave out empty labels, and the label with the name of a row
             if (entry.Name.Length > 0)
@@ -188,6 +189,19 @@ public sealed class UiWindow
         }
 
         return entries;
+    }
+
+    /// <summary>Gets the place of a control at the end of the transitions of all areas around.</summary>
+    private static Rectangle GetFinalPlace(Control control)
+    {
+        var place = control.Place;
+
+        for (var area = Ui.FindArea(control); area != null; area = Ui.FindArea(area))
+        {
+            place.Offset(0, area.RemainingMove);
+        }
+
+        return place;
     }
 
 #if DEBUG
@@ -211,7 +225,13 @@ public sealed class UiWindow
     public bool Act(ControlEntry entry, ControlAction action, string? value = null)
     {
         var control = entry.Control;
-        var isDone = action == ControlAction.Focus ? TryFocus(control) : control.OnAction(Ui, action, value);
+
+        var isDone = action switch
+        {
+            ControlAction.Focus => TryFocus(control),
+            ControlAction.ScrollIntoView => TryScrollTo(control),
+            _ => control.OnAction(Ui, action, value),
+        };
 
         if (isDone)
         {
@@ -249,9 +269,23 @@ public sealed class UiWindow
             }
 
             Focus.Set(control);
+            Ui.ScrollIntoView(control, isSmooth: true);
             control.Send(Ui, new InputEvent { Kind = InputKind.FocusGained });
         }
 
+        return true;
+    }
+
+    /// <summary>Scrolls to a control with the next build.</summary>
+    /// <returns>False when no area around the control scrolls.</returns>
+    private bool TryScrollTo(Control control)
+    {
+        if (Ui.FindArea(control) == null)
+        {
+            return false;
+        }
+
+        Ui.ScrollIntoView(control, isSmooth: true);
         return true;
     }
 
@@ -300,11 +334,18 @@ public sealed class UiWindow
 
             Ui.RemoveOldItems();
             IsOutdated = false;
-            Layout.Calculate(size);
+            CalculateLayouts(size);
 
-            if (Ui.Layers.Menu is { } menu)
+            if (Ui.ScrollToTarget())
             {
-                PopupLayout.CalculatePopup(size, menu.Anchor ?? menu.Opener.Place);
+                CalculateLayouts(size);
+            }
+
+            if (Focus.HasNewTarget(Ui.Layers.Opener))
+            {
+                // Build again before the next input, and in the next frame
+                IsOutdated = true;
+                Ui.WakeAt(time);
             }
 
             Input.OnShown();
@@ -319,6 +360,17 @@ public sealed class UiWindow
         while (HasFailedPage());
 
         AtlasVersion = Fonts.AtlasVersion;
+    }
+
+    /// <summary>Lays out the content and the open popup.</summary>
+    private void CalculateLayouts(Size size)
+    {
+        Layout.Calculate(size);
+
+        if (Ui.Layers.Menu is { } menu)
+        {
+            PopupLayout.CalculatePopup(size, menu.Anchor ?? menu.Opener.Place);
+        }
     }
 
     /// <summary>Sets the size, menu state and controls of <see cref="DrawList.TitleBar"/> from the new layout.</summary>
@@ -474,9 +526,25 @@ public sealed class UiWindow
 
         PaintLayer(isPopup: false);
         PaintLayer(isPopup: true);
+        PaintTooltip(size);
 #if DEBUG
         Inspector.Paint(Painter);
 #endif
+    }
+
+    /// <summary>Lays out and paints the tooltip above everything else, if one shows now.</summary>
+    private void PaintTooltip(Size size)
+    {
+        var tooltip = Ui.Layers.Tooltip;
+        Input.UpdateTooltip();
+
+        if (tooltip.Update(Ui) is { } anchor)
+        {
+            TooltipLayout.Begin(new Scale(Scale));
+            TooltipLayout.Add(Tooltip.Style, tooltip);
+            TooltipLayout.CalculatePopup(size, anchor);
+            Painter.Draw(tooltip);
+        }
     }
 
     private void PaintLayer(bool isPopup)

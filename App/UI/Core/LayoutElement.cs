@@ -15,6 +15,12 @@ internal struct LayoutElement
     /// <inheritdoc cref="LayoutStyle.SlidesX"/>
     public bool Slides { get; init; }
 
+    /// <inheritdoc cref="LayoutStyle.ScrollsY"/>
+    public bool Scrolls { get; init; }
+
+    /// <summary>Whether the padding at the right contains a scrollbar, because the children are too high.</summary>
+    public bool HasScrollbar { get; set; }
+
     /// <inheritdoc cref="LayoutStyle.CollapsesX"/>
     public bool Collapses { get; init; }
 

@@ -66,6 +66,9 @@ public static class TextFieldControl
 
         public override string? Value => Text;
 
+        /// <summary>Name of the field, which is empty when the name of the row shows beside.</summary>
+        protected override string HiddenText => Name;
+
         /// <summary>Whether the user changed the text. True only in the build with that input.</summary>
         public bool IsChanged { get; private set; }
 

@@ -21,6 +21,9 @@ public sealed class ControlEntry
     /// <summary>Key that does the same as the control, such as "Ctrl+O", or null.</summary>
     public string? Shortcut { get; }
 
+    /// <summary>Text of the tooltip, or null when that is empty or only repeats the name.</summary>
+    public string? Description { get; }
+
     public bool IsEnabled { get; }
 
     /// <summary>Whether the control is hidden, by <see cref="Ui.Hide"/> or by a row that is too narrow.</summary>
@@ -40,22 +43,35 @@ public sealed class ControlEntry
     /// <inheritdoc cref="Control.Total"/>
     public int Total { get; }
 
-    /// <summary>Place in pixels of the window. Empty or outdated for a hidden control.</summary>
+    /// <summary>Place in pixels of the window, at the end of any scrolling. Empty or outdated for a hidden control.</summary>
     public Rectangle Bounds { get; }
+
+    /// <summary>Distance in pixels that an area is scrolled down.</summary>
+    public int ScrollPosition { get; }
+
+    /// <summary>Largest <see cref="ScrollPosition"/>, or 0 when everything fits and for a control that never scrolls.</summary>
+    public int ScrollRange { get; }
 
 #if DEBUG
     /// <summary>Call that builds the control.</summary>
     public SourceLine Source => Control.Source;
 #endif
 
-    internal ControlEntry(Control control, bool isCovered)
+    /// <param name="control">Control to describe.</param>
+    /// <param name="bounds">Place in pixels of the window, at the end of any scrolling.</param>
+    /// <param name="isCovered">Whether an open menu keeps the user from the control.</param>
+    internal ControlEntry(Control control, Rectangle bounds, bool isCovered)
     {
+        var area = control as ScrollArea;
+        var tooltip = control.TooltipText;
+
         Control = control;
         Role = control.Role;
         Name = GetName(control.Role, control.Name, control.RowName);
         Group = control.GroupName;
         Value = control.Value;
         Shortcut = control.ShortcutText;
+        Description = tooltip.Length == 0 || tooltip == control.Name ? null : tooltip;
         IsEnabled = control.IsEnabled;
         IsHidden = control.IsHidden;
         IsCovered = isCovered;
@@ -63,7 +79,9 @@ public sealed class ControlEntry
         IsSelected = control.IsSelected;
         Position = control.Position;
         Total = control.Total;
-        Bounds = control.Place;
+        Bounds = bounds;
+        ScrollPosition = area?.ScrollPosition ?? 0;
+        ScrollRange = area?.ScrollRange ?? 0;
     }
 
     /// <summary>Joins the name of the row and the text of the control.</summary>

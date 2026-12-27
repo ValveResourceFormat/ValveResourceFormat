@@ -93,7 +93,9 @@ internal sealed class AppWindow
             Content.SetOutdated();
         }
 
-        Content.InputSettings = App.Platform.InputSettings;
+        var inputSettings = App.Platform.InputSettings;
+
+        Content.InputSettings = inputSettings with { RunsTransitions = Settings.Config.SmoothTransitions ?? inputSettings.RunsTransitions };
         Content.CanPaste = App.Platform.HasClipboardText;
         PlatformWindow.TakeInputs(Inputs);
 

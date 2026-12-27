@@ -10,6 +10,9 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     private Scale Scale;
     private Rectangle Clip;
 
+    /// <summary>Control of the current <see cref="Draw"/>, or null outside.</summary>
+    private Control? Drawn;
+
     /// <summary>Outlines of the controls with the focus, which <see cref="EndLayer"/> draws over all controls of the layer.</summary>
     private readonly List<DrawRect> FocusOutlines = [];
 
@@ -43,11 +46,14 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     public void Draw(Control control)
     {
         Clip = control.Clip;
+        control.IsCut = false;
 
         if (control.IsHidden || !IsVisible(control.Place))
         {
             return;
         }
+
+        Drawn = control;
 
         try
         {
@@ -57,6 +63,8 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
         {
             // The window is built again without the control
         }
+
+        Drawn = null;
     }
 
     /// <summary>Clips the rest of the current control to a rectangle.</summary>
@@ -322,6 +330,9 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     {
         var dots = fonts.Shape("...");
         var dotsLine = dots.GetLine(0, fontSize, int.MaxValue);
+
+        // The tooltip of the control shows the whole text
+        Drawn?.OnTextCut();
 
         var end = text.GetFittingEnd(line, fontSize, place.Width - dotsLine.Width);
         var dotsEnd = dots.GetFittingEnd(dotsLine, fontSize, place.Width);

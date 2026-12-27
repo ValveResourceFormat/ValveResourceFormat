@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Runtime.CompilerServices;
 using ValveResourceFormat.UI.Core;
 using ValveResourceFormat.UI.Drawing;
@@ -35,6 +36,8 @@ public static class MenuControl
     /// <summary>Item of the bar that acts like a button.</summary>
     private class BarItem : Item
     {
+        protected override string? HiddenText => Text!.IsHidden ? Name : base.HiddenText;
+
         public override void Draw(Painter painter) => DrawFill(painter, Look.State);
 
         protected void DrawFill(Painter painter, ControlState state)
@@ -104,12 +107,29 @@ public static class MenuControl
         }
     }
 
-    /// <summary>Background of an open menu, and the title of a menu in the bar.</summary>
-    private sealed class Popup : Control
+    /// <summary>Background of an open menu, and the title of a menu in the bar. The items scroll when the window is too low.</summary>
+    private sealed class Popup : ScrollArea
     {
+        /// <summary><see cref="Layers.MenuCount"/> of the menu that the popup shows.</summary>
+        private int MenuNumber;
+
         public override bool TakesFocus => false;
 
-        public override PointerShape PointerShape => PointerShape.Arrow;
+        public override Rectangle PointerPlace => Place;
+
+        protected override int TrackRadius => RowRadius;
+
+        /// <summary>Begins at the first item when the menu has just opened. Call in each build.</summary>
+        public void Begin(Ui ui)
+        {
+            Update(ui);
+
+            if (MenuNumber != ui.Layers.MenuCount)
+            {
+                MenuNumber = ui.Layers.MenuCount;
+                Reset();
+            }
+        }
 
         public override void Draw(Painter painter)
         {
@@ -118,6 +138,7 @@ public static class MenuControl
             painter.Shadow(Place, Theme.LargeRadius);
             painter.Box(Place, theme.AppMiddle, Theme.LargeRadius);
             painter.Border(Place, theme.Border, radius: Theme.LargeRadius);
+            base.Draw(painter);
 
             if (Parent is Title title)
             {
@@ -203,7 +224,13 @@ public static class MenuControl
     }
 
     private static Scope OpenPopup(Ui ui, Control opener, string file, int line)
-        => ui.OpenPopup<Popup>(opener, Role.Menu, new LayoutStyle { Arrangement = Arrangement.Form, Padding = new Edges(Theme.ThinSpacing) }, file, line);
+    {
+        var style = new LayoutStyle { Arrangement = Arrangement.Form, Padding = new Edges(Theme.ThinSpacing), ScrollsY = true };
+        var scope = ui.OpenPopup<Popup>(opener, Role.Menu, style, file, line);
+
+        ((Popup)ui.Parent).Begin(ui);
+        return scope;
+    }
 
     /// <summary>Shows an item of a menu, or a button in the menu bar.</summary>
     /// <param name="ui">Builder of the content.</param>
