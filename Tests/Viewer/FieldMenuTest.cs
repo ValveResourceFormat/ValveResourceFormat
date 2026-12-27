@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using SDL;
 using ValveResourceFormat.UI.Controls;
 using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Drawing;
 using static SDL.SDL_Keycode;
 using static SDL.SDL_Keymod;
 
@@ -378,11 +379,12 @@ namespace Tests.Viewer
         }
 
         [Test]
-        public async Task RowsWithoutIconsAreLower()
+        public async Task RowsWithoutIconsAreAsHighAsThoseWithIcons()
         {
             RightClick("Name");
 
-            await Assert.That(OpenItems.All(static entry => entry.Bounds.Height == 22)).IsTrue();
+            var heights = OpenItems.Select(static entry => entry.Bounds.Height).Distinct();
+            await Assert.That(heights.Single()).IsEqualTo(Theme.IconSize + Theme.SmallSpacing * 2);
             await Assert.That(OpenItems.All(static entry => entry.Shortcut == null)).IsTrue();
         }
     }

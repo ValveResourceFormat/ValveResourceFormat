@@ -43,8 +43,7 @@ internal sealed class Layout
     public int Add(in LayoutStyle style, Control? control = null)
     {
         var index = Elements.Count;
-        var clipsX = style.ClipsX || style.IgnoresContent;
-        var clipsY = style.ClipsY || style.IgnoresContent;
+        var ignoresWidth = style.IgnoresContent || style.SlidesX;
 
         Elements.Add(new LayoutElement
         {
@@ -52,12 +51,13 @@ internal sealed class Layout
             Arrangement = style.Arrangement,
             IsLabel = style.IsLabel,
             Slides = style.SlidesX,
-            IgnoresContent = style.IgnoresContent,
             Collapses = style.CollapsesX,
+            HideOrder = style.HideOrder,
+            MovesToEnd = style.MovesToEndX,
             Gap = Scale.ToPixels(style.Gap),
             Parent = Container,
-            Horizontal = new LayoutAxis(style.Width, style.Padding.Left, style.Padding.Right, style.AlignX, clipsX, Scale),
-            Vertical = new LayoutAxis(style.Height, style.Padding.Top, style.Padding.Bottom, style.AlignY, clipsY, Scale),
+            Horizontal = new LayoutAxis(style.Width, style.Padding.Left, style.Padding.Right, style.AlignX, style.ClipsX, ignoresWidth, Scale),
+            Vertical = new LayoutAxis(style.Height, style.Padding.Top, style.Padding.Bottom, style.AlignY, style.ClipsY, style.IgnoresContent, Scale),
         });
 
         var elements = CollectionsMarshal.AsSpan(Elements);
@@ -96,6 +96,9 @@ internal sealed class Layout
     /// <param name="anchor">Place in the window that the popup opens below, or above where the popup doesn't fit below.</param>
     public void CalculatePopup(Size window, Rectangle anchor) => Calculate(window, anchor);
 
+    /// <summary>Gets the width in pixels that an element never shrinks below, as of the last calculation.</summary>
+    public int GetSmallestWidth(int element) => Elements[element].Horizontal.SmallestSize;
+
     /// <summary>Gets the left or top edge of a popup, so that the popup stays inside of the window.</summary>
     /// <param name="start">Usual edge.</param>
     /// <param name="flippedEnd">Opposite edge of a popup that doesn't fit at <paramref name="start"/>.</param>
@@ -126,6 +129,12 @@ internal sealed class Layout
         if (popupAnchor == null)
         {
             elements[0].Horizontal.SetFixed(window.Width);
+        }
+        else
+        {
+            // In a narrow window, cut the texts and not the popup
+            var popupWidth = elements[elements[0].FirstChild].Horizontal.Size;
+            elements[0].Horizontal.SetFixed(Math.Min(popupWidth, window.Width));
         }
 
         for (var i = 0; i < elements.Length; i++)
@@ -160,8 +169,16 @@ internal sealed class Layout
         for (var i = 0; i < elements.Length; i++)
         {
             ref var element = ref elements[i];
-            element.Control?.SetPlace(element.Place, element.Clip);
+            element.IsHidden |= elements[element.Parent].IsHidden;
 
+            if (element.IsHidden)
+            {
+                element.Control?.IsHidden = true;
+                element.Control?.SetPlace(Rectangle.Empty, Rectangle.Empty, Rectangle.Empty);
+                continue;
+            }
+
+            element.Control?.SetPlace(element.Place, element.ContentPlace, element.Clip);
             PlaceChildren(elements, i);
         }
     }
@@ -185,24 +202,36 @@ internal sealed class Layout
         return child;
     }
 
-    /// <summary>Adds up the sizes and gaps of the children from <paramref name="first"/> until <paramref name="end"/>, which is excluded.</summary>
+    /// <summary>
+    /// Adds up the sizes and gaps of the children from <paramref name="first"/> until <paramref name="end"/>, which is excluded.
+    /// Hidden children don't count, and those with a <see cref="LayoutElement.HideOrder"/> not for the smallest size.
+    /// </summary>
     private static (int Size, int SmallestSize, long LargestSize) GetSum(Span<LayoutElement> elements, int first, int end, int gap, bool isHorizontal)
     {
-        var size = 0;
-        var smallestSize = 0;
-        var largestSize = 0L;
+        // Each child adds a gap, of which there is one less than children
+        var size = -gap;
+        var smallestSize = -gap;
+        var largestSize = (long)-gap;
 
         for (var child = first; child != end; child = elements[child].NextSibling)
         {
-            ref var axis = ref GetAxis(elements, child, isHorizontal);
-            var space = child == first ? 0 : gap;
+            if (elements[child].IsHidden)
+            {
+                continue;
+            }
 
-            size += space + axis.Size;
-            smallestSize += space + axis.SmallestSize;
-            largestSize += space + (long)axis.LargestSize;
+            ref var axis = ref GetAxis(elements, child, isHorizontal);
+
+            size += gap + axis.Size;
+            largestSize += gap + (long)axis.LargestSize;
+
+            if (elements[child].HideOrder == 0)
+            {
+                smallestSize += gap + axis.SmallestSize;
+            }
         }
 
-        return (size, smallestSize, largestSize);
+        return (Math.Max(size, 0), Math.Max(smallestSize, 0), Math.Max(largestSize, 0));
     }
 
     /// <summary>Finds the maximum of each size of the children from <paramref name="first"/> until <paramref name="end"/>, which is excluded.</summary>
@@ -245,6 +274,16 @@ internal sealed class Layout
     /// <summary>Sets the size of an element from the content. The children must have a size already.</summary>
     private static void AddUp(Span<LayoutElement> elements, int index, bool isHorizontal)
     {
+        AddUpContent(elements, index, isHorizontal);
+
+        if (isHorizontal && elements[index].Control?.WantedWidth is { } width)
+        {
+            elements[index].Horizontal.SetWanted(width);
+        }
+    }
+
+    private static void AddUpContent(Span<LayoutElement> elements, int index, bool isHorizontal)
+    {
         ref var element = ref elements[index];
         ref var axis = ref GetAxis(elements, index, isHorizontal);
 
@@ -278,11 +317,6 @@ internal sealed class Layout
             smallestSize = GetMaximum(elements, element.FirstChild, 0, isHorizontal).SmallestSize;
         }
 
-        if (element.IgnoresContent)
-        {
-            size = 0;
-        }
-
         axis.SetContent(size, smallestSize, largestSize);
     }
 
@@ -314,7 +348,7 @@ internal sealed class Layout
         }
     }
 
-    /// <summary>Gives the labels of all rows of a form the width of the widest one.</summary>
+    /// <summary>Gives the labels of all rows of a form the width of the widest one. Hides the labels when all are empty.</summary>
     private static void AlignLabels(Span<LayoutElement> elements, in LayoutElement form)
     {
         var width = 0;
@@ -336,6 +370,7 @@ internal sealed class Layout
             if (elements[label].IsLabel)
             {
                 elements[label].Horizontal.SetFixed(width);
+                elements[label].IsHidden = width == 0;
                 AddUp(elements, row, isHorizontal: true);
             }
         }
@@ -351,6 +386,11 @@ internal sealed class Layout
         if (isWrapping && isHorizontal)
         {
             BreakLines(elements, in parent);
+        }
+
+        if (parent.Arrangement == Arrangement.Row && isHorizontal)
+        {
+            HideChildren(elements, in parent);
         }
 
         var first = parent.FirstChild;
@@ -372,7 +412,7 @@ internal sealed class Layout
                 {
                     Grow(elements, first, end, freeSpace, isHorizontal);
                 }
-                else if (!axis.Clips || parent.IgnoresContent)
+                else if (!axis.Clips || axis.IgnoresContent)
                 {
                     Shrink(elements, first, end, -freeSpace, isHorizontal);
                 }
@@ -382,7 +422,7 @@ internal sealed class Layout
                 var largest = GetMaximum(elements, first, end, isHorizontal).Size;
                 var space = isWrapping ? largest : axis.InnerSize;
 
-                if (axis.Clips && !parent.IgnoresContent)
+                if (axis.Clips && !axis.IgnoresContent)
                 {
                     space = Math.Max(space, largest);
                 }
@@ -418,6 +458,40 @@ internal sealed class Layout
         }
     }
 
+    /// <summary>Hides children by their <see cref="LayoutElement.HideOrder"/>, until the smallest widths of the others fit into the row.</summary>
+    private static void HideChildren(Span<LayoutElement> elements, in LayoutElement row)
+    {
+        while (true)
+        {
+            var width = -row.Gap;
+            var next = 0;
+
+            for (var child = row.FirstChild; child != 0; child = elements[child].NextSibling)
+            {
+                ref var element = ref elements[child];
+
+                if (element.IsHidden)
+                {
+                    continue;
+                }
+
+                width += row.Gap + element.Horizontal.SmallestSize;
+
+                if (element.HideOrder > 0 && (next == 0 || element.HideOrder < elements[next].HideOrder))
+                {
+                    next = child;
+                }
+            }
+
+            if (next == 0 || width <= row.Horizontal.InnerSize)
+            {
+                return;
+            }
+
+            elements[next].IsHidden = true;
+        }
+    }
+
     /// <summary>Gives the children with <see cref="LayoutElement.Collapses"/> their smallest width.</summary>
     /// <returns>Width that this has freed, in pixels.</returns>
     private static int Collapse(Span<LayoutElement> elements, int first, int end)
@@ -447,7 +521,7 @@ internal sealed class Layout
         {
             ref var axis = ref GetAxis(elements, child, isHorizontal);
 
-            if (axis.Size < axis.LargestSize)
+            if (axis.Size < axis.LargestSize && !elements[child].IsHidden)
             {
                 Resizable.Add(child);
             }
@@ -512,7 +586,10 @@ internal sealed class Layout
 
         for (var child = first; child != end; child = elements[child].NextSibling)
         {
-            Resizable.Add(child);
+            if (!elements[child].IsHidden)
+            {
+                Resizable.Add(child);
+            }
         }
 
         while (missingSpace > 0 && Resizable.Count > 0)
@@ -614,8 +691,18 @@ internal sealed class Layout
 
             for (var child = first; child != end; child = elements[child].NextSibling)
             {
+                if (elements[child].IsHidden)
+                {
+                    continue;
+                }
+
                 ref var childAlong = ref GetAxis(elements, child, parent.IsRow);
                 ref var childAcross = ref GetAxis(elements, child, !parent.IsRow);
+
+                if (elements[child].MovesToEnd)
+                {
+                    position = Math.Max(position, start + along.InnerSize - childAlong.Size);
+                }
 
                 childAlong.Position = position;
                 childAcross.Position = linePosition + GetOffset(across.Alignment, lineSize - childAcross.Size);

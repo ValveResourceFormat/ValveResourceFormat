@@ -17,7 +17,8 @@ namespace Tests.Viewer
     [SupportedOSPlatform("windows10.0.19041")]
     public sealed class TitleBarMouseTest : IDisposable
     {
-        private static readonly string[] ButtonNames = ["Discord", "Minimize", "Maximize", "Close"];
+        /// <summary>Buttons of the system, which Windows asks for.</summary>
+        private static readonly string[] ButtonNames = ["Minimize", "Maximize", "Close"];
 
         /// <summary>Point of the content below the title bar.</summary>
         private static readonly Point InContent = new(500, 400);
@@ -96,7 +97,7 @@ namespace Tests.Viewer
                 fills.Add(GetFills());
             }
 
-            await Assert.That(string.Join('|', fills)).IsEqualTo($"|Discord {highlight}|Minimize {highlight}|Maximize {highlight}|Close 240,20,20|");
+            await Assert.That(string.Join('|', fills)).IsEqualTo($"|Minimize {highlight}|Maximize {highlight}|Close 240,20,20|");
         }
 
         [Test]
@@ -284,12 +285,10 @@ namespace Tests.Viewer
         [Test]
         public async Task ClickOnDiscordOpensTheInvitation()
         {
-            using (var window = ShowWindow())
+            using (ShowWindow())
             {
-                window.Press(GetMiddle("Discord"));
-                window.Release(GetMiddle("Discord"));
-                window.Press(GetMiddle("Discord"));
-                window.Release(GetMiddle("Discord"));
+                Input.Click(Find("Discord"));
+                Input.Click(Find("Discord"));
                 TestApp.RunFrame();
                 TestApp.RunUntil(() => Platform.OpenedUrls.Count == 2);
             }
@@ -304,16 +303,18 @@ namespace Tests.Viewer
             {
                 var discord = GetMiddle("Discord");
 
-                window.Press(discord);
-                window.Release(GetMiddle("Minimize"));
+                Input.MoveTo(discord);
+                Input.Press();
+                Input.MoveTo(GetMiddle("Settings"));
+                Input.Release();
 
                 window.Press(GetMiddle("Minimize"));
                 window.Release(discord);
 
                 // Another program can take the mouse from the window
-                window.Press(discord);
+                window.Press(GetMiddle("Minimize"));
                 PInvoke.ReleaseCapture();
-                window.Release(discord);
+                window.Release(GetMiddle("Minimize"));
 
                 TestApp.RunFrame();
                 TestApp.RunFrame();
@@ -331,7 +332,7 @@ namespace Tests.Viewer
             using (var window = ShowWindow())
             {
                 uint[] messages = [PInvoke.WM_RBUTTONDOWN, PInvoke.WM_RBUTTONUP, PInvoke.WM_MBUTTONDOWN, PInvoke.WM_MBUTTONUP, PInvoke.WM_XBUTTONDOWN, PInvoke.WM_XBUTTONUP];
-                window.Press(GetMiddle("Discord"));
+                window.Press(GetMiddle("Minimize"));
 
                 foreach (var message in messages)
                 {

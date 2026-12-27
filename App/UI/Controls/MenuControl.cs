@@ -1,8 +1,6 @@
-using System.Drawing;
 using System.Runtime.CompilerServices;
 using ValveResourceFormat.UI.Core;
 using ValveResourceFormat.UI.Drawing;
-using ValveResourceFormat.UI.Text;
 
 namespace ValveResourceFormat.UI.Controls;
 
@@ -10,127 +8,39 @@ namespace ValveResourceFormat.UI.Controls;
 public static class MenuControl
 {
     // Sizes in pixels at 100% scale
+
+    /// <summary>Width and height of the icons in the bar, which look as large as the marks of the window buttons.</summary>
     private const int BarIconSize = 20;
-    private const int BarIconSpace = 4;
-    private const int BarTextSpaceLeft = 2;
-    private const int BarTextSpaceRight = 5;
-    private const int IconSize = 24;
-    private const int RowHeight = 30;
-    private const int RowIconLeft = 3;
-    private const int RowTextLeft = 42;
-    private const int RowHeightWithoutIcon = 22;
-    private const int RowTextLeftWithoutIcon = 33;
-    private const int RowSpaceRight = 29;
-    private const int ShortcutSpaceLeft = 15;
-    private const int ShortcutSpaceRight = 8;
 
     /// <summary>Corner radius of the highlight, which keeps the corners inside of the round ones of the menu.</summary>
     private const int RowRadius = 4;
-
-    /// <summary>Space around the rows of a menu, including the line at the edge.</summary>
-    private const int MenuPadding = 2;
 
     /// <summary>Background of the items. Has the focus while keys choose an item.</summary>
     private sealed class Bar : Control
     {
         public override bool TakesFocus => true;
-
-        public override void Draw(Painter painter) => painter.TitleBar = painter.TitleBar with { MenuBar = Place, IsMenuBarFocused = IsFocused };
     }
 
     private abstract class Item : PressableControl
     {
-        public Icon? Icon { get; set; }
+        public ItemIcon? Icon { get; set; }
 
-        public ShapedText? Text { get; set; }
-
-        /// <summary>Font size in pixels per em.</summary>
-        public int FontSize { get; set; }
-
-        public Scale Scale { get; set; }
-
-        /// <summary>Whether the <see cref="Control.AccessKey"/> is underlined.</summary>
-        public bool ShowsAccessKey { get; set; }
+        public ItemText? Text { get; set; }
 
         public override bool TakesFocus => false;
 
         public override PointerShape PointerShape => PointerShape.Arrow;
-
-        /// <summary>Gets the width of a text in pixels.</summary>
-        protected int GetWidth(ShapedText text) => text.Measure(FontSize, int.MaxValue).Width;
-
-        /// <summary>Draws the icon, centered vertically. The distance from the left edge and the size are at 100% scale.</summary>
-        protected void DrawIcon(Painter painter, int left, int size)
-        {
-            var pixels = Scale.ToPixels(size);
-            painter.Icon(new Rectangle(Place.X + Scale.ToPixels(left), Place.Y + (Place.Height - pixels) / 2, pixels, pixels), Icon!);
-        }
-
-        /// <summary>Draws a text, centered vertically. The left edge is in pixels of the window.</summary>
-        protected void DrawText(Painter painter, ShapedText text, int left, Color color)
-        {
-            painter.UncutText(GetTextOrigin(text, left), text, FontSize, color);
-        }
-
-        private Point GetTextOrigin(ShapedText text, int left)
-            => new(left, Place.Y + (Place.Height - text.Font.GetLineHeight(FontSize)) / 2);
-
-        /// <summary>Draws <see cref="Text"/> with the access key, centered vertically. The left edge is in pixels of the window.</summary>
-        protected void DrawText(Painter painter, int left, Color color)
-        {
-            DrawText(painter, Text!, left, color);
-
-            if (ShowsAccessKey && AccessKey is { } letter)
-            {
-                painter.Underline(GetTextOrigin(Text!, left), Text!, FontSize, FindLetter(Name, letter), color);
-            }
-        }
-
-        /// <summary>Finds a letter in a text, at the start of a word if possible.</summary>
-        private static int FindLetter(string text, char letter)
-        {
-            for (var i = 0; i < text.Length; i++)
-            {
-                var startsWord = i == 0 || text[i - 1] == ' ';
-
-                if (startsWord && char.ToUpperInvariant(text[i]) == letter)
-                {
-                    return i;
-                }
-            }
-
-            return text.IndexOf(letter, StringComparison.OrdinalIgnoreCase);
-        }
     }
 
-    /// <summary>Item of the bar that acts like a button. Shows only the icon at the smallest width.</summary>
+    /// <summary>Item of the bar that acts like a button.</summary>
     private class BarItem : Item
     {
-        /// <summary>Distance between the left edge and the text in pixels.</summary>
-        private int TextLeft => Scale.ToPixels(BarIconSpace) + Scale.ToPixels(BarIconSize) + Scale.ToPixels(BarTextSpaceLeft);
+        public override void Draw(Painter painter) => DrawFill(painter, Look.State);
 
-        /// <summary>Width with the text in pixels.</summary>
-        private int FullWidth => TextLeft + GetWidth(Text!) + Scale.ToPixels(BarTextSpaceRight);
-
-        public override Measurement Measure(int width)
-        {
-            var smallestWidth = Scale.ToPixels(BarIconSpace * 2 + BarIconSize);
-            return new Measurement(FullWidth, Scale.ToFramePixels(Theme.TitleBarButtonHeight), smallestWidth);
-        }
-
-        public override void Draw(Painter painter) => Draw(painter, Look.State);
-
-        protected void Draw(Painter painter, ControlState state)
+        protected void DrawFill(Painter painter, ControlState state)
         {
             var theme = Theme.Current;
-
             painter.TitleBarFill(Place, state, theme.ControlBoxHighlight, theme.Contrast);
-            DrawIcon(painter, BarIconSpace, BarIconSize);
-
-            if (Place.Width >= FullWidth)
-            {
-                DrawText(painter, Place.X + TextLeft, theme.Contrast);
-            }
         }
     }
 
@@ -185,17 +95,13 @@ public static class MenuControl
             }
         }
 
-        public override void Draw(Painter painter)
+        /// <summary>Draws the title of the open menu again, above the shadow of the menu. The title looks as under the pointer.</summary>
+        public void DrawOpen(Painter painter)
         {
-            // The popup draws an open title, above the shadow
-            if (!IsOpen)
-            {
-                base.Draw(painter);
-            }
+            DrawFill(painter, ControlState.Hovered);
+            painter.Draw(Icon!);
+            painter.Draw(Text!);
         }
-
-        /// <summary>Draws the title of the open menu, which looks as under the pointer.</summary>
-        public void DrawOpen(Painter painter) => Draw(painter, ControlState.Hovered);
     }
 
     /// <summary>Background of an open menu, and the title of a menu in the bar.</summary>
@@ -209,10 +115,9 @@ public static class MenuControl
         {
             var theme = Theme.Current;
 
-            painter.TitleBar = painter.TitleBar with { OpenMenu = Place };
-            painter.Shadow(Place, Theme.MenuRadius);
-            painter.Box(Place, theme.AppMiddle, Theme.MenuRadius);
-            painter.Border(Place, theme.Border, radius: Theme.MenuRadius);
+            painter.Shadow(Place, Theme.LargeRadius);
+            painter.Box(Place, theme.AppMiddle, Theme.LargeRadius);
+            painter.Border(Place, theme.Border, radius: Theme.LargeRadius);
 
             if (Parent is Title title)
             {
@@ -226,39 +131,20 @@ public static class MenuControl
     {
         private Shortcut? Shortcut;
         private string? Keys;
-        private ShapedText? KeysText;
 
-        /// <summary>Distance between the left edge and the text in pixels.</summary>
-        private int TextLeft => Icon == null ? Scale.ToPixels(RowTextLeftWithoutIcon) : Scale.ToPixels(RowTextLeft);
+        /// <summary>Text of the shortcut at the right end, or null for none.</summary>
+        public ItemText? KeysText { get; set; }
 
         public override string? ShortcutText => Keys;
 
-        /// <summary>Sets the shortcut that shows at the right end, or null for none.</summary>
-        public void SetShortcut(Ui ui, Shortcut? shortcut)
+        /// <summary>Formats the shortcut that does the same as the row, or null for none.</summary>
+        public void SetShortcut(Shortcut? shortcut)
         {
             if (shortcut != Shortcut)
             {
                 Shortcut = shortcut;
                 Keys = shortcut?.ToString();
             }
-
-            KeysText = Keys == null ? null : ui.Fonts.Shape(Keys);
-        }
-
-        public override Measurement Measure(int width)
-        {
-            var rowWidth = TextLeft + GetWidth(Text!);
-
-            if (KeysText == null)
-            {
-                rowWidth += Scale.ToPixels(RowSpaceRight);
-            }
-            else
-            {
-                rowWidth += Scale.ToPixels(ShortcutSpaceLeft) + GetWidth(KeysText) + Scale.ToPixels(ShortcutSpaceRight);
-            }
-
-            return new Measurement(rowWidth, 0, SmallestWidth: rowWidth);
         }
 
         public override void Draw(Painter painter)
@@ -277,19 +163,8 @@ public static class MenuControl
                 painter.Border(Place, theme.Accent, radius: RowRadius);
             }
 
-            if (Icon != null)
-            {
-                DrawIcon(painter, RowIconLeft, IconSize);
-            }
-
-            var textColor = isDisabled ? theme.ContrastSoft : theme.Contrast;
-            DrawText(painter, Place.X + TextLeft, textColor);
-
-            if (KeysText != null)
-            {
-                var color = isHighlighted ? theme.Contrast : theme.ContrastSoft;
-                DrawText(painter, KeysText, Place.Right - Scale.ToPixels(ShortcutSpaceRight) - GetWidth(KeysText), color);
-            }
+            Text!.IsSoft = isDisabled;
+            KeysText?.IsSoft = !isHighlighted;
         }
     }
 
@@ -298,7 +173,7 @@ public static class MenuControl
     /// <param name="name">Name for automation.</param>
     public static Scope MenuBar(this Ui ui, string name, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
-        var bar = ui.Add<Bar>(Role.MenuBar, name, file, line, new LayoutStyle { Arrangement = Arrangement.Row, CollapsesX = true });
+        var bar = ui.Add<Bar>(Role.MenuBar, name, file, line, new LayoutStyle { Arrangement = Arrangement.Row, Height = Sizing.Grow, CollapsesX = true });
         return ui.Enter(bar, file, line);
     }
 
@@ -309,7 +184,7 @@ public static class MenuControl
     /// <param name="accessKey">Letter in upper case that opens the menu together with Alt, or null.</param>
     public static Scope Menu(this Ui ui, string text, Icon icon, char? accessKey = null, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
-        var title = Add<Title>(ui, text, icon, accessKey, file, line);
+        var title = AddToBar<Title>(ui, text, icon, accessKey, file, line);
         title.IsOpen = ui.Layers.Opener == title;
 
         if (ui.GetMenu(title) == null)
@@ -328,7 +203,7 @@ public static class MenuControl
     }
 
     private static Scope OpenPopup(Ui ui, Control opener, string file, int line)
-        => ui.OpenPopup<Popup>(opener, Role.Menu, new LayoutStyle { Padding = new Edges(MenuPadding) }, file, line);
+        => ui.OpenPopup<Popup>(opener, Role.Menu, new LayoutStyle { Arrangement = Arrangement.Form, Padding = new Edges(Theme.ThinSpacing) }, file, line);
 
     /// <summary>Shows an item of a menu, or a button in the menu bar.</summary>
     /// <param name="ui">Builder of the content.</param>
@@ -344,37 +219,102 @@ public static class MenuControl
 
         if (ui.Parent is Title)
         {
-            if (icon != null)
-            {
-                ui.PrepareMenuIcon(icon);
-            }
-
             return isPressed;
         }
 
         if (ui.Parent is Bar)
         {
-            return Add<BarItem>(ui, text, icon, accessKey, file, line).IsClicked || isPressed;
+            return AddToBar<BarItem>(ui, text, icon, accessKey, file, line).IsClicked || isPressed;
         }
 
-        var height = icon == null ? RowHeightWithoutIcon : RowHeight;
-        var row = Add<Row>(ui, text, icon, accessKey, file, line, new LayoutStyle { Width = Sizing.Grow, Height = Sizing.Fixed(height) });
-        row.SetShortcut(ui, shortcut);
-        return row.IsClicked || isPressed;
+        return AddToMenu(ui, text, icon, shortcut, accessKey, file, line).IsClicked || isPressed;
     }
 
-    /// <summary>Rasterizes the icon of an item in a closed menu ahead, or the icon would show later than the menu. Call in each build.</summary>
-    public static void PrepareMenuIcon(this Ui ui, Icon icon) => ui.Fonts.GetIcon(icon, ui.Scale.ToPixels(IconSize));
+    /// <summary>Adds an icon and a text, which is hidden while the bar is too narrow for all texts.</summary>
+    private static T AddToBar<T>(Ui ui, string text, Icon? icon, char? accessKey, string file, int line) where T : BarItem, new()
+    {
+        var item = Add<T>(ui, text, accessKey, file, line, new LayoutStyle
+        {
+            Arrangement = Arrangement.Row,
+            Height = Sizing.Grow,
+            Padding = new Edges(Theme.SmallSpacing),
+            Gap = Theme.SmallSpacing,
+            AlignY = Alignment.Center,
+        });
 
-    private static T Add<T>(Ui ui, string text, Icon? icon, char? accessKey, string file, int line, in LayoutStyle style = default) where T : Item, new()
+        using (ui.Enter(item, file, line))
+        {
+            item.Icon = ItemIcon.Add(ui, icon, BarIconSize);
+            item.Text = AddText(ui, item, new LayoutStyle { HideOrder = 1 });
+        }
+
+        return item;
+    }
+
+    /// <summary>Adds a row with icon, text and shortcut. The icon is the label of a form, so the texts of all rows begin at the same place.</summary>
+    private static Row AddToMenu(Ui ui, string text, Icon? icon, Shortcut? shortcut, char? accessKey, string file, int line)
+    {
+        var row = Add<Row>(ui, text, accessKey, file, line, new LayoutStyle
+        {
+            Arrangement = Arrangement.Row,
+            Width = Sizing.Grow,
+            Padding = new Edges(Theme.Spacing, Theme.SmallSpacing, Theme.Spacing, Theme.SmallSpacing),
+            Gap = Theme.Spacing,
+            AlignY = Alignment.Center,
+        });
+
+        row.SetShortcut(shortcut);
+
+        using (ui.Enter(row, file, line))
+        {
+            row.Icon = ItemIcon.Add(ui, icon, Theme.IconSize, new LayoutStyle { IsLabel = true });
+            row.Text = AddText(ui, row);
+            row.KeysText = null;
+
+            if (row.ShortcutText is { } keys)
+            {
+                ui.Space();
+                row.KeysText = ItemText.Add(ui, keys, TextSize.Small);
+            }
+        }
+
+        return row;
+    }
+
+    private static T Add<T>(Ui ui, string text, char? accessKey, string file, int line, in LayoutStyle style) where T : Item, new()
     {
         var item = ui.Add<T>(Role.MenuItem, text, file, line, style);
         item.AccessKey = accessKey;
-        item.ShowsAccessKey = ui.Layers.ShowsAccessKey(item);
-        item.Icon = icon;
-        item.Text = ui.Fonts.Shape(text);
-        item.FontSize = ui.Scale.ToFontPixels(Theme.GetFontSize(TextSize.Small));
-        item.Scale = ui.Scale;
         return item;
+    }
+
+    /// <summary>Adds the text of an item, with a line below the access key while keys choose the items.</summary>
+    private static ItemText AddText(Ui ui, Item item, in LayoutStyle style = default)
+    {
+        var text = ItemText.Add(ui, item.Name, TextSize.Small, style);
+        text.UnderlinedIndex = null;
+
+        if (item.AccessKey is { } letter && ui.Layers.ShowsAccessKey(item))
+        {
+            text.UnderlinedIndex = FindLetter(item.Name, letter);
+        }
+
+        return text;
+    }
+
+    /// <summary>Finds a letter in a text, at the start of a word if possible.</summary>
+    private static int FindLetter(string text, char letter)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            var startsWord = i == 0 || text[i - 1] == ' ';
+
+            if (startsWord && char.ToUpperInvariant(text[i]) == letter)
+            {
+                return i;
+            }
+        }
+
+        return text.IndexOf(letter, StringComparison.OrdinalIgnoreCase);
     }
 }

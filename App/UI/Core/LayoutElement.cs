@@ -15,11 +15,17 @@ internal struct LayoutElement
     /// <inheritdoc cref="LayoutStyle.SlidesX"/>
     public bool Slides { get; init; }
 
-    /// <inheritdoc cref="LayoutStyle.IgnoresContent"/>
-    public bool IgnoresContent { get; init; }
-
     /// <inheritdoc cref="LayoutStyle.CollapsesX"/>
     public bool Collapses { get; init; }
+
+    /// <inheritdoc cref="LayoutStyle.HideOrder"/>
+    public int HideOrder { get; init; }
+
+    /// <inheritdoc cref="LayoutStyle.MovesToEndX"/>
+    public bool MovesToEnd { get; init; }
+
+    /// <summary>Whether the element is left out, by <see cref="HideOrder"/> or as one of several empty labels.</summary>
+    public bool IsHidden { get; set; }
 
     /// <summary>Space between two children in pixels.</summary>
     public int Gap { get; init; }
@@ -49,6 +55,13 @@ internal struct LayoutElement
 
     /// <summary>Place in pixels of the window.</summary>
     public readonly Rectangle Place => new(Horizontal.Position, Vertical.Position, Horizontal.Size, Vertical.Size);
+
+    /// <summary><see cref="Place"/> without the padding.</summary>
+    public readonly Rectangle ContentPlace => new(
+        Horizontal.Position + Horizontal.PaddingStart,
+        Vertical.Position + Vertical.PaddingStart,
+        Horizontal.InnerSize,
+        Vertical.InnerSize);
 
     public readonly bool IsRow => Arrangement is Arrangement.Row or Arrangement.WrappingRow;
 }

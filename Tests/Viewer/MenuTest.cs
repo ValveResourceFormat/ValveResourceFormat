@@ -22,6 +22,11 @@ namespace Tests.Viewer
         private readonly List<Tab> Tabs = [];
         private string Text = "text";
         private bool HasMenu = true;
+        private bool HasMixedMenu;
+        private Icon? AboutIcon = Icon;
+
+        /// <summary>Text of the item without an icon in the mixed menu.</summary>
+        private string PlainText = string.Empty;
 
         /// <summary>Builder of the window, set in each build.</summary>
         private Ui? Ui;
@@ -88,11 +93,20 @@ namespace Tests.Viewer
                     AddResult(ui.MenuItem("Save", Icon, new(Key.S, Ctrl: true, Shift: true)), "Save");
                 }
 
-                AddResult(ui.MenuItem("About", Icon), "About");
+                AddResult(ui.MenuItem("About", AboutIcon), "About");
 
                 using (ui.Menu("Edit", Icon))
                 {
                     AddResult(ui.MenuItem("Copy", Icon), "Copy");
+                }
+
+                if (HasMixedMenu)
+                {
+                    using (ui.Menu("Mixed", Icon))
+                    {
+                        ui.MenuItem("With an icon", Icon);
+                        ui.MenuItem(PlainText, shortcut: new(Key.M, Ctrl: true));
+                    }
                 }
             }
         }
@@ -109,6 +123,23 @@ namespace Tests.Viewer
         private void RemoveMenuBar()
         {
             HasMenu = false;
+            Content.SetOutdated();
+            TestApp.RunFrame();
+        }
+
+        private void RemoveIconOfAbout()
+        {
+            AboutIcon = null;
+            Content.SetOutdated();
+            TestApp.RunFrame();
+        }
+
+        /// <summary>Adds a menu to the bar, with an item that has an icon and one without.</summary>
+        /// <param name="plainText">Text of the item without an icon.</param>
+        private void ShowMixedMenu(string plainText = "Without")
+        {
+            HasMixedMenu = true;
+            PlainText = plainText;
             Content.SetOutdated();
             TestApp.RunFrame();
         }
@@ -387,14 +418,15 @@ namespace Tests.Viewer
             var background = rects[shadow + 1];
 
             await Assert.That(menu.Place.Location).IsEqualTo(new Point(title.Left, title.Bottom));
-            await Assert.That(menu.Place.Height).IsEqualTo(64);
+            await Assert.That(open.Bottom).IsEqualTo(Find("Save").Place.Top);
+            await Assert.That(menu.Place.Bottom - Find("Save").Place.Bottom).IsEqualTo(open.Top - menu.Place.Top);
             await Assert.That(menu.Clip).IsEqualTo(new Rectangle(0, 0, 800, 600));
             await Assert.That(open.Width).IsEqualTo(Find("Save").Place.Width);
             await Assert.That(background.Place).IsEqualTo(new Vector4(menu.Place.Left, menu.Place.Top, menu.Place.Right, menu.Place.Bottom));
             await Assert.That(background.Radii).IsEqualTo(new Vector4(8));
 
             // The shadow darkens neither the menu nor the title, and everything above the shadow belongs to both
-            var fill = Array.FindIndex(rects, rect => rect.Place == new Vector4(title.Left, title.Top, title.Right, title.Bottom));
+            var fill = Array.FindLastIndex(rects, rect => rect.Place == new Vector4(title.Left, title.Top, title.Right, title.Bottom));
             await Assert.That(fill).IsGreaterThan(shadow);
             await Assert.That(rects[(shadow + 1)..].All(rect => rect.Place.X >= menu.Place.Left && rect.Place.Y >= title.Top && rect.Place.W <= menu.Place.Bottom)).IsTrue();
         }
@@ -429,6 +461,108 @@ namespace Tests.Viewer
 
                 return (letter.Place.Z, Color.FromArgb((int)(bytes & 0xFF), (int)(bytes >> 8 & 0xFF), (int)(bytes >> 16 & 0xFF)).ToArgb());
             }
+        }
+
+        [Test]
+        [Arguments(1f)]
+        [Arguments(1.25f)]
+        [Arguments(1.5f)]
+        [Arguments(2f)]
+        public async Task RowsWithAndWithoutIconsAreAligned(float scale)
+        {
+            ShowMixedMenu();
+            TestApp.Window.RequestFrame(new Size(1600, 900), scale);
+            TestApp.RunFrame();
+            Click("Mixed");
+
+            var with = Find("With an icon").Place;
+            var without = Find("Without").Place;
+            var icon = Content.DrawList.Rects.ToArray().Single(rect => rect.Texture == TextureKind.ColorGlyph && IsInside(rect, with));
+
+            // Neither text is cut
+            await Assert.That(CountLetters(with)).IsEqualTo("Withanicon".Length);
+            await Assert.That(CountLetters(without)).IsEqualTo("WithoutCtrl+M".Length);
+            await Assert.That(without.Height).IsEqualTo(with.Height);
+            await Assert.That(GetFirstLetter(without) - GetFirstLetter(with)).IsBetween(-1, 1);
+            await Assert.That(GetFirstLetter(with)).IsGreaterThan(icon.Place.Z);
+            await Assert.That(icon.Place.Y - with.Top).IsEqualTo(with.Bottom - icon.Place.W);
+
+            int CountLetters(Rectangle row) => Content.DrawList.Rects.ToArray().Count(rect => rect.Texture == TextureKind.Glyph && IsInside(rect, row));
+
+            float GetFirstLetter(Rectangle row)
+                => Content.DrawList.Rects.ToArray().Where(rect => rect.Texture == TextureKind.Glyph && IsInside(rect, row)).Min(static rect => rect.Place.X);
+
+            static bool IsInside(DrawRect rect, Rectangle row)
+                => rect.Place.X >= row.Left && rect.Place.Z <= row.Right && rect.Place.Y >= row.Top && rect.Place.W <= row.Bottom;
+        }
+
+        [Test]
+        public async Task LongTextIsCutBeforeTheShortcut()
+        {
+            ShowMixedMenu();
+            Click("Mixed");
+            var usualWidth = GetTexts()[1].Width;
+
+            ShowMixedMenu(string.Join(' ', Enumerable.Repeat("long", 40)));
+            TestApp.Window.RequestFrame(new Size(300, 600), 1);
+            TestApp.RunFrame();
+            var menu = Content.Describe().Single(static entry => entry.Role == Role.Menu).Bounds;
+            var row = Find(PlainText).Place;
+            var texts = GetTexts();
+
+            await Assert.That((menu.Left, menu.Right)).IsEqualTo((0, 300));
+            await Assert.That(texts[1].Width).IsEqualTo(usualWidth);
+            await Assert.That(row.Right - texts[1].Right).IsEqualTo(Theme.Spacing);
+            await Assert.That(texts[0].Right).IsLessThanOrEqualTo(texts[1].Left - Theme.Spacing);
+            await Assert.That(texts[0].Width).IsGreaterThan(100);
+
+            // Text and shortcut
+            Rectangle[] GetTexts() => [.. Ui!.Nodes.ToArray().OfType<ItemText>().Where(text => text.Parent == Find(PlainText)).Select(static text => text.Place)];
+        }
+
+        [Test]
+        [Arguments(SDLButton.SDL_BUTTON_RIGHT)]
+        [Arguments(SDLButton.SDL_BUTTON_MIDDLE)]
+        public async Task ItemStaysHighlightedWhileAnotherButtonIsHeld(SDLButton button)
+        {
+            Click("File");
+            MoveTo("Open");
+            var place = Find("Open").Place;
+            Input.Press(button);
+            Input.MoveTo(place.Location + new Size(5, 5));
+            TestApp.RunFrame();
+            var held = Find("Open").IsChosenItem;
+            Input.Release(button);
+            TestApp.RunFrame();
+
+            await Assert.That(held).IsTrue();
+            await Assert.That(OpenItems).IsEqualTo("Open Save");
+            await Assert.That(Results).IsEmpty();
+        }
+
+        [Test]
+        public async Task SmallestWidthFollowsTheIconsOfTheBar()
+        {
+            var before = Content.DrawList.TitleBar.SmallestWidth;
+            var iconWidth = Ui!.Nodes.ToArray().OfType<ItemIcon>().Single(icon => icon.Parent == Find("About")).Place.Width;
+            RemoveIconOfAbout();
+
+            await Assert.That(before - Content.DrawList.TitleBar.SmallestWidth).IsEqualTo(iconWidth);
+        }
+
+        [Test]
+        public async Task SmallestWidthFollowsTheItemsOfTheBar()
+        {
+            var before = Content.DrawList.TitleBar.SmallestWidth;
+            ShowMixedMenu();
+            var after = Content.DrawList.TitleBar.SmallestWidth;
+
+            TestApp.Window.RequestFrame(new Size((int)after, 600), 1);
+            TestApp.RunFrame();
+            var item = Find("Mixed").Place;
+
+            await Assert.That(after - before).IsEqualTo(item.Width);
+            await Assert.That(item.Right).IsEqualTo((int)after);
         }
 
         [Test]

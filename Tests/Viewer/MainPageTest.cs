@@ -129,7 +129,7 @@ namespace Tests.Viewer
             TestApp.RunFrame();
 
             await Assert.That(afterPress).IsEmpty();
-            await Assert.That(string.Join(' ', Platform.Calls)).IsEqualTo(opens ? nameof(IPlatform.OpenSystemMenu) : "");
+            await Assert.That(string.Join(' ', Platform.Calls)).IsEqualTo(opens ? $"{nameof(IPlatform.OpenSystemMenu)} 6,64" : "");
             await Assert.That(Platform.PointerShape).IsEqualTo(PointerShape.Arrow);
         }
 
@@ -298,17 +298,18 @@ namespace Tests.Viewer
         [Test]
         [RunOn(OS.Windows)]
         [SupportedOSPlatform("windows10.0.19041")]
-        [Arguments(96u, 28, 20, 4)]
-        [Arguments(105u, 31, 22, 4)]
-        [Arguments(108u, 32, 23, 5)]
-        [Arguments(120u, 35, 25, 5)]
-        [Arguments(144u, 42, 30, 6)]
-        [Arguments(156u, 46, 33, 7)]
-        [Arguments(192u, 56, 40, 8)]
-        public async Task SmallestWindowShowsAllItemsWithTheirIcons(uint dpi, int itemWidth, int iconSize, int iconSpace)
+        [Arguments(96u)]
+        [Arguments(105u)]
+        [Arguments(108u)]
+        [Arguments(120u)]
+        [Arguments(144u)]
+        [Arguments(156u)]
+        [Arguments(192u)]
+        public async Task SmallestWindowShowsAllItemsWithTheirIcons(uint dpi)
         {
+            Resize(1000, dpi / 96f);
             var frame = PInvoke.GetSystemMetricsForDpi(SYSTEM_METRICS_INDEX.SM_CXFRAME, dpi);
-            var width = WindowsPlatform.Scale(MainPage.SmallestWindowSize, dpi).Width - frame * 2;
+            var width = MainWindowProcedure.GetSmallestSize(TestApp.Window.SmallestWidth, dpi).Width - frame * 2;
 
             Resize(width, dpi / 96f);
             TestApp.RunUntilIconsShow();
@@ -330,13 +331,56 @@ namespace Tests.Viewer
                 Input.Type(SDL_Keycode.SDLK_ESCAPE);
                 TestApp.RunFrame();
 
-                seen.Add($"{place.Width} {icon.Z - icon.X} {icon.X - place.Left} {isPressed}");
+                seen.Add($"{icon.Z - icon.X} {icon.X - place.Left} {place.Right - icon.Z} {isPressed}");
             }
 
-            await Assert.That(string.Join(", ", seen.Distinct())).IsEqualTo($"{itemWidth} {iconSize} {iconSpace} True");
-            await Assert.That(bar.Width).IsEqualTo(itemWidth * 5);
-            await Assert.That(bar.Right).IsLessThanOrEqualTo(Find("Discord").Place.Left);
+            var scale = new Scale(dpi / 96f);
+            var space = scale.ToPixels(Theme.SmallSpacing);
+            await Assert.That(string.Join(", ", seen.Distinct())).IsEqualTo($"{scale.ToPixels(20)} {space} {space} True");
+            await Assert.That(bar.Right).IsEqualTo(Find("Discord").Place.Left);
             await Assert.That(Find("Close").Place.Right).IsEqualTo(width);
+        }
+
+        [Test]
+        public async Task RowsGrowWithTheFont()
+        {
+            TestApp.OpenTab("a");
+            var content = TestApp.App.Windows[0].BuildContent!;
+            ItemText[] texts = [];
+
+            TestApp.App.Windows[0].BuildContent = ui =>
+            {
+                content(ui);
+                texts = [.. ui.Nodes.ToArray().OfType<ItemText>()];
+
+                foreach (var text in texts)
+                {
+                    text.FontSize = 40;
+                }
+            };
+            Resize(2000);
+            Input.Click(Find("File"));
+            TestApp.RunFrame();
+
+            var item = Find("Settings").Place;
+            var row = Find("Open").Place;
+            var tab = Find("a").Place;
+
+            await Assert.That(item.Height).IsGreaterThan(40);
+            await Assert.That(row.Height).IsGreaterThan(40);
+            await Assert.That(tab.Height).IsGreaterThan(40);
+            await Assert.That(Find("Close").Place.Height).IsEqualTo(item.Height);
+            await Assert.That(tab.Top).IsGreaterThan(item.Bottom);
+
+            // Each text is whole inside of its row, with the same space above and below
+            foreach (var text in texts)
+            {
+                var around = ((Control)text.Parent!).Place;
+
+                await Assert.That(text.Place.Height).IsGreaterThan(40);
+                await Assert.That(around.Contains(text.Place)).IsTrue();
+                await Assert.That(text.Place.Top - around.Top - (around.Bottom - text.Place.Bottom)).IsBetween(-1, 1);
+            }
         }
 
         [Test]
@@ -375,7 +419,9 @@ namespace Tests.Viewer
             RepeatedFrame.AllocatesNothing(() =>
             {
                 Content.Build(wide, 1, TimeSpan.Zero);
+                TestApp.Window.OnPresented(wide, Content.DrawList.TitleBar);
                 Content.Build(narrow, 1, TimeSpan.Zero);
+                TestApp.Window.OnPresented(narrow, Content.DrawList.TitleBar);
             });
         }
     }

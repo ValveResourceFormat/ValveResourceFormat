@@ -87,7 +87,11 @@ internal sealed class LayoutInspector(Ui ui, Layout layout, Layout popupLayout)
 
         for (var child = container.AllElements[index].FirstChild; child != 0; child = container.AllElements[child].NextSibling)
         {
-            children.Add(Describe(container, child));
+            // A hidden child has a size but no place
+            if (!container.AllElements[child].IsHidden)
+            {
+                children.Add(Describe(container, child));
+            }
         }
 
         return new LayoutInspection(box, around, children);

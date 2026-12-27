@@ -21,7 +21,10 @@ internal readonly record struct LayoutStyle
     /// <summary>Whether children that are too wide are clipped instead of shrunk.</summary>
     public bool ClipsX { get; init; }
 
-    /// <summary>Whether <see cref="Control.Slide"/> moves the children. Only for a control with <see cref="Arrangement.Row"/> and <see cref="IgnoresContent"/>.</summary>
+    /// <summary>
+    /// Whether <see cref="Control.Slide"/> moves the children, which don't change the width of the element.
+    /// Only for a control with <see cref="Arrangement.Row"/>.
+    /// </summary>
     public bool SlidesX { get; init; }
 
     /// <summary>Whether children that are too high are clipped instead of shrunk.</summary>
@@ -36,6 +39,18 @@ internal readonly record struct LayoutStyle
     /// <summary>Whether the element gets the smallest width at once when the row is too narrow, instead of shrinking gradually.</summary>
     public bool CollapsesX { get; init; }
 
-    /// <summary>Whether the element is the label at the start of a row in a <see cref="Arrangement.Form"/>. All labels get the width of the widest one.</summary>
+    /// <summary>
+    /// Turn in which a <see cref="Arrangement.Row"/> hides the element when the smallest widths of the children don't fit.
+    /// 1 is the first turn, and 0 keeps the element. A hidden element leaves no gap, but still counts for the height of the row.
+    /// </summary>
+    public int HideOrder { get; init; }
+
+    /// <summary>Whether the last child of a row goes to the right end, when nothing else takes the free space.</summary>
+    public bool MovesToEndX { get; init; }
+
+    /// <summary>
+    /// Whether the element is the label at the start of a row in a <see cref="Arrangement.Form"/>.
+    /// All labels get the width of the widest one, and are hidden when all are empty.
+    /// </summary>
     public bool IsLabel { get; init; }
 }

@@ -308,6 +308,7 @@ public sealed class UiWindow
             }
 
             Input.OnShown();
+            UpdateTitleBar();
             Paint(size);
 
             if (Fonts.MakeRoom())
@@ -318,6 +319,36 @@ public sealed class UiWindow
         while (HasFailedPage());
 
         AtlasVersion = Fonts.AtlasVersion;
+    }
+
+    /// <summary>Sets the size, menu state and controls of <see cref="DrawList.TitleBar"/> from the new layout.</summary>
+    private void UpdateTitleBar()
+    {
+        var titleBar = DrawList.TitleBar;
+
+        titleBar.ClearControls();
+        titleBar.Height = 0;
+        titleBar.SmallestWidth = 0;
+        titleBar.IsMenuOpen = Ui.Layers.Menu != null;
+        titleBar.IsMenuActive = Ui.Layers.IsActive;
+
+        // Before the controls, because Add needs the height
+        foreach (var node in Ui.Nodes)
+        {
+            if (node is Control { Role: Role.TitleBar } bar)
+            {
+                titleBar.Height = bar.Place.Bottom;
+                titleBar.SmallestWidth = Layout.GetSmallestWidth(bar.Element) / Scale;
+            }
+        }
+
+        foreach (var node in Ui.Nodes)
+        {
+            if (node is Control { IsInteractive: true, IsHidden: false } control)
+            {
+                titleBar.Add(Rectangle.Intersect(control.PointerPlace, control.Clip), control.TitleBarPart);
+            }
+        }
     }
 
     private void OpenRequestedMenu()
@@ -435,7 +466,7 @@ public sealed class UiWindow
         // A control can also show the look of the controls inside
         foreach (var node in Ui.Nodes)
         {
-            if (node is Control { IsHidden: false } control)
+            if (node is Control control)
             {
                 control.Look = control.FixedLook ?? new ControlLook(Input.GetState(control), Focus.HasRing(control));
             }
@@ -452,7 +483,7 @@ public sealed class UiWindow
     {
         foreach (var node in Ui.Nodes)
         {
-            if (node is Control { IsHidden: false } control && control.IsInPopup == isPopup)
+            if (node is Control control && control.IsInPopup == isPopup)
             {
                 Painter.Draw(control);
             }

@@ -6,6 +6,7 @@ using SDL;
 using TUnit.Core.Enums;
 using ValveResourceFormat.App.Main;
 using ValveResourceFormat.App.Platform;
+using ValveResourceFormat.UI.Controls;
 using ValveResourceFormat.UI.Core;
 using ValveResourceFormat.UI.Drawing;
 using Windows.Win32;
@@ -46,8 +47,8 @@ namespace Tests.Viewer
         [Arguments(1271, 69, false, PInvoke.HTRIGHT)]
         [Arguments(1200, 20, false, PInvoke.HTMAXBUTTON)]
         [Arguments(1150, 20, false, PInvoke.HTMINBUTTON)]
-        [Arguments(1136, 34, false, PInvoke.HTOBJECT)]
-        [Arguments(1092, 5, false, PInvoke.HTOBJECT)]
+        [Arguments(1136, 34, false, null)]
+        [Arguments(1092, 5, false, null)]
         [Arguments(1092, 4, false, PInvoke.HTTOP)]
         [Arguments(1091, 20, false, PInvoke.HTCAPTION)]
         [Arguments(1250, 34, false, PInvoke.HTCLOSE)]
@@ -59,7 +60,7 @@ namespace Tests.Viewer
         [Arguments(600, 0, true, PInvoke.HTCAPTION)]
         [Arguments(0, 20, true, PInvoke.HTCAPTION)]
         [Arguments(6, 20, true, null)]
-        [Arguments(1110, 0, true, PInvoke.HTOBJECT)]
+        [Arguments(1110, 0, true, null)]
         [Arguments(1150, 0, true, PInvoke.HTMINBUTTON)]
         [Arguments(1200, 0, true, PInvoke.HTMAXBUTTON)]
         [Arguments(1271, 0, true, PInvoke.HTCLOSE)]
@@ -87,8 +88,8 @@ namespace Tests.Viewer
         [Arguments(9, 9, null)]
         [Arguments(95, 95, null)]
         [Arguments(96, 20, PInvoke.HTCAPTION)]
-        [Arguments(1004, 20, PInvoke.HTOBJECT)]
-        [Arguments(1003, 20, PInvoke.HTCAPTION)]
+        [Arguments(1000, 20, null)]
+        [Arguments(999, 20, PInvoke.HTCAPTION)]
         [Arguments(1260, 20, PInvoke.HTCLOSE)]
         [Arguments(1261, 20, PInvoke.HTRIGHT)]
         [Arguments(1260, 52, PInvoke.HTCAPTION)]
@@ -106,7 +107,7 @@ namespace Tests.Viewer
             app.Window.RequestFrame(new Size(Width, 796), dpi / 96f);
             app.ShowMainPage();
 
-            var hit = MainWindowProcedure.HitTest(app.App.Windows[0].Content.DrawList.TitleBar, point, Width, isMaximized, dpi);
+            var hit = MainWindowProcedure.HitTest(app.App.Windows[0].Content.DrawList.TitleBar.Find(point), point, Width, isMaximized, dpi);
 
             await Assert.That(hit).IsEqualTo(expected);
         }
@@ -137,7 +138,7 @@ namespace Tests.Viewer
             await Assert.That(besideMenu).IsEqualTo(PInvoke.HTCAPTION);
             await Assert.That(afterwards).IsEqualTo(PInvoke.HTCAPTION);
 
-            uint? HitTest(int x, int y) => MainWindowProcedure.HitTest(app.Window.TitleBar, new Point(x, y), 1272, isMaximized: false, dpi);
+            uint? HitTest(int x, int y) => MainWindowProcedure.HitTest(app.Window.FindInTitleBar(new Point(x, y)), new Point(x, y), 1272, isMaximized: false, dpi);
         }
 
         [Test]
@@ -165,7 +166,7 @@ namespace Tests.Viewer
             await Assert.That(tabs).IsEqualTo($"    {PInvoke.HTCAPTION} {PInvoke.HTCAPTION}");
             await Assert.That(arrows).IsEqualTo("   ");
 
-            uint? HitTest(int x) => MainWindowProcedure.HitTest(app.Window.TitleBar, new Point(x, 54), 870, isMaximized: false, 96);
+            uint? HitTest(int x) => MainWindowProcedure.HitTest(app.Window.FindInTitleBar(new Point(x, 54)), new Point(x, 54), 870, isMaximized: false, 96);
         }
 
         [Test]
@@ -180,11 +181,54 @@ namespace Tests.Viewer
             app.OpenTab("a");
             app.OpenTab("b", tabs: right);
 
-            var hits = string.Join(' ', HitTest(100), HitTest(480), HitTest(800));
+            var withTabs = string.Join(' ', HitTest(100), HitTest(300), HitTest(480), HitTest(800));
 
-            await Assert.That(hits).IsEqualTo($"  {PInvoke.HTCAPTION}");
+            // Without tabs, the whole bar at the left moves the window
+            app.App.UiQueue.Post(_ => app.App.Pane.Left!.Tabs!.CloseAll(), null);
+            app.RunFrame();
+            var withoutTabs = string.Join(' ', HitTest(100), HitTest(300), HitTest(480), HitTest(800));
 
-            uint? HitTest(int x) => MainWindowProcedure.HitTest(app.Window.TitleBar, new Point(x, 54), 870, isMaximized: false, 96);
+            await Assert.That(withTabs).IsEqualTo($" {PInvoke.HTCAPTION}  {PInvoke.HTCAPTION}");
+            await Assert.That(withoutTabs).IsEqualTo($"{PInvoke.HTCAPTION} {PInvoke.HTCAPTION}  {PInvoke.HTCAPTION}");
+
+            uint? HitTest(int x) => MainWindowProcedure.HitTest(app.Window.FindInTitleBar(new Point(x, 54)), new Point(x, 54), 870, isMaximized: false, 96);
+        }
+
+        [Test]
+        public async Task ControlsOutOfViewDontChangeTheTitleBar()
+        {
+            using var app = new TestApp(new TestPlatform(), new Size(800, 600));
+            var hasMore = false;
+            var changes = 0;
+
+            app.App.Windows[0].BuildContent = ui =>
+            {
+                using (ui.TitleBar())
+                using (ui.TitleRow())
+                {
+                    ui.WindowButtons(isMaximized: false);
+                }
+
+                using (ui.Area())
+                {
+                    ui.Add<TestBox>(Role.Label, "Space", nameof(TitleBarTest), 1).SetSize(10, 1000);
+
+                    if (hasMore)
+                    {
+                        ui.Button("Below the window");
+                    }
+                }
+            };
+            app.RunFrame();
+            app.Window.TitleBarChanged = () => changes++;
+
+            hasMore = true;
+            app.App.Windows[0].Content.SetOutdated();
+            app.RunFrame();
+            var button = app.App.Windows[0].Content.Describe().Single(static entry => entry.Name == "Below the window");
+
+            await Assert.That(button.Bounds.Top).IsGreaterThan(600);
+            await Assert.That(changes).IsEqualTo(0);
         }
 
         [Test]
@@ -196,37 +240,39 @@ namespace Tests.Viewer
             using var renderer = app.CreateRenderer();
 
             app.RunFrame();
-            var first = app.Window.TitleBar;
+            var first = FindParts(630, 675, 720, 764);
+            var smallestWidth = app.Window.SmallestWidth;
 
             app.Window.RequestFrame(new Size(1200, 900), 1.5f);
-            var requested = app.Window.TitleBar;
+            var requested = FindParts(630, 675, 720, 764);
 
             app.RunFrame();
-            var presented = app.Window.TitleBar;
+            var presented = FindParts(996, 1064, 1132, 1199);
 
-            await Assert.That(first).IsEqualTo(new TitleBar
-            {
-                Height = 70,
-                Logo = new Rectangle(6, 6, 58, 58),
-                MenuBar = new Rectangle(70, 0, first.MenuBar.Width, 35),
-                AppButton = new Rectangle(585, 0, 45, 35),
-                Minimize = new Rectangle(630, 0, 45, 35),
-                Maximize = new Rectangle(675, 0, 45, 35),
-                Close = new Rectangle(720, 0, 45, 35),
-            });
-
+            await Assert.That(first).IsEqualTo("Control, Control, Control, Free, Control Minimize, Minimize Maximize, Maximize Close, Close, None");
             await Assert.That(requested).IsEqualTo(first);
+            await Assert.That(presented).IsEqualTo(first);
+            await Assert.That(smallestWidth).IsEqualTo(390);
 
-            await Assert.That(presented).IsEqualTo(new TitleBar
+            // Logo, first item, Discord, free part, both sides of each window button, and content
+            string FindParts(int minimize, int maximize, int close, int last)
             {
-                Height = 105,
-                Logo = new Rectangle(9, 9, 87, 87),
-                MenuBar = new Rectangle(105, 0, presented.MenuBar.Width, 52),
-                AppButton = new Rectangle(932, 0, 67, 52),
-                Minimize = new Rectangle(999, 0, 67, 52),
-                Maximize = new Rectangle(1066, 0, 67, 52),
-                Close = new Rectangle(1133, 0, 67, 52),
-            });
+                var scale = app.App.Windows[0].Content.Scale;
+                var buttonWidth = maximize - minimize;
+
+                return string.Join(", ",
+                    Find((int)(6 * scale), (int)(6 * scale)),
+                    Find((int)(70 * scale), 0),
+                    Find(minimize - buttonWidth, 0),
+                    Find(minimize - buttonWidth - 1, 0),
+                    $"{Find(minimize - 1, 0)} {Find(minimize, 0)}",
+                    $"{Find(maximize - 1, 0)} {Find(maximize, 0)}",
+                    $"{Find(close - 1, 0)} {Find(close, 0)}",
+                    Find(last, 0),
+                    Find(last, (int)(70 * scale)));
+            }
+
+            TitleBarPart Find(int x, int y) => app.Window.FindInTitleBar(new Point(x, y));
         }
     }
 }

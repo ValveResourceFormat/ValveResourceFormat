@@ -151,14 +151,20 @@ public sealed class Theme
     /// <summary>Distance that the shadow is moved down, in pixels at 100% scale.</summary>
     internal const int ShadowOffset = 4;
 
-    /// <summary>Corner radius of menus, in pixels at 100% scale.</summary>
-    internal const int MenuRadius = 8;
+    /// <summary>Corner radius of menus and tabs, in pixels at 100% scale.</summary>
+    internal const int LargeRadius = 8;
 
-    /// <summary>Height of the buttons and menus in the title bar, in pixels at 100% scale.</summary>
-    internal const int TitleBarButtonHeight = 35;
-
-    /// <summary>Space around and between the controls of a page, in pixels at 100% scale.</summary>
+    /// <summary>Space around and between the controls of a page and the parts of a menu, in pixels at 100% scale.</summary>
     internal const int Spacing = 8;
+
+    /// <summary>Space around and between the parts of a small control, such as a tab, in pixels at 100% scale.</summary>
+    internal const int SmallSpacing = 4;
+
+    /// <summary>Space around the items of a menu or tab bar, in pixels at 100% scale.</summary>
+    internal const int ThinSpacing = 2;
+
+    /// <summary>Width and height of the icons in menus and tabs, in pixels at 100% scale.</summary>
+    internal const int IconSize = 24;
 
     /// <summary>Corner radius of buttons and fields, in pixels at 100% scale.</summary>
     internal const int FrameRadius = 5;
@@ -167,7 +173,7 @@ public sealed class Theme
     internal const int FocusOutlineWidth = 3;
 
     /// <summary>Space between the edge and the content of buttons and fields, in pixels at 100% scale.</summary>
-    internal static readonly Edges FramePadding = new(Left: 8, Top: 5, Right: 8, Bottom: 5);
+    internal static readonly Edges FramePadding = new(Left: Spacing, Top: 5, Right: Spacing, Bottom: 5);
 
     /// <summary>Mixes an opaque color with another one.</summary>
     /// <param name="color">Color to change.</param>

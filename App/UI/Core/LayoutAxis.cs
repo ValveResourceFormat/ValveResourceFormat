@@ -4,6 +4,7 @@ namespace ValveResourceFormat.UI.Core;
 internal struct LayoutAxis
 {
     private readonly bool Grows;
+    private readonly bool FitsContent;
     private readonly int LowerLimit;
     private readonly int UpperLimit;
 
@@ -17,6 +18,9 @@ internal struct LayoutAxis
 
     /// <summary>Whether children that are too large are clipped, and don't count for <see cref="SmallestSize"/>.</summary>
     public bool Clips { get; }
+
+    /// <summary>Whether the children don't change <see cref="Size"/>, and shrink before being clipped.</summary>
+    public bool IgnoresContent { get; }
 
     /// <summary>Size of the element. Equals the content size until the container was sized.</summary>
     public int Size { get; set; }
@@ -33,15 +37,17 @@ internal struct LayoutAxis
     /// <summary>Space for the content, negative when the padding alone is too large.</summary>
     public readonly int InnerSize => Size - Padding;
 
-    public LayoutAxis(Sizing sizing, int paddingStart, int paddingEnd, Alignment alignment, bool clips, Scale scale)
+    public LayoutAxis(Sizing sizing, int paddingStart, int paddingEnd, Alignment alignment, bool clips, bool ignoresContent, Scale scale)
     {
         Grows = sizing.Grows;
+        FitsContent = sizing.FitsContent;
         LowerLimit = scale.ToPixels(sizing.Smallest);
         UpperLimit = sizing.Largest is { } largest ? scale.ToPixels(largest) : int.MaxValue;
         PaddingStart = scale.ToPixels(paddingStart);
         Padding = PaddingStart + scale.ToPixels(paddingEnd);
         Alignment = alignment;
-        Clips = clips;
+        Clips = clips || ignoresContent;
+        IgnoresContent = ignoresContent;
     }
 
     /// <summary>Sets the sizes from the content sizes, and adds the padding.</summary>
@@ -50,12 +56,25 @@ internal struct LayoutAxis
     /// <param name="largestSize">Size up to which the content grows. A sum of several unlimited sizes can exceed <see cref="int.MaxValue"/>.</param>
     public void SetContent(int size, int smallestSize, long largestSize)
     {
-        Size = Limit(size + Padding);
+        var wantedSize = IgnoresContent ? 0 : size;
+        Size = Limit(wantedSize + Padding);
 
         // Clipped content doesn't have to fit
         var smallestContent = Clips ? 0 : smallestSize;
         SmallestSize = Limit(smallestContent + Padding);
         LargestSize = Grows ? UpperLimit : Limit(largestSize + Padding);
+
+        if (FitsContent)
+        {
+            LargestSize = Size;
+        }
+    }
+
+    /// <summary>Replaces the size from the content. The element never grows, but still shrinks to <see cref="SmallestSize"/>.</summary>
+    public void SetWanted(int size)
+    {
+        Size = Math.Max(size, SmallestSize);
+        LargestSize = Size;
     }
 
     /// <summary>Sets a size that neither grows nor shrinks.</summary>

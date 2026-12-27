@@ -389,7 +389,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         return dialog.Files;
     }
 
-    public abstract void OpenSystemMenu(PlatformWindow window);
+    public abstract void OpenSystemMenu(PlatformWindow window, Point position);
 
     /// <summary>Makes SDL forget the held keys, whose release a menu of the system has taken.</summary>
     internal static void ReleaseKeys() => SDL_ResetKeyboard();

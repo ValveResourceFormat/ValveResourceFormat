@@ -394,6 +394,104 @@ namespace Tests.Viewer
         }
 
         [Test]
+        [Arguments(78, "20 30 20 True True True")]
+        [Arguments(77, "20 53 0 True True False")]
+        [Arguments(24, "20 0 0 True False False")]
+        [Arguments(5, "20 0 0 True False False")]
+        public async Task NarrowRowHidesChildrenInTheirOrder(int width, string expected)
+        {
+            Enter(new() { Arrangement = Arrangement.Row, Width = Sizing.Fixed(width), Gap = 4 });
+            AddBox(20, 24, smallestWidth: 20);
+            AddBox(60, smallestWidth: 30, style: new() { Width = Sizing.Grow, HideOrder = 2 });
+            AddBox(20, 40, smallestWidth: 20, style: new() { HideOrder = 1 });
+            Layout.Leave();
+            AddBox(1);
+            Layout.Calculate(new Size(500, 100));
+
+            var isShown = Boxes[..3].Select(static box => !box.IsHidden);
+            await Assert.That($"{string.Join(' ', Boxes[..3].Select(static box => box.Place.Width))} {string.Join(' ', isShown)}").IsEqualTo(expected);
+
+            // The hidden box still counts for the height
+            await Assert.That(Boxes[3].Place.Y).IsEqualTo(40);
+        }
+
+        [Test]
+        [Arguments(100, "20 70")]
+        [Arguments(60, "20 30")]
+        [Arguments(30, "0 0")]
+        public async Task LastChildGoesToTheEnd(int width, string expected)
+        {
+            Enter(new() { Arrangement = Arrangement.Row, Width = Sizing.Fixed(width), Gap = 10 });
+            AddBox(20, smallestWidth: 20, style: new() { HideOrder = 1 });
+            AddBox(30, smallestWidth: 30, style: new() { MovesToEndX = true });
+            Layout.Calculate(new Size(500, 100));
+
+            await Assert.That($"{Boxes[0].Place.Width} {Boxes[1].Place.X}").IsEqualTo(expected);
+        }
+
+        [Test]
+        public async Task RowIsAsNarrowAsTheChildrenThatItNeverHides()
+        {
+            Enter(new() { Arrangement = Arrangement.Row });
+            var row = Layout.Add(new() { Arrangement = Arrangement.Row, Gap = 4, Padding = new Edges(3) });
+            Layout.Enter(row);
+            AddBox(50, smallestWidth: 20);
+            AddBox(60, smallestWidth: 60, style: new() { HideOrder = 1 });
+            AddBox(10, smallestWidth: 10);
+            Layout.Calculate(new Size(500, 100));
+
+            await Assert.That(Layout.GetSmallestWidth(row)).IsEqualTo(20 + 4 + 10 + 6);
+        }
+
+        [Test]
+        [Arguments(true, "10 10")]
+        [Arguments(false, "90 90")]
+        public async Task RowThatFitsItsContentDoesNotGrowWithIt(bool fitsContent, string expected)
+        {
+            Enter(new() { Arrangement = Arrangement.Row, Height = new Sizing(Grows: false, FitsContent: fitsContent) });
+            AddBox(10, 10);
+            AddBox(10, 5, style: new() { Height = Sizing.Grow });
+            Layout.Leave();
+            AddBox(10, 10);
+            Layout.Calculate(new Size(100, 100));
+
+            await Assert.That($"{Boxes[2].Place.Y} {Boxes[1].Place.Height}").IsEqualTo(expected);
+        }
+
+        [Test]
+        [Arguments(0, 0, "0 0")]
+        [Arguments(0, 24, "32 32")]
+        public async Task EmptyLabelsTakeNoSpaceUnlessOneHasContent(int first, int second, string expected)
+        {
+            Enter(new() { Arrangement = Arrangement.Form });
+
+            foreach (var width in new[] { first, second })
+            {
+                Enter(new() { Arrangement = Arrangement.Row, Gap = 8 });
+                AddBox(width, 24, style: new() { IsLabel = true });
+                AddBox(10);
+                Layout.Leave();
+            }
+
+            Layout.Calculate(new Size(200, 100));
+
+            await Assert.That($"{Boxes[1].Place.X} {Boxes[3].Place.X}").IsEqualTo(expected);
+            await Assert.That(Boxes[3].Place.Y).IsEqualTo(24);
+        }
+
+        [Test]
+        public async Task PopupIsNeverWiderThanTheWindow()
+        {
+            Enter(new() { Arrangement = Arrangement.Row, Gap = 5 });
+            AddBox(300, smallestWidth: 20);
+            AddBox(40, smallestWidth: 40);
+            Layout.CalculatePopup(new Size(200, 100), new Rectangle(150, 10, 0, 0));
+
+            await Assert.That(GetWidths()).IsEqualTo("155 40");
+            await Assert.That(Boxes[0].Place.X).IsEqualTo(0);
+        }
+
+        [Test]
         [Arguments(1f, 300, 10, 20, 35, 255)]
         [Arguments(1.25f, 375, 13, 25, 44, 318)]
         [Arguments(1.5f, 450, 15, 30, 53, 382)]

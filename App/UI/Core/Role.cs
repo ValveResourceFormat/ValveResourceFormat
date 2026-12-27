@@ -11,6 +11,7 @@ public enum Role
     [JsonStringEnumMemberName("text")]
     Label,
 
+    Icon,
     Button,
 
     [JsonStringEnumMemberName("textbox")]

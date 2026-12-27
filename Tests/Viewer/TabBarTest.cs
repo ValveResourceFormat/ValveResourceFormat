@@ -170,6 +170,98 @@ namespace Tests.Viewer
         }
 
         [Test]
+        public async Task MiddleButtonOnTheCloseButtonClosesTheTab()
+        {
+            OpenTabs(3);
+            Click(GetCloseButton("a"), SDLButton.SDL_BUTTON_MIDDLE);
+
+            await Assert.That(Describe()).IsEqualTo("b [c]");
+        }
+
+        [Test]
+        public async Task CloseButtonIsAControlOfItsTab()
+        {
+            OpenTabs(3);
+            Input.MoveTo(GetCloseButton("a"));
+            TestApp.RunFrame();
+            var button = Find("a Close");
+            var hovered = (button.Look.State, GetBoxes(Theme.Current.HoverAccent).Count);
+            var place = button.Place;
+
+            Post(() => Content.Act(Content.Describe().Single(static entry => entry.Name == "a Close"), ControlAction.Press));
+
+            await Assert.That(hovered).IsEqualTo((ControlState.Hovered, 1));
+            await Assert.That(GetPlace("b").Contains(place)).IsTrue();
+            await Assert.That(Describe()).IsEqualTo("b [c]");
+        }
+
+        [Test]
+        [Arguments(1f)]
+        [Arguments(1.25f)]
+        [Arguments(1.5f)]
+        [Arguments(2f)]
+        public async Task NarrowTabsKeepOnlyTheMostImportantPart(float scale)
+        {
+            OpenTabs(20);
+            TestApp.Window.RequestFrame(new Size((int)(Width * scale), 600), scale);
+            TestApp.RunFrame();
+            var selected = Tabs.Selected!.Title;
+            var place = GetPlace(selected);
+            var button = Find($"{selected} Close").Place;
+
+            await Assert.That(Find("a Close").IsHidden).IsTrue();
+            await Assert.That(Find($"{selected} Close").IsHidden).IsFalse();
+            await Assert.That(place.Contains(button)).IsTrue();
+            await Assert.That(button.Top - place.Top - (place.Bottom - button.Bottom)).IsBetween(-1, 1);
+        }
+
+        [Test]
+        [Arguments(11, true)]
+        [Arguments(15, false)]
+        public async Task PlainTabLosesTheCloseButtonAndThenTheTitle(int count, bool hasTitle)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                TestApp.OpenTab($"Long title {i}");
+            }
+
+            TestApp.RunUntilIconsShow();
+            var place = GetPlace("Long title 0");
+            var letters = Content.DrawList.Rects.ToArray().Count(rect => rect.Texture == TextureKind.Glyph && rect.Place.X >= place.Left && rect.Place.Z <= place.Right && rect.Place.Y >= place.Top && rect.Place.W <= place.Bottom);
+
+            // Icon and close button alone would fit into both
+            await Assert.That(place.Width).IsGreaterThan(24 * 2);
+            await Assert.That(Find("Long title 0 Close").IsHidden).IsTrue();
+
+            // A title has at least a letter in front of "..."
+            await Assert.That(letters > "...".Length).IsEqualTo(hasTitle);
+            await Assert.That(letters == 0).IsEqualTo(!hasTitle);
+        }
+
+        [Test]
+        public async Task TabStaysHighlightedWhileThePointerLeavesThePressedCloseButton()
+        {
+            OpenTabs(3);
+            Input.MoveTo(GetCloseButton("a"));
+            Input.Press();
+            Input.MoveTo(GetMiddle(GetPlace("a")));
+            TestApp.RunFrame();
+            var onTitle = (GetBoxes(Theme.Current.HoverAccent).Count, GetBoxes(Theme.Current.HoveredTabCloseButton).Count);
+
+            Input.MoveTo(GetMiddle(GetPlace("b")));
+            TestApp.RunFrame();
+            var onOther = GetBoxes(Theme.Current.HoverAccent).Count;
+
+            Input.MoveTo(GetMiddle(GetPlace("a")));
+            Input.Release();
+            TestApp.RunFrame();
+
+            await Assert.That(onTitle).IsEqualTo((1, 0));
+            await Assert.That(onOther).IsEqualTo(0);
+            await Assert.That(Describe()).IsEqualTo("a b [c]");
+        }
+
+        [Test]
         public async Task QuickClicksOnOneSpotCloseOneTabEach()
         {
             OpenTabs(10);
@@ -705,7 +797,7 @@ namespace Tests.Viewer
             foreach (var tab in left.Tabs)
             {
                 Post(() => left.Select(tab));
-                places.Add(string.Join(' ', Content.Describe().Where(static entry => entry.Name != "Content").Select(static entry => $"{entry.Name} {entry.Bounds}")));
+                places.Add(string.Join(' ', Content.Describe().Where(static entry => entry.Name != "Content" && !entry.Name.EndsWith(" Close", StringComparison.Ordinal)).Select(static entry => $"{entry.Name} {entry.Bounds}")));
             }
 
             var content = Find("Content");

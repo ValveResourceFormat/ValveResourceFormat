@@ -27,17 +27,18 @@ internal static unsafe class MainWindowProcedure
     // Windows calls a static method, and there is only one main window per process
     private static PlatformWindow? Window;
 
-    /// <summary>Smallest size of the window at 100% scale, frame included.</summary>
-    private static Size MinimumSize;
+    /// <summary>Smallest height of the window at 100% scale, frame included.</summary>
+    private static int SmallestHeight;
 
     /// <summary>Takes over the frame of the main window, starting with the next size change.</summary>
     /// <param name="window">Main window.</param>
     /// <param name="hwnd">Handle of the main window.</param>
-    /// <param name="minimumSize">Smallest size of the window at 100% scale, frame included.</param>
-    public static void Attach(PlatformWindow window, HWND hwnd, Size minimumSize)
+    /// <param name="smallestHeight">Smallest height of the window at 100% scale, frame included.</param>
+    public static void Attach(PlatformWindow window, HWND hwnd, int smallestHeight)
     {
         Window = window;
-        MinimumSize = minimumSize;
+        SmallestHeight = smallestHeight;
+        window.IsFrame = point => HitTest(hwnd, point) != null;
 
         if (!PInvoke.SetWindowSubclass(hwnd, &WndProc, 0, 0))
         {
@@ -124,8 +125,8 @@ internal static unsafe class MainWindowProcedure
         switch (msg)
         {
             case PInvoke.WM_GETMINMAXINFO:
-                var minimum = WindowsPlatform.Scale(MinimumSize, PInvoke.GetDpiForWindow(hwnd));
-                ((MINMAXINFO*)lParam.Value)->ptMinTrackSize = new Point(minimum);
+                var smallest = GetSmallestSize(Window!.SmallestWidth, PInvoke.GetDpiForWindow(hwnd));
+                ((MINMAXINFO*)lParam.Value)->ptMinTrackSize = new Point(smallest);
                 break;
 
             // Request the frame here, because RunLoop gets the SDL event only after a drag.
@@ -160,6 +161,40 @@ internal static unsafe class MainWindowProcedure
 
     /// <summary>Whether a message is about the right one of two Ctrl or Alt keys, which has the extended flag.</summary>
     private static bool IsRightKey(LPARAM lParam) => (lParam.Value >> 16 & PInvoke.KF_EXTENDED) != 0;
+
+    /// <summary>Gets the smallest size of the window in pixels, frame included.</summary>
+    /// <param name="contentWidth">Smallest width of the content at 100% scale.</param>
+    /// <param name="dpi">Scale of the window in DPI.</param>
+    internal static Size GetSmallestSize(float contentWidth, uint dpi)
+    {
+        var scale = dpi / 96f;
+        var frame = PInvoke.GetSystemMetricsForDpi(SYSTEM_METRICS_INDEX.SM_CXFRAME, dpi);
+        var width = (int)MathF.Round(contentWidth * scale) + frame * 2;
+
+        return new Size(width, (int)MathF.Ceiling(SmallestHeight * scale));
+    }
+
+    /// <summary>Updates the mouse and the size of the window after a frame with another title bar.</summary>
+    public static void OnTitleBarChanged(HWND hwnd)
+    {
+        TitleBarMouse.OnWindowChanged(hwnd, Window!);
+
+        // Windows chooses the size of these
+        if (PInvoke.IsIconic(hwnd) || PInvoke.IsZoomed(hwnd))
+        {
+            return;
+        }
+
+        PInvoke.GetWindowRect(hwnd, out var bounds);
+        var smallest = GetSmallestSize(Window!.SmallestWidth, PInvoke.GetDpiForWindow(hwnd));
+
+        // The smallest width of a new scale is known only after the first frame
+        if (bounds.Width < smallest.Width)
+        {
+            PInvoke.SetWindowPos(hwnd, HWND.Null, 0, 0, smallest.Width, bounds.Height,
+                SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+        }
+    }
 
     /// <summary>Shrinks the window bounds to the content, which starts at the top edge.</summary>
     /// <param name="hwnd">Handle of the window, which already has the new state and scale.</param>
@@ -234,78 +269,64 @@ internal static unsafe class MainWindowProcedure
     internal static uint? HitTest(HWND hwnd, Point point)
     {
         PInvoke.GetClientRect(hwnd, out var client);
-        return HitTest(Window!.TitleBar, point, client.Width, PInvoke.IsZoomed(hwnd), PInvoke.GetDpiForWindow(hwnd));
+        return HitTest(Window!.FindInTitleBar(point), point, client.Width, PInvoke.IsZoomed(hwnd), PInvoke.GetDpiForWindow(hwnd));
     }
 
-    /// <summary>Finds the part of the title bar at a point.</summary>
-    /// <param name="titleBar">Title bar of the last presented frame.</param>
+    /// <summary>Converts a part of the title bar to the answer for Windows. The edges that resize the window lie above the parts.</summary>
+    /// <param name="part">Part of the title bar at the point, in the last presented frame.</param>
     /// <param name="point">Point in pixels of the content, negative over the frame.</param>
     /// <param name="width">Width of the content in pixels.</param>
     /// <param name="isMaximized">Whether the window is maximized, without edges to resize. The top row of pixels moves the window then.</param>
     /// <param name="dpi">Scale of the window in DPI.</param>
     /// <returns>Answer to <c>WM_NCHITTEST</c>, or null where the content gets the mouse.</returns>
-    internal static uint? HitTest(TitleBar titleBar, Point point, int width, bool isMaximized, uint dpi)
+    internal static uint? HitTest(TitleBarPart part, Point point, int width, bool isMaximized, uint dpi)
     {
-        var isOnMenuBar = titleBar.MenuBar.Contains(point);
-
-        if (!isOnMenuBar && !titleBar.IsHandledBySystem(point))
+        if (part == TitleBarPart.None)
         {
             return null;
         }
 
-        if (!isMaximized)
+        var frame = PInvoke.GetSystemMetricsForDpi(SYSTEM_METRICS_INDEX.SM_CXFRAME, dpi);
+        var padding = PInvoke.GetSystemMetricsForDpi(SYSTEM_METRICS_INDEX.SM_CXPADDEDBORDER, dpi);
+
+        if (!isMaximized && point.Y <= padding)
         {
-            var frame = PInvoke.GetSystemMetricsForDpi(SYSTEM_METRICS_INDEX.SM_CXFRAME, dpi);
-            var padding = PInvoke.GetSystemMetricsForDpi(SYSTEM_METRICS_INDEX.SM_CXPADDEDBORDER, dpi);
-
-            if (point.Y <= padding)
+            if (point.X <= frame)
             {
-                if (point.X <= frame)
-                {
-                    return PInvoke.HTTOPLEFT;
-                }
-
-                return point.X >= width - frame ? PInvoke.HTTOPRIGHT : PInvoke.HTTOP;
+                return PInvoke.HTTOPLEFT;
             }
 
-            var edge = frame + padding;
-
-            if (point.X <= edge)
-            {
-                return PInvoke.HTLEFT;
-            }
-
-            if (point.X >= width - edge)
-            {
-                return PInvoke.HTRIGHT;
-            }
+            return point.X >= width - frame ? PInvoke.HTTOPRIGHT : PInvoke.HTTOP;
         }
 
-        // Check after the edges, which resize the window over the menu bar too
-        if (isOnMenuBar)
+        // Before the left and right edge, where the last tab or arrow button can be
+        if (part == TitleBarPart.Control)
         {
             return null;
         }
 
-        if (titleBar.Close.Contains(point))
+        var edge = frame + padding;
+
+        if (!isMaximized && point.X <= edge)
         {
-            return PInvoke.HTCLOSE;
+            return PInvoke.HTLEFT;
         }
 
-        if (titleBar.Maximize.Contains(point))
+        if (!isMaximized && point.X >= width - edge)
         {
-            return PInvoke.HTMAXBUTTON;
+            return PInvoke.HTRIGHT;
         }
 
-        if (titleBar.Minimize.Contains(point))
+        return part switch
         {
-            return PInvoke.HTMINBUTTON;
-        }
-
-        return titleBar.AppButton.Contains(point) ? PInvoke.HTOBJECT : PInvoke.HTCAPTION;
+            TitleBarPart.Minimize => PInvoke.HTMINBUTTON,
+            TitleBarPart.Maximize => PInvoke.HTMAXBUTTON,
+            TitleBarPart.Close => PInvoke.HTCLOSE,
+            _ => PInvoke.HTCAPTION,
+        };
     }
 
-    /// <summary>Clicks a button of the system. Works while the UI thread is busy, and does nothing for the button of the app.</summary>
+    /// <summary>Clicks a button of the system. Works while the UI thread is busy.</summary>
     internal static void ClickButton(HWND hwnd, uint button)
     {
         switch (button)
@@ -325,17 +346,8 @@ internal static unsafe class MainWindowProcedure
         }
     }
 
-    /// <summary>Shows the system menu below the logo, and runs the chosen item.</summary>
-    internal static void OpenSystemMenuBelowLogo(HWND hwnd)
-    {
-        var logo = Window!.TitleBar.Logo;
-        var point = new Point(logo.Left, logo.Bottom);
-        PInvoke.ClientToScreen(hwnd, ref point);
-        OpenSystemMenu(hwnd, point);
-    }
-
     /// <summary>Shows the system menu at a point on the screen, and runs the chosen item.</summary>
-    private static void OpenSystemMenu(HWND hwnd, Point point)
+    internal static void OpenSystemMenu(HWND hwnd, Point point)
     {
         var menu = PInvoke.GetSystemMenu(hwnd, false);
         var isMaximized = PInvoke.IsZoomed(hwnd);

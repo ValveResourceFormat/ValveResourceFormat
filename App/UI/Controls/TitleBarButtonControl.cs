@@ -23,32 +23,15 @@ public static class TitleBarButtonControl
         public override bool TakesFocusOnPress => false;
 
         public override PointerShape PointerShape => PointerShape.Arrow;
-
-        public override Measurement Measure(int width)
-        {
-            var buttonWidth = Scale.ToFramePixels(ButtonWidth);
-            return new Measurement(buttonWidth, Scale.ToFramePixels(Theme.TitleBarButtonHeight), SmallestWidth: buttonWidth);
-        }
-
-        /// <summary>Gets a square in the middle of the button. The size is at 100% scale.</summary>
-        protected Rectangle GetMiddle(int size)
-        {
-            var pixels = Scale.ToFramePixels(size);
-            return new Rectangle(Place.X + (Place.Width - pixels) / 2, Place.Y + (Place.Height - pixels) / 2, pixels, pixels);
-        }
     }
 
     private sealed class IconButton : BarButton
     {
-        public Icon? Icon { get; set; }
-
         public override void Draw(Painter painter)
         {
             var theme = Theme.Current;
 
-            painter.TitleBar = painter.TitleBar with { AppButton = Place };
             painter.TitleBarFill(Place, Look.State, theme.ControlBoxHighlight, theme.Contrast);
-            painter.Icon(GetMiddle(IconSize), Icon!);
 
             if (Look.HasFocusRing)
             {
@@ -66,18 +49,26 @@ public static class TitleBarButtonControl
         public override bool TakesFocus => false;
 
         public override bool OnAction(Ui ui, ControlAction action, string? value) => false;
+
+        /// <summary>Gets the place of the mark in the middle of the button.</summary>
+        protected Rectangle GetMarkPlace()
+        {
+            var size = Scale.ToFramePixels(MarkSize);
+            return new Rectangle(Place.X + (Place.Width - size) / 2, Place.Y + (Place.Height - size) / 2, size, size);
+        }
     }
 
     private sealed class MinimizeButton : SystemButton
     {
+        public override TitleBarPart TitleBarPart => TitleBarPart.Minimize;
+
         public override void Draw(Painter painter)
         {
             var theme = Theme.Current;
 
-            painter.TitleBar = painter.TitleBar with { Minimize = Place };
             painter.TitleBarFill(Place, Look.State, theme.ControlBoxHighlight, theme.Contrast);
 
-            var mark = GetMiddle(MarkSize);
+            var mark = GetMarkPlace();
             painter.Box(new Rectangle(mark.X, Place.Y + Place.Height / 2 - (LineWidth + 1) / 2, mark.Width, LineWidth), theme.Contrast);
         }
     }
@@ -86,15 +77,16 @@ public static class TitleBarButtonControl
     {
         public bool IsMaximized { get; set; }
 
+        public override TitleBarPart TitleBarPart => TitleBarPart.Maximize;
+
         public override void Draw(Painter painter)
         {
             var theme = Theme.Current;
 
-            painter.TitleBar = painter.TitleBar with { Maximize = Place };
             painter.TitleBarFill(Place, Look.State, theme.ControlBoxHighlight, theme.Contrast);
 
             // The lines are centered on the edges of the mark
-            var mark = GetMiddle(MarkSize);
+            var mark = GetMarkPlace();
             var outside = (LineWidth + 1) / 2;
             var square = new Rectangle(mark.X - outside, mark.Y - outside, mark.Width + LineWidth, mark.Height + LineWidth);
 
@@ -122,16 +114,17 @@ public static class TitleBarButtonControl
 
     private sealed class CloseButton : SystemButton
     {
+        public override TitleBarPart TitleBarPart => TitleBarPart.Close;
+
         public override void Draw(Painter painter)
         {
             var theme = Theme.Current;
 
-            painter.TitleBar = painter.TitleBar with { Close = Place };
             painter.TitleBarFill(Place, Look.State, theme.ControlBoxHighlightCloseButton, Color.White);
 
             // Black would be hard to see on red
             var color = Look.State == ControlState.Normal ? theme.Contrast : Color.White;
-            painter.Cross(GetMiddle(MarkSize), LineWidth, color);
+            painter.Cross(GetMarkPlace(), LineWidth, color);
         }
     }
 
@@ -143,7 +136,12 @@ public static class TitleBarButtonControl
     public static bool TitleBarButton(this Ui ui, Icon icon, string name, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var button = Add<IconButton>(ui, name, file, line);
-        button.Icon = icon;
+
+        using (ui.Enter(button, file, line))
+        {
+            ItemIcon.Add(ui, icon, IconSize);
+        }
+
         return button.IsClicked;
     }
 
@@ -159,7 +157,14 @@ public static class TitleBarButtonControl
 
     private static T Add<T>(Ui ui, string name, string file, int line) where T : BarButton, new()
     {
-        var button = ui.Add<T>(Role.Button, name, file, line);
+        var button = ui.Add<T>(Role.Button, name, file, line, new LayoutStyle
+        {
+            Width = Sizing.Fixed(ButtonWidth),
+            Height = Sizing.Grow,
+            AlignX = Alignment.Center,
+            AlignY = Alignment.Center,
+        });
+
         button.Scale = ui.Scale;
         return button;
     }

@@ -9,6 +9,7 @@ using ValveResourceFormat.App.Main;
 using ValveResourceFormat.App.Platform;
 using ValveResourceFormat.App.Shell;
 using ValveResourceFormat.UI.Controls;
+using ValveResourceFormat.UI.Drawing;
 
 namespace Tests.Viewer
 {
@@ -372,10 +373,10 @@ namespace Tests.Viewer
         public async Task FrameOfAnOldSizeDoesNotEndTheWait()
         {
             Window.RequestFrame(new Size(900, 600), 1);
-            Window.OnPresented(new Size(765, 464), default);
+            Window.OnPresented(new Size(765, 464), new TitleBar());
             await Assert.That(Window.FramePresented.WaitOne(0)).IsFalse();
 
-            Window.OnPresented(new Size(900, 600), default);
+            Window.OnPresented(new Size(900, 600), new TitleBar());
             await Assert.That(Window.FramePresented.WaitOne(0)).IsTrue();
         }
 

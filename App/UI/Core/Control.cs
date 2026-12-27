@@ -19,7 +19,10 @@ internal class Control : Node
 
     public bool IsEnabled { get; set; }
 
-    /// <summary>Whether <see cref="Ui.Hide"/> hides the control, which is then neither laid out nor painted.</summary>
+    /// <summary>
+    /// Whether <see cref="Ui.Hide"/> or a row that is too narrow hides the control, which is then neither placed nor painted.
+    /// For the row, known only after the layout, see <see cref="LayoutStyle.HideOrder"/>.
+    /// </summary>
     public bool IsHidden { get; set; }
 
     /// <summary>Whether the control is in a popup, and so painted above all controls that are not.</summary>
@@ -61,6 +64,9 @@ internal class Control : Node
     /// <summary>Whether a mouse press moves the focus to the control.</summary>
     public virtual bool TakesFocusOnPress => TakesFocus;
 
+    /// <summary>Whether the control is a part of the interactive one around, such as the close button of a tab.</summary>
+    public virtual bool IsPartOfParent => false;
+
     /// <summary>Whether the control reacts to a press of a mouse button.</summary>
     public virtual bool TakesButton(MouseButton button) => button == MouseButton.Left;
 
@@ -85,6 +91,15 @@ internal class Control : Node
     /// <summary>Place in pixels of the window, from the last painted build.</summary>
     public Rectangle Place { get; private set; }
 
+    /// <summary><see cref="Place"/> without the padding of the <see cref="LayoutStyle"/>.</summary>
+    public Rectangle ContentPlace { get; private set; }
+
+    /// <summary>Part of <see cref="Place"/> that takes the pointer.</summary>
+    public virtual Rectangle PointerPlace => Place;
+
+    /// <summary>Part that the platform finds at the control, for a control in the title bar.</summary>
+    public virtual TitleBarPart TitleBarPart => TitleBarPart.Control;
+
     /// <summary>Clip rectangle in pixels of the window, from the last painted build.</summary>
     public Rectangle Clip { get; private set; }
 
@@ -103,6 +118,9 @@ internal class Control : Node
     /// </summary>
     /// <param name="width">Largest width in pixels, or <see cref="int.MaxValue"/> without a limit.</param>
     public virtual Measurement Measure(int width) => default;
+
+    /// <summary>Width in pixels that replaces the one of the content, or null. The control never grows, but still shrinks when the row is too narrow.</summary>
+    public virtual int? WantedWidth => null;
 
     /// <summary>
     /// Slides the content of a control with <see cref="LayoutStyle.SlidesX"/>.
@@ -149,9 +167,10 @@ internal class Control : Node
     /// <summary>Resets the result of the last input, after the build that returned the result.</summary>
     public virtual void ClearResult() => IsClicked = false;
 
-    public void SetPlace(Rectangle place, Rectangle clip)
+    public void SetPlace(Rectangle place, Rectangle contentPlace, Rectangle clip)
     {
         Place = place;
+        ContentPlace = contentPlace;
         Clip = clip;
     }
 }

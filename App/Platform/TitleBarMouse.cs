@@ -34,7 +34,7 @@ internal static class TitleBarMouse
         if (msg is PInvoke.WM_NCLBUTTONDOWN or PInvoke.WM_NCLBUTTONDBLCLK or PInvoke.WM_NCRBUTTONDOWN or PInvoke.WM_NCMBUTTONDOWN)
         {
             // Read before the UI thread closes the menu
-            var hasMenu = !window.TitleBar.OpenMenu.IsEmpty;
+            var hasMenu = window.IsMenuOpen;
             CloseMenus(window);
 
             if (hasMenu)
@@ -105,7 +105,7 @@ internal static class TitleBarMouse
     /// <summary>Closes the open menu and leaves the menu bar, with a click outside of all controls.</summary>
     public static void CloseMenus(PlatformWindow window)
     {
-        if (window.TitleBar.IsMenuActive)
+        if (window.IsMenuActive)
         {
             window.AddInput(new InputEvent { Kind = InputKind.ButtonPressed, Button = MouseButton.Left, Position = PlatformWindow.Outside });
             window.AddInput(new InputEvent { Kind = InputKind.ButtonReleased, Button = MouseButton.Left, Position = PlatformWindow.Outside });
@@ -158,8 +158,8 @@ internal static class TitleBarMouse
         return PlatformWindow.Outside;
     }
 
-    /// <summary>Whether a hit test result is a button in the title bar. <c>HTOBJECT</c> is the button of the app.</summary>
-    private static bool IsButton(uint? hit) => hit is PInvoke.HTOBJECT or PInvoke.HTMINBUTTON or PInvoke.HTMAXBUTTON or PInvoke.HTCLOSE;
+    /// <summary>Whether a hit test result is a button of the system.</summary>
+    private static bool IsButton(uint? hit) => hit is PInvoke.HTMINBUTTON or PInvoke.HTMAXBUTTON or PInvoke.HTCLOSE;
 
     /// <summary>Converts the screen position of a message for the frame to pixels of the content.</summary>
     private static Point ToContent(HWND hwnd, LPARAM lParam)

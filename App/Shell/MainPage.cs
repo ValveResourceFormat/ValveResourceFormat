@@ -16,8 +16,8 @@ namespace ValveResourceFormat.App.Shell;
 /// <summary>Content of the main window: the title bar with the tab bars, and the selected tabs below.</summary>
 internal sealed class MainPage(Application app, AppWindow window)
 {
-    /// <summary>Smallest size of the window at 100% scale, frame included. Shows all icons of the title bar.</summary>
-    public static readonly Size SmallestWindowSize = new(398, 380);
+    /// <summary>Smallest height of the window at 100% scale, frame included. The title bar decides the smallest width.</summary>
+    public const int SmallestWindowHeight = 380;
 
     /// <summary>Title of the window without tabs.</summary>
     private readonly string EmptyTitle = AppWindow.FormatTitle(null);
@@ -26,16 +26,6 @@ internal sealed class MainPage(Application app, AppWindow window)
     [
         new("Valve Resource Format (*.*_c, *.vpk)", GetExtensions()),
         new("All files (*.*)", "*"),
-    ];
-
-    /// <summary>Icons in the context menu of a tab.</summary>
-    private static readonly Icon[] TabMenuIcons =
-    [
-        AppIcons.Icons["CloseTab"],
-        AppIcons.Icons["CloseOtherTabs"],
-        AppIcons.Icons["CloseAllTabs"],
-        AppIcons.Icons["CloseAllTabsRight"],
-        AppIcons.Icons["CloseAllTabsLeft"],
     ];
 
     private static readonly Shortcut CloseTab = new(Key.W, Ctrl: true);
@@ -53,16 +43,11 @@ internal sealed class MainPage(Application app, AppWindow window)
 
     private void BuildTitleBar(Ui ui)
     {
-        foreach (var icon in TabMenuIcons)
-        {
-            ui.PrepareMenuIcon(icon);
-        }
-
         using (ui.TitleBar())
         {
-            if (ui.TitleBarLogo(AppIcons.Icons["Logo"], "System menu"))
+            if (ui.TitleBarLogo(AppIcons.Icons["Logo"], "System menu") is { } position)
             {
-                app.Platform.OpenSystemMenu(window.PlatformWindow);
+                app.Platform.OpenSystemMenu(window.PlatformWindow, position);
             }
 
             using (ui.Column())

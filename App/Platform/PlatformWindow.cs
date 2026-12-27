@@ -20,6 +20,9 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
     /// <summary>Inputs that the UI thread has not taken yet, oldest first.</summary>
     private readonly List<InputEvent> Inputs = [];
 
+    /// <summary>Title bar of the last presented frame, or without any part before the first one. Guarded by <see cref="StateLock"/>.</summary>
+    private readonly TitleBar TitleBar = new();
+
     public nint Handle { get; } = handle;
 
     public nint Context { get; } = context;
@@ -33,8 +36,14 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
     /// </summary>
     public Func<Task>? CloseRequested { get; set; }
 
-    /// <summary>Callback for when a frame with other places in the title bar was presented, called on the UI thread.</summary>
+    /// <summary>Callback for when a frame with another title bar was presented, called on the UI thread.</summary>
     public Action? TitleBarChanged { get; set; }
+
+    /// <summary>
+    /// Whether the system handles the mouse at a point in pixels of the content, called on the main thread.
+    /// Null for a window without edges that lie over the title bar.
+    /// </summary>
+    public Func<Point, bool>? IsFrame { get; set; }
 
     /// <summary>Event that <see cref="RequestFrame"/> resets until a frame of the current size was presented.</summary>
     public ManualResetEvent FramePresented { get; } = new(true);
@@ -65,17 +74,40 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
         private set;
     } = 1;
 
-    /// <summary>Title bar of the last presented frame, or empty before the first one.</summary>
-    public TitleBar TitleBar
+    /// <inheritdoc cref="TitleBar.IsMenuOpen"/>
+    public bool IsMenuOpen
     {
         get
         {
             lock (StateLock)
             {
-                return field;
+                return TitleBar.IsMenuOpen;
             }
         }
-        private set;
+    }
+
+    /// <inheritdoc cref="TitleBar.IsMenuActive"/>
+    public bool IsMenuActive
+    {
+        get
+        {
+            lock (StateLock)
+            {
+                return TitleBar.IsMenuActive;
+            }
+        }
+    }
+
+    /// <inheritdoc cref="TitleBar.SmallestWidth"/>
+    public float SmallestWidth
+    {
+        get
+        {
+            lock (StateLock)
+            {
+                return TitleBar.SmallestWidth;
+            }
+        }
     }
 
     /// <summary>Time between two refreshes of the display that the window is on.</summary>
@@ -106,6 +138,15 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
 
     /// <summary>Whether the focused control takes text, so that keys can paste. Main thread only.</summary>
     public bool TakesText { get; set; }
+
+    /// <summary>Finds the part of the title bar at a point in pixels of the content, in the last presented frame.</summary>
+    public TitleBarPart FindInTitleBar(Point point)
+    {
+        lock (StateLock)
+        {
+            return TitleBar.Find(point);
+        }
+    }
 
     /// <summary>Sets the size and scale, and requests a new frame.</summary>
     public void RequestFrame(Size newSize, float newScale)
@@ -156,8 +197,7 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
 
         lock (StateLock)
         {
-            hasChanged = presentedTitleBar != TitleBar;
-            TitleBar = presentedTitleBar;
+            hasChanged = TitleBar.CopyFrom(presentedTitleBar);
 
             if (presentedSize == Size)
             {

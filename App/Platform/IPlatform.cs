@@ -81,8 +81,10 @@ internal interface IPlatform
     /// <returns>Task that ends with the full paths, or without any after a cancel. Fails when no dialog can show.</returns>
     Task<IReadOnlyList<string>> OpenFiles(PlatformWindow window, IReadOnlyList<FileType> types, string folder);
 
-    /// <summary>Opens the system menu of the window below the logo in the title bar.</summary>
-    void OpenSystemMenu(PlatformWindow window);
+    /// <summary>Opens the system menu of the window.</summary>
+    /// <param name="window">Window that the menu acts on.</param>
+    /// <param name="position">Upper left corner of the menu in pixels of the window.</param>
+    void OpenSystemMenu(PlatformWindow window, Point position);
 
     /// <summary>Opens an address in the default browser. Blocks the calling thread until the system has handled the request.</summary>
     /// <exception cref="System.ComponentModel.Win32Exception">The system can't open the address, such as without a browser.</exception>

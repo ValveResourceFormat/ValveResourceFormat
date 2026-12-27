@@ -58,7 +58,9 @@ namespace Tests.Viewer
             using (var window = new HiddenWindow(new Rectangle(-700, -500, 1280, 800), isMaximized: false))
             {
                 var content = window.Content;
-                window.Window.OnPresented(content.Size, new TitleBar { Height = 70, Close = new Rectangle(content.Width - 45, 0, 45, 35) });
+                var titleBar = new TitleBar { Height = 70 };
+                titleBar.Add(new Rectangle(content.Width - 45, 0, 45, 35), TitleBarPart.Close);
+                window.Window.OnPresented(content.Size, titleBar);
 
                 bar = window.HitTest(new Point(content.Left + 100, content.Top + 20));
                 close = window.HitTest(new Point(content.Right - 20, content.Top + 20));
@@ -75,12 +77,10 @@ namespace Tests.Viewer
 
             using (var window = new HiddenWindow(Bounds, isMaximized: false))
             {
-                window.Window.OnPresented(window.Content.Size, new TitleBar
-                {
-                    Height = 70,
-                    AppButton = new Rectangle(1092, 0, 45, 35),
-                    Close = new Rectangle(1227, 0, 45, 35),
-                });
+                var titleBar = new TitleBar { Height = 70 };
+                titleBar.Add(new Rectangle(1092, 0, 45, 35), TitleBarPart.Minimize);
+                titleBar.Add(new Rectangle(1227, 0, 45, 35), TitleBarPart.Close);
+                window.Window.OnPresented(window.Content.Size, titleBar);
 
                 var close = new Point(1250, 20);
                 var other = new Point(1110, 20);
@@ -112,7 +112,7 @@ namespace Tests.Viewer
                 scale = platformWindow.Scale;
 
                 platformWindow.RequestFrame(platformWindow.Size, scale * 2);
-                platformWindow.OnPresented(platformWindow.Size, default);
+                platformWindow.OnPresented(platformWindow.Size, new TitleBar());
                 window.UpdateFrame();
 
                 restoredScale = platformWindow.Scale;
@@ -121,6 +121,24 @@ namespace Tests.Viewer
 
             await Assert.That(restoredScale).IsEqualTo(scale);
             await Assert.That(isWaiting).IsTrue();
+        }
+
+        [Test]
+        public async Task WindowGrowsWithTheSmallestWidthOfTheTitleBar()
+        {
+            Rectangle wide;
+            Rectangle grown;
+
+            using (var window = new HiddenWindow(new Rectangle(100, 60, 508, 400), isMaximized: false))
+            {
+                window.PresentTitleBar(490);
+                wide = window.Content;
+                window.PresentTitleBar(520);
+                grown = window.Content;
+            }
+
+            await Assert.That(wide).IsEqualTo(new Rectangle(104, 60, 500, 396));
+            await Assert.That(grown).IsEqualTo(wide with { Width = 520 });
         }
 
         [Test]

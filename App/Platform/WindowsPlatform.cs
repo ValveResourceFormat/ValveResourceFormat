@@ -62,17 +62,17 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
     /// <summary>Creates the hidden main window, centered on the monitor with the pointer.</summary>
     /// <param name="title">Title of the window and the taskbar button.</param>
     /// <param name="size">Initial size of the window at 100% scale, frame included.</param>
-    /// <param name="minimumSize">Smallest size of the window at 100% scale, frame included.</param>
+    /// <param name="smallestHeight">Smallest height of the window at 100% scale, frame included. The smallest width is that of the title bar.</param>
     /// <param name="isAutomated">Whether an agent drives the app. The window then fills the primary monitor behind all others, without the focus and with a colored border.</param>
-    public PlatformWindow CreateMainWindow(string title, Size size, Size minimumSize, bool isAutomated)
+    public PlatformWindow CreateMainWindow(string title, Size size, int smallestHeight, bool isAutomated)
     {
         var window = CreateHiddenWindow(title);
         var hwnd = (HWND)GetSystemHandle(window);
 
-        MainWindowProcedure.Attach(window, hwnd, minimumSize);
+        MainWindowProcedure.Attach(window, hwnd, smallestHeight);
 
         // The first frame of a new size can come after WaitForFrame has given up
-        window.TitleBarChanged = () => Queue.Post(_ => TitleBarMouse.OnWindowChanged(hwnd, window), null);
+        window.TitleBarChanged = () => Queue.Post(_ => MainWindowProcedure.OnTitleBarChanged(hwnd), null);
 
         SetFrameTheme(hwnd);
 
@@ -143,8 +143,8 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
         return info;
     }
 
-    /// <summary>Converts the size of a window from 100% scale to pixels. Rounds up, or the smallest window could cut off its last button.</summary>
-    internal static Size Scale(Size size, uint dpi)
+    /// <summary>Converts the size of a window from 100% scale to pixels, rounded up.</summary>
+    private static Size Scale(Size size, uint dpi)
     {
         var scaled = new SizeF(size.Width * dpi / 96f, size.Height * dpi / 96f);
         return Size.Ceiling(scaled);
@@ -162,7 +162,15 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
         GC.KeepAlive(handle);
     }
 
-    public override void OpenSystemMenu(PlatformWindow window) => Queue.Post(_ => MainWindowProcedure.OpenSystemMenuBelowLogo((HWND)GetSystemHandle(window)), null);
+    public override void OpenSystemMenu(PlatformWindow window, Point position)
+    {
+        Queue.Post(_ =>
+        {
+            var hwnd = (HWND)GetSystemHandle(window);
+            PInvoke.ClientToScreen(hwnd, ref position);
+            MainWindowProcedure.OpenSystemMenu(hwnd, position);
+        }, null);
+    }
 
     protected override bool HasSystemClipboardText => PInvoke.IsClipboardFormatAvailable((uint)CLIPBOARD_FORMAT.CF_UNICODETEXT);
 

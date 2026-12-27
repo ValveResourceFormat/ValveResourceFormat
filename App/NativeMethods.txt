@@ -25,6 +25,7 @@ GetModuleHandle
 GetMonitorInfo
 GetSystemMenu
 GetSystemMetricsForDpi
+GetWindowRect
 GlobalAlloc
 GlobalFree
 GlobalLock
@@ -34,7 +35,6 @@ HTCLOSE
 HTLEFT
 HTMAXBUTTON
 HTMINBUTTON
-HTOBJECT
 HTRIGHT
 HTTOP
 HTTOPLEFT

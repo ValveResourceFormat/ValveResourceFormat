@@ -31,9 +31,6 @@ public static class TextFieldControl
         /// <summary><see cref="ShownText"/> of the last painted build, or null before the first one.</summary>
         private ShapedText? Shaped;
 
-        /// <summary>Place of the text in the last painted build, in pixels of the window.</summary>
-        private Rectangle Content;
-
         /// <summary>Pixels of the text that are scrolled out at the left.</summary>
         private int Scroll;
 
@@ -417,10 +414,10 @@ public static class TextFieldControl
             if (!IsBeside(position))
             {
                 // In the padding, the closest pixel of the text counts. The last pixels are left for the caret.
-                x = Math.Max(Math.Min(x, Content.Right - Caret.Width - 1), Content.Left);
+                x = Math.Max(Math.Min(x, ContentPlace.Right - Caret.Width - 1), ContentPlace.Left);
             }
 
-            var middleOfPixel = (x + 0.5f - Content.X + Scroll) / FontSize;
+            var middleOfPixel = (x + 0.5f - ContentPlace.X + Scroll) / FontSize;
             var index = byWord ? Shaped!.GetIndexAt(middleOfPixel) : Shaped!.GetClosestIndex(middleOfPixel);
 
             // An input of the same frame may have changed the text
@@ -459,18 +456,18 @@ public static class TextFieldControl
             var theme = Theme.Current;
             var color = Look.State == ControlState.Disabled ? theme.ContrastSoft : theme.Contrast;
 
-            Content = painter.Frame(Place, theme.AppSoft, Look);
-            painter.ClipTo(Content);
+            painter.Frame(Place, theme.AppSoft, Look);
+            painter.ClipTo(ContentPlace);
 
             Shaped = painter.Shape(ShownText, Shaped);
 
             var composedCaret = Composition.Length > 0 ? ComposedRange.Start.Value : 0;
             var caretLeft = GetLeft(Editor.Caret + composedCaret);
             var caretWidth = painter.LineWidth;
-            Scroll = GetScroll(caretLeft, Content.Width - caretWidth);
+            Scroll = GetScroll(caretLeft, ContentPlace.Width - caretWidth);
 
-            var origin = Content.Location - new Size(Scroll, 0);
-            Caret = new Rectangle(origin.X + caretLeft, Content.Y, caretWidth, Content.Height);
+            var origin = ContentPlace.Location - new Size(Scroll, 0);
+            Caret = new Rectangle(origin.X + caretLeft, ContentPlace.Y, caretWidth, ContentPlace.Height);
 
             if (Look.HasSelection)
             {
@@ -521,7 +518,7 @@ public static class TextFieldControl
 
         /// <summary>Gets the place of a range of the shown text in the window.</summary>
         private Rectangle GetPlace(Point origin, int start, int end)
-            => Rectangle.FromLTRB(origin.X + GetLeft(start), Content.Top, origin.X + GetLeft(end), Content.Bottom);
+            => Rectangle.FromLTRB(origin.X + GetLeft(start), ContentPlace.Top, origin.X + GetLeft(end), ContentPlace.Bottom);
 
         /// <summary>Scrolls as little as possible to show the caret. Without the focus, the field shows the start of the text.</summary>
         /// <param name="caretLeft">Distance in pixels from the start of the text to the caret.</param>

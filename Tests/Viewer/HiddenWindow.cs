@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using ValveResourceFormat.App.Platform;
+using ValveResourceFormat.UI.Drawing;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.Input.KeyboardAndMouse;
@@ -56,7 +57,7 @@ namespace Tests.Viewer
             }
 
             Window = window ?? new PlatformWindow(1, 1);
-            MainWindowProcedure.Attach(Window, Handle, Size.Empty);
+            MainWindowProcedure.Attach(Window, Handle, smallestHeight: 0);
             UpdateFrame();
         }
 
@@ -64,6 +65,13 @@ namespace Tests.Viewer
         public void UpdateFrame() => PInvoke.SetWindowPos(Handle, HWND.Null, 0, 0, 0, 0,
             SET_WINDOW_POS_FLAGS.SWP_FRAMECHANGED | SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE
             | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+
+        /// <summary>Presents a title bar with a smallest width, as the UI thread does.</summary>
+        public void PresentTitleBar(int smallestWidth)
+        {
+            Window.OnPresented(Window.Size, new TitleBar { SmallestWidth = smallestWidth });
+            MainWindowProcedure.OnTitleBarChanged(Handle);
+        }
 
         /// <summary>Sends <c>WM_NCHITTEST</c> for a point on the screen.</summary>
         public nint HitTest(Point point) => PInvoke.SendMessage(Handle, PInvoke.WM_NCHITTEST, 0, Pack(point));

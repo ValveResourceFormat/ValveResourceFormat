@@ -23,7 +23,7 @@ public sealed class ControlEntry
 
     public bool IsEnabled { get; }
 
-    /// <summary>Whether <see cref="Ui.Hide"/> hides the control.</summary>
+    /// <summary>Whether the control is hidden, by <see cref="Ui.Hide"/> or by a row that is too narrow.</summary>
     public bool IsHidden { get; }
 
     /// <summary>Whether the control is behind an open popup, which keeps the user from it.</summary>
@@ -40,7 +40,7 @@ public sealed class ControlEntry
     /// <inheritdoc cref="Control.Total"/>
     public int Total { get; }
 
-    /// <summary>Place in pixels of the window. Outdated for a hidden control.</summary>
+    /// <summary>Place in pixels of the window. Empty or outdated for a hidden control.</summary>
     public Rectangle Bounds { get; }
 
 #if DEBUG

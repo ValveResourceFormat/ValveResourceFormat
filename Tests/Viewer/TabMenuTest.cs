@@ -335,7 +335,7 @@ namespace Tests.Viewer
             var icons = Content.DrawList.Rects.ToArray().Where(static rect => rect.Texture == TextureKind.ColorGlyph).ToArray();
 
             await Assert.That(string.Join(", ", items.Select(static item => item.Shortcut ?? "-"))).IsEqualTo("Ctrl+W, -, Ctrl+Q, Ctrl+E, -");
-            await Assert.That(items.All(static item => item.Bounds.Height == 30)).IsTrue();
+            await Assert.That(items.All(static item => item.Bounds.Height == Theme.IconSize + Theme.SmallSpacing * 2)).IsTrue();
             await Assert.That(items.All(item => icons.Count(icon => item.Bounds.Contains((int)icon.Place.X, (int)icon.Place.Y)) == 1)).IsTrue();
         }
 
@@ -374,6 +374,9 @@ namespace Tests.Viewer
             await Assert.That(hovered).IsTrue();
             await Assert.That(isOpen).IsTrue();
             await Assert.That(HasCircle()).IsFalse();
+
+            // The button leaves this click to the tab
+            await Assert.That(OpenItems).Contains("Close all tabs to left");
 
             bool HasCircle() => Content.DrawList.Rects.ToArray().Any(static rect => rect.Place.Z - rect.Place.X == 18 && rect.Radii == new Vector4(9));
         }

@@ -138,7 +138,7 @@ namespace Tests.Viewer
             return ChooseFiles();
         }
 
-        public void OpenSystemMenu(PlatformWindow window) => Calls.Enqueue(nameof(OpenSystemMenu));
+        public void OpenSystemMenu(PlatformWindow window, Point position) => Calls.Enqueue($"{nameof(OpenSystemMenu)} {position.X},{position.Y}");
 
         public int ShowErrorBox(string title, string text, params ReadOnlySpan<string> buttons)
         {

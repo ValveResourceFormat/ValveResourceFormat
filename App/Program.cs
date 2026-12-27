@@ -56,7 +56,7 @@ internal static class Program
             FailWithoutOpenGL(platform, error);
         }
 
-        var platformWindow = platform.CreateMainWindow(AppWindow.FormatTitle(null), new Size(765, 464), MainPage.SmallestWindowSize, Automation.IsEnabled);
+        var platformWindow = platform.CreateMainWindow(AppWindow.FormatTitle(null), new Size(765, 464), MainPage.SmallestWindowHeight, Automation.IsEnabled);
 
         var app = new Application(platform, ViewerFactory.CreateAndLoadAsync);
         var window = new AppWindow(app, platformWindow);

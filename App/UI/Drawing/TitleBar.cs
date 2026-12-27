@@ -1,45 +1,79 @@
 using System.Drawing;
+using System.Runtime.InteropServices;
 
 namespace ValveResourceFormat.UI.Drawing;
 
-/// <summary>Places in the title bar, in pixels of the window. All free space moves the window.</summary>
-public readonly record struct TitleBar
+/// <summary>Title bar in the last layout of a window, for the platform. Not safe for several threads.</summary>
+public sealed class TitleBar
 {
-    /// <summary>Height from the top of the window, tab bar included, or 0 without a title bar.</summary>
-    public int Height { get; init; }
+    /// <summary>Controls and open menu in build order, in pixels of the window. The last one at a point counts.</summary>
+    private readonly List<(Rectangle Place, TitleBarPart Part)> Controls = [];
 
-    /// <summary>Logo, which takes the mouse like the content of the window.</summary>
-    public Rectangle Logo { get; init; }
+    /// <summary>Height in pixels from the top of the window, tab bar included, or 0 without a title bar.</summary>
+    public int Height { get; set; }
 
-    /// <summary>Items of the menu bar, which take the mouse like the content of the window.</summary>
-    public Rectangle MenuBar { get; init; }
+    /// <summary>Smallest width of the content at 100% scale that shows the whole title bar.</summary>
+    public float SmallestWidth { get; set; }
 
-    /// <summary>All tabs with the buttons that scroll them, which take the mouse like the content of the window. Spans both tab bars of two panes.</summary>
-    public Rectangle Tabs { get; init; }
-
-    /// <summary>Open menu, which takes the mouse where it covers the title bar, or empty without one.</summary>
-    public Rectangle OpenMenu { get; init; }
-
-    /// <summary>Whether the menu bar has the focus, without an open menu.</summary>
-    public bool IsMenuBarFocused { get; init; }
+    /// <summary>Whether a menu is open, anywhere in the window.</summary>
+    public bool IsMenuOpen { get; set; }
 
     /// <summary>Whether a menu is open or the menu bar has the focus.</summary>
-    public bool IsMenuActive => IsMenuBarFocused || !OpenMenu.IsEmpty;
+    public bool IsMenuActive { get; set; }
 
-    /// <summary>Button of the app, beside the three buttons of the system.</summary>
-    public Rectangle AppButton { get; init; }
+    public void ClearControls() => Controls.Clear();
 
-    public Rectangle Minimize { get; init; }
-
-    /// <summary>Maximize or restore button.</summary>
-    public Rectangle Maximize { get; init; }
-
-    public Rectangle Close { get; init; }
-
-    /// <summary>Whether the system handles the mouse at a point, because no control of the app is there.</summary>
-    public bool IsHandledBySystem(Point point)
+    /// <summary>Adds a control above all others, unless the control is below the title bar or clipped out of view.</summary>
+    /// <param name="place">Visible part of the control in pixels of the window.</param>
+    /// <param name="part">Part that <see cref="Find"/> returns there.</param>
+    public void Add(Rectangle place, TitleBarPart part)
     {
-        var isOnContent = Logo.Contains(point) || MenuBar.Contains(point) || Tabs.Contains(point) || OpenMenu.Contains(point);
-        return point.Y < Height && !isOnContent;
+        var isVisible = place.Width > 0 && place.Height > 0;
+
+        if (isVisible && place.Top < Height)
+        {
+            Controls.Add((place, part));
+        }
+    }
+
+    /// <summary>Finds the part at a point in pixels of the window.</summary>
+    public TitleBarPart Find(Point point)
+    {
+        if (point.Y >= Height)
+        {
+            return TitleBarPart.None;
+        }
+
+        for (var i = Controls.Count - 1; i >= 0; i--)
+        {
+            if (Controls[i].Place.Contains(point))
+            {
+                return Controls[i].Part;
+            }
+        }
+
+        return TitleBarPart.Free;
+    }
+
+    /// <summary>Copies all values without allocating, once the list is large enough.</summary>
+    /// <returns>Whether any value has changed.</returns>
+    public bool CopyFrom(TitleBar other)
+    {
+        var controls = CollectionsMarshal.AsSpan(other.Controls);
+        var hasSameSize = Height == other.Height && SmallestWidth == other.SmallestWidth;
+        var hasSameMenu = IsMenuOpen == other.IsMenuOpen && IsMenuActive == other.IsMenuActive;
+
+        if (hasSameSize && hasSameMenu && controls.SequenceEqual(CollectionsMarshal.AsSpan(Controls)))
+        {
+            return false;
+        }
+
+        Height = other.Height;
+        SmallestWidth = other.SmallestWidth;
+        IsMenuOpen = other.IsMenuOpen;
+        IsMenuActive = other.IsMenuActive;
+        Controls.Clear();
+        Controls.AddRange(controls);
+        return true;
     }
 }

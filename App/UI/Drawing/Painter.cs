@@ -16,13 +16,6 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     /// <summary>Whether an icon of the current build is still rasterized in the background.</summary>
     public bool LacksIcons { get; private set; }
 
-    /// <inheritdoc cref="DrawList.TitleBar"/>
-    public TitleBar TitleBar
-    {
-        get => drawList.TitleBar;
-        set => drawList.TitleBar = value;
-    }
-
     /// <summary>Width of a thin line in pixels, which is 1 at 100% scale.</summary>
     public int LineWidth => Scale.ToPixels(1);
 
@@ -46,12 +39,12 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
         FocusOutlines.Clear();
     }
 
-    /// <summary>Draws a control, unless the control is fully clipped.</summary>
+    /// <summary>Draws a control, unless the control is hidden or fully clipped.</summary>
     public void Draw(Control control)
     {
         Clip = control.Clip;
 
-        if (!IsVisible(control.Place))
+        if (control.IsHidden || !IsVisible(control.Place))
         {
             return;
         }
@@ -164,8 +157,7 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     /// <param name="place">Place of the control in the window.</param>
     /// <param name="fill">Color inside the line.</param>
     /// <param name="look">Look that decides the color of the line, and whether the frame has the focus outline.</param>
-    /// <returns>Place of the content, inside <see cref="Theme.FramePadding"/>.</returns>
-    public Rectangle Frame(Rectangle place, Color fill, ControlLook look)
+    public void Frame(Rectangle place, Color fill, ControlLook look)
     {
         var theme = Theme.Current;
 
@@ -185,19 +177,11 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
         {
             AddFocusOutline(place);
         }
-
-        var padding = Theme.FramePadding;
-        var left = place.Left + Scale.ToPixels(padding.Left);
-        var top = place.Top + Scale.ToPixels(padding.Top);
-        var right = place.Right - Scale.ToPixels(padding.Right);
-        var bottom = place.Bottom - Scale.ToPixels(padding.Bottom);
-
-        return Rectangle.FromLTRB(left, top, right, bottom);
     }
 
     /// <summary>Draws the frame of a button, with the fill for the state.</summary>
     /// <inheritdoc cref="Frame"/>
-    public Rectangle ButtonFrame(Rectangle place, ControlLook look)
+    public void ButtonFrame(Rectangle place, ControlLook look)
     {
         var theme = Theme.Current;
 
@@ -209,7 +193,7 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
             _ => theme.Border,
         };
 
-        return Frame(place, fill, look);
+        Frame(place, fill, look);
     }
 
     /// <summary>Fills a button or menu in the title bar while hovered or pressed.</summary>
@@ -325,19 +309,10 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
         Text(new Rectangle(left, top, width, height), text, fontSize, color);
     }
 
-    /// <summary>Whether a line fits into a width in pixels, or at least one letter in front of "...".</summary>
-    public bool ShowsLetter(ShapedText text, int fontSize, int width)
-    {
-        var line = text.GetLine(0, fontSize, int.MaxValue);
-        return line.Width <= width || text.GetFittingEnd(line, fontSize, width - GetDotsWidth(fontSize)) > line.FirstGlyph;
-    }
-
-    private int GetDotsWidth(int fontSize) => fonts.Shape("...").GetLine(0, fontSize, int.MaxValue).Width;
-
     /// <summary>Gets the width of a line in pixels after <see cref="DrawCutLine"/> has cut the line to a width.</summary>
     private int GetCutWidth(ShapedText text, TextLine line, int fontSize, int width)
     {
-        var dotsWidth = GetDotsWidth(fontSize);
+        var dotsWidth = fonts.Shape("...").GetLine(0, fontSize, int.MaxValue).Width;
         var end = text.GetFittingEnd(line, fontSize, width - dotsWidth);
 
         return Math.Min(text.GetWidth(line, end, fontSize) + dotsWidth, width);
@@ -390,9 +365,10 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     /// <summary>Draws an icon at the upper left corner of a square place. The place stays empty until the icon is rasterized.</summary>
     /// <param name="place">Place of the icon in the window.</param>
     /// <param name="icon">Icon to draw.</param>
-    public void Icon(Rectangle place, Icon icon)
+    /// <param name="isUrgent">Whether to rasterize a new icon at once and not in the background.</param>
+    public void Icon(Rectangle place, Icon icon, bool isUrgent = false)
     {
-        var glyph = fonts.GetIcon(icon, place.Width);
+        var glyph = fonts.GetIcon(icon, place.Width, isUrgent);
         LacksIcons |= glyph.Image == null;
         DrawImage(glyph, place.Location, Color.White);
     }

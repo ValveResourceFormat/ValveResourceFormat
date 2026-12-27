@@ -27,7 +27,7 @@ internal static class SdlInput
         }
 
         // SDL reports a position on the title bar when the window is activated, also on the edge over a button
-        if (!window.IsPointerOnTitleBar && IsOnTitleBar(e, input, window.TitleBar))
+        if (!window.IsPointerOnTitleBar && IsOnTitleBar(e, input, window))
         {
             input = input with { Position = PlatformWindow.Outside };
         }
@@ -44,7 +44,7 @@ internal static class SdlInput
     }
 
     /// <summary>Whether a mouse event is on a part of the title bar that the system handles. A drag from the content goes on there.</summary>
-    private static bool IsOnTitleBar(in SDL_Event e, in InputEvent input, TitleBar titleBar)
+    private static bool IsOnTitleBar(in SDL_Event e, in InputEvent input, PlatformWindow window)
     {
         if (input.Kind is not (InputKind.PointerMoved or InputKind.ButtonPressed or InputKind.ButtonReleased))
         {
@@ -52,7 +52,13 @@ internal static class SdlInput
         }
 
         var isDrag = input.Kind == InputKind.PointerMoved && e.motion.state != 0;
-        return !isDrag && titleBar.IsHandledBySystem(input.Position);
+
+        if (isDrag)
+        {
+            return false;
+        }
+
+        return window.IsFrame?.Invoke(input.Position) ?? window.FindInTitleBar(input.Position) is not (TitleBarPart.None or TitleBarPart.Control);
     }
 
     private static bool IsPaste(in InputEvent input) => input is

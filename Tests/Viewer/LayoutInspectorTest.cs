@@ -191,6 +191,26 @@ namespace Tests.Viewer
         }
 
         [Test]
+        public async Task HiddenPartsOfANarrowRowAreNoBoxes()
+        {
+            Show(static ui =>
+            {
+                using (ui.OpenContainer(new LayoutStyle { Padding = new Edges(20) }, "Page.cs", 1))
+                using (ui.OpenContainer(new LayoutStyle { Arrangement = Arrangement.Row, Width = Sizing.Fixed(60) }, "Page.cs", 2))
+                {
+                    AddBox(ui, "Shown", 40, 20);
+                    ui.Add<TestBox>(Role.Viewport, "Hidden", "Page.cs", 3, new LayoutStyle { HideOrder = 1 }).SetSize(40, 20);
+                }
+            });
+
+            var row = Content.InspectLayout(new Point(65, 25))!;
+
+            await Assert.That(row.Box.Kind).IsEqualTo("row");
+            await Assert.That(row.Children.Single().Name).IsEqualTo("Shown");
+            await Assert.That(row.Children.Single().ReachesOutOfParent).IsFalse();
+        }
+
+        [Test]
         public async Task LiesAboveAnOpenMenu()
         {
             var icon = AppIcons.Icons["Open"];

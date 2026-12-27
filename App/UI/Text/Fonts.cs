@@ -89,10 +89,11 @@ public sealed class Fonts
     /// <inheritdoc cref="GlyphCache.Get"/>
     internal Glyph GetGlyph(GlyphKey key, bool isUrgent) => Glyphs.Get(key, isUrgent);
 
-    /// <summary>Gets the image of an icon for the current theme, and rasterizes a new one in the background.</summary>
+    /// <summary>Gets the image of an icon for the current theme.</summary>
     /// <param name="icon">Icon to get.</param>
     /// <param name="size">Width and height in pixels.</param>
-    internal Glyph GetIcon(Icon icon, int size) => GetGlyph(new GlyphKey(icon.Picture, Id: 0, size, Step: 0), isUrgent: false);
+    /// <param name="isUrgent">Whether to rasterize a new image at once and not in the background.</param>
+    internal Glyph GetIcon(Icon icon, int size, bool isUrgent) => GetGlyph(new GlyphKey(icon.Picture, Id: 0, size, Step: 0), isUrgent);
 
     /// <summary>Removes the texts that no window shows any more.</summary>
     private void RemoveOldTexts()

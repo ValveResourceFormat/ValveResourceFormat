@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Drawing;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -24,7 +25,7 @@ namespace Tests.Viewer
 
             public override InputSettings InputSettings => default;
 
-            public override void OpenSystemMenu(PlatformWindow window) => throw new NotSupportedException();
+            public override void OpenSystemMenu(PlatformWindow window, Point position) => throw new NotSupportedException();
 
             protected override bool HasSystemClipboardText => SystemText != null || HasForeignText;
 

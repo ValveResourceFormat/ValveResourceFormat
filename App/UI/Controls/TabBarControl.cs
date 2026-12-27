@@ -2,7 +2,6 @@ using System.Drawing;
 using System.Runtime.CompilerServices;
 using ValveResourceFormat.UI.Core;
 using ValveResourceFormat.UI.Drawing;
-using ValveResourceFormat.UI.Text;
 
 namespace ValveResourceFormat.UI.Controls;
 
@@ -10,21 +9,23 @@ namespace ValveResourceFormat.UI.Controls;
 public static class TabBarControl
 {
     // Sizes in pixels at 100% scale
-    private const int TabHeight = 32;
     private const int LargestTabWidth = 200;
-    private const int SmallestTabWidth = 32;
+
+    /// <summary>Space between two tabs, an odd number for the thin separator in the middle.</summary>
     private const int Gap = 3;
-    private const int SpaceAtTheEnds = 2;
-    private const int CornerRadius = 8;
-    private const int IconSize = 24;
-    private const int IconSpace = 4;
-    private const int TitleSpace = 6;
-    private const int CloseButtonSize = 18;
-    private const int CloseMarkSize = 8;
-    private const int CloseButtonSpace = 7;
+
     private const int ArrowSize = 21;
-    private const int ArrowSpace = 2;
     private const int ArrowMarkSize = 8;
+
+    /// <summary>Layout of a tab, whose height comes from the icon and the title.</summary>
+    private static readonly LayoutStyle TabStyle = new()
+    {
+        Arrangement = Arrangement.Row,
+        Height = Sizing.Grow,
+        Padding = new Edges(Theme.SmallSpacing),
+        Gap = Theme.SmallSpacing,
+        AlignY = Alignment.Center,
+    };
 
     /// <summary>Tab that the context menu was opened for, with the position at that time.</summary>
     private sealed record MenuTarget(ITabItem Tab, int Position, int Total);
@@ -59,6 +60,9 @@ public static class TabBarControl
         /// <summary>Distance in pixels that the tabs are scrolled to the left.</summary>
         private int Offset;
 
+        /// <summary>Distance in pixels between two tabs that don't fit all, and so have the smallest width.</summary>
+        private int ScrollStep;
+
         /// <summary>Width in pixels that shows tabs, without the arrow buttons.</summary>
         private int VisibleWidth;
 
@@ -80,10 +84,25 @@ public static class TabBarControl
                 if (Offset == 0)
                 {
                     // Space for the lower left corner of the first tab
-                    left += Scale.ToPixels(SpaceAtTheEnds) - Scale.ToPixels(CornerRadius);
+                    left += Scale.ToPixels(Theme.ThinSpacing) - Scale.ToPixels(Theme.LargeRadius);
                 }
 
                 return Rectangle.Intersect(Clip, Rectangle.FromLTRB(left, Place.Top, Place.X + VisibleWidth, Place.Bottom));
+            }
+        }
+
+        /// <summary>Tabs with the space between them, and the arrow buttons. The free part behind is left to the title bar.</summary>
+        public override Rectangle PointerPlace
+        {
+            get
+            {
+                if (HasArrows)
+                {
+                    return Place;
+                }
+
+                var right = Tabs.Count == 0 ? Place.X : Tabs[^1].Place.Right;
+                return Place with { Width = right - Place.X };
             }
         }
 
@@ -113,10 +132,12 @@ public static class TabBarControl
         /// <summary>Scrolls to the selected tab after a change of the selection or the visible width. Tabs that don't fit all have the smallest width.</summary>
         public override ContentSlide Slide(int contentWidth)
         {
-            var arrowsWidth = Scale.ToPixels(ArrowSize) * 2 + Scale.ToPixels(ArrowSpace) * 3;
+            var arrowsWidth = Scale.ToPixels(ArrowSize) * 2 + Scale.ToPixels(Theme.ThinSpacing) * 3;
 
             // Space right of a scrolled tab for the lower corner that curves outwards
-            var cornerWidth = Scale.ToPixels(CornerRadius);
+            var cornerWidth = Scale.ToPixels(Theme.LargeRadius);
+            var spaceAtTheEnds = Scale.ToPixels(Theme.ThinSpacing);
+            var gap = Scale.ToPixels(Gap);
 
             var lastVisibleWidth = VisibleWidth;
             var selected = SelectedIndex;
@@ -127,11 +148,12 @@ public static class TabBarControl
 
             HasArrows = contentWidth > Place.Width || keepsArrows;
             VisibleWidth = HasArrows ? Place.Width - arrowsWidth : Place.Width;
+            ScrollStep = Tabs.Count == 0 ? 0 : (contentWidth - spaceAtTheEnds * 2 + gap) / Tabs.Count;
 
             if (HasArrows && (selectedTab != ShownTab || VisibleWidth != lastVisibleWidth))
             {
-                var left = selected * GetScrollStep();
-                var right = left + Scale.ToPixels(SpaceAtTheEnds) + Scale.ToPixels(SmallestTabWidth) + cornerWidth;
+                var left = selected * ScrollStep;
+                var right = left + spaceAtTheEnds + ScrollStep - gap + cornerWidth;
 
                 Offset = Math.Min(Math.Max(Offset, right - VisibleWidth), left);
             }
@@ -142,7 +164,7 @@ public static class TabBarControl
             }
             else if (!HoldsWidths)
             {
-                var end = contentWidth - Scale.ToPixels(SpaceAtTheEnds) + cornerWidth;
+                var end = contentWidth - spaceAtTheEnds + cornerWidth;
 
                 Offset = Math.Clamp(Offset, 0, end - VisibleWidth);
             }
@@ -151,13 +173,9 @@ public static class TabBarControl
             return new ContentSlide(Offset, VisibleWidth);
         }
 
-        /// <summary>Gets the distance in pixels between two tabs that have the smallest width.</summary>
-        private int GetScrollStep() => Scale.ToPixels(SmallestTabWidth) + Scale.ToPixels(Gap);
-
         public override void Draw(Painter painter)
         {
             painter.Box(Place, Theme.Current.App);
-            AddToTitleBar(painter);
 
             if (HasArrows)
             {
@@ -179,22 +197,6 @@ public static class TabBarControl
 
                 painter.Box(new Rectangle(middle, Place.Y + Place.Height / 4, painter.LineWidth, Place.Height / 2), Theme.Current.Border);
             }
-        }
-
-        /// <summary>Adds the place of the tabs and arrow buttons to the title bar. A tab bar further down adds nothing.</summary>
-        private void AddToTitleBar(Painter painter)
-        {
-            var titleBar = painter.TitleBar;
-
-            if (Tabs.Count == 0 || Place.Y >= titleBar.Height)
-            {
-                return;
-            }
-
-            var right = HasArrows ? Place.Right : Tabs[^1].Place.Right;
-            var taken = Place with { Width = right - Place.X };
-
-            painter.TitleBar = titleBar with { Tabs = titleBar.Tabs.IsEmpty ? taken : Rectangle.Union(titleBar.Tabs, taken) };
         }
 
         private void DrawArrow(Painter painter, Arrow arrow)
@@ -219,7 +221,7 @@ public static class TabBarControl
         private Rectangle GetPlace(Arrow arrow)
         {
             var size = Scale.ToPixels(ArrowSize);
-            var space = Scale.ToPixels(ArrowSpace);
+            var space = Scale.ToPixels(Theme.ThinSpacing);
             var left = Place.X + VisibleWidth + space;
 
             if (arrow == Arrow.Right)
@@ -290,7 +292,7 @@ public static class TabBarControl
 
             // Slide limits the offset again
             HoldsWidths = false;
-            Offset += PressedArrow == Arrow.Left ? -GetScrollStep() : GetScrollStep();
+            Offset += PressedArrow == Arrow.Left ? -ScrollStep : ScrollStep;
         }
 
         public override void ClearResult()
@@ -300,37 +302,27 @@ public static class TabBarControl
         }
     }
 
-    /// <summary>One tab in the <see cref="Bar"/>, with the close button.</summary>
+    /// <summary>One tab in the <see cref="Bar"/>, with icon, title and close button inside.</summary>
     private sealed class TabButton : Control
     {
-        /// <summary>Place of the close button in pixels of the window, or empty for a tab that is too narrow. From the last painted build.</summary>
-        private Rectangle CloseButton;
-
-        private bool IsClosePressed;
-
         public Bar? Bar { get; set; }
 
         public ITabItem? Item { get; set; }
 
+        public ItemText? Title { get; set; }
+
+        public ItemCloseButton? CloseButton { get; set; }
+
         /// <summary>Whether the context menu of the tab is open, which keeps the highlight.</summary>
         public bool HasMenu { get; set; }
-
-        public Icon? Icon { get; set; }
-
-        public ShapedText? Title { get; set; }
-
-        /// <summary>Font size in pixels per em.</summary>
-        public int FontSize { get; set; }
 
         /// <summary>Whether the user selected the tab with the mouse. True only in the build with that input.</summary>
         public bool IsChosen { get; private set; }
 
-        /// <summary>Whether the user closed the tab. True only in the build with that input.</summary>
+        /// <summary>Whether the user closed the tab, but not with the close button. True only in the build with that input.</summary>
         public bool IsClosed { get; private set; }
 
-        private bool IsUnderPointer => Look.State is ControlState.Hovered or ControlState.Pressed;
-
-        private bool IsHovered => HasMenu || IsUnderPointer;
+        private bool IsHovered => HasMenu || Look.IsHoveredOrPressed || CloseButton!.Look.IsHoveredOrPressed;
 
         /// <summary>Whether the tab has another background than the bar. Such a tab has no separators at the sides.</summary>
         public bool HasShape => IsSelected || IsHovered;
@@ -341,13 +333,7 @@ public static class TabBarControl
 
         public override bool TakesButton(MouseButton button) => true;
 
-        public override Measurement Measure(int width)
-        {
-            var scale = Bar!.Scale;
-            var largest = Bar.HoldsWidths ? Place.Width : scale.ToPixels(LargestTabWidth);
-
-            return new Measurement(largest, scale.ToPixels(TabHeight), scale.ToPixels(SmallestTabWidth));
-        }
+        public override int? WantedWidth => Bar!.HoldsWidths ? Place.Width : Bar.Scale.ToPixels(LargestTabWidth);
 
         public override bool OnInput(Ui ui, in InputEvent input)
         {
@@ -356,11 +342,7 @@ public static class TabBarControl
                 return false;
             }
 
-            // The first press of a double click can select the tab, which then shows the close button under the pointer
-            var hasJustSelected = input.IsDoubleClick && !IsClosePressed;
-
-            IsClosePressed = CloseButton.Contains(input.Position) && !hasJustSelected;
-            IsChosen = input.Button == MouseButton.Left && !IsClosePressed;
+            IsChosen = input.Button == MouseButton.Left;
             return true;
         }
 
@@ -373,11 +355,6 @@ public static class TabBarControl
             else if (input.Button == MouseButton.Middle)
             {
                 IsClosed = true;
-            }
-            else if (IsClosePressed && CloseButton.Contains(input.Position))
-            {
-                IsClosed = true;
-                Bar!.HoldsWidths = true;
             }
         }
 
@@ -409,78 +386,27 @@ public static class TabBarControl
         public override void Draw(Painter painter)
         {
             var theme = Theme.Current;
-            var scale = Bar!.Scale;
-            var color = HasShape ? theme.Contrast : theme.ContrastSoft;
+            Title!.IsSoft = !HasShape;
+            CloseButton!.IsSoft = !HasShape;
+            CloseButton.CircleColor = IsSelected ? theme.SelectedTabCloseButton : theme.HoveredTabCloseButton;
 
             if (IsSelected)
             {
-                painter.ReplaceClip(Bar.SelectedClip);
-                painter.TabShape(Place, theme.AppMiddle, CornerRadius);
+                painter.ReplaceClip(Bar!.SelectedClip);
+                painter.TabShape(Place, theme.AppMiddle, Theme.LargeRadius);
             }
             else if (IsHovered)
             {
-                var shape = Place with { Height = Place.Height - scale.ToPixels(2) };
-                painter.Box(shape, theme.HoverAccent, CornerRadius);
-                painter.Border(shape, theme.Accent, radius: CornerRadius);
+                var spaceBelow = Bar!.Scale.ToPixels(Theme.ThinSpacing);
+                var shape = Place with { Height = Place.Height - spaceBelow };
+                painter.Box(shape, theme.HoverAccent, Theme.LargeRadius);
+                painter.Border(shape, theme.Accent, radius: Theme.LargeRadius);
             }
 
-            if (IsSelected && Bar.Look.HasFocusRing)
+            if (IsSelected && Bar!.Look.HasFocusRing)
             {
-                painter.TabBorder(Place, theme.Contrast, CornerRadius);
+                painter.TabBorder(Place, theme.Contrast, Theme.LargeRadius);
             }
-
-            DrawContent(painter, color);
-        }
-
-        /// <summary>
-        /// Draws icon, title and close button beside each other, as far as they fit.
-        /// The selected tab always has the close button, and the others always have the icon.
-        /// </summary>
-        private void DrawContent(Painter painter, Color color)
-        {
-            var scale = Bar!.Scale;
-            var iconSpace = scale.ToPixels(IconSpace);
-            var iconSize = scale.ToPixels(IconSize);
-            var closeSize = scale.ToPixels(CloseButtonSize);
-
-            var icon = new Rectangle(Place.X + iconSpace, Place.Y + iconSpace, iconSize, iconSize);
-            var closeButton = new Rectangle(Place.Right - scale.ToPixels(CloseButtonSpace) - closeSize, Place.Y + (Place.Height - closeSize) / 2, closeSize, closeSize);
-            var titleLeft = icon.Right + scale.ToPixels(TitleSpace);
-
-            var hasCloseButton = IsSelected || painter.ShowsLetter(Title!, FontSize, closeButton.Left - titleLeft);
-            var titleRight = hasCloseButton ? closeButton.Left : Place.Right - iconSpace;
-            var titleWidth = titleRight - titleLeft;
-
-            if (!hasCloseButton || icon.Right <= closeButton.Left)
-            {
-                painter.Icon(icon, Icon!);
-            }
-
-            if (painter.ShowsLetter(Title!, FontSize, titleWidth))
-            {
-                var height = Title!.Font.GetLineHeight(FontSize);
-                painter.Text(new Rectangle(titleLeft, Place.Y + (Place.Height - height) / 2, titleWidth, height), Title, FontSize, color);
-            }
-
-            CloseButton = hasCloseButton ? closeButton : Rectangle.Empty;
-
-            if (hasCloseButton)
-            {
-                DrawCloseButton(painter, color);
-            }
-        }
-
-        private void DrawCloseButton(Painter painter, Color color)
-        {
-            var isHovered = IsUnderPointer && Bar!.Pointer is { } position && CloseButton.Contains(position);
-
-            if (isHovered && (!IsHeld || IsClosePressed))
-            {
-                var circle = IsSelected ? Theme.Current.SelectedTabCloseButton : Theme.Current.HoveredTabCloseButton;
-                painter.Box(CloseButton, circle, CloseButtonSize / 2);
-            }
-
-            painter.Cross(GetMiddle(CloseButton, Bar!.Scale.ToPixels(CloseMarkSize)), painter.LineWidth, color);
         }
     }
 
@@ -503,16 +429,14 @@ public static class TabBarControl
         {
             Arrangement = Arrangement.Row,
             Width = Sizing.Grow,
-            Height = Sizing.Fixed(TabHeight),
-            Padding = new Edges(SpaceAtTheEnds, 0, SpaceAtTheEnds, 0),
+            Height = new Sizing(Grows: false, FitsContent: true),
+            Padding = new Edges(Theme.ThinSpacing, 0, Theme.ThinSpacing, 0),
             Gap = Gap,
             SlidesX = true,
-            IgnoresContent = true,
         });
 
         bar.Begin(ui);
 
-        var fontSize = ui.Scale.ToFontPixels(Theme.GetFontSize(TextSize.Normal));
         T? chosen = null;
         T? closed = null;
         TabBarMenu<T>? menu = null;
@@ -530,18 +454,10 @@ public static class TabBarControl
 
                 using (ui.Item(item, file, line))
                 {
-                    var tab = ui.Add<TabButton>(Role.Tab, item.Title, file, line);
-
-                    tab.Bar = bar;
-                    tab.Item = item;
+                    var tab = AddTab(ui, bar, item, item == selected, file, line);
                     tab.HasMenu = item == menu?.Tab;
-                    tab.IsSelected = item == selected;
                     tab.Position = i + 1;
                     tab.Total = tabs.Count;
-                    tab.Icon = item.Icon;
-                    tab.Title = ui.Fonts.Shape(item.Title);
-                    tab.FontSize = fontSize;
-                    bar.Tabs.Add(tab);
 
                     if (tab.Place.IsEmpty)
                     {
@@ -558,10 +474,54 @@ public static class TabBarControl
                     {
                         closed = item;
                     }
+
+                    if (tab.CloseButton!.IsClicked)
+                    {
+                        closed = item;
+                        bar.HoldsWidths = true;
+                    }
+                }
+            }
+
+            if (tabs.Count == 0)
+            {
+                // Empty tab that keeps the height of the bar
+                using (ui.OpenContainer(TabStyle, file, line))
+                {
+                    ItemIcon.Add(ui, icon: null, Theme.IconSize);
                 }
             }
         }
 
         return new TabBarResult<T>(chosen, closed, IsByKey: bar.KeyTarget != null, menu);
+    }
+
+    /// <summary>
+    /// Adds a tab with icon, title and close button. A narrow tab hides the close button first and then the title.
+    /// A narrow selected tab keeps the close button, and hides the title first and then the icon.
+    /// </summary>
+    private static TabButton AddTab(Ui ui, Bar bar, ITabItem item, bool isSelected, string file, int line)
+    {
+        var tab = ui.Add<TabButton>(Role.Tab, item.Title, file, line, TabStyle);
+        tab.Bar = bar;
+        tab.Item = item;
+        tab.IsSelected = isSelected;
+        bar.Tabs.Add(tab);
+
+        var iconOrder = isSelected ? 2 : 0;
+        var titleOrder = isSelected ? 1 : 2;
+        var closeButtonOrder = isSelected ? 0 : 1;
+
+        using (ui.Enter(tab, file, line))
+        {
+            ItemIcon.Add(ui, item.Icon, Theme.IconSize, new LayoutStyle { HideOrder = iconOrder });
+            tab.Title = ItemText.Add(ui, item.Title, TextSize.Normal, new LayoutStyle { Width = Sizing.Grow, HideOrder = titleOrder });
+
+            // Puts the title in front of the name of the close button for automation
+            ui.RowName = item.Title;
+            tab.CloseButton = ItemCloseButton.Add(ui, new LayoutStyle { HideOrder = closeButtonOrder, MovesToEndX = true });
+        }
+
+        return tab;
     }
 }

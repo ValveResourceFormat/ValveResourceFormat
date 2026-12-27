@@ -9,7 +9,7 @@ internal readonly record struct Scale(float Factor)
 
     public int ToPixels(int size) => Round(size * Factor);
 
-    /// <summary>Converts a size in the title bar, which is cut to whole pixels like the sizes of the system.</summary>
+    /// <summary>Converts a size in the mark of a window button. Cut to whole pixels, as the system does.</summary>
     public int ToFramePixels(int size) => (int)(size * Factor);
 
     /// <summary>Converts a font size in points to whole pixels per em.</summary>

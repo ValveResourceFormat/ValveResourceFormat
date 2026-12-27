@@ -9,17 +9,19 @@ namespace ValveResourceFormat.UI.Controls;
 public static class TitleBarControl
 {
     // Sizes in pixels at 100% scale
-    private const int RowHeight = 38;
+
+    /// <summary>Height of the menu bar and the buttons, unless a large font needs more.</summary>
+    private const int RowHeight = 35;
+
+    /// <summary>Space between the menu bar and the tab bar.</summary>
+    private const int RowGap = 3;
+
     private const int LogoSize = 58;
     private const int LogoPadding = 6;
 
     private sealed class Bar : Control
     {
-        public override void Draw(Painter painter)
-        {
-            painter.TitleBar = painter.TitleBar with { Height = Place.Height };
-            painter.Box(Place, Theme.Current.App);
-        }
+        public override void Draw(Painter painter) => painter.Box(Place, Theme.Current.App);
     }
 
     private sealed class Logo : PressableControl
@@ -32,11 +34,7 @@ public static class TitleBarControl
 
         public override PointerShape PointerShape => PointerShape.Arrow;
 
-        public override void Draw(Painter painter)
-        {
-            painter.TitleBar = painter.TitleBar with { Logo = Place };
-            painter.Icon(Place, Icon!);
-        }
+        public override void Draw(Painter painter) => painter.Icon(Place, Icon!);
     }
 
     /// <summary>Arranges the logo and a column of rows from left to right, over the whole width.</summary>
@@ -48,14 +46,23 @@ public static class TitleBarControl
 
     /// <summary>Arranges menu bar and buttons from left to right, in the upper row of the title bar.</summary>
     public static Scope TitleRow(this Ui ui, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
-        => ui.OpenContainer(new LayoutStyle { Arrangement = Arrangement.Row, Height = Sizing.Fixed(RowHeight) }, file, line);
+    {
+        var style = new LayoutStyle
+        {
+            Arrangement = Arrangement.Row,
+            Height = new Sizing(Grows: false, Smallest: RowHeight + RowGap, FitsContent: true),
+            Padding = new Edges(0, 0, 0, RowGap),
+        };
+
+        return ui.OpenContainer(style, file, line);
+    }
 
     /// <summary>Shows the logo, which takes no focus.</summary>
     /// <param name="ui">Builder of the content.</param>
     /// <param name="icon">Picture of the logo.</param>
     /// <param name="name">Name for automation.</param>
-    /// <returns>Whether the user clicked the logo with the left or right button.</returns>
-    public static bool TitleBarLogo(this Ui ui, Icon icon, string name, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    /// <returns>Lower left corner of the logo in pixels of the window, or null without a left or right click.</returns>
+    public static Point? TitleBarLogo(this Ui ui, Icon icon, string name, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         // No padding below, which could round to more than the height of the rows
         var padding = new Edges(LogoPadding, LogoPadding, 0, 0);
@@ -65,7 +72,7 @@ public static class TitleBarControl
             var logo = ui.Add<Logo>(Role.Button, name, file, line, new LayoutStyle { Width = Sizing.Fixed(LogoSize), Height = Sizing.Fixed(LogoSize) });
 
             logo.Icon = icon;
-            return logo.IsClicked;
+            return logo.IsClicked ? new Point(logo.Place.Left, logo.Place.Bottom) : null;
         }
     }
 }

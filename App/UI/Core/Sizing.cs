@@ -4,7 +4,8 @@ namespace ValveResourceFormat.UI.Core;
 /// <param name="Grows">Whether the element grows into the free space of the container.</param>
 /// <param name="Smallest">Lower limit of the size.</param>
 /// <param name="Largest">Upper limit of the size, or null for none.</param>
-internal readonly record struct Sizing(bool Grows, int Smallest = 0, int? Largest = null)
+/// <param name="FitsContent">Whether the element stays as small as the content, also when something inside can grow.</param>
+internal readonly record struct Sizing(bool Grows, int Smallest = 0, int? Largest = null, bool FitsContent = false)
 {
     public static Sizing Grow { get; } = new(Grows: true);
 

@@ -190,7 +190,7 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
             return true;
         }
 
-        var pressed = FindUnderPointer();
+        var pressed = FindUnderPointer(input.Button);
 
         if (pressed == null || (pressed != layers.Opener && !pressed.IsInPopup))
         {
@@ -199,8 +199,14 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
             if (input.Button == MouseButton.Right)
             {
                 // Open the menu of the control that the closed menu has covered
-                pressed = FindUnderPointer();
+                pressed = FindUnderPointer(input.Button);
             }
+        }
+
+        // The first press of a double click can show the close button of a tab under the pointer
+        if (LastPressed != null && pressed is { IsPartOfParent: true } && pressed.Parent == LastPressed && IsDoubleClick(LastPress, input))
+        {
+            pressed = LastPressed;
         }
 
         HeldButton = input.Button;
@@ -253,7 +259,7 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
     private Control? Release(in InputEvent input)
     {
         var pressed = Captured;
-        var released = FindUnderPointer();
+        var released = FindUnderPointer(input.Button);
         var isDragged = pressed is { OpensPopup: true } && released is { IsInPopup: true };
         EndPress();
 
@@ -406,9 +412,12 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
     /// <summary>Finds the control under the pointer that can react there. A held button leaves out most controls.</summary>
     private Control? FindTarget()
     {
-        var control = FindUnderPointer();
+        var control = HeldButton is { } button ? FindUnderPointer(button) : FindUnderPointer();
 
-        if (HeldButton == null || control == PressedOn || layers.TakesDrag(PressedOn, control))
+        // A tab stays highlighted when the pointer goes there from the pressed close button
+        var isAroundPressed = PressedOn is { IsPartOfParent: true } && PressedOn.Parent == control;
+
+        if (HeldButton == null || control == PressedOn || isAroundPressed || layers.TakesDrag(PressedOn, control))
         {
             return control;
         }
@@ -448,12 +457,28 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
         {
             var control = Shown[i];
 
-            if (control.Place.Contains(position) && control.Clip.Contains(position) && !layers.Covers(control))
+            if (control.PointerPlace.Contains(position) && control.Clip.Contains(position) && !layers.Covers(control))
             {
                 return control;
             }
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Finds the control under the pointer that gets a mouse button.
+    /// On the close button of a tab, the tab gets the right and middle button.
+    /// </summary>
+    private Control? FindUnderPointer(MouseButton button)
+    {
+        var control = FindUnderPointer();
+
+        if (control is { IsPartOfParent: true } && !control.TakesButton(button))
+        {
+            return control.Parent as Control;
+        }
+
+        return control;
     }
 }
