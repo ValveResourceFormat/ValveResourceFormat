@@ -1,13 +1,17 @@
 using System.Drawing;
 using System.Linq;
+using System.Runtime.Versioning;
 using System.Threading.Tasks;
 using SDL;
+using TUnit.Core.Enums;
 using ValveResourceFormat.App.Main;
 using ValveResourceFormat.App.Platform;
 using ValveResourceFormat.App.Shell;
 using ValveResourceFormat.UI.Controls;
 using ValveResourceFormat.UI.Core;
 using ValveResourceFormat.UI.Drawing;
+using Windows.Win32;
+using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Tests.Viewer
 {
@@ -30,7 +34,7 @@ namespace Tests.Viewer
 
         public void Dispose() => TestApp.Dispose();
 
-        private Control Find(string name) => Content.Describe().Single(entry => entry.Name == name).Control;
+        private Control Find(string name) => Content.Describe().Single(entry => entry.Name == name && entry.Role != Role.Menu).Control;
 
         private string GetFocused() => Content.Describe().Find(entry => entry.IsFocused)?.Name ?? "None";
 
@@ -160,9 +164,9 @@ namespace Tests.Viewer
         }
 
         [Test]
-        [Arguments(1f, 32, 16)]
-        [Arguments(1.5f, 48, 24)]
-        [Arguments(2f, 64, 32)]
+        [Arguments(1f, 58, 16)]
+        [Arguments(1.5f, 87, 24)]
+        [Arguments(2f, 116, 32)]
         public async Task IconsHaveTheSizeOfTheScale(float scale, int logo, int discord)
         {
             TestApp.Window.RequestFrame(new Size(1000, 600), scale);
@@ -229,11 +233,142 @@ namespace Tests.Viewer
             await Assert.That(focused[0].Place).IsEqualTo(new Vector4(place.Left, place.Top, place.Right, place.Bottom));
         }
 
+        private static readonly string[] MenuBarItems = ["File", "Explorer", "Find", "Settings", "About"];
+
+        private void Resize(int width, float scale = 1)
+        {
+            TestApp.Window.RequestFrame(new Size(width, 464), scale);
+            TestApp.RunFrame();
+        }
+
+        /// <summary>Counts the glyphs inside of an item of the menu bar.</summary>
+        private int CountLetters(string name)
+        {
+            var place = Find(name).Place;
+            return Content.DrawList.Rects.ToArray().Count(rect => rect.Texture == TextureKind.Glyph && rect.Place.X >= place.Left && rect.Place.Z <= place.Right && rect.Place.W <= place.Bottom);
+        }
+
+        [Test]
+        [Arguments(1f)]
+        [Arguments(1.25f)]
+        [Arguments(1.5f)]
+        [Arguments(2f)]
+        public async Task AllTextsOfTheMenuBarGoAtOnce(float scale)
+        {
+            Resize(2000, scale);
+            var fullWidth = Find("About").Place.Right + Find("Close").Place.Right - Find("Discord").Place.Left;
+            var letters = MenuBarItems.Sum(CountLetters);
+            var seen = new List<string>();
+
+            foreach (var width in new[] { fullWidth, fullWidth - 1, fullWidth - 60, fullWidth - 1, fullWidth })
+            {
+                Resize(width, scale);
+
+                var isBeside = Find("About").Place.Right <= Find("Discord").Place.Left && Find("Close").Place.Right == width;
+                seen.Add($"{MenuBarItems.Sum(CountLetters)} {isBeside}");
+            }
+
+            var names = string.Concat(MenuBarItems).Length;
+            await Assert.That(letters).IsEqualTo(names);
+            await Assert.That(string.Join(", ", seen)).IsEqualTo($"{names} True, 0 True, 0 True, 0 True, {names} True");
+        }
+
+        [Test]
+        [Arguments(96)]
+        [Arguments(120)]
+        [Arguments(130)]
+        [Arguments(168)]
+        [Arguments(178)]
+        [Arguments(216)]
+        public async Task PartsOfTheTitleBarMeetAtEachScale(int dpi)
+        {
+            TestApp.OpenTab("a", static ui => ui.Add<TestBox>(Role.Label, "Content", nameof(MainPageTest), 1).SetSize(10, 10));
+            Resize(2000, dpi / 96f);
+
+            var titleBar = Content.DrawList.TitleBar;
+            var tabs = Find("Tabs").Place;
+
+            await Assert.That(tabs.Left).IsEqualTo(Find("Menu bar").Place.Left);
+            await Assert.That(titleBar.Height).IsEqualTo(tabs.Bottom);
+            await Assert.That(Find("Content").Place.Top).IsEqualTo(tabs.Bottom);
+        }
+
+        [Test]
+        [RunOn(OS.Windows)]
+        [SupportedOSPlatform("windows10.0.19041")]
+        [Arguments(96u, 28, 20, 4)]
+        [Arguments(105u, 31, 22, 4)]
+        [Arguments(108u, 32, 23, 5)]
+        [Arguments(120u, 35, 25, 5)]
+        [Arguments(144u, 42, 30, 6)]
+        [Arguments(156u, 46, 33, 7)]
+        [Arguments(192u, 56, 40, 8)]
+        public async Task SmallestWindowShowsAllItemsWithTheirIcons(uint dpi, int itemWidth, int iconSize, int iconSpace)
+        {
+            var frame = PInvoke.GetSystemMetricsForDpi(SYSTEM_METRICS_INDEX.SM_CXFRAME, dpi);
+            var width = WindowsPlatform.Scale(MainPage.SmallestWindowSize, dpi).Width - frame * 2;
+
+            Resize(width, dpi / 96f);
+            TestApp.RunUntilIconsShow();
+
+            var bar = Find("Menu bar").Place;
+            var icons = Content.DrawList.Rects.ToArray().Where(static rect => rect.Texture == TextureKind.ColorGlyph).Select(static rect => rect.Place).ToArray();
+            var seen = new List<string>();
+
+            foreach (var name in MenuBarItems)
+            {
+                var place = Find(name).Place;
+                var icon = icons.Single(icon => icon.X >= place.Left && icon.Z <= place.Right && icon.W <= place.Bottom);
+
+                Input.MoveTo(Find(name));
+                Input.Press();
+                TestApp.RunFrame();
+                var isPressed = Find(name).Look.State == ControlState.Pressed;
+                Input.Release();
+                Input.Type(SDL_Keycode.SDLK_ESCAPE);
+                TestApp.RunFrame();
+
+                seen.Add($"{place.Width} {icon.Z - icon.X} {icon.X - place.Left} {isPressed}");
+            }
+
+            await Assert.That(string.Join(", ", seen.Distinct())).IsEqualTo($"{itemWidth} {iconSize} {iconSpace} True");
+            await Assert.That(bar.Width).IsEqualTo(itemWidth * 5);
+            await Assert.That(bar.Right).IsLessThanOrEqualTo(Find("Discord").Place.Left);
+            await Assert.That(Find("Close").Place.Right).IsEqualTo(width);
+        }
+
+        [Test]
+        public async Task ItemsOfTheMenuBarHaveTheFillOfDiscord()
+        {
+            var atRest = GetBoxes("Explorer").Count;
+
+            Input.MoveTo(Find("Explorer"));
+            TestApp.RunFrame();
+            var hovered = GetBoxes("Explorer");
+            Input.Press();
+            TestApp.RunFrame();
+            var pressed = GetBoxes("Explorer");
+            Input.Release();
+
+            Input.Click(Find("File"));
+            Input.MoveTo(new Point(400, 400));
+            TestApp.RunFrame();
+            var open = GetBoxes("File");
+
+            await Assert.That(atRest).IsEqualTo(0);
+            await Assert.That(Describe(hovered)).IsEqualTo("170 0");
+            await Assert.That(Describe(pressed)).IsEqualTo("128 0");
+            await Assert.That(Describe(open)).IsEqualTo("170 0");
+
+            // Gray of the light theme, and width of the line
+            static string Describe(IEnumerable<DrawRect> boxes) => string.Join(", ", boxes.Select(static box => $"{box.TopLeftColor & 0xFF} {box.LineWidth}"));
+        }
+
         [Test]
         public void RepeatedFrameAllocatesNothing()
         {
             var wide = new Size(765, 464);
-            var narrow = new Size(400, 464);
+            var narrow = new Size(390, 464);
 
             RepeatedFrame.AllocatesNothing(() =>
             {

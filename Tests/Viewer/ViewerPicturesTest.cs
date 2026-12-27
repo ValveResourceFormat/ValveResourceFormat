@@ -339,12 +339,12 @@ namespace Tests.Viewer
                 Pictures.Delete();
             }
 
-            // The view is below the title bar
-            await Assert.That(shown).IsEqualTo(new Size(765, 412));
+            // The view is below the tab bar
+            await Assert.That(shown).IsEqualTo(new Size(765, 394));
             await Assert.That(hasPicture).IsTrue();
             await Assert.That(hasPictureWhileMinimized).IsFalse();
             await Assert.That(minimized).IsEqualTo(Size.Empty);
-            await Assert.That(restored).IsEqualTo(new Size(765, 412));
+            await Assert.That(restored).IsEqualTo(new Size(765, 394));
         }
 
         [Test]
@@ -366,8 +366,8 @@ namespace Tests.Viewer
                 app.RunFrame();
                 DrawFrame();
 
-                // The title bar takes the whole height
-                app.Window.RequestFrame(new Size(765, 52), 1);
+                // The title bar and the tab bar take the whole height
+                app.Window.RequestFrame(new Size(765, 70), 1);
                 app.RunFrame();
                 hasPictureWithoutSpace = Pictures.Shown != null;
                 withoutSpace = DrawFrame();
@@ -381,7 +381,7 @@ namespace Tests.Viewer
 
             await Assert.That(hasPictureWithoutSpace).IsFalse();
             await Assert.That(withoutSpace).IsEqualTo(Size.Empty);
-            await Assert.That(shownAgain).IsEqualTo(new Size(765, 412));
+            await Assert.That(shownAgain).IsEqualTo(new Size(765, 394));
         }
 
         [Test]
@@ -424,9 +424,9 @@ namespace Tests.Viewer
             }
 
             await Assert.That(places[0]).IsEmpty();
-            await Assert.That(places[1]).IsEqualTo("0,52,382x412 382,52,383x412");
-            await Assert.That(places[2]).IsEqualTo("0,52,382x412 500,52,383x412");
-            await Assert.That(places[3]).IsEqualTo("0,52,200x248 200,52,201x248");
+            await Assert.That(places[1]).IsEqualTo("0,70,382x394 382,70,383x394");
+            await Assert.That(places[2]).IsEqualTo("0,70,382x394 500,70,383x394");
+            await Assert.That(places[3]).IsEqualTo("0,70,200x230 200,70,201x230");
         }
 
         [Test]
@@ -595,8 +595,8 @@ namespace Tests.Viewer
         [Test]
         public async Task StuckViewerHoldsTheAppOnlyForAMoment()
         {
-            // Size of the view below the title bar, which no other test uses for textures
-            var pictureSize = new Size(777, 412);
+            // Size of the view below the tab bar, which no other test uses for textures
+            var pictureSize = new Size(777, 394);
 
             using var drawing = new ManualResetEventSlim();
             using var free = new ManualResetEventSlim();

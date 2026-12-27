@@ -69,6 +69,9 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     /// <summary>Clips the rest of the current control to a rectangle.</summary>
     public void ClipTo(Rectangle place) => Clip.Intersect(place);
 
+    /// <summary>Replaces the clip rectangle for the rest of the current control.</summary>
+    public void ReplaceClip(Rectangle place) => Clip = place;
+
     /// <summary>Fills a rectangle.</summary>
     /// <param name="place">Place of the rectangle in the window.</param>
     /// <param name="color">Color of the whole rectangle.</param>
@@ -207,6 +210,23 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
         };
 
         return Frame(place, fill, look);
+    }
+
+    /// <summary>Fills a button or menu in the title bar while hovered or pressed.</summary>
+    /// <param name="place">Place of the button in the window.</param>
+    /// <param name="state">State of the button.</param>
+    /// <param name="hovered">Color under the pointer.</param>
+    /// <param name="mark">Color of the icon or mark. A pressed button mixes a quarter of this color into the fill.</param>
+    public void TitleBarFill(Rectangle place, ControlState state, Color hovered, Color mark)
+    {
+        if (state == ControlState.Hovered)
+        {
+            Box(place, hovered);
+        }
+        else if (state == ControlState.Pressed)
+        {
+            Box(place, Theme.Mix(hovered, mark, 0.25f));
+        }
     }
 
     /// <summary>Adds the focus outline around a frame. The outline lies over the neighbours of the control.</summary>

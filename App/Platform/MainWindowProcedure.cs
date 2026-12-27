@@ -115,7 +115,7 @@ internal static unsafe class MainWindowProcedure
         switch (msg)
         {
             case PInvoke.WM_GETMINMAXINFO:
-                var minimum = WindowsPlatform.Scale(MinimumSize, hwnd);
+                var minimum = WindowsPlatform.Scale(MinimumSize, PInvoke.GetDpiForWindow(hwnd));
                 ((MINMAXINFO*)lParam.Value)->ptMinTrackSize = new Point(minimum);
                 break;
 
@@ -231,7 +231,7 @@ internal static unsafe class MainWindowProcedure
     /// <param name="width">Width of the content in pixels.</param>
     /// <param name="isMaximized">Whether the window is maximized, without edges to resize. The top row of pixels moves the window then.</param>
     /// <param name="dpi">Scale of the window in DPI.</param>
-    /// <returns>Answer to <c>WM_NCHITTEST</c>, or null for the logo, the menu bar, the open menu and below the title bar.</returns>
+    /// <returns>Answer to <c>WM_NCHITTEST</c>, or null where the content gets the mouse.</returns>
     internal static uint? HitTest(TitleBar titleBar, Point point, int width, bool isMaximized, uint dpi)
     {
         var isOnMenuBar = titleBar.MenuBar.Contains(point);

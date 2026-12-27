@@ -67,6 +67,23 @@ public static class TabBarControl
 
         private Arrow PressedArrow;
 
+        /// <summary>Clip rectangle of the selected tab. Begins left of the bar while the tabs are not scrolled.</summary>
+        public Rectangle SelectedClip
+        {
+            get
+            {
+                var left = Place.X;
+
+                if (Offset == 0)
+                {
+                    // Space for the lower left corner of the first tab
+                    left += Scale.ToPixels(SpaceAtTheEnds) - Scale.ToPixels(CornerRadius);
+                }
+
+                return Rectangle.Intersect(Clip, Rectangle.FromLTRB(left, Place.Top, Place.X + VisibleWidth, Place.Bottom));
+            }
+        }
+
         /// <summary>Index of the selected tab, or -1 without tabs.</summary>
         private int SelectedIndex => Tabs.FindIndex(static tab => tab.IsSelected);
 
@@ -137,6 +154,7 @@ public static class TabBarControl
         public override void Draw(Painter painter)
         {
             painter.Box(Place, Theme.Current.App);
+            AddToTitleBar(painter);
 
             if (HasArrows)
             {
@@ -158,6 +176,22 @@ public static class TabBarControl
 
                 painter.Box(new Rectangle(middle, Place.Y + Place.Height / 4, painter.LineWidth, Place.Height / 2), Theme.Current.Border);
             }
+        }
+
+        /// <summary>Adds the place of the tabs and arrow buttons to the title bar. A tab bar further down adds nothing.</summary>
+        private void AddToTitleBar(Painter painter)
+        {
+            var titleBar = painter.TitleBar;
+
+            if (Tabs.Count == 0 || Place.Y >= titleBar.Height)
+            {
+                return;
+            }
+
+            var right = HasArrows ? Place.Right : Tabs[^1].Place.Right;
+            var taken = Place with { Width = right - Place.X };
+
+            painter.TitleBar = titleBar with { Tabs = titleBar.Tabs.IsEmpty ? taken : Rectangle.Union(titleBar.Tabs, taken) };
         }
 
         private void DrawArrow(Painter painter, Arrow arrow)
@@ -342,6 +376,7 @@ public static class TabBarControl
 
             if (IsSelected)
             {
+                painter.ReplaceClip(Bar.SelectedClip);
                 painter.TabShape(Place, theme.AppMiddle, CornerRadius);
             }
             else if (IsHovered)
@@ -434,6 +469,7 @@ public static class TabBarControl
             Padding = new Edges(SpaceAtTheEnds, 0, SpaceAtTheEnds, 0),
             Gap = Gap,
             SlidesX = true,
+            IgnoresContent = true,
         });
 
         bar.Begin(ui);

@@ -14,6 +14,9 @@ namespace Tests.Viewer
     {
         private const SDL_Keymod Ctrl = SDL_Keymod.SDL_KMOD_LCTRL;
 
+        /// <summary>Width of the window. The logo takes 70, so the tab bar has 800.</summary>
+        private const int Width = 870;
+
         private readonly TestPlatform Platform = new();
         private readonly TestApp TestApp;
 
@@ -27,7 +30,7 @@ namespace Tests.Viewer
 
         public TabBarTest()
         {
-            TestApp = new TestApp(Platform, new Size(800, 600));
+            TestApp = new TestApp(Platform, new Size(Width, 600));
             TestApp.ShowMainPage();
         }
 
@@ -221,8 +224,8 @@ namespace Tests.Viewer
             TestApp.RunFrame();
             var widened = Content.Describe().First(static entry => entry.Role == Role.Tab).Bounds;
 
-            await Assert.That(wide).IsEqualTo(new Rectangle(2, 52, 200, 32));
-            await Assert.That(places[^1].Right).IsEqualTo(798);
+            await Assert.That(wide).IsEqualTo(new Rectangle(72, 38, 200, 32));
+            await Assert.That(places[^1].Right).IsEqualTo(Width - 2);
             await Assert.That(places.All(static place => place.Width is 76 or 77)).IsTrue();
             await Assert.That(places[1].X - places[0].Right).IsEqualTo(3);
             await Assert.That(widened.Width).IsEqualTo(200);
@@ -249,7 +252,7 @@ namespace Tests.Viewer
         {
             OpenTabs(40);
             var last = GetPlace(Tabs.Selected!.Title);
-            var leftArrow = new Point(800 - 34, 68);
+            var leftArrow = new Point(Width - 34, 54);
 
             Click(leftArrow);
             var moved = GetPlace(Tabs.Selected.Title).X - last.X;
@@ -263,9 +266,9 @@ namespace Tests.Viewer
             Click(GetMiddle(first));
 
             // The arrows take 48, and the lower corner of the selected tab 8
-            await Assert.That(last).IsEqualTo(new Rectangle(800 - 48 - 8 - 32, 52, 32, 32));
+            await Assert.That(last).IsEqualTo(new Rectangle(Width - 48 - 8 - 32, 38, 32, 32));
             await Assert.That(moved).IsEqualTo(35);
-            await Assert.That(first.X).IsEqualTo(2);
+            await Assert.That(first.X).IsEqualTo(72);
             await Assert.That(Tabs.Selected.Title).IsEqualTo("a");
 
             // Selecting scrolls to the tab, on the left of the arrows
@@ -275,7 +278,7 @@ namespace Tests.Viewer
             await Assert.That(GetPlace(Tabs.Selected.Title)).IsEqualTo(last);
 
             // A place under an arrow belongs to no tab
-            Click(new Point(800 - 12, 68));
+            Click(new Point(Width - 12, 54));
             await Assert.That(GetPlace(Tabs.Selected.Title)).IsEqualTo(last);
         }
 
@@ -284,8 +287,8 @@ namespace Tests.Viewer
         {
             OpenTabs(40);
             var last = GetPlace(Tabs.Selected!.Title);
-            var leftArrow = new Point(800 - 34, 68);
-            var rightArrow = new Point(800 - 12, 68);
+            var leftArrow = new Point(Width - 34, 54);
+            var rightArrow = new Point(Width - 12, 54);
 
             Type(SDL_Keycode.SDLK_1, Ctrl);
             Click(GetCloseButton("a"));
@@ -303,7 +306,7 @@ namespace Tests.Viewer
             }
 
             await Assert.That(Tabs.Tabs.Count).IsEqualTo(39);
-            await Assert.That(first.X).IsEqualTo(2);
+            await Assert.That(first.X).IsEqualTo(72);
             await Assert.That(GetPlace(Tabs.Tabs[^1].Title)).IsEqualTo(last);
         }
 
@@ -326,12 +329,12 @@ namespace Tests.Viewer
             }
             else
             {
-                Click(new Point(800 - 34, 68));
+                Click(new Point(Width - 34, 54));
             }
 
             await Assert.That(next).IsEqualTo(place);
-            await Assert.That(hidden).IsLessThan(0);
-            await Assert.That(GetPlace("a").X).IsEqualTo(2);
+            await Assert.That(hidden).IsLessThan(70);
+            await Assert.That(GetPlace("a").X).IsEqualTo(72);
         }
 
         [Test]
@@ -356,7 +359,7 @@ namespace Tests.Viewer
 
             foreach (var rect in Content.DrawList.Rects)
             {
-                if (rect.Texture == TextureKind.None && rect.TopLeftColor == packed && rect.Place.Y >= 52 && rect.Place.W <= 84)
+                if (rect.Texture == TextureKind.None && rect.TopLeftColor == packed && rect.Place.Y >= 38 && rect.Place.W <= 70)
                 {
                     boxes.Add(rect);
                 }
@@ -378,8 +381,8 @@ namespace Tests.Viewer
             TestApp.RunFrame();
             var besideHovered = GetBoxes(Theme.Current.Border).ConvertAll(static box => box.Place);
 
-            var first = new Vector4(GetPlace("a").Right + 1, 60, GetPlace("a").Right + 2, 76);
-            var last = new Vector4(GetPlace("d").Right + 1, 60, GetPlace("d").Right + 2, 76);
+            var first = new Vector4(GetPlace("a").Right + 1, 46, GetPlace("a").Right + 2, 62);
+            var last = new Vector4(GetPlace("d").Right + 1, 46, GetPlace("d").Right + 2, 62);
             await Assert.That(separators.SequenceEqual([first, last])).IsTrue();
             await Assert.That(besideHovered.SequenceEqual([last])).IsTrue();
         }
@@ -653,8 +656,8 @@ namespace Tests.Viewer
             var windowTitle = Platform.WindowTitle;
             Click(GetMiddle(GetPlace("c")));
 
-            await Assert.That(bars[0]).IsEqualTo(new Rectangle(0, 52, 400, 32));
-            await Assert.That(bars[1]).IsEqualTo(new Rectangle(400, 52, 400, 32));
+            await Assert.That(bars[0]).IsEqualTo(new Rectangle(70, 38, 400, 32));
+            await Assert.That(bars[1]).IsEqualTo(new Rectangle(470, 38, 400, 32));
             await Assert.That(text).IsEqualTo("x");
             await Assert.That(used).IsEqualTo("b");
             await Assert.That(windowTitle).IsEqualTo("Source 2 Viewer - b");
@@ -673,6 +676,98 @@ namespace Tests.Viewer
             Type(SDL_Keycode.SDLK_W, Ctrl);
             await Assert.That(Describe(left)).IsEqualTo("a [b]");
             await Assert.That(Describe(right)).IsEqualTo("[d]");
+        }
+
+        [Test]
+        [Arguments(false)]
+        [Arguments(true)]
+        public async Task ContentNeverMovesTheTabs(bool hasTwoPanes)
+        {
+            var left = Tabs;
+            var right = new TabList(App);
+
+            if (hasTwoPanes)
+            {
+                App.Pane = new Pane(new Pane(left), new Pane(right));
+                TestApp.OpenTab("right", tabs: right);
+            }
+
+            TestApp.OpenTab("small", tabs: left);
+            TestApp.OpenTab("long title of the third tab", tabs: left);
+            TestApp.OpenTab("large", static ui => ui.Add<TestBox>(Role.Label, "Content", nameof(TabBarTest), 1).SetSize(900, 700), left);
+            TestApp.Window.RequestFrame(new Size(390, 376), 1);
+
+            var places = new List<string>();
+
+            foreach (var tab in left.Tabs)
+            {
+                Post(() => left.Select(tab));
+                places.Add(string.Join(' ', Content.Describe().Where(static entry => entry.Name != "Content").Select(static entry => $"{entry.Name} {entry.Bounds}")));
+            }
+
+            var content = Find("Content");
+
+            await Assert.That(places.Distinct().Count()).IsEqualTo(1);
+            await Assert.That(GetPlace("large").Right).IsLessThanOrEqualTo(390);
+            await Assert.That(content.Place).IsEqualTo(new Rectangle(0, 70, 900, 700));
+            await Assert.That(content.Clip).IsEqualTo(new Rectangle(0, 70, hasTwoPanes ? 195 : 390, 306));
+        }
+
+        [Test]
+        public async Task FirstTabHasBothLowerCorners()
+        {
+            OpenTabs(2);
+            Post(() => Tabs.Select(Tabs.Tabs[0]));
+
+            // Each corner is a ring that is cut to 8 beside the tab and 8 inside
+            var corners = new List<string>();
+
+            foreach (var rect in Content.DrawList.Rects)
+            {
+                if (rect.Texture == TextureKind.None && rect.LineWidth == 8)
+                {
+                    corners.Add($"{rect.Clip.X} {rect.Clip.Z}");
+                }
+            }
+
+            await Assert.That(string.Join(", ", corners)).IsEqualTo("64 80, 264 280");
+        }
+
+        [Test]
+        public async Task ScrolledSelectedTabIsCutAtTheEndOfTheBar()
+        {
+            OpenTabs(40);
+            var leftArrow = new Point(Width - 34, 54);
+            var rightArrow = new Point(Width - 12, 54);
+
+            // The last tab gives an offset that is no multiple of the distance between two tabs
+            for (var i = 0; i < 10; i++)
+            {
+                Click(leftArrow);
+            }
+
+            var selected = Tabs.Tabs.First(tab => GetPlace(tab.Title).X >= 70);
+            Post(() => Tabs.Select(selected));
+
+            while (GetPlace(selected.Title).X >= 70)
+            {
+                Click(rightArrow);
+            }
+
+            var place = GetPlace(selected.Title);
+            var clips = new List<float>();
+
+            foreach (var rect in Content.DrawList.Rects)
+            {
+                if (rect.Place.X < 70 && rect.Place.Z >= place.Right && rect.Place.Y >= 38 && rect.Place.W <= 70)
+                {
+                    clips.Add(rect.Clip.X);
+                }
+            }
+
+            await Assert.That(place.Right).IsGreaterThan(70);
+            await Assert.That(clips).IsNotEmpty();
+            await Assert.That(clips.Min()).IsEqualTo(70);
         }
 
         [Test]
@@ -710,11 +805,11 @@ namespace Tests.Viewer
         public void RepeatedFrameAllocatesNothing(int count)
         {
             OpenTabs(count);
-            Input.MoveTo(new Point(100, 68));
+            Input.MoveTo(new Point(100, 54));
             TestApp.RunFrame();
 
-            var wide = new Size(800, 600);
-            var narrow = new Size(700, 600);
+            var wide = new Size(Width, 600);
+            var narrow = new Size(Width - 100, 600);
 
             RepeatedFrame.AllocatesNothing(() =>
             {

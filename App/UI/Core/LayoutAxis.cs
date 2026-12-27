@@ -15,7 +15,7 @@ internal struct LayoutAxis
 
     public Alignment Alignment { get; }
 
-    /// <summary>Whether children that are too large are clipped instead of shrunk.</summary>
+    /// <summary>Whether children that are too large are clipped, and don't count for <see cref="SmallestSize"/>.</summary>
     public bool Clips { get; }
 
     /// <summary>Size of the element. Equals the content size until the container was sized.</summary>

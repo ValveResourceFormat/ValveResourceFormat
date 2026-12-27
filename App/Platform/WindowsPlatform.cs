@@ -98,7 +98,7 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
         PInvoke.SetWindowPos(hwnd, HWND.Null, workArea.left, workArea.top, 0, 0,
             SET_WINDOW_POS_FLAGS.SWP_NOSIZE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
 
-        var scaled = Scale(size, hwnd);
+        var scaled = Scale(size, PInvoke.GetDpiForWindow(hwnd));
 
         // Keep the title bar on the screen when the window is larger than the work area
         var left = Math.Max(workArea.left, workArea.left + (workArea.Width - scaled.Width) / 2);
@@ -143,11 +143,11 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
         return info;
     }
 
-    /// <summary>Converts a size at 100% scale to the scale of the monitor that the window is on.</summary>
-    internal static Size Scale(Size size, HWND hwnd)
+    /// <summary>Converts the size of a window from 100% scale to pixels. Rounds up, or the smallest window could cut off its last button.</summary>
+    internal static Size Scale(Size size, uint dpi)
     {
-        var dpi = (int)PInvoke.GetDpiForWindow(hwnd);
-        return new Size(size.Width * dpi / 96, size.Height * dpi / 96);
+        var scaled = new SizeF(size.Width * dpi / 96f, size.Height * dpi / 96f);
+        return Size.Ceiling(scaled);
     }
 
     /// <summary>Waits until the requested frame was presented, or until <see cref="FrameTimeout"/> while the UI thread is busy.</summary>

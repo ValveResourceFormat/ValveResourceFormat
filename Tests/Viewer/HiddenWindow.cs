@@ -100,8 +100,15 @@ namespace Tests.Viewer
 
         private static nint Pack(Point point) => (point.Y << 16) | (point.X & 0xFFFF);
 
-        /// <summary>Whether the title bar keeps a message without parameters from SDL.</summary>
-        public bool IsKeptFromSdl(uint message) => TitleBarMouse.Handle(Handle, Window, message, 0, 0);
+        /// <summary>Whether the title bar keeps a message without a position from SDL.</summary>
+        public bool IsKeptFromSdl(uint message, uint wParam = 0) => TitleBarMouse.Handle(Handle, Window, message, wParam, 0);
+
+        /// <summary>Handles a posted message, so that the messages sent next have the current time.</summary>
+        public void UpdateMessageTime()
+        {
+            PInvoke.PostMessage(Handle, PInvoke.WM_CLOSE, 0, 0);
+            PInvoke.PeekMessage(out _, Handle, PInvoke.WM_CLOSE, PInvoke.WM_CLOSE, PEEK_MESSAGE_REMOVE_TYPE.PM_REMOVE);
+        }
 
         /// <summary>Sends a message without parameters to the window.</summary>
         public void Send(uint message) => PInvoke.SendMessage(Handle, message, 0, 0);

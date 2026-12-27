@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Linq;
 using System.Threading.Tasks;
 using ValveResourceFormat.App.Files;
@@ -11,9 +12,12 @@ using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.App.Shell;
 
-/// <summary>Content of the main window: the title bar, and below it the tabs.</summary>
+/// <summary>Content of the main window: the title bar with the tab bars, and the selected tabs below.</summary>
 internal sealed class MainPage(Application app, AppWindow window)
 {
+    /// <summary>Smallest size of the window at 100% scale, frame included. Shows all icons of the title bar.</summary>
+    public static readonly Size SmallestWindowSize = new(398, 380);
+
     /// <summary>Title of the window without tabs.</summary>
     private readonly string EmptyTitle = AppWindow.FormatTitle(null);
 
@@ -25,9 +29,9 @@ internal sealed class MainPage(Application app, AppWindow window)
 
     public void Build(Ui ui)
     {
-        BuildTitleBar(ui);
         HandleTabShortcuts(ui);
-        BuildPane(ui, app.Pane);
+        BuildTitleBar(ui);
+        BuildPages(ui, app.Pane);
 
         window.Title = app.ActiveTab?.WindowTitle ?? EmptyTitle;
     }
@@ -41,6 +45,18 @@ internal sealed class MainPage(Application app, AppWindow window)
                 app.Platform.OpenSystemMenu(window.PlatformWindow);
             }
 
+            using (ui.Column())
+            {
+                BuildTitleRow(ui);
+                BuildTabBars(ui, app.Pane);
+            }
+        }
+    }
+
+    private void BuildTitleRow(Ui ui)
+    {
+        using (ui.TitleRow())
+        {
             BuildMenuBar(ui);
             ui.Space();
 
@@ -135,28 +151,23 @@ internal sealed class MainPage(Application app, AppWindow window)
         }
     }
 
-    private void BuildPane(Ui ui, Pane pane)
+    /// <summary>Builds the tab bars of all panes beside each other.</summary>
+    private static void BuildTabBars(Ui ui, Pane pane)
     {
-        using (ui.Item(pane))
+        if (pane.Tabs == null)
         {
-            if (pane.Tabs != null)
-            {
-                BuildTabs(ui, pane.Tabs);
-                return;
-            }
-
             using (ui.Row())
             {
-                BuildPane(ui, pane.Left!);
-                BuildPane(ui, pane.Right!);
+                BuildTabBars(ui, pane.Left!);
+                BuildTabBars(ui, pane.Right!);
             }
-        }
-    }
 
-    private void BuildTabs(Ui ui, TabList tabs)
-    {
-        using (ui.Column())
+            return;
+        }
+
+        using (ui.Item(pane))
         {
+            var tabs = pane.Tabs;
             var result = ui.TabBar("Tabs", tabs.Tabs, tabs.Selected);
 
             if (result.Selected != null)
@@ -168,17 +179,40 @@ internal sealed class MainPage(Application app, AppWindow window)
             {
                 tabs.Close(result.Closed);
             }
+        }
+    }
 
-            if (tabs.Selected != null)
+    /// <summary>Builds the selected tabs of all panes beside each other.</summary>
+    private void BuildPages(Ui ui, Pane pane)
+    {
+        if (pane.Tabs == null)
+        {
+            using (ui.Row())
             {
-                // Before the content is built, which can open a tab
-                if (ui.IsUsed(tabs.Selected.Page))
-                {
-                    app.ActiveTabs = tabs;
-                }
-
-                ui.BuildPage(tabs.Selected.Page);
+                BuildPages(ui, pane.Left!);
+                BuildPages(ui, pane.Right!);
             }
+
+            return;
+        }
+
+        // Also without tabs, or the other pane would get the whole width
+        using (ui.Area())
+        {
+            var tab = pane.Tabs.Selected;
+
+            if (tab == null)
+            {
+                return;
+            }
+
+            // Before the content is built, which can open a tab
+            if (ui.IsUsed(tab.Page))
+            {
+                app.ActiveTabs = pane.Tabs;
+            }
+
+            ui.BuildPage(tab.Page);
         }
     }
 }

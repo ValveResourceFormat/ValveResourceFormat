@@ -15,8 +15,8 @@ internal static class SdlInput
     /// <param name="readClipboard">Callback that reads the text of the clipboard.</param>
     public static void Send(in SDL_Event e, SDL_Keymod held, PlatformWindow window, Func<string> readClipboard)
     {
-        // Ignore older events of SDL, which would move the pointer away from the button
-        if (window.IsOnTitleBarButton && e.Type is SDL_EventType.SDL_EVENT_MOUSE_MOTION or SDL_EventType.SDL_EVENT_WINDOW_MOUSE_LEAVE)
+        // Ignore older events of SDL, which would move the pointer away from the title bar
+        if (window.IsPointerOnTitleBar && e.Type is SDL_EventType.SDL_EVENT_MOUSE_MOTION or SDL_EventType.SDL_EVENT_WINDOW_MOUSE_LEAVE)
         {
             return;
         }
@@ -27,7 +27,7 @@ internal static class SdlInput
         }
 
         // SDL reports a position on the title bar when the window is activated, also on the edge over a button
-        if (!window.IsOnTitleBarButton && IsOnTitleBar(e, input, window.TitleBar))
+        if (!window.IsPointerOnTitleBar && IsOnTitleBar(e, input, window.TitleBar))
         {
             input = input with { Position = PlatformWindow.Outside };
         }
@@ -43,7 +43,7 @@ internal static class SdlInput
         window.AddInput(input);
     }
 
-    /// <summary>Whether a mouse event is on the title bar, except for the logo, the menu bar and the open menu. A drag from the content goes on there.</summary>
+    /// <summary>Whether a mouse event is on a part of the title bar that the system handles. A drag from the content goes on there.</summary>
     private static bool IsOnTitleBar(in SDL_Event e, in InputEvent input, TitleBar titleBar)
     {
         if (input.Kind is not (InputKind.PointerMoved or InputKind.ButtonPressed or InputKind.ButtonReleased))

@@ -18,6 +18,14 @@ namespace Tests.Viewer
 
         public int DrawCount { get; private set; }
 
+        /// <summary>Gives the content a size that never shrinks.</summary>
+        public void SetSize(int width, int height)
+        {
+            ContentWidth = width;
+            SmallestWidth = width;
+            LineHeight = height;
+        }
+
         public override Measurement Measure(int width)
         {
             MeasureCount++;

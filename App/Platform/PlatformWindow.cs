@@ -98,8 +98,8 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
         set => Volatile.Write(ref field, value);
     }
 
-    /// <summary>Whether the pointer is on a button of the title bar. Moves from SDL are ignored meanwhile. Main thread only.</summary>
-    public bool IsOnTitleBarButton { get; set; }
+    /// <summary>Whether the pointer is on a button or free part of the title bar. Moves from SDL are ignored meanwhile. Main thread only.</summary>
+    public bool IsPointerOnTitleBar { get; set; }
 
     /// <summary>Whether the focused control takes text, so that keys can paste. Main thread only.</summary>
     public bool TakesText { get; set; }

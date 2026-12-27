@@ -10,15 +10,17 @@ namespace ValveResourceFormat.UI.Controls;
 public static class MenuControl
 {
     // Sizes in pixels at 100% scale
+    private const int BarIconSize = 20;
+    private const int BarIconSpace = 4;
+    private const int BarTextSpaceLeft = 2;
+    private const int BarTextSpaceRight = 5;
     private const int IconSize = 24;
-    private const int BarIconLeft = 4;
-    private const int BarTextLeft = 31;
-    private const int BarSpaceRight = 7;
     private const int RowHeight = 30;
     private const int RowIconLeft = 3;
     private const int RowTextLeft = 42;
     private const int RowSpaceRight = 29;
-    private const int ShortcutSpace = 15;
+    private const int ShortcutSpaceLeft = 15;
+    private const int ShortcutSpaceRight = 8;
 
     /// <summary>Corner radius of the highlight, which keeps the corners inside of the round ones of the menu.</summary>
     private const int RowRadius = 4;
@@ -49,44 +51,49 @@ public static class MenuControl
         /// <summary>Gets the width of a text in pixels.</summary>
         protected int GetWidth(ShapedText text) => text.Measure(FontSize, int.MaxValue).Width;
 
-        /// <summary>Draws the background under the pointer. The radius is at 100% scale.</summary>
-        protected void DrawHighlight(Painter painter, int radius = 0)
+        /// <summary>Draws the icon, centered vertically. The distance from the left edge and the size are at 100% scale.</summary>
+        protected void DrawIcon(Painter painter, int left, int size)
         {
-            if (Look.State != ControlState.Normal)
-            {
-                painter.Box(Place, Theme.Current.HoverAccent, radius);
-                painter.Border(Place, Theme.Current.Accent, radius: radius);
-            }
+            var pixels = Scale.ToPixels(size);
+            painter.Icon(new Rectangle(Place.X + Scale.ToPixels(left), Place.Y + (Place.Height - pixels) / 2, pixels, pixels), Icon!);
         }
 
-        /// <summary>Draws the icon and the text, centered vertically. Both distances are at 100% scale.</summary>
-        protected void DrawContent(Painter painter, int iconLeft, int textLeft)
-        {
-            var size = Scale.ToPixels(IconSize);
-            painter.Icon(new Rectangle(Place.X + Scale.ToPixels(iconLeft), Place.Y + (Place.Height - size) / 2, size, size), Icon!);
-            DrawText(painter, Text!, Place.X + Scale.ToPixels(textLeft));
-        }
-
-        protected void DrawText(Painter painter, ShapedText text, int left)
+        /// <summary>Draws a text, centered vertically. The left edge is in pixels of the window.</summary>
+        protected void DrawText(Painter painter, ShapedText text, int left, Color color)
         {
             var top = Place.Y + (Place.Height - text.Font.GetLineHeight(FontSize)) / 2;
-            painter.UncutText(new Point(left, top), text, FontSize, Theme.Current.Contrast);
+            painter.UncutText(new Point(left, top), text, FontSize, color);
         }
     }
 
-    /// <summary>Item of the bar that acts like a button.</summary>
+    /// <summary>Item of the bar that acts like a button. Shows only the icon at the smallest width.</summary>
     private class BarItem : Item
     {
+        /// <summary>Distance between the left edge and the text in pixels.</summary>
+        private int TextLeft => Scale.ToPixels(BarIconSpace) + Scale.ToPixels(BarIconSize) + Scale.ToPixels(BarTextSpaceLeft);
+
+        /// <summary>Width with the text in pixels.</summary>
+        private int FullWidth => TextLeft + GetWidth(Text!) + Scale.ToPixels(BarTextSpaceRight);
+
         public override Measurement Measure(int width)
         {
-            var itemWidth = Scale.ToPixels(BarTextLeft) + GetWidth(Text!) + Scale.ToPixels(BarSpaceRight);
-            return new Measurement(itemWidth, Scale.ToFramePixels(Theme.TitleBarButtonHeight), SmallestWidth: itemWidth);
+            var smallestWidth = Scale.ToPixels(BarIconSpace * 2 + BarIconSize);
+            return new Measurement(FullWidth, Scale.ToFramePixels(Theme.TitleBarButtonHeight), smallestWidth);
         }
 
-        public override void Draw(Painter painter)
+        public override void Draw(Painter painter) => Draw(painter, Look.State);
+
+        protected void Draw(Painter painter, ControlState state)
         {
-            DrawHighlight(painter);
-            DrawContent(painter, BarIconLeft, BarTextLeft);
+            var theme = Theme.Current;
+
+            painter.TitleBarFill(Place, state, theme.ControlBoxHighlight, theme.Contrast);
+            DrawIcon(painter, BarIconSpace, BarIconSize);
+
+            if (Place.Width >= FullWidth)
+            {
+                DrawText(painter, Text!, Place.X + TextLeft, theme.Contrast);
+            }
         }
     }
 
@@ -150,18 +157,8 @@ public static class MenuControl
             }
         }
 
-        /// <summary>Draws the title of the open menu, which has no line towards the menu.</summary>
-        public void DrawOpen(Painter painter)
-        {
-            var theme = Theme.Current;
-            var line = painter.LineWidth;
-
-            painter.Box(Place, theme.HoverAccent);
-            painter.Box(Place with { Height = line }, theme.Border);
-            painter.Box(Place with { Width = line }, theme.Border);
-            painter.Box(Place with { X = Place.Right - line, Width = line }, theme.Border);
-            DrawContent(painter, BarIconLeft, BarTextLeft);
-        }
+        /// <summary>Draws the title of the open menu, which looks as under the pointer.</summary>
+        public void DrawOpen(Painter painter) => Draw(painter, ControlState.Hovered);
     }
 
     /// <summary>Background and title of an open menu.</summary>
@@ -180,13 +177,6 @@ public static class MenuControl
             painter.Shadow(Place, Theme.MenuRadius);
             painter.Box(Place, theme.AppMiddle, Theme.MenuRadius);
             painter.Border(Place, theme.Border, radius: Theme.MenuRadius);
-
-            // Join the menu and the title, without a line between
-            var line = painter.LineWidth;
-            var left = Place.Left + title.Scale.ToPixels(Theme.MenuRadius);
-            painter.Box(Rectangle.FromLTRB(left, Place.Top, title.Place.Right - line, Place.Top + line), theme.AppMiddle);
-
-            painter.ClipTo(title.Clip);
             title.DrawOpen(painter);
         }
     }
@@ -214,11 +204,15 @@ public static class MenuControl
 
         public override Measurement Measure(int width)
         {
-            var rowWidth = Scale.ToPixels(RowTextLeft) + GetWidth(Text!) + Scale.ToPixels(RowSpaceRight);
+            var rowWidth = Scale.ToPixels(RowTextLeft) + GetWidth(Text!);
 
-            if (KeysText != null)
+            if (KeysText == null)
             {
-                rowWidth += Scale.ToPixels(ShortcutSpace) + GetWidth(KeysText);
+                rowWidth += Scale.ToPixels(RowSpaceRight);
+            }
+            else
+            {
+                rowWidth += Scale.ToPixels(ShortcutSpaceLeft) + GetWidth(KeysText) + Scale.ToPixels(ShortcutSpaceRight);
             }
 
             return new Measurement(rowWidth, 0, SmallestWidth: rowWidth);
@@ -226,22 +220,32 @@ public static class MenuControl
 
         public override void Draw(Painter painter)
         {
-            DrawHighlight(painter, RowRadius);
-            DrawContent(painter, RowIconLeft, RowTextLeft);
+            var theme = Theme.Current;
+            var isHighlighted = Look.State != ControlState.Normal;
+
+            if (isHighlighted)
+            {
+                painter.Box(Place, theme.HoverAccent, RowRadius);
+                painter.Border(Place, theme.Accent, radius: RowRadius);
+            }
+
+            DrawIcon(painter, RowIconLeft, IconSize);
+            DrawText(painter, Text!, Place.X + Scale.ToPixels(RowTextLeft), theme.Contrast);
 
             if (KeysText != null)
             {
-                DrawText(painter, KeysText, Place.Right - Scale.ToPixels(RowSpaceRight) - GetWidth(KeysText));
+                var color = isHighlighted ? theme.Contrast : theme.ContrastSoft;
+                DrawText(painter, KeysText, Place.Right - Scale.ToPixels(ShortcutSpaceRight) - GetWidth(KeysText), color);
             }
         }
     }
 
-    /// <summary>Arranges <see cref="Menu"/> and <see cref="MenuItem"/> from left to right in the title bar. Items that don't fit are cut off.</summary>
+    /// <summary>Arranges <see cref="Menu"/> and <see cref="MenuItem"/> from left to right in the title bar. All texts are left out at once when one doesn't fit.</summary>
     /// <param name="ui">Builder of the content.</param>
     /// <param name="name">Name for automation.</param>
     public static Scope MenuBar(this Ui ui, string name, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
-        var bar = ui.Add<Bar>(Role.MenuBar, name, file, line, new LayoutStyle { Arrangement = Arrangement.Row, ClipsX = true });
+        var bar = ui.Add<Bar>(Role.MenuBar, name, file, line, new LayoutStyle { Arrangement = Arrangement.Row, CollapsesX = true });
         return ui.Enter(bar, file, line);
     }
 

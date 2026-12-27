@@ -226,6 +226,13 @@ public sealed class Ui
     public Scope Form([CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
         => OpenContainer(new LayoutStyle { Arrangement = Arrangement.Form, Gap = Theme.Spacing }, file, line);
 
+    /// <summary>
+    /// Shares the free space with other areas and arranges the content from top to bottom.
+    /// The content doesn't change the size of the area, and is clipped where it doesn't fit.
+    /// </summary>
+    public Scope Area([CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+        => OpenContainer(new LayoutStyle { Width = Sizing.Grow, Height = Sizing.Grow, IgnoresContent = true }, file, line);
+
     /// <summary>Adds flexible space, which moves the following content to the end of a row.</summary>
     public void Space() => Layout.Add(new LayoutStyle { Width = Sizing.Grow });
 
@@ -279,10 +286,14 @@ public sealed class Ui
         return scope;
     }
 
-    /// <summary>Builds a page with the callback of the page, which also gets the errors.</summary>
+    /// <summary>
+    /// Builds a page with the callback of the page, which also gets the errors.
+    /// The page fills an <see cref="Area"/>, so the content never moves anything around the page.
+    /// </summary>
     public void BuildPage(Page page, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         using (Page(page, file, line))
+        using (Area(file, line))
         {
             RunPage(page);
         }

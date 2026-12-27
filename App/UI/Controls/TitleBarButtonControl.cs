@@ -30,22 +30,6 @@ public static class TitleBarButtonControl
             return new Measurement(buttonWidth, Scale.ToFramePixels(Theme.TitleBarButtonHeight), SmallestWidth: buttonWidth);
         }
 
-        /// <summary>Fills the button while hovered or pressed.</summary>
-        /// <param name="painter">Painter of the window.</param>
-        /// <param name="hovered">Color under the pointer.</param>
-        /// <param name="mark">Color of the icon or mark. A pressed button mixes a quarter of this color into the fill.</param>
-        protected void Fill(Painter painter, Color hovered, Color mark)
-        {
-            if (Look.State == ControlState.Hovered)
-            {
-                painter.Box(Place, hovered);
-            }
-            else if (Look.State == ControlState.Pressed)
-            {
-                painter.Box(Place, Theme.Mix(hovered, mark, 0.25f));
-            }
-        }
-
         /// <summary>Gets a square in the middle of the button. The size is at 100% scale.</summary>
         protected Rectangle GetMiddle(int size)
         {
@@ -63,7 +47,7 @@ public static class TitleBarButtonControl
             var theme = Theme.Current;
 
             painter.TitleBar = painter.TitleBar with { AppButton = Place };
-            Fill(painter, theme.ControlBoxHighlight, theme.Contrast);
+            painter.TitleBarFill(Place, Look.State, theme.ControlBoxHighlight, theme.Contrast);
             painter.Icon(GetMiddle(IconSize), Icon!);
 
             if (Look.HasFocusRing)
@@ -91,7 +75,7 @@ public static class TitleBarButtonControl
             var theme = Theme.Current;
 
             painter.TitleBar = painter.TitleBar with { Minimize = Place };
-            Fill(painter, theme.ControlBoxHighlight, theme.Contrast);
+            painter.TitleBarFill(Place, Look.State, theme.ControlBoxHighlight, theme.Contrast);
 
             var mark = GetMiddle(MarkSize);
             painter.Box(new Rectangle(mark.X, Place.Y + Place.Height / 2 - (LineWidth + 1) / 2, mark.Width, LineWidth), theme.Contrast);
@@ -107,7 +91,7 @@ public static class TitleBarButtonControl
             var theme = Theme.Current;
 
             painter.TitleBar = painter.TitleBar with { Maximize = Place };
-            Fill(painter, theme.ControlBoxHighlight, theme.Contrast);
+            painter.TitleBarFill(Place, Look.State, theme.ControlBoxHighlight, theme.Contrast);
 
             // The lines are centered on the edges of the mark
             var mark = GetMiddle(MarkSize);
@@ -143,7 +127,7 @@ public static class TitleBarButtonControl
             var theme = Theme.Current;
 
             painter.TitleBar = painter.TitleBar with { Close = Place };
-            Fill(painter, theme.ControlBoxHighlightCloseButton, Color.White);
+            painter.TitleBarFill(Place, Look.State, theme.ControlBoxHighlightCloseButton, Color.White);
 
             // Black would be hard to see on red
             var color = Look.State == ControlState.Normal ? theme.Contrast : Color.White;

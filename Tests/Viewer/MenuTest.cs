@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using SDL;
 using ValveResourceFormat.App.Files;
+using ValveResourceFormat.App.Main;
 using ValveResourceFormat.App.Shell;
 using ValveResourceFormat.UI.Controls;
 using ValveResourceFormat.UI.Core;
@@ -18,6 +19,7 @@ namespace Tests.Viewer
         private readonly TestPlatform Platform = new();
         private readonly TestApp TestApp;
         private readonly List<string> Results = [];
+        private readonly List<Tab> Tabs = [];
         private string Text = "text";
         private bool HasMenu = true;
 
@@ -46,11 +48,17 @@ namespace Tests.Viewer
             Ui = ui;
 
             using (ui.TitleBar())
+            using (ui.Column())
             {
-                if (HasMenu)
+                using (ui.TitleRow())
                 {
-                    BuildMenuBar(ui);
+                    if (HasMenu)
+                    {
+                        BuildMenuBar(ui);
+                    }
                 }
+
+                ui.TabBar("Tabs", Tabs, null);
             }
 
             using (ui.Row())
@@ -77,7 +85,7 @@ namespace Tests.Viewer
                 using (ui.Menu("File", Icon))
                 {
                     AddResult(ui.MenuItem("Open", Icon, new(Key.O, Ctrl: true)), "Open");
-                    AddResult(ui.MenuItem("Save", Icon), "Save");
+                    AddResult(ui.MenuItem("Save", Icon, new(Key.S, Ctrl: true, Shift: true)), "Save");
                 }
 
                 AddResult(ui.MenuItem("About", Icon), "About");
@@ -388,6 +396,38 @@ namespace Tests.Viewer
             var fill = Array.FindIndex(rects, rect => rect.Place == new Vector4(title.Left, title.Top, title.Right, title.Bottom));
             await Assert.That(fill).IsGreaterThan(shadow);
             await Assert.That(rects[(shadow + 1)..].All(rect => rect.Place.X >= menu.Place.Left && rect.Place.Y >= title.Top && rect.Place.W <= menu.Place.Bottom)).IsTrue();
+        }
+
+        [Test]
+        [Arguments(1f, 10)]
+        [Arguments(1.5f, 15)]
+        public async Task ShortcutsAreGrayAndEndAtTheSamePlace(float scale, int space)
+        {
+            TestApp.Window.RequestFrame(new Size(1200, 900), scale);
+            TestApp.RunFrame();
+            Click("File");
+            MoveTo("Open");
+
+            var menu = Content.Describe().Single(static entry => entry.Role == Role.Menu).Control.Place;
+            var (hoveredRight, hoveredColor) = GetLastLetter("Open");
+            var (right, color) = GetLastLetter("Save");
+
+            // The letters end a little before their width does
+            await Assert.That(menu.Right - space - hoveredRight).IsBetween(0, 2);
+            await Assert.That(menu.Right - space - right).IsBetween(0, 2);
+            await Assert.That(hoveredColor).IsEqualTo(Theme.Current.Contrast.ToArgb());
+            await Assert.That(color).IsEqualTo(Theme.Current.ContrastSoft.ToArgb());
+
+            (float Right, int Color) GetLastLetter(string item)
+            {
+                var place = Find(item).Place;
+                var letter = Content.DrawList.Rects.ToArray()
+                    .Where(rect => rect.Texture == TextureKind.Glyph && rect.Place.Z <= place.Right && rect.Place.Y >= place.Top && rect.Place.W <= place.Bottom)
+                    .MaxBy(static rect => rect.Place.Z);
+                var bytes = letter.TopLeftColor;
+
+                return (letter.Place.Z, Color.FromArgb((int)(bytes & 0xFF), (int)(bytes >> 8 & 0xFF), (int)(bytes >> 16 & 0xFF)).ToArgb());
+            }
         }
 
         [Test]

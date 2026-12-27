@@ -58,7 +58,7 @@ namespace Tests.Viewer
             using (var window = new HiddenWindow(new Rectangle(-700, -500, 1280, 800), isMaximized: false))
             {
                 var content = window.Content;
-                window.Window.OnPresented(content.Size, new TitleBar { Height = 48, Close = new Rectangle(content.Width - 45, 0, 45, 35) });
+                window.Window.OnPresented(content.Size, new TitleBar { Height = 70, Close = new Rectangle(content.Width - 45, 0, 45, 35) });
 
                 bar = window.HitTest(new Point(content.Left + 100, content.Top + 20));
                 close = window.HitTest(new Point(content.Right - 20, content.Top + 20));
@@ -77,7 +77,7 @@ namespace Tests.Viewer
             {
                 window.Window.OnPresented(window.Content.Size, new TitleBar
                 {
-                    Height = 48,
+                    Height = 70,
                     AppButton = new Rectangle(1092, 0, 45, 35),
                     Close = new Rectangle(1227, 0, 45, 35),
                 });

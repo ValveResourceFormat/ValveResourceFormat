@@ -9,7 +9,7 @@ using Windows.Win32.UI.Input.KeyboardAndMouse;
 namespace ValveResourceFormat.App.Platform;
 
 /// <summary>
-/// Handles the mouse on the buttons in the title bar, for which Windows sends messages of the window frame.
+/// Handles the mouse on the title bar, for which Windows sends messages of the window frame.
 /// Queues input for the content, and clicks the three buttons of the system. Main thread only.
 /// </summary>
 [SupportedOSPlatform("windows10.0.19041")]
@@ -18,13 +18,19 @@ internal static class TitleBarMouse
     /// <summary>Hit test result of the button that is held, or 0.</summary>
     private static uint HeldButton;
 
-    /// <summary>Time of the last press on a button, from <c>GetMessageTime</c>.</summary>
-    private static int PressTime;
+    /// <summary><c>GetMessageTime</c> of the last press on a button or the content, or null after one on the free part.</summary>
+    private static int? PressTime;
 
     /// <summary>Handles a message before SDL.</summary>
     /// <returns>Whether SDL and Windows must not get the message.</returns>
     public static bool Handle(HWND hwnd, PlatformWindow window, uint msg, WPARAM wParam, LPARAM lParam)
     {
+        // Let a double click on the free part maximize, also when the first press closes a menu
+        if (msg == PInvoke.WM_NCLBUTTONDOWN && wParam == PInvoke.HTCAPTION)
+        {
+            PressTime = null;
+        }
+
         switch (msg)
         {
             case PInvoke.WM_NCMOUSEMOVE:
@@ -33,7 +39,12 @@ internal static class TitleBarMouse
 
             // Also sent when a press captures the mouse
             case PInvoke.WM_NCMOUSELEAVE when HeldButton == 0:
-                MoveTo(hwnd, window, null, PlatformWindow.Outside);
+                MoveTo(hwnd, window, null, FindInContent(hwnd));
+                return false;
+
+            // Can arrive before the first move on the title bar
+            case PInvoke.WM_MOUSELEAVE:
+                OnWindowChanged(hwnd, window);
                 return false;
 
             // Close the open menu with a press outside of all controls
@@ -47,9 +58,13 @@ internal static class TitleBarMouse
                 Press(hwnd, window, (uint)wParam.Value, ToContent(hwnd, lParam));
                 return true;
 
-            // The first click was on a button, which has moved away with the new size of the window
+            // Ignore the second of two quick clicks, when the first one hit a button or closed a tab
             case PInvoke.WM_NCLBUTTONDBLCLK when wParam == PInvoke.HTCAPTION && IsSoonAfterPress():
                 return true;
+
+            case PInvoke.WM_LBUTTONDOWN:
+                PressTime = PInvoke.GetMessageTime();
+                return false;
 
             case PInvoke.WM_MOUSEMOVE when HeldButton != 0:
                 var position = MainWindowProcedure.ToPoint(lParam);
@@ -57,7 +72,7 @@ internal static class TitleBarMouse
                 return true;
 
             case PInvoke.WM_MOUSEMOVE:
-                MoveTo(hwnd, window, null, PlatformWindow.Outside);
+                MoveTo(hwnd, window, null, MainWindowProcedure.ToPoint(lParam));
                 return false;
 
             case PInvoke.WM_LBUTTONUP when HeldButton != 0:
@@ -83,24 +98,47 @@ internal static class TitleBarMouse
     /// <summary>Sends the new position of the pointer before the first frame of a new size. The old position could highlight another button.</summary>
     public static void OnResizing(HWND hwnd, PlatformWindow window)
     {
-        if (window.IsOnTitleBarButton && PInvoke.GetCursorPos(out var position))
+        if (window.IsPointerOnTitleBar && PInvoke.GetCursorPos(out var position))
         {
             PInvoke.ScreenToClient(hwnd, ref position);
             window.AddInput(new InputEvent { Kind = InputKind.PointerMoved, Position = position });
         }
     }
 
-    /// <summary>Updates the button under the pointer after the window has changed, because a resting pointer sends no message.</summary>
+    /// <summary>Checks what is under the pointer after the window has changed, because a resting pointer sends no message.</summary>
     public static void OnWindowChanged(HWND hwnd, PlatformWindow window)
     {
-        if (!PInvoke.GetCursorPos(out var position) || PInvoke.WindowFromPoint(position) != hwnd)
+        if (TryFindPointer(hwnd, out var position))
+        {
+            MoveTo(hwnd, window, MainWindowProcedure.HitTest(hwnd, position), position);
+        }
+        else
         {
             MoveTo(hwnd, window, null, PlatformWindow.Outside);
-            return;
+        }
+    }
+
+    /// <summary>Gets the position of the pointer in pixels of the content, unless another window is there.</summary>
+    private static bool TryFindPointer(HWND hwnd, out Point position)
+    {
+        if (!PInvoke.GetCursorPos(out position) || PInvoke.WindowFromPoint(position) != hwnd)
+        {
+            return false;
         }
 
         PInvoke.ScreenToClient(hwnd, ref position);
-        MoveTo(hwnd, window, MainWindowProcedure.HitTest(hwnd, position), position);
+        return true;
+    }
+
+    /// <summary>Gets the position of the pointer, or <see cref="PlatformWindow.Outside"/> on the frame and beside the window.</summary>
+    private static Point FindInContent(HWND hwnd)
+    {
+        if (TryFindPointer(hwnd, out var position) && MainWindowProcedure.HitTest(hwnd, position) == null)
+        {
+            return position;
+        }
+
+        return PlatformWindow.Outside;
     }
 
     /// <summary>Whether a hit test result is a button in the title bar. <c>HTOBJECT</c> is the button of the app.</summary>
@@ -114,26 +152,37 @@ internal static class TitleBarMouse
         return position;
     }
 
-    private static bool IsSoonAfterPress() => unchecked((uint)(PInvoke.GetMessageTime() - PressTime)) <= PInvoke.GetDoubleClickTime();
+    private static bool IsSoonAfterPress()
+    {
+        if (PressTime == null)
+        {
+            return false;
+        }
 
-    /// <summary>Moves the pointer in the content onto a button, or away from the last one.</summary>
+        var elapsed = unchecked((uint)(PInvoke.GetMessageTime() - PressTime.Value));
+        return elapsed <= PInvoke.GetDoubleClickTime();
+    }
+
+    /// <summary>Moves the pointer onto the title bar, or away from there. SDL reports all other moves.</summary>
     /// <param name="hwnd">Handle of the window.</param>
     /// <param name="window">Main window.</param>
-    /// <param name="hit">Hit test result at the position. An edge that resizes the window can lie over a button.</param>
+    /// <param name="hit">Hit test result at the position, or null for the content.</param>
     /// <param name="position">Position in pixels of the content.</param>
     private static void MoveTo(HWND hwnd, PlatformWindow window, uint? hit, Point position)
     {
-        var wasOnButton = window.IsOnTitleBarButton;
-        window.IsOnTitleBarButton = IsButton(hit);
+        var wasOnTitleBar = window.IsPointerOnTitleBar;
+        window.IsPointerOnTitleBar = IsButton(hit) || hit == PInvoke.HTCAPTION;
 
-        if (window.IsOnTitleBarButton)
+        if (window.IsPointerOnTitleBar)
         {
             window.AddInput(new InputEvent { Kind = InputKind.PointerMoved, Position = position });
             TrackLeaving(hwnd);
         }
-        else if (wasOnButton)
+        else if (wasOnTitleBar)
         {
-            window.AddInput(new InputEvent { Kind = InputKind.PointerMoved, Position = PlatformWindow.Outside });
+            // An edge that resizes the window can lie over a button
+            var newPosition = hit == null ? position : PlatformWindow.Outside;
+            window.AddInput(new InputEvent { Kind = InputKind.PointerMoved, Position = newPosition });
         }
     }
 
@@ -154,7 +203,7 @@ internal static class TitleBarMouse
     {
         HeldButton = button;
         PressTime = PInvoke.GetMessageTime();
-        window.IsOnTitleBarButton = true;
+        window.IsPointerOnTitleBar = true;
 
         // Get the release outside of the window too
         PInvoke.SetCapture(hwnd);

@@ -74,12 +74,17 @@ namespace Tests.Viewer
             RunUntilIconsShow();
         }
 
-        /// <summary>Shows the pictures of all viewers in the window beside each other, below an empty title bar.</summary>
+        /// <summary>Shows the pictures of all viewers in the window beside each other, below an empty title bar and tab bar.</summary>
         public void ShowPictures()
         {
             App.Windows[0].BuildContent = ui =>
             {
-                ui.TitleBar().Dispose();
+                using (ui.TitleBar())
+                using (ui.Column())
+                {
+                    ui.TitleRow().Dispose();
+                    ui.TabBar<Tab>("Tabs", [], null);
+                }
 
                 using (ui.Row())
                 {

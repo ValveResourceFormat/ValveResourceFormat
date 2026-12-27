@@ -400,6 +400,115 @@ namespace Tests.Viewer
         }
 
         [Test]
+        public async Task SecondClickAfterClosingTheLastTabDoesNotMaximize()
+        {
+            bool isKept;
+
+            using (var window = ShowWindow())
+            {
+                window.UpdateMessageTime();
+                window.Send(PInvoke.WM_LBUTTONDOWN);
+                isKept = window.IsKeptFromSdl(PInvoke.WM_NCLBUTTONDBLCLK, PInvoke.HTCAPTION);
+            }
+
+            await Assert.That(isKept).IsTrue();
+        }
+
+        [Test]
+        [Arguments(false)]
+        [Arguments(true)]
+        public async Task DoubleClickOnTheFreePartSoonAfterAClickInTheContentMaximizes(bool closesMenu)
+        {
+            bool isFirstKept, isSecondKept;
+
+            using (var window = ShowWindow())
+            {
+                window.UpdateMessageTime();
+                window.Send(PInvoke.WM_LBUTTONDOWN);
+
+                if (closesMenu)
+                {
+                    OpenMenu();
+                }
+
+                isFirstKept = window.IsKeptFromSdl(PInvoke.WM_NCLBUTTONDOWN, PInvoke.HTCAPTION);
+                TestApp.RunFrame();
+                isSecondKept = window.IsKeptFromSdl(PInvoke.WM_NCLBUTTONDBLCLK, PInvoke.HTCAPTION);
+            }
+
+            await Assert.That(isFirstKept).IsEqualTo(closesMenu);
+            await Assert.That(isSecondKept).IsFalse();
+        }
+
+        [Test]
+        public async Task TabsKeepTheirWidthsWhileThePointerIsOnTheFreePartOfTheBar()
+        {
+            int before, afterClose, onFreePart, onNextTab, inContent, afterLeaving;
+
+            using (var window = ShowWindow())
+            {
+                for (var i = 0; i < 10; i++)
+                {
+                    TestApp.OpenTab($"Tab {i}");
+                }
+
+                before = GetWidth();
+                var freePart = CloseTab(9);
+                afterClose = GetWidth();
+
+                // SDL reports a position on the title bar and then the leaving, before or after the message for the frame
+                window.MoveOnFrame(freePart);
+                Input.MoveTo(freePart);
+                Input.Send(SDL_EventType.SDL_EVENT_WINDOW_MOUSE_LEAVE);
+                onFreePart = GetWidth();
+
+                window.Move(GetCloseButton(8));
+                onNextTab = GetWidth();
+
+                CloseTab(8);
+                window.MoveOnFrame(freePart);
+                TestApp.RunFrame();
+                window.Move(InContent);
+                inContent = GetWidth();
+
+                freePart = CloseTab(7);
+                window.MoveOnFrame(freePart);
+                TestApp.RunFrame();
+                window.Send(PInvoke.WM_NCMOUSELEAVE);
+                afterLeaving = GetWidth();
+            }
+
+            await Assert.That(before).IsLessThan(120);
+            await Assert.That(afterClose).IsEqualTo(before);
+            await Assert.That(onFreePart).IsEqualTo(before);
+            await Assert.That(onNextTab).IsEqualTo(before);
+            await Assert.That(inContent).IsGreaterThan(before);
+            await Assert.That(afterLeaving).IsGreaterThan(inContent);
+
+            int GetWidth()
+            {
+                TestApp.RunFrame();
+                return Find("Tab 0").Place.Width;
+            }
+
+            Point GetCloseButton(int tab)
+            {
+                var place = Find($"Tab {tab}").Place;
+                return new Point(place.Right - 16, place.Y + 16);
+            }
+
+            Point CloseTab(int tab)
+            {
+                var closeButton = GetCloseButton(tab);
+                Input.MoveTo(closeButton);
+                Input.Press();
+                Input.Release();
+                TestApp.RunFrame();
+                return closeButton;
+            }
+        }
+
+        [Test]
         public async Task PressLeavesTheFocus()
         {
             string? focused;

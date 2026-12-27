@@ -38,6 +38,8 @@ internal sealed class Layout
     public int Add(in LayoutStyle style, Control? control = null)
     {
         var index = Elements.Count;
+        var clipsX = style.ClipsX || style.IgnoresContent;
+        var clipsY = style.ClipsY || style.IgnoresContent;
 
         Elements.Add(new LayoutElement
         {
@@ -45,10 +47,12 @@ internal sealed class Layout
             Arrangement = style.Arrangement,
             IsLabel = style.IsLabel,
             Slides = style.SlidesX,
+            IgnoresContent = style.IgnoresContent,
+            Collapses = style.CollapsesX,
             Gap = Scale.ToPixels(style.Gap),
             Parent = Container,
-            Horizontal = new LayoutAxis(style.Width, style.Padding.Left, style.Padding.Right, style.AlignX, style.ClipsX || style.SlidesX, Scale),
-            Vertical = new LayoutAxis(style.Height, style.Padding.Top, style.Padding.Bottom, style.AlignY, style.ClipsY, Scale),
+            Horizontal = new LayoutAxis(style.Width, style.Padding.Left, style.Padding.Right, style.AlignX, clipsX, Scale),
+            Vertical = new LayoutAxis(style.Height, style.Padding.Top, style.Padding.Bottom, style.AlignY, clipsY, Scale),
         });
 
         var elements = CollectionsMarshal.AsSpan(Elements);
@@ -245,6 +249,11 @@ internal sealed class Layout
             smallestSize = GetMaximum(elements, element.FirstChild, 0, isHorizontal).SmallestSize;
         }
 
+        if (element.IgnoresContent)
+        {
+            size = 0;
+        }
+
         axis.SetContent(size, smallestSize, largestSize);
     }
 
@@ -325,11 +334,16 @@ internal sealed class Layout
             {
                 var freeSpace = axis.InnerSize - GetSum(elements, first, end, parent.Gap, isHorizontal).Size;
 
+                if (freeSpace < 0 && isHorizontal)
+                {
+                    freeSpace += Collapse(elements, first, end);
+                }
+
                 if (freeSpace > 0)
                 {
                     Grow(elements, first, end, freeSpace, isHorizontal);
                 }
-                else if (!axis.Clips || (parent.Slides && isHorizontal))
+                else if (!axis.Clips || parent.IgnoresContent)
                 {
                     Shrink(elements, first, end, -freeSpace, isHorizontal);
                 }
@@ -339,7 +353,7 @@ internal sealed class Layout
                 var largest = GetMaximum(elements, first, end, isHorizontal).Size;
                 var space = isWrapping ? largest : axis.InnerSize;
 
-                if (axis.Clips)
+                if (axis.Clips && !parent.IgnoresContent)
                 {
                     space = Math.Max(space, largest);
                 }
@@ -373,6 +387,26 @@ internal sealed class Layout
 
             width += element.Horizontal.Size;
         }
+    }
+
+    /// <summary>Gives the children with <see cref="LayoutElement.Collapses"/> their smallest width.</summary>
+    /// <returns>Width that this has freed, in pixels.</returns>
+    private static int Collapse(Span<LayoutElement> elements, int first, int end)
+    {
+        var freed = 0;
+
+        for (var child = first; child != end; child = elements[child].NextSibling)
+        {
+            ref var element = ref elements[child];
+
+            if (element.Collapses)
+            {
+                freed += element.Horizontal.Size - element.Horizontal.SmallestSize;
+                element.Horizontal.SetFixed(element.Horizontal.SmallestSize);
+            }
+        }
+
+        return freed;
     }
 
     /// <summary>Gives free space to the smallest children first, until none is left or no child can grow any more.</summary>

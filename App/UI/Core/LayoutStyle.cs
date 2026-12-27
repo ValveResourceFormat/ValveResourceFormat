@@ -21,11 +21,20 @@ internal readonly record struct LayoutStyle
     /// <summary>Whether children that are too wide are clipped instead of shrunk.</summary>
     public bool ClipsX { get; init; }
 
-    /// <summary>Whether children shrink first, and <see cref="Control.Slide"/> moves what still doesn't fit. Only for a control with <see cref="Arrangement.Row"/>.</summary>
+    /// <summary>Whether <see cref="Control.Slide"/> moves the children. Only for a control with <see cref="Arrangement.Row"/> and <see cref="IgnoresContent"/>.</summary>
     public bool SlidesX { get; init; }
 
     /// <summary>Whether children that are too high are clipped instead of shrunk.</summary>
     public bool ClipsY { get; init; }
+
+    /// <summary>
+    /// Whether the children don't change the size of the element, in both directions.
+    /// Children that can't shrink enough are clipped.
+    /// </summary>
+    public bool IgnoresContent { get; init; }
+
+    /// <summary>Whether the element gets the smallest width at once when the row is too narrow, instead of shrinking gradually.</summary>
+    public bool CollapsesX { get; init; }
 
     /// <summary>Whether the element is the label at the start of a row in a <see cref="Arrangement.Form"/>. All labels get the width of the widest one.</summary>
     public bool IsLabel { get; init; }

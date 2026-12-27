@@ -351,6 +351,49 @@ namespace Tests.Viewer
         }
 
         [Test]
+        public async Task ElementThatIgnoresItsContentNeverChangesItsNeighbours()
+        {
+            var area = Growing with { IgnoresContent = true };
+
+            Enter(new() { Arrangement = Arrangement.Row });
+            Enter(area);
+            AddBox(120, 90, smallestWidth: 120);
+            AddBox(250, 10);
+            Layout.Leave();
+            Enter(area);
+            AddBox(10);
+            Layout.Leave();
+            Layout.Leave();
+            AddBox(10, 20);
+            Layout.Calculate(new Size(200, 70));
+
+            // The content still shrinks as far as it can
+            await Assert.That(GetWidths()).IsEqualTo("120 100 10 10");
+            await Assert.That(GetCorners()).IsEqualTo("0,0 0,90 100,0 0,50");
+            await Assert.That(Boxes[0].Clip).IsEqualTo(new Rectangle(0, 0, 100, 50));
+            await Assert.That(Boxes[2].Clip).IsEqualTo(new Rectangle(100, 0, 100, 50));
+        }
+
+        [Test]
+        [Arguments(150, "50 30 50 20")]
+        [Arguments(100, "50 30 0 20")]
+        [Arguments(99, "10 15 54 20")]
+        [Arguments(45, "10 15 0 20")]
+        public async Task CollapsingRowHasNoWidthBetween(int width, string expected)
+        {
+            Enter(new() { Arrangement = Arrangement.Row });
+            Enter(new() { Arrangement = Arrangement.Row, CollapsesX = true });
+            AddBox(50, smallestWidth: 10);
+            AddBox(30, smallestWidth: 15);
+            Layout.Leave();
+            AddBox(0, style: Growing);
+            AddBox(20, smallestWidth: 20);
+            Layout.Calculate(new Size(width, 100));
+
+            await Assert.That(GetWidths()).IsEqualTo(expected);
+        }
+
+        [Test]
         [Arguments(1f, 300, 10, 20, 35, 255)]
         [Arguments(1.25f, 375, 13, 25, 44, 318)]
         [Arguments(1.5f, 450, 15, 30, 53, 382)]

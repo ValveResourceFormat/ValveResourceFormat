@@ -15,6 +15,12 @@ internal struct LayoutElement
     /// <inheritdoc cref="LayoutStyle.SlidesX"/>
     public bool Slides { get; init; }
 
+    /// <inheritdoc cref="LayoutStyle.IgnoresContent"/>
+    public bool IgnoresContent { get; init; }
+
+    /// <inheritdoc cref="LayoutStyle.CollapsesX"/>
+    public bool Collapses { get; init; }
+
     /// <summary>Space between two children in pixels.</summary>
     public int Gap { get; init; }
 
