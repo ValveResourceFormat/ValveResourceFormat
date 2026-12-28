@@ -29,7 +29,7 @@
     <PackageReference Include="NLayer.NAudioSupport" Version="3.0.1" />
     <PackageReference Include="OpenTK.Windowing.Desktop" Version="4.9.4" />
     <PackageReference Include="Sigstore" Version="1.1.1" />
-    <PackageReference Include="Svg.Skia" Version="5.2.3" />
+    <PackageReference Include="Svg.Skia" Version="5.2.4" />
   </ItemGroup>
   <ItemGroup Condition="'$(Configuration)' == 'Debug'">
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
