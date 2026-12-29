@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using ValveResourceFormat.Blocks;
 using ValveResourceFormat.Renderer.SceneNodes;
@@ -381,10 +382,19 @@ public abstract partial class BaseEntity
     // Per entity, as several entities may spawn from the same keyvalues
     private Dictionary<EntityLump.Connection, int>? firedCounts;
 
-    internal int FiredCount(EntityLump.Connection connection) => firedCounts?.GetValueOrDefault(connection) ?? 0;
+    internal bool CanFire(EntityLump.Connection connection)
+        => connection.TimesToFire <= 0 || (firedCounts?.GetValueOrDefault(connection) ?? 0) < connection.TimesToFire;
 
     internal void CountFired(EntityLump.Connection connection)
-        => (firedCounts ??= [])[connection] = FiredCount(connection) + 1;
+    {
+        if (connection.TimesToFire <= 0)
+        {
+            return;
+        }
+
+        firedCounts ??= [];
+        CollectionsMarshal.GetValueRefOrAddDefault(firedCounts, connection, out _)++;
+    }
 
     private readonly List<SceneNode> ownedNodes = [];
 

@@ -990,10 +990,7 @@ public sealed class EntitySystem
                 connection.InputName, ConnectionParameter(connection, source.NameFixup, value), activator, caller ?? source, connection.Delay);
 
             // Used up when queued, so an input that is cancelled or still waiting on its delay counts too
-            if (connection.TimesToFire > 0)
-            {
-                source.CountFired(connection);
-            }
+            source.CountFired(connection);
         }
     }
 
@@ -1013,8 +1010,7 @@ public sealed class EntitySystem
         {
             var connection = source.Data.Connections[i];
 
-            if (connection.OutputName.Equals(outputName, StringComparison.OrdinalIgnoreCase)
-                && (connection.TimesToFire <= 0 || source.FiredCount(connection) < connection.TimesToFire))
+            if (connection.OutputName.Equals(outputName, StringComparison.OrdinalIgnoreCase) && source.CanFire(connection))
             {
                 yield return connection;
             }
