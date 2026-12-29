@@ -461,7 +461,7 @@ public sealed partial class FuncRotating : BaseModelEntity
 
         StopSound();
 
-        playing = Sound.Play(SoundName, Transform.Translation, volume: Volume);
+        playing = Sound.Play(SoundName, this, volume: Volume);
         RampVolume();
     }
 

@@ -18,6 +18,9 @@ public sealed class PlayerEntity : BaseEntity
     /// <summary>Gets the controller whose state this entity reflects.</summary>
     public IPlayerController Controller { get; }
 
+    /// <inheritdoc/>
+    public override Vector3 SoundOrigin => Controller.Position;
+
     // Held and changed buttons, latched once per tick
     private PlayerButtonState Buttons;
 
