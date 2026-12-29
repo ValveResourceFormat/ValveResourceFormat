@@ -573,7 +573,11 @@ void main()
                 vec3 normalTs = normalize(vec3(octX, octY, 1.0 - abs(octX) - abs(octY)));
 
                 // The tangent frame follows the decal axes, so the normal map reads the same on whatever it lands on
-                vec3 tangent = normalize(cross(geometricNormal, -axisY));
+                vec3 tangent = cross(geometricNormal, -normalize(axisY));
+
+                // Around a corner the surface can face along the Y axis, and the cross product is zero
+                tangent = normalize(dot(tangent, tangent) > 0.0001 ? tangent : axisX);
+
                 vec3 bitangent = normalize(cross(tangent, geometricNormal));
 
                 layerNormal = normalize(tangent * normalTs.x - bitangent * normalTs.y + geometricNormal * normalTs.z);

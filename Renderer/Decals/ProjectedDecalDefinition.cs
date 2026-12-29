@@ -34,7 +34,7 @@ namespace ValveResourceFormat.Renderer.Decals
     public sealed record ProjectedDecalDefinition
     {
         private const float DefaultSize = 8f;
-        private const float DefaultDepth = 12f;
+        private const float DefaultDepth = 4f;
 
         // A decal picked out of a sprite sheet takes these when its sequence does not say
         private const float DefaultSequenceDepth = 16f;

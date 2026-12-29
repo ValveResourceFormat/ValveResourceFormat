@@ -228,11 +228,11 @@ public sealed partial class TriggerLook : BaseTrigger
             return true;
         }
 
-        var trace = EntitySystem.PhysicsWorld.TraceRay(eyePosition, targetPosition, Rubikon.DefaultGeometry);
+        var trace = EntitySystem.PhysicsWorld.TraceRay(eyePosition, targetPosition, CollisionGroup.Default);
 
         if (testAllVisibleOcclusion)
         {
-            EntitySystem.TraceRay(eyePosition, targetPosition, Rubikon.DefaultGeometry, ref trace);
+            EntitySystem.TraceRay(eyePosition, targetPosition, CollisionGroup.Default, ref trace);
         }
 
         return !trace.Hit || trace.HitEntity == lookTarget;

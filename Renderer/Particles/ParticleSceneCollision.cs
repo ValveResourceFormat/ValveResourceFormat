@@ -3,7 +3,7 @@ using ValveResourceFormat.Particles;
 namespace ValveResourceFormat.Renderer.Particles;
 
 /// <summary>
-/// Particle collision against a scene: the <see cref="Rubikon.DefaultGeometry"/> of its
+/// Particle collision against a scene: the <see cref="CollisionGroup.Default"/> of its
 /// <see cref="Scene.PhysicsWorld"/>, read at trace time, so geometry loaded after an effect is still
 /// collided with.
 /// </summary>
@@ -17,7 +17,7 @@ internal sealed class ParticleSceneCollision(Scene scene) : IParticleCollision
     {
         if (scene.PhysicsWorld is { } physics)
         {
-            return physics.TraceRay(rayStart, rayEnd, Rubikon.DefaultGeometry, out position, out normal, out fraction);
+            return physics.TraceRay(rayStart, rayEnd, CollisionGroup.Default, out position, out normal, out fraction);
         }
 
         return IParticleCollision.None.TraceRay(rayStart, rayEnd, out position, out normal, out fraction);
