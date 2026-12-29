@@ -90,9 +90,9 @@ namespace Tests.Renderer
             }, spawnGroup)!;
 
         [Test]
-        [Arguments(-1, 3)]
-        [Arguments(0, 3)]
-        [Arguments(1, 1)]
+        [Arguments(-1, 4)]
+        [Arguments(0, 4)]
+        [Arguments(1, 2)]
         public async Task CountsConnectionPerEntity(int timesToFire, int expected)
         {
             var (system, spawnGroup) = CreateWorld();
@@ -101,19 +101,17 @@ namespace Tests.Renderer
             var data = new EntityLump.Entity { ["classname"] = "logic_relay" };
             data.AddConnection("OnTrigger", "receiver", "Open", timesToFire: timesToFire);
 
-            BaseEntity[] relays = [system.SpawnEntity(data, spawnGroup)!, system.SpawnEntity(data, spawnGroup)!];
+            var first = system.SpawnEntity(data, spawnGroup)!;
+            var second = system.SpawnEntity(data, spawnGroup)!;
 
-            foreach (var relay in relays)
+            foreach (var relay in (BaseEntity[])[first, second, first, second])
             {
-                for (var i = 0; i < 3; i++)
-                {
-                    system.TriggerOutput(relay, "OnTrigger");
-                }
+                system.TriggerOutput(relay, "OnTrigger");
             }
 
             system.Update(EntitySystem.TickInterval * 2f);
 
-            await Assert.That(receiver.Inputs.Count).IsEqualTo(expected * relays.Length);
+            await Assert.That(receiver.Inputs.Count).IsEqualTo(expected);
         }
 
         [Test]
