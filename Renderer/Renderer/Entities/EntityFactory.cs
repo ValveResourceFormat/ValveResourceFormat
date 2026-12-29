@@ -154,7 +154,7 @@ public static class EntityFactory
 
     /// <summary>
     /// Creates the entity for a classname. The entity system adds it to the world and spawns it with the rest
-    /// of the spawn group. An unimplemented classname gives a
+    /// of the spawn group. Classes from <see cref="EntitySystem.RegisterEntity"/> come first. An unimplemented classname gives a
     /// <see cref="GenericModelEntity"/> when it has a model, otherwise a <see cref="GenericEntity"/>.
     /// </summary>
     /// <returns>
@@ -172,7 +172,7 @@ public static class EntityFactory
 
         BaseEntity entity;
 
-        if (Creators.TryGetValue(classname, out var creator))
+        if (system.TryGetRegisteredCreator(classname, out var creator) || Creators.TryGetValue(classname, out creator))
         {
             entity = creator(system, spawnInfo);
         }
