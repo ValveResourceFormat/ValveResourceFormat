@@ -16,6 +16,10 @@ updates:
     directory: "/"
     labels:
       - "dependencies"
+    groups:
+      skiasharp:
+        patterns:
+          - "SkiaSharp*"
     schedule:
       interval: "weekly"
     cooldown:
