@@ -294,7 +294,7 @@ namespace CLI
             ListResources = vpk_list || vpk_dir;
 
             // Paths inside of VPKs do not start with a slash
-            FileFilter = vpk_filepath?.Split(',').Select(filter => FixPathSlashes(filter.TrimStart('/', '\\'))).ToArray() ?? [];
+            FileFilter = vpk_filepath?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(filter => FixPathSlashes(filter.TrimStart('/', '\\'))).ToArray() ?? [];
 
             // Extensions are matched without the leading dot
             ExtFilterList = vpk_extensions?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(ext => ext.TrimStart('.')).ToArray();
