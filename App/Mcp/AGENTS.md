@@ -12,25 +12,34 @@ Lets an agent drive the viewer over MCP: `Source2Viewer.exe --mcp[=port]`, debug
 - `McpServer` speaks only the MCP revision in `ProtocolVersion`, which is stateless. A request with a different version gets an error that names the supported one. A request without the version or the headers is taken to speak `ProtocolVersion`, so a plain HTTP script works, but a header that is sent must match the body.
 - It listens only on loopback, and rejects non-loopback hosts and origins.
 - `notifications/cancelled` cancels a running call through its token. Closing the app cancels all of them.
+- A client that disconnects does not cancel its call. An `eval` that never ends blocks its view or the window until its `timeout`.
 
 ### Errors
 
-- With `--mcp`, `ErrorReport` hands errors to `ReportedErrors` instead of showing a box, and `get_status` has them. With `S2V_LIKE_USER` in the environment, the server runs and everything else behaves as for a user, boxes included.
+- With `--mcp`, `ErrorReport` hands errors to `ReportedErrors` instead of showing the error dialog or the native box, and `get_status` has them. With `S2V_LIKE_USER` in the environment, the server runs and everything else behaves as for a user, with dialogs, boxes and saved settings.
+- The error of a tab that fails to load or build is not among them. The tab shows it, `errors` of the tab has the first line, and `get_log` has all of it.
 - With `S2V_SETTINGS_FOLDER` in the environment, copied text does not reach the clipboard of the system. The log and `skipped.log` in that folder say what was copied.
 
 ### Tools
 
 - A tool is a `[Tool]` method of a class that `McpTools` adds, named in snake_case. Its parameters make the input schema: each needs a `[Description]`, `[Range]` sets bounds, and a default makes it optional and goes into the schema. The server also accepts camelCase argument names.
 - Threading: a method that returns `Task<object>`, or a `Concurrent` one, runs on the thread pool and reaches the state of the app only through `App.OnUi` and `ControlFinder`. All other methods run on the UI thread. Calls run one at a time, unless the tool is `Concurrent`.
-- `ControlFinder` finds, operates and waits for controls, for the tools and the tests. A new kind of control describes its value in `Control.Value` and handles its actions in `Control.OnAction`.
+- `TabFinder` finds, describes and waits for tabs. A tool for a tab takes `int? tab = null`, and calls `TabFinder.Find` once on the UI thread, so that another active tab doesn't change a running call. `TabFinder.WaitForLoad` then waits for the content, and fails when the tab closes.
+- `ViewerFinder` finds the viewer of a tab and runs work on the viewer thread. A tool for a viewer calls `Find`, which waits for the load, and `Run`, whose work runs between two frames, also while the view is hidden. `Show` selects the tab and the inner tab first and returns the size of the view, for a tool that needs frames or changes what the view shows. End such a change with `Redraw`.
+- Draw frames for a tool with `RunFrames` and `GLBaseControl.DrawFrames`. The work continues on the viewer thread after each `await`, so don't use `ConfigureAwait(false)` there. Put back in a `finally` block what the tool has changed for its own frames, because that also runs after a cancel.
+- Take from a viewer only plain data. What only the tools need from it is in `GLBaseControl.Automation.cs`.
+- Run a method of the app that takes a `Job` with `App.RunJob`. The caller gets the errors, and a cancelled call cancels the job.
+- `ControlFinder` finds, operates and waits for controls, for the tools and the tests. A new kind of control describes its value in `Control.Value` or `Control.NumberInRange`, and handles its actions in `Control.OnAction`.
 - For failures that the caller can fix, throw `ToolException` or `ArgumentException`. Time limits and files that can't be read or written count as such too. The server logs all other exceptions as bugs.
 
 ### Eval
 
 - `eval` compiles the script with Roslyn against every loaded assembly, with accessibility checks off, into a collectible load context that is unloaded after the call. Roslyn is a Debug-only package reference.
-- A script runs on the UI thread under `ControlledExecution`, and its result is serialized there. An abort cannot interrupt a loop inside a `catch` or `finally` block, so the call fails after a grace period and the process must be killed, because `quit` cannot close it.
+- A script runs on the thread of the viewer in its tab, between two frames, or on the UI thread with `ui` or without a viewer. Use `ui` for everything that belongs to the UI thread, and for a tab that is still loading. The `Tab` and `App` objects belong to the UI thread in either case.
+- `State` lasts until the app closes, so a tab, viewer or scene in it stays in memory after its tab has closed. So does one that a stored lambda uses. Store an id or a `WeakReference`.
+- The script runs under `ControlledExecution`, and its result is serialized on the same thread. An abort cannot interrupt a loop inside a `catch` or `finally` block, so the call fails after a grace period and the process must be killed, because `quit` cannot close it.
 - Only loaded assemblies are referenced. A script reaches a type of another assembly after an earlier call ran `Assembly.Load` on it.
-- Work that the script posts to `App.UiQueue` runs after it. The tool does not catch an exception there, and it ends the process.
+- Work that the script posts to `App.UiQueue` runs after it. The reply does not contain an exception there, but `get_status` does, and the app goes on.
 - A failed `Debug.Assert` in code a script calls ends the process.
 
 ### Keep it concise

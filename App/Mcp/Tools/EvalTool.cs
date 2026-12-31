@@ -1,7 +1,6 @@
 #if DEBUG
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
@@ -12,12 +11,15 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
+using ValveResourceFormat.App.Drawing;
+using ValveResourceFormat.App.Files;
 using ValveResourceFormat.App.Main;
+using ValveResourceFormat.App.Viewers;
 
 namespace ValveResourceFormat.App.Mcp;
 
-/// <summary>The tool that runs C# scripts inside of the viewer.</summary>
-internal sealed class EvalTool(Application app)
+/// <summary>Tool that runs C# scripts inside of the viewer.</summary>
+internal sealed class EvalTool(Application app, TabFinder tabFinder, ViewerFinder viewerFinder)
 {
     private const int EvalResultLimit = 50_000;
 
@@ -37,10 +39,12 @@ internal sealed class EvalTool(Application app)
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
     };
 
-    [Tool("Compile and run C# statements in the viewer process, with access to private members. The script is a method body, with type declarations allowed after the statements: `return` a value to get it back as JSON with snake_case names, and `await` does not work. Parameters of the script: App, and State, a Dictionary<string, object> that lasts between calls. Runs on the UI thread. Prefer the other tools for what they cover.")]
+    [Tool("Compile and run C# statements in the viewer process, with access to private members. The script is a method body, with type declarations allowed after the statements: `return` a value to get it back as JSON with snake_case names, and `await` does not work. Parameters of the script: App, Tab, FileViewer (the tab's IViewer, typed) and GuiContext (all null when there is nothing), Viewer (the tab's GL viewer, typed, may be null), Renderer and Scene (null unless a 3D viewer), TabById(int) (another tab, whose GL viewer TabFinder.GetViewer(tab) returns), and State, a Dictionary<string, object> that lasts between calls. State keeps a closed tab in memory, so put ids or a WeakReference there. Runs on the viewer thread with the OpenGL context, between two frames, or on the UI thread when there is no viewer or 'ui' is true. Waits for a loading tab, unless 'ui' is true. Prefer the other tools for what they cover.")]
     private async Task<object> Eval(
         [Description("C# statements, optionally led by using directives.")] string? code = null,
         [Description("Absolute path of a file with the statements, instead of 'code'.")] string? path = null,
+        [Description("Tab id for Tab and Viewer. Defaults to the active tab.")] int? tab = null,
+        [Description("Run on the UI thread instead of the GL thread. Required to create or show a window.")] bool ui = false,
         [Description("Seconds before the script is aborted.")][Range(1, 300)] int timeout = 10,
         CancellationToken cancellationToken = default)
     {
@@ -57,17 +61,40 @@ internal sealed class EvalTool(Application app)
             fileName = Path.GetFileName(path);
         }
 
-        // Scripts see only loaded assemblies, and the start of the UI thread loads the ones they import
-        await app.OnUi(static () => true, cancellationToken).ConfigureAwait(false);
+        // Wait for the UI thread also without a tab, because its start loads the assemblies that scripts import
+        var target = await app.OnUi(() => tab == null ? app.ActiveTab : tabFinder.Find(tab), cancellationToken).ConfigureAwait(false);
+        GLBaseControl? viewer = null;
+        IViewer? fileViewer = null;
+        VrfGuiContext? guiContext = null;
+
+        if (target != null)
+        {
+            if (!ui)
+            {
+                await viewerFinder.WaitForLoad(target, cancellationToken).ConfigureAwait(false);
+            }
+
+            (viewer, fileViewer, guiContext) = await app.OnUi(() => (TabFinder.GetViewer(target), target.Viewer, target.Context), cancellationToken).ConfigureAwait(false);
+        }
+
+        var renderer = (viewer as GLSceneViewer)?.Renderer;
+        Func<int, Tab?> tabById = tabFinder.FindForScript;
+        object?[] arguments = [app, target, viewer, fileViewer, guiContext, renderer, renderer?.Scene, tabById, EvalState];
 
         var context = new AssemblyLoadContext("eval", isCollectible: true);
 
         try
         {
-            var method = ScriptCompiler.Compile(context, code!, fileName, cancellationToken);
+            var method = ScriptCompiler.Compile(context, code!, fileName, viewer, fileViewer, cancellationToken);
             var wait = TimeSpan.FromSeconds(timeout) + EvalAbortGrace;
 
-            return await app.OnUi(() => ExecuteScript(method, timeout, cancellationToken), cancellationToken, wait).ConfigureAwait(false);
+            if (viewer == null || ui)
+            {
+                return await UiCalls.LimitWait(token => app.UiQueue.Run(() => ExecuteScript(method, arguments, timeout, token), token), cancellationToken, wait).ConfigureAwait(false);
+            }
+
+            return await UiCalls.LimitWait(token => viewerFinder.Run(target!, viewer, () => ExecuteScript(method, arguments, timeout, token), token), cancellationToken, wait,
+                "The script could not be aborted, probably a loop in a catch or finally block. Kill the viewer process and start it again, because quit cannot close it.").ConfigureAwait(false);
         }
         finally
         {
@@ -76,7 +103,11 @@ internal sealed class EvalTool(Application app)
     }
 
     /// <summary>Runs a script and serializes the result on the calling thread, so the timeout covers both.</summary>
-    private JsonElement ExecuteScript(MethodInfo method, int timeout, CancellationToken cancellationToken)
+    /// <param name="method">Method of the script.</param>
+    /// <param name="arguments">Arguments of the script.</param>
+    /// <param name="timeout">Seconds before the script is aborted.</param>
+    /// <param name="cancellationToken">Token of the task that runs the script. Any other one would make a cancelled task a failed one.</param>
+    private static JsonElement ExecuteScript(MethodInfo method, object?[] arguments, int timeout, CancellationToken cancellationToken)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         limit.CancelAfter(TimeSpan.FromSeconds(timeout));
@@ -86,13 +117,12 @@ internal sealed class EvalTool(Application app)
         try
         {
 #pragma warning disable SYSLIB0046 // ControlledExecution is the only way to stop a script that never returns
-            ControlledExecution.Run(() => result = InvokeScript(method, limit.Token), limit.Token);
+            ControlledExecution.Run(() => result = InvokeScript(method, arguments, limit.Token), limit.Token);
 #pragma warning restore SYSLIB0046
         }
-#pragma warning disable CA1031 // An aborted script can throw anything from a catch or finally block
         catch (Exception) when (limit.IsCancellationRequested)
-#pragma warning restore CA1031
         {
+            // An aborted script can throw anything from a catch or finally block
             cancellationToken.ThrowIfCancellationRequested();
             throw new ToolException(string.Create(CultureInfo.InvariantCulture, $"The script was aborted after {timeout}s, so viewer state may be inconsistent. Do less work per call or raise 'timeout'."));
         }
@@ -100,14 +130,13 @@ internal sealed class EvalTool(Application app)
         return result;
     }
 
-    private JsonElement InvokeScript(MethodInfo method, CancellationToken abort)
+    private static JsonElement InvokeScript(MethodInfo method, object?[] arguments, CancellationToken abort)
     {
         object? returned;
 
-#pragma warning disable CA1031 // A script can throw anything
         try
         {
-            returned = method.Invoke(null, BindingFlags.DoNotWrapExceptions, null, [app, EvalState], null);
+            returned = method.Invoke(null, BindingFlags.DoNotWrapExceptions, null, arguments, null);
         }
         catch (Exception e) when (!abort.IsCancellationRequested)
         {
@@ -123,11 +152,10 @@ internal sealed class EvalTool(Application app)
         catch (Exception e) when (!abort.IsCancellationRequested)
         {
             // A cycle's message spells out the whole path into the object
-            var reason = DescribeException(e);
+            var reason = ToolException.Describe(e);
             var shortReason = reason[..Math.Min(reason.Length, 1000)];
             throw new ToolException($"The result cannot be serialized: {shortReason} Return an anonymous object with the fields you need.");
         }
-#pragma warning restore CA1031
 
         var length = element.GetRawText().Length;
 
@@ -154,24 +182,6 @@ internal sealed class EvalTool(Application app)
         var shortText = text[..Math.Min(text.Length, EvalResultLimit)];
 
         return $"The script threw {shortText}";
-    }
-
-    [return: NotNullIfNotNull(nameof(e))]
-    private static string? DescribeException(Exception? e)
-    {
-        if (e == null)
-        {
-            return null;
-        }
-
-        var description = $"{e.GetType().Name}: {e.Message}";
-
-        if (e.InnerException == null)
-        {
-            return description;
-        }
-
-        return $"{description} ---> {DescribeException(e.InnerException)}";
     }
 }
 #endif

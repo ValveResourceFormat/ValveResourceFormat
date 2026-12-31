@@ -19,8 +19,15 @@ internal sealed class Tool
         TreatNullObliviousAsNonNullable = true,
         TransformSchemaNode = static (context, schema) =>
         {
-            // The custom converter leaves a float unconstrained
-            if (context.TypeInfo.Type == typeof(float))
+            // The custom converters leave these unconstrained
+            var type = context.TypeInfo.Type.GetNullableUnderlyingType() ?? context.TypeInfo.Type;
+
+            if (type == typeof(Vector3))
+            {
+                return new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "number" }, ["minItems"] = 3, ["maxItems"] = 3 };
+            }
+
+            if (type == typeof(float))
             {
                 return new JsonObject { ["type"] = "number" };
             }
@@ -94,8 +101,10 @@ internal sealed class Tool
 
             if (parameter.GetCustomAttribute<RangeAttribute>() is { } range)
             {
+                var valueType = parameter.ParameterType.GetNullableUnderlyingType() ?? parameter.ParameterType;
+
                 // Integer bounds would truncate the value before comparing it
-                if (range.OperandType == typeof(int) && parameter.ParameterType == typeof(float))
+                if (range.OperandType == typeof(int) && valueType == typeof(float))
                 {
                     throw new InvalidOperationException($"{Method.Name}({parameter.Name}) needs double bounds.");
                 }
@@ -182,9 +191,10 @@ internal sealed class Tool
 
         var values = new object?[Parameters.Length];
 
-        for (var i = 0; i < Parameters.Length; i++)
+        // A wrong tab is reported only when all other arguments are right
+        foreach (var parameter in Parameters.OrderBy(static parameter => parameter.Name == "tab"))
         {
-            var parameter = Parameters[i];
+            var i = parameter.Position;
 
             if (parameter.ParameterType == typeof(CancellationToken))
             {
@@ -210,7 +220,7 @@ internal sealed class Tool
 
             var range = parameter.GetCustomAttribute<RangeAttribute>();
 
-            if (range != null && !range.IsValid(values[i]))
+            if (range != null && !IsInRange(range, values[i]))
             {
                 var upper = HasMaximum(range) ? string.Create(CultureInfo.InvariantCulture, $" and at most {range.Maximum}") : string.Empty;
                 throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"'{name}' must be at least {range.Minimum}{upper}, got {node?.ToJsonString()}."));
@@ -218,6 +228,17 @@ internal sealed class Tool
         }
 
         return values;
+    }
+
+    private static bool IsInRange(RangeAttribute range, object? value)
+    {
+        if (value is float number)
+        {
+            // Through the shortest text, because a cast turns 0.01 into a number below the double 0.01
+            value = double.Parse(number.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+        }
+
+        return range.IsValid(value);
     }
 
     private static object? Deserialize(string name, JsonNode node, Type type, JsonObject schema)
@@ -254,7 +275,11 @@ internal sealed class Tool
 
         return (string?)schema["type"] switch
         {
+            "array" when schema["minItems"] is not null => "[x, y, z]",
+            "array" => "an array",
+            "object" => "an object",
             "integer" => "an integer",
+            "boolean" => "true or false",
             var other => $"a {other}",
         };
     }

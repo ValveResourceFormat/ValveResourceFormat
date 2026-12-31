@@ -14,7 +14,7 @@ using ValveResourceFormat.UI.Base;
 namespace ValveResourceFormat.App.Mcp;
 
 /// <summary>Tools for the application and its log.</summary>
-internal sealed class AppTools(Application app)
+internal sealed class AppTools(Application app, TabFinder tabFinder)
 {
     /// <summary>Number of the newest log lines that <see cref="GetLog"/> can return.</summary>
     private const int LogCapacity = 20_000;
@@ -22,8 +22,6 @@ internal sealed class AppTools(Application app)
     private static readonly TimeSpan StatusTimeout = TimeSpan.FromSeconds(2);
 
     private readonly long StartedAt = Stopwatch.GetTimestamp();
-
-    private readonly IdRegistry<Tab> TabIds = new();
 
     [Tool("Return the viewer status and the open tabs. 'last_error' would have shown a dialog. Answers while another call runs. 'ui_busy' replaces the tabs when the UI thread is busy.", Concurrent = true)]
     private async Task<object> GetStatus(CancellationToken cancellationToken = default)
@@ -33,7 +31,7 @@ internal sealed class AppTools(Application app)
 
         try
         {
-            tabs = await app.OnUi(() => app.Pane.AllTabs.Select(DescribeTab).ToList(), cancellationToken, StatusTimeout).ConfigureAwait(false);
+            tabs = await app.OnUi(() => app.Pane.AllTabs.Select(tabFinder.Describe).ToList(), cancellationToken, StatusTimeout).ConfigureAwait(false);
         }
         catch (ToolException e)
         {
@@ -43,29 +41,21 @@ internal sealed class AppTools(Application app)
         return new
         {
             Pid = Environment.ProcessId,
-            Version = Program.ProductVersion,
+            Version = AppInfo.ProductVersion,
             UptimeSeconds = (int)Stopwatch.GetElapsedTime(StartedAt).TotalSeconds,
-            Errors = ReportedErrors.Count > 0 ? ReportedErrors.Count : (int?)null,
+            Errors = McpJson.Positive(ReportedErrors.Count),
             LastError = ReportedErrors.Latest,
             UiBusy = busy,
             Tabs = tabs,
         };
     }
 
-    private object DescribeTab(Tab tab) => new
-    {
-        Tab = TabIds.IdOf(tab),
-        tab.Title,
-        Active = McpJson.Flag(tab == app.ActiveTab),
-        Loading = McpJson.Flag(tab.State == TabState.Loading),
-    };
-
     [Tool("Close the viewer. Do this before a rebuild, because a running viewer locks the build output.")]
     private object Quit()
     {
         // Answer first, so the caller gets a reply rather than a dropped connection
 #pragma warning disable RS0030 // The server runs beside the UI and has no JobOwner
-        Task.Delay(250).ContinueWith(_ => app.UiQueue.Post(_ => app.Close(), null), TaskScheduler.Default);
+        Task.Delay(250).ContinueWith(_ => app.UiQueue.Post(app.Closing.RequestClose), TaskScheduler.Default);
 #pragma warning restore RS0030
 
         return new { Closing = true };
@@ -118,20 +108,17 @@ internal sealed class AppTools(Application app)
 
         // Keep the last repeat of each line, so that frequent lines stay among the newest
         var lines = new List<string>();
-        var written = new HashSet<(Log.Category, string, string)>();
 
         for (var i = matching.Count - 1; i >= 0; i--)
         {
             var line = matching[i];
-            var key = (line.Category, line.Component, line.Message);
 
-            if (!written.Add(key))
+            if (!counts.Remove((line.Category, line.Component, line.Message), out var count))
             {
                 continue;
             }
 
             var text = string.Create(CultureInfo.InvariantCulture, $"{line.Time:HH:mm:ss.fff} {"DIWE"[(int)line.Category]} [{line.Component}] {line.Message}");
-            var count = counts[key];
 
             if (count > 1)
             {
@@ -149,8 +136,8 @@ internal sealed class AppTools(Application app)
         {
             Cursor = cursor,
             Lines = lines.Count > limit ? lines[^limit..] : lines,
-            Omitted = lines.Count > limit ? lines.Count - limit : (int?)null,
-            Dropped = dropped > 0 ? dropped : (int?)null,
+            Omitted = McpJson.Positive(lines.Count - limit),
+            Dropped = McpJson.Positive(dropped),
         };
     }
 

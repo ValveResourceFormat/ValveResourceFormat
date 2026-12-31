@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using ValveResourceFormat.App.Configuration;
 using ValveResourceFormat.App.Main;
 using ValveResourceFormat.App.Shell;
 using ValveResourceFormat.UI.Base;
@@ -43,7 +44,7 @@ internal sealed class McpServer : IDisposable
     public McpServer(Application app, UiThread uiThread, int port)
     {
         Tools = new McpTools(app, uiThread);
-        Stopping = app.Stopping;
+        Stopping = app.Closing.Stopping;
         Port = port;
         Listener.Prefixes.Add($"http://127.0.0.1:{port}/");
     }
@@ -64,7 +65,6 @@ internal sealed class McpServer : IDisposable
     public void Dispose()
     {
         Listener.Close();
-        Tools.Dispose();
     }
 
     private async Task AcceptLoop()
@@ -113,10 +113,9 @@ internal sealed class McpServer : IDisposable
 
             response.Close();
         }
-#pragma warning disable CA1031 // A failure answering one request must not take the server down
         catch (Exception e)
-#pragma warning restore CA1031
         {
+            // Must not take the server down
             Log.Error(nameof(McpServer), $"Failed to answer a request: {e}");
             response.Abort();
         }
@@ -334,7 +333,7 @@ internal sealed class McpServer : IDisposable
             [Meta + "serverInfo"] = new JsonObject
             {
                 ["name"] = "source2viewer",
-                ["version"] = Program.ProductVersion,
+                ["version"] = AppInfo.ProductVersion,
             },
         };
 

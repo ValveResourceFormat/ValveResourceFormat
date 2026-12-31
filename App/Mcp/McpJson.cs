@@ -2,6 +2,7 @@
 using System.Collections;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 
@@ -11,7 +12,7 @@ namespace ValveResourceFormat.App.Mcp;
 internal static class McpJson
 {
     /// <summary>
-    /// Snake case names, without nulls and empty collections, and with floats rounded to three decimals.
+    /// Snake case names, without nulls and empty collections. Positions are rounded to two decimals, and other floats to three.
     /// Text is not escaped, because only a model reads the JSON.
     /// </summary>
     public static readonly JsonSerializerOptions Options = new()
@@ -20,12 +21,28 @@ internal static class McpJson
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         RespectNullableAnnotations = true,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower), new FloatConverter() },
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower), new Vector3Converter(), new FloatConverter() },
         TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { SkipEmpty } },
     };
 
-    /// <summary>Gets an optional flag, which a reply leaves out instead of false.</summary>
+    /// <summary>Converts false to null, which replies leave out.</summary>
     public static bool? Flag(bool value) => value ? true : null;
+
+    /// <summary>Converts a number that is not positive to null, which replies leave out.</summary>
+    public static int? Positive(int value) => value > 0 ? value : null;
+
+    /// <summary>Joins two replies into one object, with the properties of the first before those of the second.</summary>
+    public static JsonObject Merge(object first, object second)
+    {
+        var merged = (JsonObject)JsonSerializer.SerializeToNode(first, Options)!;
+
+        foreach (var (name, value) in (JsonObject)JsonSerializer.SerializeToNode(second, Options)!)
+        {
+            merged[name] = value?.DeepClone();
+        }
+
+        return merged;
+    }
 
     private static void SkipEmpty(JsonTypeInfo info)
     {
@@ -65,6 +82,35 @@ internal static class McpJson
         return true;
     }
 
+    /// <summary>Writes a rounded float, or null for NaN and infinity.</summary>
+    private static void WriteRounded(Utf8JsonWriter writer, float value, int digits)
+    {
+        if (float.IsFinite(value))
+        {
+            // Adding zero turns a rounded -0 into 0
+            writer.WriteNumberValue(Math.Round(value, digits) + 0d);
+        }
+        else
+        {
+            writer.WriteNullValue();
+        }
+    }
+
+    private sealed class Vector3Converter : JsonConverter<Vector3>
+    {
+        public override Vector3 Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+            => JsonSerializer.Deserialize<float[]>(ref reader, options) is [var x, var y, var z] ? new Vector3(x, y, z) : throw new JsonException();
+
+        public override void Write(Utf8JsonWriter writer, Vector3 value, JsonSerializerOptions options)
+        {
+            writer.WriteStartArray();
+            WriteRounded(writer, value.X, 2);
+            WriteRounded(writer, value.Y, 2);
+            WriteRounded(writer, value.Z, 2);
+            writer.WriteEndArray();
+        }
+    }
+
     private sealed class FloatConverter : JsonConverter<float>
     {
         public override float Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
@@ -79,19 +125,7 @@ internal static class McpJson
             return value;
         }
 
-        /// <summary>Writes a float rounded, or null when it is not finite, since JSON has no number for that.</summary>
-        public override void Write(Utf8JsonWriter writer, float value, JsonSerializerOptions options)
-        {
-            if (float.IsFinite(value))
-            {
-                // Adding zero turns a rounded -0 into 0
-                writer.WriteNumberValue(Math.Round(value, 3) + 0d);
-            }
-            else
-            {
-                writer.WriteNullValue();
-            }
-        }
+        public override void Write(Utf8JsonWriter writer, float value, JsonSerializerOptions options) => WriteRounded(writer, value, 3);
     }
 }
 #endif

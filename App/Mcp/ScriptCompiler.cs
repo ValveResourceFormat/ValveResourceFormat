@@ -11,6 +11,8 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Emit;
+using ValveResourceFormat.App.Drawing;
+using ValveResourceFormat.App.Main;
 
 namespace ValveResourceFormat.App.Mcp;
 
@@ -25,7 +27,13 @@ internal static class ScriptCompiler
     private static readonly PropertyInfo TopLevelBinderFlags = typeof(CSharpCompilationOptions).GetProperty("TopLevelBinderFlags", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
     /// <summary>Compiles a script against every loaded assembly and loads it into <paramref name="context"/>.</summary>
-    public static unsafe MethodInfo Compile(AssemblyLoadContext context, string code, string fileName, CancellationToken cancellationToken)
+    /// <param name="context">Context that the caller unloads after the script.</param>
+    /// <param name="code">Statements of the script.</param>
+    /// <param name="fileName">File name for error messages.</param>
+    /// <param name="viewer">Argument for <c>Viewer</c>, whose type the script sees.</param>
+    /// <param name="fileViewer">Argument for <c>FileViewer</c>, whose type the script sees.</param>
+    /// <param name="cancellationToken">Token of the tool.</param>
+    public static unsafe MethodInfo Compile(AssemblyLoadContext context, string code, string fileName, GLBaseControl? viewer, IViewer? fileViewer, CancellationToken cancellationToken)
     {
         var references = new List<MetadataReference>();
         var names = new List<string>();
@@ -44,7 +52,7 @@ internal static class ScriptCompiler
             names.Add(name);
         }
 
-        var source = CreateScriptSource(code, fileName, names);
+        var source = CreateScriptSource(code, fileName, viewer, fileViewer, names);
         var tree = CSharpSyntaxTree.ParseText(source, encoding: Encoding.UTF8, cancellationToken: cancellationToken);
 
         var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, optimizationLevel: OptimizationLevel.Debug, allowUnsafe: true)
@@ -73,8 +81,11 @@ internal static class ScriptCompiler
         return context.LoadFromStream(assemblyStream, symbolStream).GetType("EvalScript")!.GetMethod("Run", BindingFlags.Static | BindingFlags.NonPublic)!;
     }
 
+    /// <summary>Gets the C# name of the runtime type of a script parameter, so that a script needs no cast.</summary>
+    private static string GetScriptTypeName(object? value, Type declared) => (value?.GetType() ?? declared).FullName!.Replace('+', '.');
+
     /// <summary>Wraps the script in a static method. Using directives go above the class, and type declarations below.</summary>
-    private static string CreateScriptSource(string code, string fileName, List<string> assemblyNames)
+    private static string CreateScriptSource(string code, string fileName, GLBaseControl? viewer, IViewer? fileViewer, List<string> assemblyNames)
     {
         var root = CSharpSyntaxTree.ParseText(code).GetCompilationUnitRoot();
         var usingsEnd = root.Usings.FullSpan.End;
@@ -87,6 +98,8 @@ internal static class ScriptCompiler
         var bodyLine = usings.AsSpan().Count('\n') + 1;
         var typesLine = code.AsSpan(0, typesStart).Count('\n') + 1;
 
+        var viewerType = GetScriptTypeName(viewer, typeof(GLBaseControl));
+        var fileViewerType = GetScriptTypeName(fileViewer, typeof(IViewer));
         var accessChecks = string.Join('\n', assemblyNames.Select(static name => $"[assembly: System.Runtime.CompilerServices.IgnoresAccessChecksTo(\"{name}\")]"));
 
         // Each # is interpolated, because a line that starts with # is read as a directive when DEBUG is off
@@ -99,7 +112,10 @@ internal static class ScriptCompiler
             using System.Text;
             using OpenTK.Graphics.OpenGL;
             using ValveResourceFormat;
+            using ValveResourceFormat.App.Drawing;
             using ValveResourceFormat.App.Main;
+            using ValveResourceFormat.App.Mcp;
+            using ValveResourceFormat.App.Viewers;
             using ValveResourceFormat.Renderer;
             using ValveResourceFormat.Renderer.SceneNodes;
             {{"#line"}} 1 "{{fileName}}"
@@ -118,7 +134,7 @@ internal static class ScriptCompiler
 
             internal static class EvalScript
             {
-                private static object Run(Application App, Dictionary<string, object> State)
+                private static object Run(Application App, Tab Tab, global::{{viewerType}} Viewer, global::{{fileViewerType}} FileViewer, global::ValveResourceFormat.App.Files.VrfGuiContext GuiContext, global::ValveResourceFormat.Renderer.Renderer Renderer, global::ValveResourceFormat.Renderer.Scene Scene, Func<int, Tab> TabById, Dictionary<string, object> State)
                 {
             {{"#line"}} {{bodyLine}} "{{fileName}}"
             {{body}}

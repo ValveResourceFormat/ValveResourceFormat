@@ -14,5 +14,18 @@ internal sealed class IdRegistry<T>
     private readonly ConditionalWeakTable<T, StrongBox<int>> Ids = [];
 
     public int IdOf(T item) => Ids.GetOrAdd(item, NextId).Value;
+
+    public T? Find(int id)
+    {
+        foreach (var (item, itemId) in Ids)
+        {
+            if (itemId.Value == id)
+            {
+                return item;
+            }
+        }
+
+        return null;
+    }
 }
 #endif

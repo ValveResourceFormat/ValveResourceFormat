@@ -1,4 +1,5 @@
 #if DEBUG
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -13,7 +14,8 @@ using ValveResourceFormat.UI.Base;
 namespace ValveResourceFormat.App.Mcp;
 
 /// <summary>The tools exposed over <see cref="McpServer"/>, declared by <see cref="ToolAttribute"/>.</summary>
-internal sealed class McpTools : IDisposable
+[SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "A call can still release the semaphore after the app has closed")]
+internal sealed class McpTools
 {
     private readonly Application App;
     private readonly Dictionary<string, Tool> Tools = [];
@@ -25,12 +27,18 @@ internal sealed class McpTools : IDisposable
     {
         App = app;
 
-        AddTools(new AppTools(app));
         var finder = new ControlFinder(app, uiThread);
+        var tabFinder = new TabFinder(app, finder);
+        var viewerFinder = new ViewerFinder(app, tabFinder, finder);
 
+        AddTools(new AppTools(app, tabFinder));
         AddTools(new ControlTools(finder));
-        AddTools(new EvalTool(app));
+        AddTools(new EvalTool(app, tabFinder, viewerFinder));
+        AddTools(new ImageTools());
         AddTools(new LayoutTools(finder));
+        AddTools(new PackageTools(app, tabFinder));
+        AddTools(new TabTools(app, tabFinder));
+        AddTools(new ViewTools(app, tabFinder, viewerFinder));
         AddTools(new WindowTools(app, uiThread));
     }
 
@@ -49,8 +57,6 @@ internal sealed class McpTools : IDisposable
     public bool Has(string name) => Tools.ContainsKey(name);
 
     public IEnumerable<string> Names => Tools.Keys;
-
-    public void Dispose() => CallLock.Dispose();
 
     public JsonObject List() => new()
     {
@@ -93,10 +99,9 @@ internal sealed class McpTools : IDisposable
             Log.Info(nameof(McpTools), $"{name} failed: {e.Message}");
             return Reply(e.Message, isError: true);
         }
-#pragma warning disable CA1031 // Any other failure is a bug, reported to the caller rather than thrown at the transport
         catch (Exception e)
-#pragma warning restore CA1031
         {
+            // A bug, reported to the caller rather than thrown at the transport
             Log.Error(nameof(McpTools), $"{name} failed unexpectedly: {e}");
             return Reply($"Unexpected {e.GetType().Name}: {e.Message}", isError: true);
         }
@@ -129,7 +134,7 @@ internal sealed class McpTools : IDisposable
         return result;
     }
 
-    /// <summary>Runs a tool on the thread it needs.</summary>
+    /// <summary>Runs a tool on the UI thread, or on the calling thread for <see cref="Tool.RunsOnThreadPool"/>.</summary>
     private async Task<object?> Invoke(Tool tool, JsonObject arguments, CancellationToken cancellationToken)
     {
         var values = tool.ReadArguments(arguments, cancellationToken);
