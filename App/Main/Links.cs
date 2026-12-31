@@ -7,6 +7,13 @@ namespace ValveResourceFormat.App.Main;
 internal static class Links
 {
     public const string DiscordUrl = "https://discord.gg/s9QQ7Wg7r4";
+    public const string GitHubUrl = "https://github.com/ValveResourceFormat/ValveResourceFormat";
+    public const string IssuesUrl = "https://github.com/ValveResourceFormat/ValveResourceFormat/issues";
+    public const string ReleaseNotesUrl = "https://s2v.app/release/";
+    public const string WebsiteUrl = "https://s2v.app/";
+
+    /// <summary>Form to report a bug. Further parameters fill in the fields with the same ids.</summary>
+    public const string NewIssueUrl = "https://github.com/ValveResourceFormat/ValveResourceFormat/issues/new?template=bug_report.yml";
 
     /// <summary>Opens a complete <c>https</c> address in the background. Any other address and a failure are only logged.</summary>
     public static void OpenUrl(Application app, string url)

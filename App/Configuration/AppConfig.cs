@@ -25,8 +25,7 @@ internal sealed record AppConfig
     /// <summary>Camera positions by name, each as x, y, z, negated pitch and yaw, with angles in radians.</summary>
     public IReadOnlyDictionary<string, IReadOnlyList<float>> SavedCameras { get; init; } = new Dictionary<string, IReadOnlyList<float>>();
 
-    /// <summary>Number of an <see cref="AppTheme"/>. Any other number counts as <see cref="AppTheme.System"/>.</summary>
-    public int Theme { get; init; }
+    public AppTheme Theme { get; init => field = Enum.IsDefined(value) ? value : AppTheme.System; }
 
     /// <summary>Maximum texture resolution loaded by the renderer.</summary>
     public int MaxTextureSize { get; init => field = value <= 0 ? 10240 : Math.Min(value, 10240); } = 10240;

@@ -3,7 +3,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
-using System.Reflection;
 using System.Threading.Tasks;
 using ValveResourceFormat.App.Configuration;
 using ValveResourceFormat.App.Files;
@@ -19,11 +18,6 @@ namespace ValveResourceFormat.App;
 
 internal static class Program
 {
-    public static string ProductVersion { get; private set; } = string.Empty;
-    public static string DisplayVersion { get; private set; } = string.Empty;
-    /// <summary>The numeric part of <see cref="ProductVersion"/>, without the git commit.</summary>
-    public static Version Version { get; private set; } = new();
-
     [STAThread]
     internal static void Main(string[] args)
     {
@@ -34,45 +28,74 @@ internal static class Program
 
         WindowsPlatform.LimitDllFolders();
 
-        using var platform = new WindowsPlatform(Settings.SkipOutsideChange) { KeepsCopiedText = Settings.SkipsOutsideChanges };
-        HandleErrors(platform);
+        // Tests and agents with a settings folder never reach the app of the user
+        var fileWindowTitle = "Source2Viewer_IPC" + Settings.FolderOverride;
 
-        LoadVersion();
+        Automation.TakeSwitch(ref args);
+
+        var showsGallery = false;
+#if DEBUG
+        showsGallery = GalleryView.TakeSwitch(ref args);
+#endif
+
+        var canHandOver = args.Length > 0 && !Automation.IsEnabled && !showsGallery;
+
+        if (canHandOver && SecondStart.TryHandOver(fileWindowTitle, args))
+        {
+            return;
+        }
+
+        using var platform = new WindowsPlatform(Settings.SkipOutsideChange)
+        {
+            SkipsOutsideChanges = Settings.SkipsOutsideChanges,
+            FileWindowTitle = fileWindowTitle,
+        };
+        HandleErrors(platform);
 
         // Set invariant culture so we have consistent localization (e.g. dots do not get encoded as commas)
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.InvariantCulture;
 
-        Automation.TakeSwitch(ref args);
-
         Settings.Load();
+        InstalledSteamGames.FindAsync();
         AppIcons.StartParsing();
 
-        WindowsPlatform.StartVideo();
-        Theme.Current = GetTheme();
+        platform.StartVideo();
+        Theme.Current = Application.GetTheme(platform);
 
         if (!platform.TryCreateSharedContext(out var error))
         {
             FailWithoutOpenGL(platform, error);
         }
 
-        var platformWindow = platform.CreateMainWindow(AppWindow.FormatTitle(null), new Size(765, 464), MainPage.SmallestWindowHeight, Automation.IsEnabled);
+        var platformWindow = platform.CreateMainWindow(AppWindow.FormatTitle(null), MainPage.FirstWindowSize, MainPage.SmallestWindowHeight, Automation.IsEnabled, Settings.GetWindowPlacement());
 
-        var app = new Application(platform, ViewerFactory.CreateAndLoadAsync);
+        var app = new Application(platform, ViewerFactory.CreateAndLoadAsync, Settings.SaveAsync);
         var window = new AppWindow(app, platformWindow);
-        window.BuildContent = new MainPage(app, window).Build;
+        var mainPage = new MainPage(app, window);
+        window.BuildContent = mainPage.Build;
         app.Windows.Add(window);
 
+        WindowsPlatform.AddSystemMenuItems(platformWindow, mainPage.SystemMenuItems);
+
         var uiThread = new UiThread(app);
+        uiThread.FrameEnded += mainPage.OnFrameEnded;
 #if DEBUG
-        if (GalleryView.TakeSwitch(ref args))
+        if (showsGallery)
         {
-            app.UiQueue.Post(_ => GalleryView.Open(app), null);
+            app.UiQueue.Post(() => GalleryView.Open(app));
         }
 
         StartAutomationServer(app, uiThread);
 #endif
-        app.UiQueue.Post(_ => app.OpenCommandLineArgFiles(args), null);
+        app.UiQueue.Post(() => mainPage.OpenFirstTabs(args));
+        app.UiQueue.Post(app.UpdateTabsWithGames);
+
+        if (!Automation.IsEnabled)
+        {
+            app.UiQueue.Post(app.TakeFiles);
+        }
+
         uiThread.Start();
         platform.RunLoop();
 
@@ -85,7 +108,7 @@ internal static class Program
 
     private static void HandleErrors(WindowsPlatform platform)
     {
-        AppDomain.CurrentDomain.UnhandledException += (_, e) => ErrorReport.ShowError(platform, (Exception)e.ExceptionObject);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => ErrorReport.ShowErrorBox(platform, (Exception)e.ExceptionObject);
         TaskScheduler.UnobservedTaskException += (_, e) => Log.Error(nameof(TaskScheduler), e.Exception.ToString());
 
 #if DEBUG
@@ -98,19 +121,11 @@ internal static class Program
 #endif
     }
 
-    /// <summary>Gets the theme from the settings, where an unknown number counts as <see cref="AppTheme.System"/>.</summary>
-    private static Theme GetTheme() => (AppTheme)Settings.Config.Theme switch
-    {
-        AppTheme.Light => Theme.Light,
-        AppTheme.Dark => Theme.Dark,
-        _ => WindowsPlatform.IsSystemDark() ? Theme.Dark : Theme.Light,
-    };
-
     /// <summary>Shows the error and ends the process, because the UI needs OpenGL too.</summary>
     [DoesNotReturn]
     private static void FailWithoutOpenGL(WindowsPlatform platform, string error)
     {
-        var text = $"Source 2 Viewer requires OpenGL {GLEnvironment.RequiredVersion}.{Environment.NewLine}{error}";
+        var text = $"{AppInfo.Name} requires OpenGL {GLEnvironment.RequiredVersion}.{Environment.NewLine}{error}";
         Log.Error(nameof(Program), text);
 
         if (Automation.IsEnabled)
@@ -118,7 +133,7 @@ internal static class Program
             Automation.Fail(text);
         }
 
-        platform.ShowErrorBox("Source 2 Viewer", text, "OK");
+        platform.ShowErrorBox(AppInfo.Name, text, goesOn: false, "OK");
         Environment.Exit(1);
     }
 
@@ -141,47 +156,4 @@ internal static class Program
         }
     }
 #endif
-
-    private static void LoadVersion()
-    {
-        Assembly? entryAssembly = Assembly.GetEntryAssembly();
-        if (entryAssembly is not null)
-        {
-            var attrs = entryAssembly.GetCustomAttributes(typeof(AssemblyInformationalVersionAttribute), false);
-            if (attrs is not null && attrs.Length > 0)
-            {
-                ProductVersion = ((AssemblyInformationalVersionAttribute)attrs[0]).InformationalVersion;
-            }
-        }
-
-        if (ProductVersion.Length == 0)
-        {
-            throw new InvalidDataException("Failed to find version number");
-        }
-
-        var versionPlus = ProductVersion.IndexOf('+', StringComparison.Ordinal);
-        var numericVersion = versionPlus < 0 ? ProductVersion : ProductVersion[..versionPlus];
-
-        Version = new Version(numericVersion);
-        DisplayVersion = FormatDisplayVersion(ProductVersion);
-    }
-
-    private static string FormatDisplayVersion(string version)
-    {
-        var versionPlus = version.IndexOf('+', StringComparison.Ordinal);
-
-        if (versionPlus < 0)
-        {
-            return version;
-        }
-
-        var commit = version.AsSpan(versionPlus + 1);
-
-        if (commit.Length > 9)
-        {
-            commit = commit[..9];
-        }
-
-        return string.Concat(version.AsSpan(0, versionPlus), " ", commit);
-    }
 }

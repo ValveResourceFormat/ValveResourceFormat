@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using ValveResourceFormat.App.Configuration;
@@ -14,26 +15,40 @@ namespace ValveResourceFormat.App.Drawing;
 /// </summary>
 internal abstract class GLThread
 {
+    private const string ThreadName = "RenderLoop";
+
+    /// <summary>Threads of all viewers. Only one stays idle, because the driver keeps much more memory for a running thread than for an ended one.</summary>
+    private static readonly ReusedThreads Threads = new(ThreadName, ThreadPriority.AboveNormal, largestIdleCount: 1);
+
+    /// <summary>Threads that cancel loads. A load can fill the thread pool, and a cancel runs callbacks that the UI thread can't wait for.</summary>
+    private static readonly ReusedThreads CancelThreads = new("CancelLoading", ThreadPriority.AboveNormal, largestIdleCount: 1);
+
     /// <summary>Number of started viewers that have not ended yet.</summary>
     private static int Instances;
 
     private static int NextNumber;
 
-    private readonly IPlatform Platform;
-
-    /// <summary>Number of the viewer in the log. A thread of <see cref="ReusedThreads"/> can run several viewers.</summary>
+    /// <summary>Number of the viewer in the log. One of the <see cref="Threads"/> can run several viewers.</summary>
     private readonly int Number;
 
+    private readonly TaskCompletionSource LoadedSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource EndedSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private bool IsStarted;
 
     /// <summary>Work posted to the thread, from any thread.</summary>
     public ThreadQueue Queue { get; } = new();
 
+    /// <summary>Task that ends when the thread has loaded and called <see cref="Draw"/> once, failed or closed. Never fails.</summary>
+    public Task Loaded => LoadedSource.Task;
+
     /// <summary>Task that ends when the thread has freed everything, and never fails.</summary>
     public Task Ended => EndedSource.Task;
 
-    /// <summary>Error in a load or frame that ended the thread. Valid once <see cref="Ended"/> has completed.</summary>
+    /// <summary>Error that ended the thread, or null. Set before <see cref="Loaded"/> and <see cref="Ended"/> complete.</summary>
     public Exception? Error { get; private set; }
+
+    protected IPlatform Platform { get; }
 
     protected RendererContext RendererContext { get; }
 
@@ -46,12 +61,20 @@ internal abstract class GLThread
         Number = Interlocked.Increment(ref NextNumber) - 1;
     }
 
+    /// <summary>Starts the thread, unless that has happened already.</summary>
     public void Start()
     {
+        if (IsStarted)
+        {
+            return;
+        }
+
+        IsStarted = true;
+
         var instances = Interlocked.Increment(ref Instances);
         LogDebug($"Registered GL instance, current count: {instances}");
 
-        ReusedThreads.Run(Run);
+        Threads.Run(Run);
     }
 
     /// <summary>Cancels loading, drops queued work, and ends the thread after the current frame.</summary>
@@ -59,7 +82,21 @@ internal abstract class GLThread
     public Task CloseAsync()
     {
         Queue.Close();
+        CancelThreads.Run(() => TryStep(RendererContext.CancelLoading));
+
+        // Only the thread frees the viewer, also one that was never started
+        Start();
+
         return Ended;
+    }
+
+    /// <summary>Throws <see cref="Error"/> again, if there is one.</summary>
+    public void ThrowIfFailed()
+    {
+        if (Error != null)
+        {
+            ExceptionDispatchInfo.Throw(Error);
+        }
     }
 
     /// <summary>Creates everything that the first frame needs. The OpenGL context is already current.</summary>
@@ -85,7 +122,8 @@ internal abstract class GLThread
 
         try
         {
-            using var cancelLoading = Queue.ClosingToken.Register(RendererContext.CancelLoading);
+            // A viewer that closes before the start needs no window
+            Queue.ClosingToken.ThrowIfCancellationRequested();
 
             window = Platform.CreateContextWindow().GetAwaiter().GetResult();
             Queue.ClosingToken.ThrowIfCancellationRequested();
@@ -98,9 +136,13 @@ internal abstract class GLThread
             Load();
             RendererContext.ShaderLoader.LinkLoadedShaders();
 
+            // The first picture already shows the work that was posted during the load
+            RunQueue();
+
             while (!Queue.ClosingToken.IsCancellationRequested)
             {
                 Draw();
+                LoadedSource.TrySetResult();
                 Queue.Sleep();
                 RunQueue();
             }
@@ -113,10 +155,15 @@ internal abstract class GLThread
         {
             Error = e;
 
+            // Log before Free, which waits for the last load
+            Log.Error(nameof(GLThread), $"The viewer failed: {e}");
+
             // Cancel the tasks that wait for queued work
             Queue.Close();
         }
 
+        // Show an error of the load before Free waits for the last read
+        LoadedSource.TrySetResult();
         Free(window, graphicsContext);
 
         var instances = Interlocked.Decrement(ref Instances);
@@ -143,7 +190,10 @@ internal abstract class GLThread
     private void Free(PlatformWindow? window, GraphicsContext? graphicsContext)
     {
         TryStep(RendererContext.CancelLoading);
-        TryStep(() => RendererContext.WaitForLoadingToStop());
+
+        // Without a limit, because the owner closes the file after Ended.
+        // Each cancelled load ends with the read under way.
+        TryStep(() => RendererContext.WaitForLoadingToStop(Timeout.InfiniteTimeSpan));
         TryStep(DisposeGraphics);
         TryStep(RendererContext.Dispose);
 
@@ -170,5 +220,5 @@ internal abstract class GLThread
     }
 
     [Conditional("DEBUG")]
-    private static void LogDebug(string message) => Log.Debug(ReusedThreads.Name, message);
+    private static void LogDebug(string message) => Log.Debug(ThreadName, message);
 }

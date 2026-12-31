@@ -30,6 +30,7 @@ internal sealed class UiRenderer : IDisposable
         new VertexAttribute("flLINE_WIDTH", DXGI_FORMAT.R32_FLOAT),
         new VertexAttribute("flFADE_WIDTH", DXGI_FORMAT.R32_FLOAT),
         new VertexAttribute("vTEXTURE_ORIGIN", DXGI_FORMAT.R32G32_FLOAT),
+        new VertexAttribute("vTEXTURE_SIZE", DXGI_FORMAT.R32G32_FLOAT),
         new VertexAttribute("nTEXTURE", DXGI_FORMAT.R32_UINT));
 
     private readonly IPlatform Platform;
@@ -83,18 +84,25 @@ internal sealed class UiRenderer : IDisposable
     /// <summary>Draws and presents a frame, then returns replaced pictures to the viewers.</summary>
     /// <param name="window">Window that shows the frame.</param>
     /// <param name="drawList">Content of the window.</param>
-    public void Present(PlatformWindow window, DrawList drawList)
+    /// <returns>Whether the frame was presented. False when the window was resized meanwhile.</returns>
+    public bool Present(PlatformWindow window, DrawList drawList)
     {
         Draw(drawList);
         Presenter.Present(Backbuffer);
-        Platform.SwapBuffers(window);
 
-        window.OnPresented(drawList.Size, drawList.TitleBar);
+        var isPresented = Platform.SwapBuffers(window, drawList.Size);
+
+        if (isPresented)
+        {
+            window.OnPresented(drawList.Size, drawList.TitleBar);
+        }
 
         foreach (var shown in drawList.Viewports)
         {
             ((ViewerPictures)shown.Viewport).GiveBack(shown.Place.Size);
         }
+
+        return isPresented;
     }
 
     /// <summary>Draws a frame into <see cref="Backbuffer"/>.</summary>
@@ -136,13 +144,7 @@ internal sealed class UiRenderer : IDisposable
     public SKBitmap ReadPixels(DrawList drawList)
     {
         Draw(drawList);
-
-        var bitmap = new SKBitmap(Backbuffer.Width, Backbuffer.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
-
-        Backbuffer.Bind(FramebufferTarget.ReadFramebuffer);
-        GL.ReadPixels(0, 0, Backbuffer.Width, Backbuffer.Height, PixelFormat.Bgra, PixelType.UnsignedByte, bitmap.GetPixels());
-
-        return bitmap;
+        return Backbuffer.ReadBitmap();
     }
 
     public void Dispose()

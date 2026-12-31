@@ -2,12 +2,16 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using ValveKeyValue;
+using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.App.Configuration;
 
 /// <summary>Format of the settings file. Mapped by hand, because the type mapping of ValveKeyValue fails with NativeAOT.</summary>
 internal static class SettingsFile
 {
+    /// <summary>Key of <see cref="AppConfig.FieldOfView"/>. Older builds use the name of the property.</summary>
+    private const string FieldOfViewKey = "HorizontalFieldOfView";
+
     /// <summary>
     /// Reads the settings from the text of the file. A missing key keeps the default, and an unknown key is ignored.
     /// Throws when the syntax or the type of any value is wrong.
@@ -25,10 +29,10 @@ internal static class SettingsFile
             BookmarkedFiles = ReadList(root, nameof(AppConfig.BookmarkedFiles)) ?? defaults.BookmarkedFiles,
             RecentFiles = ReadList(root, nameof(AppConfig.RecentFiles)) ?? defaults.RecentFiles,
             SavedCameras = ReadCameras(root, nameof(AppConfig.SavedCameras)) ?? defaults.SavedCameras,
-            Theme = ReadInteger(root, nameof(AppConfig.Theme)) ?? defaults.Theme,
+            Theme = (AppTheme?)ReadInteger(root, nameof(AppConfig.Theme)) ?? defaults.Theme,
             MaxTextureSize = ReadInteger(root, nameof(AppConfig.MaxTextureSize)) ?? defaults.MaxTextureSize,
             ShadowResolution = ReadInteger(root, nameof(AppConfig.ShadowResolution)) ?? defaults.ShadowResolution,
-            FieldOfView = ReadFloat(root, "HorizontalFieldOfView") ?? defaults.FieldOfView,
+            FieldOfView = ReadFloat(root, FieldOfViewKey) ?? defaults.FieldOfView,
             ViewmodelFieldOfView = ReadFloat(root, nameof(AppConfig.ViewmodelFieldOfView)) ?? defaults.ViewmodelFieldOfView,
             MouseSensitivity = ReadFloat(root, nameof(AppConfig.MouseSensitivity)) ?? defaults.MouseSensitivity,
             SmoothCameraEnabled = ReadBoolean(root, nameof(AppConfig.SmoothCameraEnabled)) ?? defaults.SmoothCameraEnabled,
@@ -52,6 +56,88 @@ internal static class SettingsFile
         };
 
         return MigrateFieldOfView(config, root);
+    }
+
+    /// <summary>Writes all settings as text in UTF-8, always in the same order.</summary>
+    public static void Write(Stream stream, AppConfig config)
+    {
+        var root = KVObject.ListCollection();
+        root.Add(nameof(AppConfig.GameSearchPaths), CreateList(config.GameSearchPaths));
+        root.Add(nameof(AppConfig.OpenDirectory), config.OpenDirectory);
+        root.Add(nameof(AppConfig.SaveDirectory), config.SaveDirectory);
+        root.Add(nameof(AppConfig.BookmarkedFiles), CreateList(config.BookmarkedFiles));
+        root.Add(nameof(AppConfig.RecentFiles), CreateList(config.RecentFiles));
+        root.Add(nameof(AppConfig.SavedCameras), CreateCameras(config.SavedCameras));
+        root.Add(nameof(AppConfig.Theme), (int)config.Theme);
+        root.Add(nameof(AppConfig.MaxTextureSize), config.MaxTextureSize);
+        root.Add(nameof(AppConfig.ShadowResolution), config.ShadowResolution);
+        root.Add(FieldOfViewKey, config.FieldOfView);
+        root.Add(nameof(AppConfig.ViewmodelFieldOfView), config.ViewmodelFieldOfView);
+        root.Add(nameof(AppConfig.MouseSensitivity), config.MouseSensitivity);
+        root.Add(nameof(AppConfig.SmoothCameraEnabled), config.SmoothCameraEnabled);
+
+        if (config.SmoothTransitions is { } smoothTransitions)
+        {
+            root.Add(nameof(AppConfig.SmoothTransitions), smoothTransitions);
+        }
+
+        root.Add(nameof(AppConfig.AntiAliasingSamples), config.AntiAliasingSamples);
+        root.Add(nameof(AppConfig.WindowTop), config.WindowTop);
+        root.Add(nameof(AppConfig.WindowLeft), config.WindowLeft);
+        root.Add(nameof(AppConfig.WindowWidth), config.WindowWidth);
+        root.Add(nameof(AppConfig.WindowHeight), config.WindowHeight);
+        root.Add(nameof(AppConfig.WindowState), config.WindowState);
+        root.Add(nameof(AppConfig.Volume), config.Volume);
+        root.Add(nameof(AppConfig.Vsync), config.Vsync);
+        root.Add(nameof(AppConfig.DisplayFps), config.DisplayFps);
+        root.Add(nameof(AppConfig.QuickFilePreview), config.QuickFilePreview);
+        root.Add(nameof(AppConfig.OpenExplorerOnStart), config.OpenExplorerOnStart);
+        root.Add(nameof(AppConfig.TextViewerFontSize), config.TextViewerFontSize);
+        root.Add(nameof(AppConfig.PackageGridView), config.PackageGridView);
+        root.Add(nameof(AppConfig.PackageGridSize), config.PackageGridSize);
+        root.Add(nameof(AppConfig._VERSION_DO_NOT_MODIFY), config._VERSION_DO_NOT_MODIFY);
+        root.Add(nameof(AppConfig.Update), CreateUpdateState(config.Update));
+
+        KVSerializer.Create(KVSerializationFormat.KeyValues1Text).Serialize(stream, root, nameof(ValveResourceFormat));
+    }
+
+    private static KVObject CreateUpdateState(AppUpdateState update)
+    {
+        var result = KVObject.ListCollection();
+        result.Add(nameof(AppUpdateState.CheckAutomatically), update.CheckAutomatically);
+        result.Add(nameof(AppUpdateState.Channel), (int)update.Channel);
+        result.Add(nameof(AppUpdateState.NextCheck), update.NextCheck);
+        result.Add(nameof(AppUpdateState.Version), update.Version);
+        result.Add(nameof(AppUpdateState.LatestDevBuild), update.LatestDevBuild);
+        result.Add(nameof(AppUpdateState.LatestStableVersion), update.LatestStableVersion);
+        return result;
+    }
+
+    private static KVObject CreateCameras(IReadOnlyDictionary<string, IReadOnlyList<float>> cameras)
+    {
+        var result = KVObject.ListCollection();
+
+        foreach (var (name, camera) in cameras)
+        {
+            result.Add(name, CreateList(camera.Select(static value => (KVObject)value)));
+        }
+
+        return result;
+    }
+
+    private static KVObject CreateList(IEnumerable<string> texts) => CreateList(texts.Select(static text => (KVObject)text));
+
+    /// <summary>Creates an object with the keys "0", "1" and so on.</summary>
+    private static KVObject CreateList(IEnumerable<KVObject> elements)
+    {
+        var list = KVObject.ListCollection();
+
+        foreach (var element in elements)
+        {
+            list.Add(list.Count.ToString(CultureInfo.InvariantCulture), element);
+        }
+
+        return list;
     }
 
     /// <summary>Applies the field of view under the key that older builds read and write.</summary>
@@ -150,11 +236,11 @@ internal static class SettingsFile
         => Find(parent, key, KVValueType.String) is { } value ? (string)value : null;
 
     private static float? ReadFloat(KVObject parent, string key)
-        => Find(parent, key, KVValueType.String) is { } value ? (float)value : null;
+        => Find(parent, key, KVValueType.String) is { } value ? (float)ReadNumber(value) : null;
 
     /// <summary>Reads a whole number, and rounds a decimal one.</summary>
     private static int? ReadInteger(KVObject parent, string key)
-        => Find(parent, key, KVValueType.String) is { } value ? Convert.ToInt32(ParseNumber(value)) : null;
+        => Find(parent, key, KVValueType.String) is { } value ? Convert.ToInt32(ReadNumber(value)) : null;
 
     private static UpdateChannel? ReadChannel(KVObject parent, string key)
         => Find(parent, key, KVValueType.String) is { } value ? Enum.Parse<UpdateChannel>((string)value, ignoreCase: true) : null;
@@ -167,12 +253,15 @@ internal static class SettingsFile
             return null;
         }
 
-        return bool.TryParse((string)value, out var parsed) ? parsed : ParseNumber(value) != 0;
+        return bool.TryParse((string)value, out var parsed) ? parsed : ReadNumber(value) != 0;
     }
 
-    /// <summary>Parses a number, and rejects the thousands separators that the cast of a <see cref="KVObject"/> allows.</summary>
-    private static double ParseNumber(KVObject value)
-        => double.Parse((string)value, NumberStyles.Float, CultureInfo.InvariantCulture);
+    /// <summary>Reads a number. Throws for any other text, also for a number with thousands separators.</summary>
+    private static double ReadNumber(KVObject value)
+    {
+        var text = (string)value;
+        return ValueParsing.TryParseDouble(text, out var number) ? number : throw new InvalidDataException($"Expected a {KVValueType.FloatingPoint} instead of a {text}.");
+    }
 
     private static IReadOnlyList<string>? ReadList(KVObject parent, string key)
         => Find(parent, key, KVValueType.Collection) is { } list ? [.. GetElements(list).Select(static element => (string)element)] : null;
@@ -188,7 +277,7 @@ internal static class SettingsFile
 
         foreach (var (name, camera) in list.Children)
         {
-            cameras.TryAdd(name, [.. GetElements(Expect(camera, KVValueType.Collection)).Select(static element => (float)element)]);
+            cameras.TryAdd(name, [.. GetElements(Expect(camera, KVValueType.Collection)).Select(static element => (float)ReadNumber(element))]);
         }
 
         return cameras;

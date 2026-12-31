@@ -15,6 +15,9 @@ internal sealed class UiThread
     /// <summary>Longest last wait while pacing. A shorter last wait ends less exactly.</summary>
     private static readonly TimeSpan LastPaceStep = TimeSpan.FromMilliseconds(4);
 
+    /// <summary>Part of a refresh after which a frame begins. The compositor takes a picture at the start of each refresh, and a present close to that can miss it.</summary>
+    private const double FrameStart = 0.25;
+
     /// <summary>Longest wait for the tabs and viewers when the app closes, because a slow load may not stop.</summary>
     private static readonly TimeSpan ClosingTimeout = TimeSpan.FromSeconds(2);
 
@@ -66,7 +69,7 @@ internal sealed class UiThread
 
         RunFrame(Now);
 
-        while (!App.IsClosed)
+        while (!App.Closing.IsClosed)
         {
             App.UiQueue.Sleep(GetTimeToSleep());
             Pace();
@@ -90,7 +93,7 @@ internal sealed class UiThread
     private bool CloseViews()
     {
         var started = Now;
-        var closing = App.CloseViewsAsync();
+        var closing = App.Closing.CloseViewsAsync();
 
         while (!closing.IsCompleted)
         {
@@ -103,7 +106,7 @@ internal sealed class UiThread
 
             // Run the code behind the awaits of the closing tabs
             App.UiQueue.Sleep(TimeSpan.FromMilliseconds(Math.Ceiling(rest.TotalMilliseconds)));
-            App.UiQueue.RunPending();
+            App.RunPosted();
         }
 
         foreach (var window in App.Windows)
@@ -127,13 +130,18 @@ internal sealed class UiThread
         return Renderer!.ReadPixels(window.Content.DrawList);
     }
 
-    /// <summary>Gets the time until the next <see cref="UI.Core.UiWindow.WakeTime"/>, or null to sleep without a limit.</summary>
+    /// <summary>Gets the time until the next <see cref="UI.Core.UiWindow.WakeTime"/> of a window in sight, or null to sleep without a limit.</summary>
     private TimeSpan? GetTimeToSleep()
     {
         TimeSpan? wakeTime = null;
 
         foreach (var window in App.Windows)
         {
+            if (window.PlatformWindow.IsMinimized)
+            {
+                continue;
+            }
+
             if (wakeTime == null || window.Content.WakeTime < wakeTime)
             {
                 wakeTime = window.Content.WakeTime;
@@ -154,10 +162,18 @@ internal sealed class UiThread
     private void Pace()
     {
         var window = App.Windows[0].PlatformWindow;
+        var due = LastFrame + window.RefreshInterval;
+        var offset = window.RefreshInterval * FrameStart;
 
-        while (window.FramePresented.WaitOne(0))
+        if (App.Platform.FindRefresh(window, due - offset) is { } refresh)
         {
-            var rest = window.RefreshInterval - (Now - LastFrame);
+            due = refresh + offset;
+        }
+
+        // A minimized window presents nothing, and the main thread waits for no frame
+        while (window.IsMinimized || window.FramePresented.WaitOne(0))
+        {
+            var rest = due - Now;
 
             if (rest <= TimeSpan.Zero)
             {
@@ -175,9 +191,9 @@ internal sealed class UiThread
     {
         LastFrame = time;
 
-        var hasRunCode = App.UiQueue.RunPending();
+        var hasRunCode = App.RunPosted();
 
-        if (App.IsClosed)
+        if (App.Closing.IsClosed)
         {
             return;
         }
@@ -187,23 +203,25 @@ internal sealed class UiThread
             var isMinimized = window.PlatformWindow.IsMinimized;
             window.Update(time, hasRunCode, isMinimized);
 
-            if (App.IsClosed)
+            if (App.Closing.IsClosed)
             {
                 return;
             }
 
-            if (!isMinimized)
+            if (isMinimized)
             {
-                Renderer?.Present(window.PlatformWindow, window.Content.DrawList);
+                continue;
+            }
+
+            var isPresented = Renderer?.Present(window.PlatformWindow, window.Content.DrawList) ?? true;
+
+            if (isPresented && window == App.Windows[0] && !App.FirstFrame.IsCompleted && !window.Content.LacksIcons)
+            {
+                App.OnFirstFrame();
             }
         }
 
-        if (!App.FirstFrame.IsCompleted && !App.Windows[0].Content.LacksIcons)
-        {
-            App.OnFirstFrame();
-        }
-
-        App.OnFrameEnded();
+        App.Closing.OnFrameEnded();
         FrameEnded?.Invoke();
     }
 }

@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Drawing;
+using System.Threading.Tasks;
 using ValveResourceFormat.App.Configuration;
 using ValveResourceFormat.App.Drawing;
 using ValveResourceFormat.App.Platform;
@@ -14,8 +16,14 @@ internal sealed class AppWindow
     /// <summary>Inputs of the current frame, in a list that every frame uses again.</summary>
     private readonly List<InputEvent> Inputs = [];
 
+    /// <summary>Callbacks for the next inputs of <see cref="InputKind.CloseRequested"/>, one for each.</summary>
+    private readonly ConcurrentQueue<Action> CloseRequests = new();
+
     /// <summary>Last title passed to <see cref="IPlatform.SetWindowTitle"/>.</summary>
     private string SentTitle;
+
+    /// <summary>Last badge passed to <see cref="IPlatform.SetTaskbarBadge"/>.</summary>
+    private TaskbarBadge? SentBadge;
 
     /// <summary>Last shape passed to <see cref="IPlatform.SetPointerShape"/>.</summary>
     private PointerShape PointerShape;
@@ -33,10 +41,13 @@ internal sealed class AppWindow
     /// <summary>Title of the window and the taskbar button, from <see cref="FormatTitle"/>.</summary>
     public string Title { get; set; }
 
+    /// <summary>Badge of the taskbar button, or null for none.</summary>
+    public TaskbarBadge? Badge { get; set; }
+
     /// <summary>Whether the window is maximized, as of the last <see cref="Update"/>.</summary>
     public bool IsMaximized { get; private set; }
 
-    /// <summary>Pictures of the viewers in this window, from left to right.</summary>
+    /// <summary>Pictures of all viewers in this window, also of hidden ones.</summary>
     public List<ViewerPictures> Pictures { get; } = [];
 
     /// <param name="app">App that contains the window.</param>
@@ -47,28 +58,64 @@ internal sealed class AppWindow
         Title = FormatTitle(null);
         SentTitle = Title;
         PlatformWindow = window;
-        Content = new UiWindow(app.Fonts, ui => BuildContent?.Invoke(ui), () => app.UiQueue.RunPending());
+        Content = new UiWindow(app.Fonts, ui => BuildContent?.Invoke(ui)) { UrgentJobs = app.ClosingJobs };
         window.FrameNeeded = app.UiQueue.Wake;
         window.CloseRequested = () =>
         {
-            // Don't call Close inside of Run, which would move an error into the returned task
-            app.UiQueue.Post(_ => app.Close(), null);
-            return app.UiQueue.Run(static () => true);
+            AddCloseRequest(Close);
+
+            // The main thread waits for the task, which must end without a thread of the pool
+            var isResponding = new TaskCompletionSource();
+            app.UiQueue.Post(isResponding.SetResult);
+
+            return Task.WhenAny(isResponding.Task, app.UiQueue.Closed);
         };
+        window.SessionEnding = () =>
+        {
+            var answer = new TaskCompletionSource<Task<bool>>();
+            AddCloseRequest(() => answer.SetResult(app.Closing.PrepareSessionEndAsync()));
+
+            return answer.Task.Unwrap();
+        };
+        window.SessionEnded = () => app.UiQueue.Post(app.Closing.Close);
+    }
+
+    /// <summary>Queues a request of the main thread to close the app, behind the input that the user has made before.</summary>
+    /// <param name="request">Callback for the UI thread.</param>
+    private void AddCloseRequest(Action request)
+    {
+        CloseRequests.Enqueue(request);
+        PlatformWindow.AddInput(new InputEvent { Kind = InputKind.CloseRequested });
+    }
+
+    /// <summary>Cancels the open dialog, or closes the app without one. A dialog that waits for the closing of the app doesn't count.</summary>
+    private void Close()
+    {
+        if (Content.TopDialog is { IsBlocked: false } dialog)
+        {
+            dialog.Cancel();
+        }
+        else
+        {
+            App.Closing.RequestClose();
+        }
     }
 
     /// <summary>Gets the title for a window.</summary>
     /// <param name="path">Path or name of the content, or null for none.</param>
     public static string FormatTitle(string? path)
     {
-        var title = path == null ? "Source 2 Viewer" : $"Source 2 Viewer - {path}";
+        var title = path == null ? AppInfo.Name : $"{AppInfo.Name} - {path}";
 
         return Automation.WindowTitlePrefix + title;
     }
 
+    /// <summary>Gets the title for the bottom panel, without the name of the app.</summary>
+    /// <inheritdoc cref="FormatTitle"/>
+    public static string FormatPanelTitle(string? path) => Automation.WindowTitlePrefix + path;
+
     /// <summary>
-    /// Takes the newest pictures of the viewers, handles the input, and builds outdated content again.
-    /// Then sends the changes to the platform, and deletes the pictures of hidden viewers. An input can close the app.
+    /// Takes the newest pictures of the viewers, handles the input, and builds outdated content again. An input, or work posted meanwhile, can close the app.
     /// </summary>
     /// <param name="time">Time of the frame.</param>
     /// <param name="hasRunCode">Whether any code ran on the UI thread since the last frame, which may have changed the content.</param>
@@ -94,19 +141,51 @@ internal sealed class AppWindow
         }
 
         var inputSettings = App.Platform.InputSettings;
+        var runsTransitions = Settings.Config.SmoothTransitions ?? inputSettings.RunsTransitions;
 
-        Content.InputSettings = inputSettings with { RunsTransitions = Settings.Config.SmoothTransitions ?? inputSettings.RunsTransitions };
+        // A minimized window gets no frames for the end of a transition, which keeps a closed tab until then
+        inputSettings = inputSettings with { RunsTransitions = runsTransitions && !isMinimized };
+
+        if (Content.InputSettings != inputSettings)
+        {
+            // An endless motion requests its next frame only in a build with transitions
+            Content.InputSettings = inputSettings;
+            Content.SetOutdated();
+        }
+
         Content.CanPaste = App.Platform.HasClipboardText;
         PlatformWindow.TakeInputs(Inputs);
 
         foreach (var input in Inputs)
         {
-            Content.HandleInput(input, time);
+            bool isHandled;
 
-            if (App.IsClosed)
+            do
             {
-                return;
+                // Before each input, which can be for a page that the posted work opens
+                RunPosted();
+
+                if (App.Closing.IsClosed)
+                {
+                    return;
+                }
+
+                isHandled = HandleInput(input, time);
             }
+            while (!isHandled);
+
+            if (input.Kind == InputKind.CloseRequested && CloseRequests.TryDequeue(out var request))
+            {
+                request();
+                Content.SetOutdated();
+            }
+        }
+
+        RunPosted();
+
+        if (App.Closing.IsClosed)
+        {
+            return;
         }
 
         if (Inputs.Count > 0 || Content.NeedsBuild(PlatformWindow.Size, PlatformWindow.Scale, time))
@@ -114,24 +193,56 @@ internal sealed class AppWindow
             Build(time);
         }
 
+        // An input can refer to a control of a closed tab
+        Inputs.Clear();
         UpdatePlatform();
 
         foreach (var pictures in Pictures)
         {
-            if (!IsPainted(pictures))
+            if (Content.DrawList.FindPlace(pictures) == null)
             {
                 pictures.Hide();
             }
         }
     }
 
-    /// <summary>Sends the title, the pointer and the caret to the platform when they changed, and then copies and pastes text.</summary>
+    /// <summary>Passes an input to the content. An error stops only the action of that input.</summary>
+    /// <inheritdoc cref="UiWindow.HandleInput"/>
+    private bool HandleInput(in InputEvent input, TimeSpan time)
+    {
+        try
+        {
+            return Content.HandleInput(input, time);
+        }
+        catch (Exception e)
+        {
+            ErrorReport.ShowError(App, e);
+            return true;
+        }
+    }
+
+    /// <summary>Runs the work that was posted since the last call, such as the start of a job.</summary>
+    private void RunPosted()
+    {
+        if (App.RunPosted())
+        {
+            Content.SetOutdated();
+        }
+    }
+
+    /// <summary>Sends a changed title, badge, pointer and caret to the platform, and then copies and pastes text.</summary>
     private void UpdatePlatform()
     {
         if (Title != SentTitle)
         {
             SentTitle = Title;
             App.Platform.SetWindowTitle(PlatformWindow, Title);
+        }
+
+        if (Badge != SentBadge)
+        {
+            SentBadge = Badge;
+            App.Platform.SetTaskbarBadge(PlatformWindow, Badge);
         }
 
         if (Content.PointerShape != PointerShape)
@@ -153,27 +264,30 @@ internal sealed class AppWindow
 
         if (Content.TakeCopiedText() is { } text)
         {
-            App.Platform.SetClipboardText(text);
+            // Before the job begins, because a paste of the same frame needs the text
+            var copying = App.Platform.SetClipboardText(text);
+            App.Jobs.Start("Copy text", job => job.Wait(copying));
         }
 
-        if (Content.TakeRequestedPaste())
+        while (Content.TakeRequestedPaste() is { } paste)
         {
-            App.Platform.PasteText(PlatformWindow);
+            App.Platform.PasteText(PlatformWindow, paste);
         }
     }
 
-    /// <summary>Whether the last build has painted the viewer, which needs a visible place in the window.</summary>
-    private bool IsPainted(ViewerPictures pictures)
+    /// <summary>Starts a viewer whose pictures show in the window, and deletes the pictures after the end of the viewer.</summary>
+    /// <returns>Task that ends when the viewer and all pictures are freed.</returns>
+    public async Task RunViewerAsync(GLBaseControl viewer)
     {
-        foreach (var place in Content.DrawList.Viewports)
-        {
-            if (place.Viewport == pictures)
-            {
-                return true;
-            }
-        }
+        App.Viewers.Add(viewer);
+        Pictures.Add(viewer.Pictures);
+        viewer.Start();
 
-        return false;
+        await viewer.Ended;
+
+        App.Viewers.Remove(viewer);
+        Pictures.Remove(viewer.Pictures);
+        viewer.Pictures.Delete();
     }
 
     /// <summary>Builds the content for the current size and scale of the window.</summary>

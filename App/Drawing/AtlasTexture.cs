@@ -21,6 +21,7 @@ internal sealed class AtlasTexture(GlyphAtlas atlas, ImageFormat format, string 
         {
             Texture?.Delete();
             Texture = RenderTexture.Create(atlas.Size, atlas.Size, format, label);
+            Texture.SetFiltering(TextureMinFilter.Linear, TextureMagFilter.Linear);
         }
 
         foreach (var upload in atlas.Uploads)

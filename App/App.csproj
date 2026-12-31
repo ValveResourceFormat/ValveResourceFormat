@@ -30,6 +30,8 @@
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
+    <PackageReference Include="NAudio.Core" Version="3.3.0" />
+    <PackageReference Include="NLayer.NAudioSupport" Version="3.0.1" />
     <PackageReference Include="ppy.SDL3-CS" Version="[2026.1217.0]" />
   </ItemGroup>
   <ItemGroup Condition="'$(Configuration)' == 'Debug'">
@@ -37,10 +39,13 @@
   </ItemGroup>
   <ItemGroup>
     <AdditionalFiles Include="BannedSymbols.txt" />
+    <_ILLinkSuppressions Include="$(MSBuildProjectDirectory)\TrimmerSuppressions.xml" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Icons\**\*.svg" />
     <EmbeddedResource Include="Icons\AssetTypes\aliases.txt" />
+    <EmbeddedResource Include="..\THIRD_PARTY_NOTICES.txt" Link="THIRD_PARTY_NOTICES.txt" />
+    <EmbeddedResource Include="Viewers\industrial_sunset_puresky.vtex_c" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="UI\UI.csproj" />

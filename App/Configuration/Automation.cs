@@ -58,8 +58,8 @@ internal static class Automation
 #endif
     }
 
-    /// <summary>Reports an error to the agent in place of the error box.</summary>
-    /// <returns>False when no agent drives the viewer, so the caller has to show the box.</returns>
+    /// <summary>Reports an error to the agent in place of the error dialog or box.</summary>
+    /// <returns>False when no agent drives the viewer, so the caller has to show the error.</returns>
     public static bool TryReportError(string report)
     {
 #if DEBUG

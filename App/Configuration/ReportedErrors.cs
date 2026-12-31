@@ -3,7 +3,7 @@ using System.Threading;
 
 namespace ValveResourceFormat.App.Configuration;
 
-/// <summary>Errors reported to the agent in place of the error box.</summary>
+/// <summary>Errors reported to the agent in place of the error dialog or box.</summary>
 internal static class ReportedErrors
 {
     private static readonly Lock Sync = new();
@@ -19,6 +19,7 @@ internal static class ReportedErrors
         Latest = Summarize(report);
     }
 
-    private static string Summarize(string text) => text.Length <= 3000 ? text : string.Concat(text.AsSpan(0, 3000), " ...");
+    /// <summary>Cuts off the end of a long report.</summary>
+    public static string Summarize(string text) => text.Length <= 3000 ? text : string.Concat(text.AsSpan(0, 3000), " ...");
 }
 #endif

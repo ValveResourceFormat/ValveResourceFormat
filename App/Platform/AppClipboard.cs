@@ -33,13 +33,17 @@ internal sealed class AppClipboard(ThreadQueue mainQueue, Func<string, string?> 
             await Task.Delay(RetryInterval).ConfigureAwait(false);
             hasEnded = await mainQueue.Run(() => TryCopy(copy)).ConfigureAwait(false);
         }
+
+        await copy.GetResult().ConfigureAwait(false);
     }
 
     /// <summary>Copies the text on the main thread, and blocks until the copy has ended.</summary>
-    public void SetTextNow(string text)
+    public Task SetTextNow(string text)
     {
-        Pending = new ClipboardCopy(text);
+        var copy = new ClipboardCopy(text);
+        Pending = copy;
         Finish();
+        return copy.GetResult();
     }
 
     /// <summary>Blocks the main thread until the newest copy has ended.</summary>
@@ -70,7 +74,8 @@ internal sealed class AppClipboard(ThreadQueue mainQueue, Func<string, string?> 
 
         if (error != null)
         {
-            Log.Warn(nameof(AppClipboard), $"Error after copying to clipboard: {error}");
+            copy.Error = $"Error after copying to clipboard: {error}";
+            Log.Warn(nameof(AppClipboard), copy.Error);
         }
 
         Pending = null;

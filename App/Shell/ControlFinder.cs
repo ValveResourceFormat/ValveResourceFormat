@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using ValveResourceFormat.App.Main;
+using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Core;
 
 namespace ValveResourceFormat.App.Shell;
@@ -27,7 +28,7 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
     /// <param name="cancellationToken">Token that ends the wait.</param>
     public async Task<T> WaitFor<T>(Func<T?> find, CancellationToken cancellationToken = default) where T : class
     {
-        using var ending = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, app.Stopping);
+        using var ending = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, app.Closing.Stopping);
         var found = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         await app.UiQueue.Run(() =>
@@ -48,7 +49,6 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
                 return;
             }
 
-#pragma warning disable CA1031 // The caller gets every exception
             try
             {
                 if (find() is { } value)
@@ -64,7 +64,6 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
             {
                 found.SetException(e);
             }
-#pragma warning restore CA1031
         }
     }
 
@@ -87,6 +86,11 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
         }, cancellationToken);
     }
 
+    /// <summary>Describes rows of a list after the next frame, also those out of view.</summary>
+    /// <inheritdoc cref="ControlEntry.GetRows"/>
+    public Task<List<RowEntry>> GetRows(ControlEntry control, int offset, int limit, CancellationToken cancellationToken = default)
+        => WaitFor(() => control.GetRows(offset, limit), cancellationToken);
+
     /// <summary>Performs an action on a control, and waits for the frame with the result.</summary>
     /// <param name="name">Whole name of the control.</param>
     /// <param name="action">Action to perform.</param>
@@ -94,42 +98,70 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
     /// <param name="group">Title of the group, <see cref="NoGroup"/>, or null for any.</param>
     /// <param name="role">Kind of the control, or null for any.</param>
     /// <param name="index">Index in the list from <see cref="Find"/>, or null when only one control fits.</param>
+    /// <param name="item">Index of the row in a list that the action is for, or null for the control.</param>
     /// <param name="cancellationToken">Token that ends the wait.</param>
-    /// <returns>New state of the control, or null when the action removed the control. The task fails with the error of a tab that failed meanwhile.</returns>
+    /// <returns>New state of the control, or null when the action removed the control. The task fails with the error of a tab or its viewer that failed meanwhile.</returns>
     /// <exception cref="ArgumentException">No single control fits, a user could not reach the control, or the control does not support the action.</exception>
-    public async Task<ControlEntry?> Use(string name, ControlAction action, string? value = null, string? group = null, Role? role = null, int? index = null, CancellationToken cancellationToken = default)
+    public async Task<ControlEntry?> Use(string name, ControlAction action, string? value = null, string? group = null, Role? role = null, int? index = null, int? item = null, CancellationToken cancellationToken = default)
     {
         Tab? tab = null;
+        Exception? earlierError = null;
+        Dialog? dialog = null;
+        List<Job> started = [];
 
         var used = await WaitFor(() =>
         {
-            // The content of a tab that has failed already only shows the error
-            tab = app.ActiveTab is { Error: null } ? app.ActiveTab : null;
+            dialog = Window.TopDialog;
+            var running = GetRunningJobs();
+            tab = app.ActiveTab;
+            earlierError = GetError(tab);
 
             var control = FindReachable(name, action, group, role, index);
-            ThrowIfInvalid(control, name, action, value);
+            ThrowIfInvalid(control, name, action);
+            ThrowIfInvalidRow(control, name, action, item);
 
             // Show the change, even when the action fails halfway or nobody waits for the next frame
             app.UiQueue.Wake();
 
-            if (!Window.Act(control, action, value))
+            if (!Window.Act(control, action, value, item))
             {
                 // Name the reason when the last change of another control has removed, disabled or hidden this one
                 FindReachable(name, action, group, role, index);
+
+                if (action == ControlAction.Set && control.Role == Role.Dropdown && value != null)
+                {
+                    throw new ArgumentException($"'{name}' has no item '{value}'.");
+                }
+
+                if (action == ControlAction.Set && GetExpectedValue(control) is { } expected)
+                {
+                    throw new ArgumentException($"'value' must be {expected} for '{name}'.");
+                }
+
                 throw new ArgumentException($"'{name}' has no action '{JsonNamingPolicy.SnakeCaseLower.ConvertName(action.ToString())}'.");
             }
 
+            started = GetRunningJobs().FindAll(job => !running.Contains(job));
             return control;
         }, cancellationToken);
 
-        var controls = await Find(cancellationToken: cancellationToken);
-
-        if (tab?.Error != null)
+        // A job that asks waits for the next action
+        var controls = await WaitFor(() =>
         {
-            ExceptionDispatchInfo.Throw(tab.Error);
+            var hasEnded = started.TrueForAll(static job => job.Ended.IsCompleted) || Window.TopDialog != dialog || Window.HasNativeDialog;
+            return hasEnded ? Window.Describe() : null;
+        }, cancellationToken);
+
+        var error = GetError(tab);
+
+        if (error != null && error != earlierError)
+        {
+            ExceptionDispatchInfo.Throw(error);
         }
 
         return controls.Find(control => control.IsSameControl(used));
+
+        static Exception? GetError(Tab? tab) => tab?.Error ?? tab?.ViewerError;
     }
 
 #if DEBUG
@@ -169,7 +201,30 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
             return Window.InspectLayout(control);
         }, cancellationToken);
     }
+
+    /// <summary>Searches the window for missing names, and for content and texts that don't fit, after the next frame.</summary>
+    /// <param name="cancellationToken">Token that ends the wait.</param>
+    public Task<LayoutFindings> CheckLayout(CancellationToken cancellationToken = default) => WaitFor(Window.CheckLayout, cancellationToken);
 #endif
+
+    /// <summary>Lists the running jobs of the app, all tabs and the open dialog.</summary>
+    private List<Job> GetRunningJobs()
+    {
+        List<Job> jobs = [.. app.Jobs.GetRunningJobs()];
+
+        foreach (var tab in app.Pane.AllTabs)
+        {
+            jobs.AddRange(tab.Jobs.GetRunningJobs());
+            jobs.AddRange(tab.Loads.GetRunningJobs());
+        }
+
+        if (Window.TopDialog?.Jobs is { } jobsOfDialog)
+        {
+            jobs.AddRange(jobsOfDialog.GetRunningJobs());
+        }
+
+        return jobs;
+    }
 
     private List<ControlEntry> GetMatches(string? name, string? group, Role? role)
         => Window.Describe().FindAll(control => Fits(control, name, group, role));
@@ -211,10 +266,10 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
 
         if (control.IsCovered)
         {
-            throw new ArgumentException($"'{name}' is behind an open menu, so a user cannot reach it.");
+            throw new ArgumentException($"'{name}' is behind an open menu or dialog, so a user cannot reach it.");
         }
 
-        if (Window.IsBlocked)
+        if (Window.HasNativeDialog)
         {
             throw new ArgumentException($"A file dialog is open, so a user cannot reach '{name}'.");
         }
@@ -237,8 +292,9 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
                 return matches[0];
             }
 
-            // Neither a hidden control counts, nor an open menu, which has the name of its title and no actions
-            var usable = matches.FindAll(static match => !match.IsHidden && match.Role != Role.Menu);
+            // Hidden controls don't count. Groups, menus and dialogs only have the name of a title.
+            // A splitter has the name of a side, and an open list the one of the dropdown.
+            var usable = matches.FindAll(static match => !match.IsHidden && match.Role is not (Role.Group or Role.Menu or Role.Dialog or Role.Separator or Role.ListBox));
 
             if (usable.Count == 1)
             {
@@ -254,16 +310,23 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
         throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"'index' must be from 0 to {matches.Count - 1} for '{name}', in the order of find_controls."));
     }
 
-    private static void ThrowIfInvalid(ControlEntry control, string name, ControlAction action, string? value)
+    /// <summary>Describes the value that <see cref="ControlAction.Set"/> takes, or returns null for a control without a value.</summary>
+    private static string? GetExpectedValue(ControlEntry control) => control.Role switch
+    {
+        Role.TextField when control.Value != null => "a string",
+        Role.NumberField when control.Number is { IsWhole: true } => "an integer",
+        Role.NumberField => "a number",
+        Role.Slider or Role.Separator when control.Number != null => "a number from 0 to 1",
+        Role.Checkbox => "true or false",
+        Role.Dropdown => "the text of an item",
+        _ => null,
+    };
+
+    private static void ThrowIfInvalid(ControlEntry control, string name, ControlAction action)
     {
         if (control.Role == Role.Label && action != ControlAction.ScrollIntoView)
         {
             throw new ArgumentException($"'{name}' is read-only text.");
-        }
-
-        if (control.Role == Role.TextField && action == ControlAction.Set && value == null)
-        {
-            throw new ArgumentException($"'value' must be a string for '{name}'.");
         }
 
         var isAtEnd = action switch
@@ -273,9 +336,43 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
             _ => false,
         };
 
-        if (isAtEnd && control.Role is Role.ScrollArea or Role.Menu)
+        if (isAtEnd && control.Role is Role.ScrollArea or Role.Tree or Role.Table or Role.ListBox or Role.Menu or Role.Grid)
         {
             throw new ArgumentException($"'{name}' does not scroll any further.");
+        }
+    }
+
+    /// <summary>Checks that a list has the row, and that the action fits to what the row shows.</summary>
+    private static void ThrowIfInvalidRow(ControlEntry control, string name, ControlAction action, int? item)
+    {
+        if (item == null)
+        {
+            if (control.HasRows && action is ControlAction.Select or ControlAction.Open or ControlAction.Expand or ControlAction.Collapse or ControlAction.Menu)
+            {
+                throw new ArgumentException($"Pass the index of a row of '{name}' as 'item'.");
+            }
+
+            return;
+        }
+
+        if (!control.HasRows)
+        {
+            throw new ArgumentException($"'{name}' has no rows, so it takes no 'item'.");
+        }
+
+        if (control.GetRows(item.Value, 1) is not [var row])
+        {
+            throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"'item' must be from 0 to {control.Total - 1} for '{name}'."));
+        }
+
+        if (action == ControlAction.Expand && row.IsExpanded != false)
+        {
+            throw new ArgumentException($"'{row.Text}' is expanded already or has no rows inside.");
+        }
+
+        if (action == ControlAction.Collapse && row.IsExpanded != true)
+        {
+            throw new ArgumentException($"'{row.Text}' is collapsed already or has no rows inside.");
         }
     }
 }

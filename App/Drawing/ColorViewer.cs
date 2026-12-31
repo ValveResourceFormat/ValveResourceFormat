@@ -1,67 +1,96 @@
 #if DEBUG
-using System.Diagnostics;
-using OpenTK.Graphics.OpenGL;
+using System.Collections.Frozen;
 using OpenTK.Mathematics;
+using ValveResourceFormat.App.Files;
 using ValveResourceFormat.App.Platform;
-using ValveResourceFormat.CompiledShader;
+using ValveResourceFormat.IO;
 using ValveResourceFormat.Renderer;
 using ValveResourceFormat.UI.Base;
 
 namespace ValveResourceFormat.App.Drawing;
 
 /// <summary>Test viewer that fills the view with a changing color.</summary>
-internal sealed class ColorViewer : GLThread
+internal sealed class ColorViewer : GLBaseControl
 {
+    /// <summary>Names for <see cref="Mode"/>.</summary>
+    public static readonly string[] Modes = ["Default", "Brightness", "Dark", "Bright", "Saturation", "Gray", "Full"];
+
+    /// <summary>Indices of the <see cref="Modes"/> that are headers.</summary>
+    public static readonly FrozenSet<int> ModeHeaders = FrozenSet.Create(1, 4);
+
     /// <summary>Duration of a full hue cycle in seconds.</summary>
     private const float Period = 10;
 
-    private readonly float FirstHue;
-    private readonly long Started = Stopwatch.GetTimestamp();
+    /// <summary>Hue in degrees, from 0 to 360.</summary>
+    private float CurrentHue;
 
-    private Framebuffer? Backbuffer;
+    private bool IsCurrentlyPaused;
 
-    public ViewerPictures Pictures { get; }
+    /// <summary>Whether the user drags <see cref="Hue"/>.</summary>
+    private bool IsHueHeld;
+
+    /// <summary>Milliseconds that each frame takes longer.</summary>
+    private float CurrentDelay;
+
+    /// <summary>Index of <see cref="Mode"/>.</summary>
+    private int CurrentMode;
 
     public long PaintedFrames { get; private set; }
 
+    /// <summary>Hue in degrees, which stands still while the user drags it.</summary>
+    public ViewerValue<float> Hue { get; }
+
+    /// <summary>Whether the hue stands still.</summary>
+    public ViewerValue<bool> IsPaused { get; }
+
+    /// <summary>Milliseconds that each frame takes longer, to try a slow viewer.</summary>
+    public ViewerValue<float> Delay { get; }
+
+    /// <summary>Index in <see cref="Modes"/>.</summary>
+    public ViewerValue<int> Mode { get; }
+
     /// <param name="platform">Platform that creates the hidden window of the OpenGL context.</param>
-    /// <param name="rendererContext">Renderer context that the viewer owns and disposes.</param>
     /// <param name="uiQueue">Queue of the UI thread.</param>
     /// <param name="firstHue">Hue of the first frame, from 0 to 1.</param>
-    public ColorViewer(IPlatform platform, RendererContext rendererContext, ThreadQueue uiQueue, float firstHue)
-        : base(platform, rendererContext)
+    public ColorViewer(IPlatform platform, ThreadQueue uiQueue, float firstHue = 0)
+        : base(new ViewerSetup(platform, uiQueue, new RendererContext(new GameFileLoader(null, null), new GuiLoggerAdapter(nameof(RendererContext)))))
     {
-        FirstHue = firstHue;
-        Pictures = new ViewerPictures(platform, uiQueue, Queue);
+        CurrentHue = firstHue * 360;
+        Hue = Value(() => CurrentHue, hue => CurrentHue = hue, isHeld => IsHueHeld = isHeld);
+        IsPaused = Value(() => IsCurrentlyPaused, isPaused => IsCurrentlyPaused = isPaused);
+        Delay = Value(() => CurrentDelay, delay => CurrentDelay = delay);
+        Mode = Value(() => CurrentMode, mode => CurrentMode = mode);
     }
 
-    protected override void Load()
+    /// <summary>Gets the saturation and value from 0 to 1 for an index in <see cref="Modes"/>.</summary>
+    private static (float Saturation, float Value) GetSaturationAndValue(int mode) => mode switch
     {
-        Backbuffer = Framebuffer.Prepare(nameof(Backbuffer), 4, 4, 0, ImageFormat.RGBA8888, null);
-        Backbuffer.ClearMask = ClearBufferMask.ColorBufferBit;
-        Backbuffer.Initialize();
-    }
+        2 => (0.6f, 0.08f),
+        3 => (0.05f, 1f),
+        5 => (0f, 0.5f),
+        6 => (1f, 1f),
+        _ => (0.6f, 0.9f),
+    };
 
-    protected override void Draw()
+    protected override void OnPaint(float frameTime, Framebuffer target)
     {
-        if (!Pictures.TryBegin(out var size))
+        Platform.Delay(TimeSpan.FromMilliseconds(CurrentDelay));
+
+        if (!IsCurrentlyPaused && !IsHueHeld)
         {
-            return;
+            CurrentHue = (CurrentHue + frameTime / Period * 360) % 360;
         }
 
-        var hue = (FirstHue + (float)Stopwatch.GetElapsedTime(Started).TotalSeconds / Period) % 1f;
-
-        Backbuffer!.Resize(size.Width, size.Height);
-        Backbuffer.ClearColor = Color4.FromHsv(new OpenTK.Mathematics.Vector4(hue, 0.6f, 0.9f, 1f));
-        Backbuffer.BindAndClear();
-
-        Pictures.Finish(Backbuffer);
+        var (saturation, value) = GetSaturationAndValue(CurrentMode);
+        target.ClearColor = Color4.FromHsv(new OpenTK.Mathematics.Vector4(CurrentHue / 360, saturation, value, 1f));
+        target.BindAndClear();
         PaintedFrames++;
-
-        // Draw again as soon as a picture is free, because the color always changes
-        Queue.Wake();
     }
 
-    protected override void DisposeGraphics() => Backbuffer?.Delete();
+    protected override void DisposeGraphics()
+    {
+        base.DisposeGraphics();
+        RendererContext.FileLoader.Dispose();
+    }
 }
 #endif

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.Threading;
 using System.Threading.Tasks;
@@ -27,14 +28,26 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
 
     public nint Context { get; } = context;
 
+    /// <summary>HWND of the window, or 0 on systems other than Windows.</summary>
+    public nint SystemHandle { get; init; }
+
     /// <summary>Callback for when the window needs a new frame, called on the main thread.</summary>
     public Action? FrameNeeded { get; set; }
 
     /// <summary>
     /// Callback for when the user closes the window, called on the main thread. The window stays open until hidden.
-    /// The task ends when the UI thread has handled the request, or is cancelled when the UI thread ends.
+    /// The task ends when the UI thread responds, which handles the earlier input first, or when the UI thread ends.
     /// </summary>
     public Func<Task>? CloseRequested { get; set; }
+
+    /// <summary>
+    /// Callback for when the system asks whether the session may end, called on the main thread.
+    /// The task returns whether the app agrees, and may never end when the UI thread ends meanwhile.
+    /// </summary>
+    public Func<Task<bool>>? SessionEnding { get; set; }
+
+    /// <summary>Callback for when the session ends, called on the main thread. The system may end the process at once.</summary>
+    public Action? SessionEnded { get; set; }
 
     /// <summary>Callback for when a frame with another title bar was presented, called on the UI thread.</summary>
     public Action? TitleBarChanged { get; set; }
@@ -45,8 +58,14 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
     /// </summary>
     public Func<Point, bool>? IsFrame { get; set; }
 
+    /// <summary>Finds <see cref="InputEvent.ScreenEdge"/> for a point in pixels of the content, called on the main thread. Null for a window without a display.</summary>
+    public Func<Point, Point>? FindScreenEdge { get; init; }
+
     /// <summary>Event that <see cref="RequestFrame"/> resets until a frame of the current size was presented.</summary>
     public ManualResetEvent FramePresented { get; } = new(true);
+
+    /// <summary><see cref="Stopwatch"/> timestamp of the first of several frames in a row with an outdated size, or null. UI thread only.</summary>
+    public long? OutdatedSince { get; set; }
 
     /// <summary>Size of the content in pixels.</summary>
     public Size Size
@@ -135,9 +154,6 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
 
     /// <summary>Whether the right Alt key of the keyboard layout is AltGr, known since the last press. Main thread only.</summary>
     public bool HasAltGr { get; set; }
-
-    /// <summary>Whether the focused control takes text, so that keys can paste. Main thread only.</summary>
-    public bool TakesText { get; set; }
 
     /// <summary>Finds the part of the title bar at a point in pixels of the content, in the last presented frame.</summary>
     public TitleBarPart FindInTitleBar(Point point)

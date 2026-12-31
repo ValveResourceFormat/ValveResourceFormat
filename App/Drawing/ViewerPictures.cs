@@ -41,6 +41,25 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
     /// <summary>Size of the view in pixels, or empty while the view is hidden.</summary>
     private Size Size;
 
+    /// <summary>Whether the view is hidden or never showed. Any thread can read the value.</summary>
+    public bool IsHidden
+    {
+        get => Volatile.Read(ref field);
+        private set
+        {
+            if (value != field)
+            {
+                Volatile.Write(ref field, value);
+
+                // A viewer without a free picture sleeps, and a tool can wait for its frames
+                viewerQueue.Wake();
+            }
+        }
+    } = true;
+
+    /// <summary>Whether <see cref="Delete()"/> was called. A view can still show the viewport, without a picture.</summary>
+    private bool IsDeleted;
+
     /// <summary>Picture that the UI draws, or null before the first one. Lags behind the size of the view after a resize.</summary>
     public RenderTexture? Shown { get; private set; }
 
@@ -84,8 +103,9 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
     public void GiveBack(Size viewSize)
     {
         Size = viewSize;
+        IsHidden = viewSize.IsEmpty;
 
-        if (Size.IsEmpty)
+        if (Size.IsEmpty || IsDeleted)
         {
             return;
         }
@@ -151,6 +171,7 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
     public void Hide()
     {
         Size = Size.Empty;
+        IsHidden = true;
 
         lock (PicturesLock)
         {
@@ -172,6 +193,7 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
     /// <summary>Deletes all pictures. Call on the UI thread after the viewer thread has ended.</summary>
     public void Delete()
     {
+        IsDeleted = true;
         Hide();
         Delete(Filling);
         Filling = null;
@@ -218,11 +240,16 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
         return true;
     }
 
-    /// <summary>Copies a frame into the picture from <see cref="TryBegin"/>, waits for the GPU, and wakes the UI thread.</summary>
+    /// <summary>Copies a frame into the picture from <see cref="TryBegin"/>, and wakes the UI thread. Without a picture, only waits for the GPU.</summary>
     /// <param name="frame">Frame to copy, with the size of the picture, a single sample and the format RGBA8888.</param>
     public void Finish(Framebuffer frame)
     {
-        var picture = Filling!;
+        if (Filling is not { } picture)
+        {
+            // A frame of a hidden view for a tool
+            WaitAndDelete(CreateFence());
+            return;
+        }
 
         GL.CopyImageSubData(
             frame.Color!.Handle, ImageTarget.Texture2D, 0, 0, 0, 0,

@@ -1,4 +1,10 @@
 {
   "$schema": "https://aka.ms/CsWin32.schema.json",
-  "allowMarshaling": false
+  "allowMarshaling": false,
+  "comInterop": {
+    "preserveSigMethods": [
+      "ITaskbarList3.HrInit",
+      "ITaskbarList3.SetOverlayIcon"
+    ]
+  }
 }

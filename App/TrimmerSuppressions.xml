@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<linker>
+  <assembly fullname="SharpGLTF.Core">
+    <!-- Generic methods of JSON nodes, which an export only fills with strings and numbers -->
+    <attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute">
+      <argument>Trimming</argument>
+      <argument>IL2026</argument>
+      <property name="Scope">module</property>
+    </attribute>
+    <!-- Index in the message of a ModelException, which is only left out -->
+    <attribute fullname="System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessageAttribute">
+      <argument>Trimming</argument>
+      <argument>IL2075</argument>
+      <property name="Scope">module</property>
+    </attribute>
+  </assembly>
+</linker>
