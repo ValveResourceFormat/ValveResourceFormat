@@ -34,6 +34,11 @@ public static class GLEnvironment
     private static ParallelShaderCompileType ParallelShaderCompileSupport = ParallelShaderCompileType.None;
     private static int parallelShaderCompileConfigured;
 
+    /// <summary>
+    /// Indicates whether a program can be asked for its completion status, which needs no wait for the driver.
+    /// </summary>
+    internal static bool HasShaderCompletionStatus => ParallelShaderCompileSupport != ParallelShaderCompileType.None;
+
     private enum VideoMemoryQueryType : byte
     {
         None,

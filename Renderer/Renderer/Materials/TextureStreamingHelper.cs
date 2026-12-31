@@ -213,24 +213,22 @@ namespace ValveResourceFormat.Renderer.Materials
         /// Waits for dispatched loads to land, so no thread is left reading a texture resource that the
         /// caller is about to dispose. Makes no GL calls. Never call this on the UI thread.
         /// </summary>
-        public void DrainPendingLoads()
+        /// <param name="timeout">Longest wait, or <see cref="Timeout.InfiniteTimeSpan"/> to wait without a limit.</param>
+        /// <returns>Whether all loads have landed.</returns>
+        public bool DrainPendingLoads(TimeSpan timeout)
         {
-            var backoff = new SpinWait();
-            var deadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
-
-            while (Interlocked.Read(ref bitsInFlight) > 0)
+            var hasDrained = SpinWait.SpinUntil(() =>
             {
                 DiscardLoadedMipBits();
+                return Interlocked.Read(ref bitsInFlight) <= 0;
+            }, timeout);
 
-                if (Stopwatch.GetTimestamp() >= deadline)
-                {
-                    // Only reachable if the in-flight count stopped balancing. Give up so teardown is not blocked.
-                    rendererContext.Logger.LogError("Gave up waiting on {Bytes} streaming bytes", Interlocked.Read(ref bitsInFlight));
-                    break;
-                }
-
-                backoff.SpinOnce();
+            if (!hasDrained)
+            {
+                rendererContext.Logger.LogError("Gave up waiting on {Bytes} streaming bytes", Interlocked.Read(ref bitsInFlight));
             }
+
+            return hasDrained;
         }
 
         /// <summary>
@@ -650,20 +648,26 @@ namespace ValveResourceFormat.Renderer.Materials
 
         private void Upload(in LoadedMipBits bits)
         {
-            if (bits.Buffer is { } buffer)
+            try
             {
-                // The GL upload copies out of client memory before returning, so the buffer is dead after it
-                HookUpPinned(in bits);
-                ArrayPool<byte>.Shared.Return(buffer);
+                if (bits.Buffer is { } buffer)
+                {
+                    // The GL upload copies out of client memory before returning, so the buffer is dead after it
+                    HookUpPinned(in bits);
+                    ArrayPool<byte>.Shared.Return(buffer);
+                }
+                else if (bits.Stream.Staging is { } region)
+                {
+                    GL.BindBuffer(BufferTarget.PixelUnpackBuffer, staging.Handle);
+                    HookUpMipBits(in bits, region.Offset);
+                    GL.BindBuffer(BufferTarget.PixelUnpackBuffer, 0);
+                }
             }
-            else if (bits.Stream.Staging is { } region)
+            finally
             {
-                GL.BindBuffer(BufferTarget.PixelUnpackBuffer, staging.Handle);
-                HookUpMipBits(in bits, region.Offset);
-                GL.BindBuffer(BufferTarget.PixelUnpackBuffer, 0);
+                // Bytes that stay counted would block DrainPendingLoads forever
+                ReleaseInFlight(bits.Stream, bits.ByteSize, uploaded: true);
             }
-
-            ReleaseInFlight(bits.Stream, bits.ByteSize, uploaded: true);
         }
 
         private bool HasPendingWork
@@ -814,7 +818,7 @@ namespace ValveResourceFormat.Renderer.Materials
 
             try
             {
-                if (stream.Texture.Handle == 0 || suspended)
+                if (stream.Texture.Handle == 0 || suspended || rendererContext.CancellationToken.IsCancellationRequested)
                 {
                     return;
                 }

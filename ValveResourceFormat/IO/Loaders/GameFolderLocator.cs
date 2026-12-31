@@ -22,59 +22,47 @@ namespace ValveResourceFormat.IO
         /// <param name="GamePath">Full path to the installation directory of the app. ("C:/Steam/steamapps/common/dota 2 beta")</param>
         public record struct SteamLibraryGameInfo(int AppID, string AppName, string SteamPath, string GamePath);
 
-        private static string? steamPath;
-        private static bool steamPathSearched;
+        // Files that load at the same time wait for the first search
+        private static readonly Lazy<string?> LazySteamPath = new(FindSteamPath);
 
         /// <summary>
         /// Path to the root of Steam installation. <c>null</c> if not found.
         /// </summary>
-        public static string? SteamPath
+        public static string? SteamPath => LazySteamPath.Value;
+
+        private static string? FindSteamPath()
         {
-            get
+            try
             {
-                if (steamPathSearched)
+                string? foundPath = null;
+
+                if (OperatingSystem.IsWindows())
                 {
-                    return steamPath;
+                    foundPath = GetRegistryPath(Registry.CurrentUser, "SOFTWARE\\Valve\\Steam", "SteamPath")
+                        ?? GetRegistryPath(Registry.LocalMachine, "SOFTWARE\\WOW6432Node\\Valve\\Steam", "InstallPath")
+                        ?? GetRegistryPath(Registry.LocalMachine, "SOFTWARE\\Valve\\Steam", "InstallPath")
+                        ?? FindSteamPathUnderWine();
+                }
+                else if (OperatingSystem.IsLinux())
+                {
+                    var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                    var dataHome = Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } xdgDataHome
+                        ? xdgDataHome
+                        : Path.Join(home, ".local", "share");
+
+                    foundPath = FindSteamRoot([.. GetSteamLinks(home), .. GetSteamFolders(home, dataHome)]);
+                }
+                else if (OperatingSystem.IsMacOS())
+                {
+                    var home = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                    foundPath = Path.Join(home, "Steam");
                 }
 
-                steamPathSearched = true;
-
-                try
-                {
-                    string? foundPath = null;
-
-                    if (OperatingSystem.IsWindows())
-                    {
-                        foundPath = GetRegistryPath(Registry.CurrentUser, "SOFTWARE\\Valve\\Steam", "SteamPath")
-                            ?? GetRegistryPath(Registry.LocalMachine, "SOFTWARE\\WOW6432Node\\Valve\\Steam", "InstallPath")
-                            ?? GetRegistryPath(Registry.LocalMachine, "SOFTWARE\\Valve\\Steam", "InstallPath")
-                            ?? FindSteamPathUnderWine();
-                    }
-                    else if (OperatingSystem.IsLinux())
-                    {
-                        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                        var dataHome = Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } xdgDataHome
-                            ? xdgDataHome
-                            : Path.Join(home, ".local", "share");
-
-                        foundPath = FindSteamRoot([.. GetSteamLinks(home), .. GetSteamFolders(home, dataHome)]);
-                    }
-                    else if (OperatingSystem.IsMacOS())
-                    {
-                        var home = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-                        foundPath = Path.Join(home, "Steam");
-                    }
-
-                    if (foundPath != null)
-                    {
-                        steamPath = NormalizeSteamPath(foundPath);
-                    }
-                }
-                catch
-                {
-                }
-
-                return steamPath;
+                return foundPath == null ? null : NormalizeSteamPath(foundPath);
+            }
+            catch
+            {
+                return null;
             }
         }
 
@@ -423,10 +411,12 @@ namespace ValveResourceFormat.IO
         }
 
         /// <summary>
-        /// Reads a KeyValues file written by Steam, such as an app manifest.
+        /// Reads a KeyValues file from a Steam library, such as an app manifest.
         /// </summary>
+        /// <param name="path">Path of the file.</param>
+        /// <param name="hasEscapeSequences">Whether a backslash starts an escape sequence, as in the files that Steam writes.</param>
         /// <returns>The root object, or <c>null</c> if the file does not exist or failed to parse.</returns>
-        internal static KVObject? ReadSteamKeyValues(string path)
+        internal static KVObject? ReadSteamKeyValues(string path, bool hasEscapeSequences = true)
         {
             try
             {
@@ -434,7 +424,7 @@ namespace ValveResourceFormat.IO
 
                 return KVSerializer.Create(KVSerializationFormat.KeyValues1Text).Deserialize(stream, new KVSerializerOptions
                 {
-                    HasEscapeSequences = true,
+                    HasEscapeSequences = hasEscapeSequences,
                 });
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or KeyValueException)

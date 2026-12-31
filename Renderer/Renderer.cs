@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using OpenTK.Graphics.OpenGL;
 using ValveResourceFormat.IO;
+using ValveResourceFormat.Renderer.Audio;
 using ValveResourceFormat.Renderer.Editor.Picking;
 using ValveResourceFormat.Renderer.Entities;
 using ValveResourceFormat.Renderer.Particles;
@@ -898,6 +899,11 @@ public class Renderer : ISceneHost
     /// </summary>
     public void Initialize()
     {
+        if (GLEnvironment.SlowMultiDrawIndirect)
+        {
+            Settings.EnableIndirectDraws = false;
+        }
+
         ViewBuffer = new UniformBuffer<ViewConstants>(ReservedBufferSlots.View);
         Skybox2D = BaseBackground = new SceneBackground(Scene);
 
@@ -995,6 +1001,23 @@ public class Renderer : ISceneHost
                 : RendererContext.MaterialLoader.GetDefaultColor();
 
             Textures.Add(new(slot, name, texture));
+        }
+    }
+
+    /// <summary>Initializes all scenes after their nodes have loaded, and binds the cubemap fog of the main scene.</summary>
+    public void InitializeScenes()
+    {
+        foreach (var scene in Scenes)
+        {
+            scene.Initialize();
+        }
+
+        var fogTexture = Scene.FogInfo.CubemapFog?.CubemapFogTexture;
+
+        if (Scene.FogInfo.CubeFogActive && fogTexture != null)
+        {
+            Textures.RemoveAll(static texture => texture.Slot == ReservedTextureSlots.FogCubeTexture);
+            Textures.Add(new(ReservedTextureSlots.FogCubeTexture, "g_tFogCubeTexture", fogTexture));
         }
     }
 
@@ -2672,9 +2695,9 @@ public class Renderer : ISceneHost
             }
         }
 
-        if (ShowSoundDebug && Sound.Player != null)
+        if (ShowSoundDebug && RendererContext.Sound.Player is { } soundPlayer)
         {
-            CollectSoundDebugText(updateContext);
+            CollectSoundDebugText(updateContext, soundPlayer);
         }
 
         if (!Prewarming)
@@ -2699,11 +2722,11 @@ public class Renderer : ISceneHost
     /// Queues a billboard per audible positioned sound, and a bottom-right corner list of the
     /// non-positioned (2D) ones.
     /// </summary>
-    private void CollectSoundDebugText(Scene.UpdateContext updateContext)
+    private void CollectSoundDebugText(Scene.UpdateContext updateContext, SoundEventPlayer soundPlayer)
     {
         debugWorldSounds.Clear();
         debugFlatSounds.Clear();
-        Sound.Player!.CollectDebugSounds(debugWorldSounds, debugFlatSounds);
+        soundPlayer.CollectDebugSounds(debugWorldSounds, debugFlatSounds);
 
         foreach (var (position, text) in debugWorldSounds)
         {

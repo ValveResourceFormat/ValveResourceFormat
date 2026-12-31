@@ -65,6 +65,9 @@ namespace ValveResourceFormat.Renderer
         /// <summary>Gets or sets the resolver from an attachment name to a world position, an empty name being the model itself.</summary>
         public Func<string, Vector3?>? ResolvePosition { get; set; }
 
+        /// <summary>Gets or sets the playback for sound events, such as <see cref="RendererContext.Sound"/>. Silent by default.</summary>
+        public Sound Sound { get; set; } = new();
+
         /// <summary>Gets or sets the sound event name of each tag that tagged sound events of the animations refer to.</summary>
         public IReadOnlyDictionary<string, string>? TaggedSounds { get; set; }
 
@@ -182,13 +185,13 @@ namespace ValveResourceFormat.Renderer
         }
 
         /// <summary>Pre-decodes every sound the animation's events can play. Call when the animation is loaded.</summary>
-        public static void PrewarmAnimationSounds(AnimationBase animation, IReadOnlyDictionary<string, string>? taggedSounds)
+        public static void PrewarmAnimationSounds(AnimationBase animation, IReadOnlyDictionary<string, string>? taggedSounds, Sound sound)
         {
-            PrewarmClipSounds(animation, taggedSounds);
-            PrewarmLegacyAnimationEventSounds(animation);
+            PrewarmClipSounds(animation, taggedSounds, sound);
+            PrewarmLegacyAnimationEventSounds(animation, sound);
         }
 
-        private static void PrewarmClipSounds(AnimationBase animation, IReadOnlyDictionary<string, string>? taggedSounds)
+        private static void PrewarmClipSounds(AnimationBase animation, IReadOnlyDictionary<string, string>? taggedSounds, Sound sound)
         {
             if (animation is not ClipAnimation clipAnimation)
             {
@@ -206,12 +209,12 @@ namespace ValveResourceFormat.Renderer
 
                 if (soundName != null)
                 {
-                    Sound.Cache(soundName);
+                    sound.Cache(soundName);
                 }
             }
         }
 
-        private static void PrewarmLegacyAnimationEventSounds(AnimationBase animation)
+        private static void PrewarmLegacyAnimationEventSounds(AnimationBase animation, Sound sound)
         {
             if (animation is not SequenceAnimation sequence)
             {
@@ -229,7 +232,7 @@ namespace ValveResourceFormat.Renderer
 
                 if (!string.IsNullOrEmpty(soundName))
                 {
-                    Sound.Cache(soundName);
+                    sound.Cache(soundName);
                 }
             }
         }

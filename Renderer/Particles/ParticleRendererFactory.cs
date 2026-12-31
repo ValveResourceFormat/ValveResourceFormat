@@ -19,7 +19,7 @@ public static class ParticleRendererFactory
         "C_OP_RenderCables" => new RenderCables(definition, rendererContext, scene),
         "C_OP_RenderRopes" => new RenderRopes(definition, rendererContext, scene),
         "C_OP_RenderTrails" => new RenderTrails(definition, rendererContext, scene),
-        "C_OP_RenderSound" => new RenderSound(definition),
+        "C_OP_RenderSound" => new RenderSound(definition, rendererContext),
         "C_OP_RenderStandardLight" => new RenderStandardLight(definition, scene),
         "C_OP_RenderOmni2Light" => new RenderOmni2Light(definition, scene),
         "C_OP_RenderModels" => new RenderModels(definition, rendererContext, scene),

@@ -19,6 +19,7 @@ flat in vec4 vRadii;
 flat in float flLineWidth;
 flat in float flFadeWidth;
 flat in vec2 vTextureOrigin;
+flat in vec2 vTextureSize;
 flat in uint nTexture;
 
 uniform sampler2D g_tPicture; // top row first
@@ -38,9 +39,21 @@ float GetEdgeDistance(vec2 position)
     return min(max(fromCorner.x, fromCorner.y), 0.0) + length(max(fromCorner, 0.0)) - radius;
 }
 
-float GetGlyphCoverage(ivec2 texel, vec4 color)
+// Reads an atlas at a position from 0 to 1 in the rectangle
+vec4 ReadAtlas(sampler2D atlas, vec2 fraction, ivec2 texel)
 {
-    float coverage = texelFetch(g_tGlyphs, texel, 0).r;
+    if (vTextureSize.x == 0.0)
+    {
+        return texelFetch(atlas, texel, 0);
+    }
+
+    // Glyphs touch each other in the atlas, so keep the filter inside of this one
+    vec2 position = clamp(fraction * vTextureSize, vec2(0.5), vTextureSize - 0.5);
+    return textureLod(atlas, (vTextureOrigin + position) / vec2(textureSize(atlas, 0)), 0.0);
+}
+
+float GetGlyphCoverage(float coverage, vec4 color)
+{
     float brightness = GetLuma(color.rgb) / max(color.a, 0.001);
 
     return coverage + coverage * (1.0 - coverage) * brightness * LIGHT_TEXT_CONTRAST;
@@ -63,11 +76,11 @@ void main()
     }
     else if (nTexture == TEXTURE_GLYPH)
     {
-        color *= GetGlyphCoverage(texel, color);
+        color *= GetGlyphCoverage(ReadAtlas(g_tGlyphs, fraction, texel).r, color);
     }
     else if (nTexture == TEXTURE_COLOR_GLYPH)
     {
-        color *= texelFetch(g_tColorGlyphs, texel, 0);
+        color *= ReadAtlas(g_tColorGlyphs, fraction, texel);
     }
 
     float distance = GetEdgeDistance(gl_FragCoord.xy);

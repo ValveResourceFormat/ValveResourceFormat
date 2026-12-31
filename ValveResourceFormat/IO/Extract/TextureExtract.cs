@@ -117,7 +117,7 @@ public sealed class TextureExtract
     /// <summary>
     /// Whether extracted textures are written with a vtex config. Only Debug builds write one.
     /// </summary>
-    private static bool VtexWritingEnabled =>
+    internal static bool VtexWritingEnabled =>
 #if DEBUG
         true;
 #else

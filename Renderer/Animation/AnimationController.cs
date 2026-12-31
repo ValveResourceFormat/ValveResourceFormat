@@ -90,6 +90,21 @@ namespace ValveResourceFormat.Renderer
             }
         }
 
+        /// <summary>Gets or sets the playback for sound events of the animations, such as <see cref="RendererContext.Sound"/>. Silent by default.</summary>
+        public Sound Sound
+        {
+            get => modelPlayer.Sound;
+            set
+            {
+                modelPlayer.Sound = value;
+
+                foreach (var external in externalSkeletons.Values)
+                {
+                    external.Player.Sound = value;
+                }
+            }
+        }
+
         /// <summary>Gets or sets the sound event name of each tag that tagged sound events of the animations refer to.</summary>
         public IReadOnlyDictionary<string, string>? TaggedSounds
         {
@@ -471,6 +486,7 @@ namespace ValveResourceFormat.Renderer
             var externalPlayer = new AnimationPlayer(skeleton, [], bindPose, [.. bindPose])
             {
                 ResolvePosition = ResolvePosition,
+                Sound = Sound,
                 TaggedSounds = TaggedSounds,
                 AnimationLookup = AnimationLookup,
             };

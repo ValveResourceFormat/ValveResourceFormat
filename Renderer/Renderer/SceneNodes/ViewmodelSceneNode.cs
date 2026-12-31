@@ -168,7 +168,9 @@ public class ViewmodelSceneNode : ModelSceneNode
         KnifeHeavyHitSound,
     ];
 
-    private static void CacheSounds()
+    private Sound Sound => Scene.RendererContext.Sound;
+
+    private void CacheSounds()
     {
         foreach (var soundEvent in AttackSounds)
         {
@@ -688,7 +690,7 @@ public class ViewmodelSceneNode : ModelSceneNode
         viewmodel.SelectedItemIndex = 2;
         viewmodel.SelectedItemIndex = KnifeItemIndex;
 
-        CacheSounds();
+        viewmodel.CacheSounds();
         entitySystem.TempEntities.PrecacheImpacts(scene, RifleTracer, PistolTracer);
 
         viewmodel.Layers = [ViewmodelLayer];

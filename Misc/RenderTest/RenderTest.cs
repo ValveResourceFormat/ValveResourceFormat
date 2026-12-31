@@ -295,11 +295,8 @@ internal sealed class RenderTestWindow : GameWindow
         var mapPath = vmaps[0].GetFullPath();
         WorldLoader.LoadMap(mapPath, scene, SceneRenderer.EntitySystem);
 
-        // Initialize scene (creates lighting buffers, spatial sets, etc.)
-        foreach (var initializing in SceneRenderer.Scenes)
-        {
-            initializing.Initialize();
-        }
+        // Creates lighting buffers, spatial sets, etc.
+        SceneRenderer.InitializeScenes();
 
         if (scene.AllNodes.Any())
         {

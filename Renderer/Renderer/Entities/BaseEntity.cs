@@ -32,6 +32,8 @@ public abstract partial class BaseEntity
     /// <summary>Gets the scene that holds the nodes of this entity.</summary>
     public Scene Scene { get; }
 
+    private protected Sound Sound => Scene.RendererContext.Sound;
+
     /// <summary>Gets the node this entity is drawn as, from <see cref="CreateRootNode"/>.</summary>
     public SceneNode? RootNode { get; private set; }
 

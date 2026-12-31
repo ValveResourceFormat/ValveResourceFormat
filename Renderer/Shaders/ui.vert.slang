@@ -13,6 +13,7 @@ in vec4 vRADII; // upper left, upper right, lower right, lower left
 in float flLINE_WIDTH; // 0 fills the rectangle
 in float flFADE_WIDTH; // 0 for sharp edges
 in vec2 vTEXTURE_ORIGIN; // texel at the upper left corner
+in vec2 vTEXTURE_SIZE; // in texels, 0 for one texel per pixel
 in uint nTEXTURE;
 
 flat out vec4 vPlace;
@@ -24,14 +25,16 @@ flat out vec4 vRadii;
 flat out float flLineWidth;
 flat out float flFadeWidth;
 flat out vec2 vTextureOrigin;
+flat out vec2 vTextureSize;
 flat out uint nTexture;
 
 uniform vec2 g_vWindowSize;
 
 void main()
 {
-    vec2 leftTop = max(vPLACE.xy, vCLIP.xy);
-    vec2 rightBottom = max(min(vPLACE.zw, vCLIP.zw), leftTop);
+    // Include the pixels that the edges of a scaled rectangle cover only in part
+    vec2 leftTop = floor(max(vPLACE.xy, vCLIP.xy));
+    vec2 rightBottom = max(ceil(min(vPLACE.zw, vCLIP.zw)), leftTop);
     vec2 corner = vec2(float(gl_VertexID % 2), float(gl_VertexID / 2));
     vec2 position = mix(leftTop, rightBottom, corner) / g_vWindowSize;
 
@@ -46,5 +49,6 @@ void main()
     flLineWidth = flLINE_WIDTH;
     flFadeWidth = flFADE_WIDTH;
     vTextureOrigin = vTEXTURE_ORIGIN;
+    vTextureSize = vTEXTURE_SIZE;
     nTexture = nTEXTURE;
 }

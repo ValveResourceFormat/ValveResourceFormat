@@ -3,6 +3,7 @@
 using System.Globalization;
 using System.IO;
 using System.IO.Enumeration;
+using System.Threading;
 using Microsoft.Extensions.Logging;
 using ValveResourceFormat.Blocks;
 
@@ -117,15 +118,17 @@ namespace ValveResourceFormat.IO
         /// <summary>
         /// Finds and loads search paths from gameinfo.gi files.
         /// </summary>
-        public void FindAndLoadSearchPaths(string? modIdentifierPath = null)
+        /// <param name="modIdentifierPath">Path of a <c>gameinfo.gi</c>, or null to search from the current file.</param>
+        /// <param name="cancellationToken">Token that stops the search.</param>
+        public void FindAndLoadSearchPaths(string? modIdentifierPath = null, CancellationToken cancellationToken = default)
         {
-            modIdentifierPath ??= GetModIdentifierFile() ?? FindGameInfoMountingCurrentFolder();
+            modIdentifierPath ??= GetModIdentifierFile(cancellationToken) ?? FindGameInfoMountingCurrentFolder(cancellationToken);
 
             var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             if (modIdentifierPath == "<VRF_WORKSHOP>")
             {
-                FindGameFoldersForWorkshopFile(folders);
+                FindGameFoldersForWorkshopFile(folders, cancellationToken);
             }
             else
             {
@@ -143,7 +146,7 @@ namespace ValveResourceFormat.IO
                 }
                 else
                 {
-                    FindGameFoldersForWorkshopFile(folders);
+                    FindGameFoldersForWorkshopFile(folders, cancellationToken);
 
                     if (assumedGameRoot.EndsWith(AddonsSuffix, StringComparison.OrdinalIgnoreCase))
                     {
@@ -164,7 +167,7 @@ namespace ValveResourceFormat.IO
                 }
             }
 
-            FindAndLoadVpksInFolders(folders);
+            FindAndLoadVpksInFolders(folders, cancellationToken);
 
             if (PreferredAddonFolderOnDisk != null)
             {
@@ -197,7 +200,7 @@ namespace ValveResourceFormat.IO
             return fileName;
         }
 
-        private string? GetModIdentifierFile()
+        private string? GetModIdentifierFile(CancellationToken cancellationToken)
         {
             var directory = GameSearchFileName!;
             string? childDirectory = null;
@@ -216,6 +219,8 @@ namespace ValveResourceFormat.IO
 
             while (i-- > 0)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 directory = Path.GetDirectoryName(directory);
 
                 if (directory == null)
@@ -278,7 +283,7 @@ namespace ValveResourceFormat.IO
         /// Finds the <c>gameinfo.gi</c> of a sibling mod that lists one of the folders the current file is in as a
         /// search path or addon root, for mod folders that have no mod identifier of their own.
         /// </summary>
-        private string? FindGameInfoMountingCurrentFolder()
+        private string? FindGameInfoMountingCurrentFolder(CancellationToken cancellationToken)
         {
             var childDirectory = GameSearchFileName!;
 
@@ -314,6 +319,8 @@ namespace ValveResourceFormat.IO
 
                 foreach (var modFolder in modFolders)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
+
                     var gameInfo = Path.Join(modFolder, GameinfoGi);
 
                     if (File.Exists(gameInfo) && GameInfoMountsFolder(gameInfo, childName))
@@ -342,7 +349,7 @@ namespace ValveResourceFormat.IO
                 && string.Equals(Path.Combine(gameInfo.GameRoot, searchPath.Value), folder, StringComparison.OrdinalIgnoreCase));
         }
 
-        private void FindGameFoldersForWorkshopFile(HashSet<string> folders)
+        private void FindGameFoldersForWorkshopFile(HashSet<string> folders, CancellationToken cancellationToken)
         {
             // If we're loading a file from steamapps/workshop folder, attempt to discover gameinfos and load vpks for the game
             const string STEAMAPPS_WORKSHOP_CONTENT = "steamapps/workshop/content";
@@ -384,7 +391,7 @@ namespace ValveResourceFormat.IO
                 return;
             }
 
-            FindGameFoldersInSteamApp(folders, gamePath);
+            FindGameFoldersInSteamApp(folders, gamePath, cancellationToken);
         }
 
         /// <summary>
@@ -475,15 +482,16 @@ namespace ValveResourceFormat.IO
 
                 var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                FindGameFoldersInSteamApp(folders, gamePath);
-                FindAndLoadVpksInFolders(folders);
+                // Not cancelled, because the game is mounted once for all files that share this loader
+                FindGameFoldersInSteamApp(folders, gamePath, CancellationToken.None);
+                FindAndLoadVpksInFolders(folders, CancellationToken.None);
                 return;
             }
 
             Logger.LogInformation("No Steam app of {Game} is installed", game);
         }
 
-        private void FindGameFoldersInSteamApp(HashSet<string> folders, string gamePath)
+        private void FindGameFoldersInSteamApp(HashSet<string> folders, string gamePath, CancellationToken cancellationToken)
         {
             // Find all the gameinfo.gi files, open them to get game paths
             var gameInfos = new FileSystemEnumerable<string>(
@@ -495,7 +503,13 @@ namespace ValveResourceFormat.IO
                     MaxRecursionDepth = 5,
                 })
             {
-                ShouldIncludePredicate = static (ref entry) => !entry.IsDirectory && entry.FileName.Equals(GameinfoGi, StringComparison.Ordinal)
+                ShouldIncludePredicate = (ref entry) =>
+                {
+                    // Runs for every file and folder of the app
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    return !entry.IsDirectory && entry.FileName.Equals(GameinfoGi, StringComparison.Ordinal);
+                }
             };
 
             List<GameInfo> mods = [];

@@ -91,6 +91,12 @@ namespace ValveResourceFormat.IO
         public Package? CurrentPackage { get; set; }
 
         /// <summary>
+        /// Gets whether a package of the game or of an addon that is damaged or locked is logged and left out.
+        /// Otherwise the error stops the search for packages.
+        /// </summary>
+        protected virtual bool SkipsUnreadablePackages => false;
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="GameFileLoader"/> class.
         /// </summary>
         /// <param name="currentPackage">The current package to search for files in.</param>
@@ -116,7 +122,8 @@ namespace ValveResourceFormat.IO
         /// Finds the game of the current file, and adds the packages and folders of the game to the search paths.
         /// Call once, before any file is searched, when the constructor got <c>mountGame: false</c>.
         /// </summary>
-        public void MountGame()
+        /// <param name="cancellationToken">Token that stops the search. Packages mounted until then close with the loader.</param>
+        public void MountGame(CancellationToken cancellationToken = default)
         {
             if (CurrentFileName == null)
             {
@@ -126,7 +133,7 @@ namespace ValveResourceFormat.IO
             GameSearchFileName = GetGamePathForContentFile(CurrentFileName);
 
             // Find gameinfo.gi by walking up from the current file, preload vpks and add folders to search paths
-            FindAndLoadSearchPaths();
+            FindAndLoadSearchPaths(cancellationToken: cancellationToken);
             FindAndLoadOfficialGameAddonPackage();
 
 #if DEBUG_FILE_LOAD
@@ -815,11 +822,33 @@ namespace ValveResourceFormat.IO
 
         private void AddGamePackageToSearch(string searchPath)
         {
-            if (!IsPackageMounted(searchPath))
+            if (!IsPackageMounted(searchPath) && ReadGamePackage(searchPath) is { } package)
             {
-                AddPackageToSearch(searchPath);
+                AddPackageToSearch(package);
             }
         }
+
+        /// <summary>
+        /// Reads a package of the game or of an addon. Returns null for one that <see cref="SkipsUnreadablePackages"/> leaves out.
+        /// </summary>
+        private Package? ReadGamePackage(string searchPath)
+        {
+            try
+            {
+                return ReadPackage(searchPath);
+            }
+            catch (Exception e) when (SkipsUnreadablePackages && IsReadError(e))
+            {
+                Logger.LogError(e, "Failed to read vpk \"{SearchPath}\", which is left out", searchPath);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Returns whether <see cref="Package.Open"/> throws the error for a file that is damaged, locked or has an unknown format.
+        /// </summary>
+        private static bool IsReadError(Exception e)
+            => e is IOException or UnauthorizedAccessException or InvalidDataException or FormatException or NotSupportedException;
 
         private Package ReadPackage(string searchPath)
         {
@@ -833,12 +862,12 @@ namespace ValveResourceFormat.IO
         /// </summary>
         private void AddAddonPackageToSearch(string searchPath, int index)
         {
-            if (IsPackageMounted(searchPath))
+            if (IsPackageMounted(searchPath) || ReadGamePackage(searchPath) is not { } package)
             {
                 return;
             }
 
-            var addonSearchPath = ReadAddonPackage(searchPath);
+            var addonSearchPath = new AddonSearchPath(package, null);
             ImmutableInterlocked.Update(ref CurrentAddonSearchPaths, static (searchPaths, item) => searchPaths.Insert(item.Index, item.SearchPath), (Index: index, SearchPath: addonSearchPath));
         }
 
@@ -864,9 +893,9 @@ namespace ValveResourceFormat.IO
             {
                 foreach (var vpk in PackageFileNames.EnumeratePakDirectoryFiles(folder).Reverse())
                 {
-                    if (!IsPackageMounted(vpk))
+                    if (!IsPackageMounted(vpk) && ReadGamePackage(vpk) is { } package)
                     {
-                        searchPaths.Add(ReadAddonPackage(vpk));
+                        searchPaths.Add(new AddonSearchPath(package, null));
                     }
                 }
             }
@@ -885,10 +914,6 @@ namespace ValveResourceFormat.IO
             ImmutableInterlocked.Update(ref CurrentAddonSearchPaths, static (current, item) => current.InsertRange(item.Index, item.SearchPaths), (Index: index, SearchPaths: searchPaths.ToImmutable()));
             Logger.LogInformation("Added addon folder \"{Folder}\" to search paths", folder);
         }
-
-#pragma warning disable CA2000 // Disposed with the loader or by RemovePackageFromSearch
-        private AddonSearchPath ReadAddonPackage(string vpk) => new(ReadPackage(vpk), null);
-#pragma warning restore CA2000
 
         private void FindAndLoadOfficialGameAddonPackage()
         {
@@ -1018,12 +1043,13 @@ namespace ValveResourceFormat.IO
             return KVSerializer.Create(format).Deserialize(stream);
         }
 
-        private void FindAndLoadVpksInFolders(HashSet<string> folders)
+        private void FindAndLoadVpksInFolders(HashSet<string> folders, CancellationToken cancellationToken)
         {
             foreach (var folder in folders)
             {
                 foreach (var vpk in PackageFileNames.EnumeratePakDirectoryFiles(folder))
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     AddGamePackageToSearch(vpk);
                 }
 

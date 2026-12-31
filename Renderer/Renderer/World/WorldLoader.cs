@@ -313,7 +313,7 @@ namespace ValveResourceFormat.Renderer.World
             // Non resource files not covered by ParallelPreloadResources
             if (OwnsScene)
             {
-                navigationTask = Task.WhenAll(Task.Run(LoadNavigationMesh), Task.Run(LoadNavigationSpace), Task.Run(LoadNavigationFlowMap));
+                navigationTask = LoadNavigationAsync();
             }
 
             ParallelPreloadResources(mapResourceReferences);
@@ -322,6 +322,17 @@ namespace ValveResourceFormat.Renderer.World
             {
                 LoadWorldLightingInfo();
             }
+        }
+
+        private async Task LoadNavigationAsync()
+        {
+            // The files are still read when a cancel ends the rest of the load
+            using var loading = RendererContext.BeginLoading();
+
+            await Task.WhenAll(
+                Task.Run(LoadNavigationMesh, CancellationToken),
+                Task.Run(LoadNavigationSpace, CancellationToken),
+                Task.Run(LoadNavigationFlowMap, CancellationToken)).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -352,7 +363,7 @@ namespace ValveResourceFormat.Renderer.World
                 LoadBombDamageData();
             }
 
-            navigationTask.Wait();
+            navigationTask.Wait(CancellationToken);
         }
 
         /// <summary>

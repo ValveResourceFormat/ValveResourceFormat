@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO.Hashing;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using Microsoft.Extensions.Logging;
 using OpenTK.Graphics.OpenGL;
 
@@ -268,6 +269,7 @@ namespace ValveResourceFormat.Renderer.Shaders
             {
                 IsLoaded = true;
 
+                WaitForLink();
                 GL.GetProgram(Program, GetProgramParameterName.LinkStatus, out var linkStatus);
                 IsValid = linkStatus == 1;
                 FailureLog = IsValid ? null : GetFailureLog();
@@ -324,6 +326,29 @@ namespace ValveResourceFormat.Renderer.Shaders
             }
         }
 
+        /// <summary>
+        /// Waits until the driver has linked the program. The Nvidia driver would do that inside of the delete or the query
+        /// for the link status, and block the OpenGL calls of all other threads meanwhile.
+        /// </summary>
+        internal void WaitForLink()
+        {
+            if (!GLEnvironment.HasShaderCompletionStatus || GraphicsContext.CurrentOrNull == null)
+            {
+                return;
+            }
+
+            // The ARB extension has the same value
+            const GetProgramParameterName CompletionStatus = (GetProgramParameterName)KhrParallelShaderCompile.CompletionStatusKhr;
+
+            GL.GetProgram(Program, CompletionStatus, out var isComplete);
+
+            while (isComplete == 0)
+            {
+                Thread.Sleep(1);
+                GL.GetProgram(Program, CompletionStatus, out isComplete);
+            }
+        }
+
         /// <summary>Deletes the program, its default globals buffer, and any stage objects still attached.</summary>
         public void Delete()
         {
@@ -334,6 +359,8 @@ namespace ValveResourceFormat.Renderer.Shaders
 
             if (!IsLoaded)
             {
+                WaitForLink();
+
                 // Deleting the program detaches them
                 foreach (var obj in ShaderObjects)
                 {
@@ -779,12 +806,16 @@ namespace ValveResourceFormat.Renderer.Shaders
         }
 
 #if DEBUG
+        /// <summary>Gets or sets whether the source changed since this shader was compiled, until <see cref="ReplaceWith"/> (debug builds only).</summary>
+        internal bool IsOutdated { get; set; }
+
         /// <summary>Hot-reloads this shader by swapping it with a freshly compiled replacement (debug builds only).</summary>
         /// <param name="shader">The newly compiled shader to replace this instance with.</param>
         public void ReplaceWith(Shader shader)
         {
             Delete();
 
+            IsOutdated = false;
             IsLoaded = false;
             Program = shader.Program;
 

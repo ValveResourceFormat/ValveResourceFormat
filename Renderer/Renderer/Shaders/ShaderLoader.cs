@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.IO.Hashing;
@@ -646,6 +647,12 @@ namespace ValveResourceFormat.Renderer.Shaders
             DeleteCachedShaders();
         }
 
+        /// <summary>Time from which the delete of a program is slow enough for a pause.</summary>
+        private static readonly TimeSpan SlowDelete = TimeSpan.FromMilliseconds(2);
+
+        /// <summary>Pause after a slow delete, long enough for a UI frame of another thread.</summary>
+        private static readonly TimeSpan SlowDeletePause = TimeSpan.FromMilliseconds(10);
+
         /// <summary>
         /// Deletes every compiled shader program and empties the cache. Shaders handed out before this runs are
         /// left pointing at a deleted program, so only call it once nothing can draw with them.
@@ -654,7 +661,15 @@ namespace ValveResourceFormat.Renderer.Shaders
         {
             foreach (var shader in CachedShaders.Values)
             {
+                var started = Stopwatch.GetTimestamp();
                 shader.Delete();
+
+                // The Nvidia driver can take long for a program that it has just compiled, and blocks all other threads meanwhile.
+                // Without a pause, each of their OpenGL calls waits for another program.
+                if (Stopwatch.GetElapsedTime(started) > SlowDelete)
+                {
+                    Thread.Sleep(SlowDeletePause);
+                }
             }
 
             CachedShaders.Clear();
@@ -742,72 +757,92 @@ namespace ValveResourceFormat.Renderer.Shaders
         private static bool? _isCI;
         private static bool IsCI => _isCI ??= Environment.GetEnvironmentVariable("CI") != null;
 
-        /// <summary>Recompiles all cached shaders, or only those derived from the given file if specified (debug builds only).</summary>
+        /// <summary>
+        /// Recompiles all cached shaders, or only those derived from the given file and those whose last reload failed
+        /// (debug builds only).
+        /// </summary>
         /// <param name="name">Optional shader file name that changed; when <see langword="null"/> all shaders are reloaded.</param>
         public void ReloadAllShaders(string? name = null)
         {
-            Parser.ClearBuilder();
-
-            // Picks up shader files that were created after startup, including ones in mounted directories
-            Parser.RefreshAvailableShaders();
-
             var changedFile = name?.Replace(Path.DirectorySeparatorChar, '/');
-            HashSet<string> staleShaders = [];
 
-            foreach (var (shaderFileName, parsed) in ParsedCache)
+            using (ParserLock.EnterScope())
             {
-                if (changedFile == null || parsed.IsValueCreated && parsed.Value.SourceFiles.Contains(changedFile))
+                Parser.ClearBuilder();
+
+                // Picks up shader files that were created after startup, including ones in mounted directories
+                Parser.RefreshAvailableShaders();
+
+                foreach (var (shaderFileName, parsed) in ParsedCache)
                 {
-                    staleShaders.Add(shaderFileName);
+                    // Without a value, another thread may still be reading the old files
+                    if (changedFile == null || !parsed.IsValueCreated || parsed.Value.SourceFiles.Contains(changedFile))
+                    {
+                        ParsedCache.Remove(shaderFileName);
+                    }
                 }
-            }
 
-            foreach (var shaderFileName in staleShaders)
-            {
-                ParsedCache.Remove(shaderFileName);
+                foreach (var shader in CachedShaders.Values)
+                {
+                    // Also missing when the reload of another loader has removed it
+                    if (!ParsedCache.ContainsKey(shader.SourceFile))
+                    {
+                        shader.IsOutdated = true;
+                    }
+                }
             }
 
             List<(Shader Shader, Shader Replacement)> compiled = [];
-            List<string> failures = [];
+            // Variants of a shader fail with the same message
+            HashSet<string> failures = [];
 
-            try
+            foreach (var shader in CachedShaders.Values)
             {
-                foreach (var shader in CachedShaders.Values)
+                if (!shader.IsOutdated)
                 {
-                    if (changedFile != null && !staleShaders.Contains(shader.SourceFile))
-                    {
-                        continue;
-                    }
-
-                    var fileName = GetShaderFileByName(shader.Name, RendererContext.FileLoader.GameInfo.Game);
-                    var parsed = GetOrParseShader(fileName);
-
-                    try
-                    {
-                        compiled.Add((shader, CompileAndLinkShader(shader.Name, fileName, parsed, shader.Parameters, blocking: false)));
-                    }
-                    catch (ShaderCompilerException e)
-                    {
-                        failures.Add(e.Message);
-                    }
+                    continue;
                 }
-            }
-            catch
-            {
-                foreach (var (_, replacement) in compiled)
+
+                var fileName = GetShaderFileByName(shader.Name, RendererContext.FileLoader.GameInfo.Game);
+                ParsedShaderData parsed;
+
+                try
                 {
+                    parsed = GetOrParseShader(fileName);
+                }
+                catch (Exception e)
+                {
+                    failures.Add(e.Message);
+                    continue;
+                }
+
+                var replacement = CompileAndLinkShader(shader.Name, fileName, parsed, shader.Parameters, blocking: false);
+
+                // The file of a stage was created or deleted
+                if (replacement.ShaderObjects.Length != shader.ShaderObjects.Length)
+                {
+                    failures.Add($"Shader '{fileName}' has other stages than when it was loaded.");
                     replacement.Delete();
+
+                    // The next reload looks for the stages again
+                    using (ParserLock.EnterScope())
+                    {
+                        ParsedCache.Remove(fileName);
+                    }
+
+                    continue;
                 }
 
-                throw;
+                compiled.Add((shader, replacement));
             }
 
             // Compiled as a batch first, so that the driver links them in parallel. A shader whose
-            // replacement fails to compile or link keeps its previous program, so the scene still draws.
+            // replacement fails to parse, compile or link keeps its previous program, so the scene still draws.
             List<Shader> reloaded = [];
 
             foreach (var (shader, replacement) in compiled)
             {
+                replacement.WaitForLink();
                 GL.GetProgram(replacement.Program, GetProgramParameterName.LinkStatus, out var linkStatus);
 
                 if (linkStatus == 1)

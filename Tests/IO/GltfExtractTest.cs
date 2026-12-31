@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
+using System.Threading;
 using System.Threading.Tasks;
 using SharpGLTF.Schema2;
 using TUnit.Assertions.Enums;
@@ -284,6 +285,56 @@ namespace Tests.IO
                 ProgressReporter = new Progress<string>(progress => { }),
             };
             gltf.Export(resource, null);
+        }
+
+        /// <summary>Loader whose textures take a while, and that cancels the export when the first one loads.</summary>
+        private sealed class SlowTextureLoader(Package package, CancellationTokenSource cancellation) : GameFileLoader(package, package.FileName)
+        {
+            private int Loading;
+
+            public bool IsLoading => Volatile.Read(ref Loading) > 0;
+
+            public int LoadedTextures;
+
+            public override Resource? LoadFile(string file)
+            {
+                if (!file.EndsWith(".vtex_c", StringComparison.Ordinal))
+                {
+                    return base.LoadFile(file);
+                }
+
+                Interlocked.Increment(ref Loading);
+                Interlocked.Increment(ref LoadedTextures);
+                cancellation.Cancel();
+                Thread.Sleep(100);
+                var resource = base.LoadFile(file);
+                Interlocked.Decrement(ref Loading);
+                return resource;
+            }
+        }
+
+        [Test]
+        public async Task CancelledExportWaitsForItsTextures()
+        {
+            using var package = new Package();
+            package.Read(TestFixtures.Path("small_map_with_material.vpk"));
+            using var cancellation = new CancellationTokenSource();
+            using var loader = new SlowTextureLoader(package, cancellation);
+            using var resource = loader.LoadFile("maps/ui/nametag.vmap_c")!;
+            var folder = Directory.CreateTempSubdirectory("vrf_gltf_");
+
+            try
+            {
+                var exporter = new GltfModelExporter(loader);
+
+                await Assert.That(() => exporter.Export(resource, Path.Combine(folder.FullName, "export.glb"), cancellation.Token)).Throws<OperationCanceledException>();
+                await Assert.That(loader.IsLoading).IsFalse();
+                await Assert.That(loader.LoadedTextures).IsGreaterThan(0);
+            }
+            finally
+            {
+                folder.Delete(recursive: true);
+            }
         }
 
         [Test]

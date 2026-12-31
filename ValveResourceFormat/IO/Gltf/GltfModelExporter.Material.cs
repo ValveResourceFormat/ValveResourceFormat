@@ -48,6 +48,9 @@ public partial class GltfModelExporter
     // To save memory, we initiate MemoryImage with a dummy image instead.
     private static readonly byte[] DummyPng = [137, 80, 78, 71, 0, 0, 0, 0, 0, 0, 0, 0];
 
+    // Shared by all exporters, and leaves threads of the thread pool free for other work of the process
+    private static readonly SemaphoreSlim TextureSlots = new(Math.Max(1, Environment.ProcessorCount / 2));
+
     private int TexturesExportedSoFar;
     private TextureSampler? TextureSampler;
     private readonly Lock TextureReadLock = new();
@@ -223,8 +226,8 @@ public partial class GltfModelExporter
                     ExportedTextures[textureName] = texture;
 
                     var isNormalWithoutAlpha = gltfChannels[0].ChannelName == "Normal" && texturesWithoutAlpha.Contains(textureKey);
-                    var texTask = AddTexture(newImage, texturePath, isNormalWithoutAlpha ? RemapInstruction.NormalWithoutAlpha : RemapInstruction.Default);
-                    TextureExportingTasks.Add(texTask);
+                    var instruction = isNormalWithoutAlpha ? RemapInstruction.NormalWithoutAlpha : RemapInstruction.Default;
+                    TextureExportingTasks.Add(ExportTextureAsync(() => AddTexture(newImage, texturePath, instruction)));
                 }
 
                 TieTextureToMaterial(texture, gltfChannels[0].ChannelName, false);
@@ -312,8 +315,7 @@ public partial class GltfModelExporter
 
                 ExportedTextures[textureName] = texture;
 
-                var texTask = AddTexture(newImage, texturePath, mainInstruction);
-                TextureExportingTasks.Add(texTask);
+                TextureExportingTasks.Add(ExportTextureAsync(() => AddTexture(newImage, texturePath, mainInstruction)));
             }
 
             TieTextureToMaterial(texture, mainInstruction.ChannelName, ormRedChannelForOcclusion);
@@ -336,8 +338,7 @@ public partial class GltfModelExporter
 
                 ExportedTextures[ormFileName] = texture;
 
-                var texTask = AddTextureORM(newImage);
-                TextureExportingTasks.Add(texTask);
+                TextureExportingTasks.Add(ExportTextureAsync(() => AddTextureORM(newImage)));
             }
 
             TieTextureToMaterial(texture, "MetallicRoughness", ormRedChannelForOcclusion);
@@ -398,8 +399,6 @@ public partial class GltfModelExporter
 
         async Task AddTexture(Image image, string texturePath, RemapInstruction mainInstruction)
         {
-            await Task.Yield();
-
             // Maybe GltfChannel should be preferred instead.
             var channel = mainInstruction.ValveChannel;
 
@@ -418,8 +417,6 @@ public partial class GltfModelExporter
 
         async Task AddTextureORM(Image image)
         {
-            await Task.Yield();
-
             using var occlusionRoughnessMetal = new TextureExtract.TexturePacker { DefaultColor = new SKColor(255, 255, 0, 255) };
 
             // Collect channels for the ORM texture
@@ -615,6 +612,22 @@ public partial class GltfModelExporter
 
         var count = Interlocked.Increment(ref TexturesExportedSoFar);
         ProgressReporter?.Report($"[{count}/{ExportedTextures.Count}] Exported texture: {image.Name}");
+    }
+
+    /// <summary>Runs an export of a texture on the thread pool, once one of the <see cref="TextureSlots"/> is free.</summary>
+    private async Task ExportTextureAsync(Func<Task> export)
+    {
+        // A free slot must not keep the work on the thread that creates the materials
+        await TextureSlots.WaitAsync(CancellationToken).ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+
+        try
+        {
+            await export().ConfigureAwait(false);
+        }
+        finally
+        {
+            TextureSlots.Release();
+        }
     }
 
     private void WaitForTexturesToExport()

@@ -19,6 +19,7 @@ namespace GUI.Utils
     {
         public static ILogger Logger { get; } = new GuiLoggerAdapter(nameof(RendererContext));
         private static readonly ILogger FileLoaderLogger = new GuiLoggerAdapter(nameof(GameFileLoader));
+        private static readonly TimeSpan LoadStopTimeout = TimeSpan.FromSeconds(1);
 
         public string FileName { get; }
 
@@ -405,7 +406,7 @@ namespace GUI.Utils
                 {
                     foreach (var context in rendererContexts)
                     {
-                        context.WaitForLoadingToStop();
+                        context.WaitForLoadingToStop(LoadStopTimeout);
                     }
 
                     Task[] pendingReaders;

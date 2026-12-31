@@ -41,7 +41,7 @@ public enum PackageSearchType
 /// <param name="Type">What the text is matched against.</param>
 /// <param name="MatchCase">Whether letter case has to match.</param>
 /// <param name="WholeWord">Whether the match has to be a whole word.</param>
-/// <param name="UseRegex">Whether <paramref name="Text"/> is a regular expression.</param>
+/// <param name="UseRegex">Whether <paramref name="Text"/> is a regular expression, in which <c>^</c> and <c>$</c> match at the start and end of each line.</param>
 /// <param name="AllWords">Whether every whitespace separated word of <paramref name="Text"/> has to match, in any order. Ignored with <paramref name="UseRegex"/>.</param>
 public readonly record struct PackageSearchQuery(string Text, PackageSearchType Type, bool MatchCase = false, bool WholeWord = false, bool UseRegex = false, bool AllWords = false);
 
@@ -161,14 +161,15 @@ public static class PackageSearch
             }
         }
 
-        entries.Sort((a, b) => a.ArchiveIndex != b.ArchiveIndex ? a.ArchiveIndex.CompareTo(b.ArchiveIndex) : a.Offset.CompareTo(b.Offset));
+        entries.Sort(CompareByPlace);
 
         var done = candidates.Count - entries.Count;
         progress?.Report(done);
 
         var options = new ParallelOptions
         {
-            MaxDegreeOfParallelism = usesRegex ? 3 : Environment.ProcessorCount,
+            // Leave one processor, or other work waits long for the thread pool
+            MaxDegreeOfParallelism = usesRegex ? 3 : Math.Max(Environment.ProcessorCount - 1, 1),
             CancellationToken = cancellationToken,
         };
 
@@ -198,8 +199,14 @@ public static class PackageSearch
         {
         }
 
+        // The threads add them in any order
+        matches.Sort(CompareByPlace);
+
         return (matches, notSearched);
     }
+
+    private static int CompareByPlace(PackageEntry first, PackageEntry second)
+        => first.ArchiveIndex != second.ArchiveIndex ? first.ArchiveIndex.CompareTo(second.ArchiveIndex) : first.Offset.CompareTo(second.Offset);
 
     private static bool IsMatch(Package package, PackageEntry entry, bool decompress, Func<ReadOnlySpan<byte>, bool> match)
     {
@@ -277,7 +284,7 @@ public static class PackageSearch
             ? termPatterns[0]
             : string.Concat(@"\A", string.Concat(termPatterns.Select(term => string.Concat(@"(?=[\s\S]*?", term, ")"))));
 
-        var options = RegexOptions.CultureInvariant | RegexOptions.Multiline | (query.MatchCase ? RegexOptions.None : RegexOptions.IgnoreCase);
+        var options = RegexOptions.CultureInvariant | RegexOptions.Multiline | RegexOptions.AnyNewLine | (query.MatchCase ? RegexOptions.None : RegexOptions.IgnoreCase);
 
         return new Regex(pattern, options, matchTimeout);
     }
