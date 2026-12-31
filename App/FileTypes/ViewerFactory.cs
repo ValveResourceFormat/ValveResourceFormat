@@ -1,38 +1,51 @@
-using System.IO;
+using System.Buffers.Binary;
+using System.Threading;
 using System.Threading.Tasks;
-using ValvePak;
 using ValveResourceFormat.App.Files;
 using ValveResourceFormat.App.Main;
+using ValveResourceFormat.App.PackageBrowser;
+using ValveResourceFormat.UI.Base;
 
 namespace ValveResourceFormat.App.FileTypes;
 
-/// <summary>Creates the viewer for a file.</summary>
+/// <summary>Picks the viewer for a file.</summary>
 internal static class ViewerFactory
 {
-    /// <summary>Opens and loads a file on the thread pool.</summary>
+    /// <summary>Opens and loads a file. Call in <see cref="Job.RunLong"/>.</summary>
     /// <param name="vrfGuiContext">Context of the file.</param>
-    /// <param name="entry">Entry in the package of the parent context, or null for a file on disk.</param>
-    /// <exception cref="NotSupportedException">No viewer knows the type of the file.</exception>
-    public static async Task<IViewer> CreateAndLoadAsync(VrfGuiContext vrfGuiContext, PackageEntry? entry)
+    /// <param name="cancellationToken">Token that stops the load.</param>
+    public static async Task<IViewer> CreateAndLoadAsync(VrfGuiContext vrfGuiContext, CancellationToken cancellationToken)
     {
-        await using var stream = Open(vrfGuiContext, entry);
+        // Empty for a file that is shorter
+        var magicData = new byte[6];
 
-        throw new NotSupportedException("This type of file can't be opened yet.");
-    }
-
-    private static Stream Open(VrfGuiContext vrfGuiContext, PackageEntry? entry)
-    {
-        if (entry == null)
+        await using (var stream = vrfGuiContext.OpenFile())
         {
-            return new FileStream(vrfGuiContext.FileName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.Length >= magicData.Length)
+            {
+                stream.ReadExactly(magicData);
+            }
         }
 
-        var parentContext = vrfGuiContext.ParentGuiContext;
-        if (parentContext?.CurrentPackage == null)
+        var magic = BinaryPrimitives.ReadUInt32LittleEndian(magicData);
+        var magicResourceVersion = BinaryPrimitives.ReadUInt16LittleEndian(magicData.AsSpan(4));
+
+        if (PackageViewer.IsAccepted(magic))
         {
-            throw new InvalidDataException("Parent context or package is null");
+            return PackageViewer.Load(vrfGuiContext, cancellationToken);
         }
 
-        return parentContext.CurrentPackage.GetMemoryMappedStreamIfPossible(entry);
+        // Before resources, which are known only by a number that a sound can have in the same place
+        if (AudioViewer.IsAccepted(magic, vrfGuiContext.FileName))
+        {
+            return AudioViewer.Load(vrfGuiContext, cancellationToken);
+        }
+
+        if (Resource.IsAccepted(magicResourceVersion))
+        {
+            return Resource.Load(vrfGuiContext, cancellationToken);
+        }
+
+        return ByteViewer.Load(vrfGuiContext, cancellationToken);
     }
 }
