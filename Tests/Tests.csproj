@@ -6,6 +6,8 @@
     <EnableTrimAnalyzer Condition="'$(EnableTrimAnalyzer)' == ''">true</EnableTrimAnalyzer>
     <EnableAotAnalyzer Condition="'$(EnableAotAnalyzer)' == ''">true</EnableAotAnalyzer>
     <ServerGarbageCollection>true</ServerGarbageCollection>
+    <!-- Profiled methods box the numbers of a formatted text until they are compiled again, which fails the tests that count allocations -->
+    <TieredPGO>false</TieredPGO>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- App/ refers to SDL3-CS, which has no strong name -->
     <NoWarn>$(NoWarn);CS8002</NoWarn>

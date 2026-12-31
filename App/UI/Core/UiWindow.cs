@@ -1,4 +1,7 @@
 using System.Drawing;
+using System.Runtime.ExceptionServices;
+using ValveResourceFormat.UI.Base;
+using ValveResourceFormat.UI.Controls;
 using ValveResourceFormat.UI.Drawing;
 using ValveResourceFormat.UI.Text;
 
@@ -8,7 +11,6 @@ namespace ValveResourceFormat.UI.Core;
 public sealed class UiWindow
 {
     private readonly Fonts Fonts;
-    private readonly Action? RunPosted;
 
     /// <summary>Page with the whole content, and with all controls that are not in another page.</summary>
     private readonly Page Page;
@@ -38,7 +40,7 @@ public sealed class UiWindow
     public DrawList DrawList { get; } = new();
 
     /// <summary>Scale of the last call of <see cref="Build"/>, 1 for 100%.</summary>
-    public float Scale { get; private set; }
+    public float Scale => Ui.Scale.Factor;
 
     /// <summary>Whether an icon was still missing in the last call of <see cref="Build"/>, because icons are rasterized in the background.</summary>
     public bool LacksIcons => Painter.LacksIcons;
@@ -50,7 +52,7 @@ public sealed class UiWindow
     public PointerShape PointerShape => Input.PointerShape;
 
     /// <summary>Place of the caret in the last call of <see cref="Build"/>. Null when the focused control takes no text, or while a menu is open.</summary>
-    public Rectangle? CaretPlace => Ui.Layers.Menu == null ? Focus.Control?.CaretPlace : null;
+    public Rectangle? CaretPlace => Input.TakesText ? Focus.Control?.CaretPlace : null;
 
     /// <summary>Settings of the system for mouse, keyboard and transitions.</summary>
     public InputSettings InputSettings
@@ -66,25 +68,42 @@ public sealed class UiWindow
         set => Ui.CanPaste = value;
     }
 
-    /// <summary>Whether the window takes no input of the mouse and keyboard, because a native dialog is open.</summary>
-    public bool IsBlocked
+    /// <summary>Owner of jobs whose dialogs never wait and show over any open one, or null.</summary>
+    public JobOwner? UrgentJobs
     {
-        get => Input.IsBlocked;
+        get => Ui.Layers.UrgentJobs;
+        init => Ui.Layers.UrgentJobs = value;
+    }
+
+    /// <summary>Dialog that takes the input, or null.</summary>
+    public Dialog? TopDialog => Ui.Layers.TopDialog;
+
+    /// <summary>Whether the window takes no input of the mouse and keyboard, because a native dialog is open.</summary>
+    public bool HasNativeDialog
+    {
+        get => Input.HasNativeDialog;
         set
         {
-            Input.IsBlocked = value;
+            Input.HasNativeDialog = value;
             IsOutdated = true;
         }
     }
 
+    /// <summary>Whether the user can reach the content. False behind a dialog, while <see cref="HasNativeDialog"/>, and after <see cref="BlockContent"/>.</summary>
+    public bool TakesInput => !HasNativeDialog && !Ui.Layers.IsOutOfReach(dialog: null);
+
     /// <param name="fonts">Fonts of all windows.</param>
     /// <param name="buildContent">Callback that builds the content. Can run several times per frame, and must change state only for the result of a control.</param>
-    /// <param name="runPosted">Callback that runs the work that the content has posted, after each build with the result of a control.</param>
-    public UiWindow(Fonts fonts, Action<Ui> buildContent, Action? runPosted = null)
+    public UiWindow(Fonts fonts, Action<Ui> buildContent)
     {
         Fonts = fonts;
-        RunPosted = runPosted;
-        Page = new Page(buildContent);
+        Page = new Page(ui =>
+        {
+            // First, because a dialog decides which shortcuts of the content count
+            ui.Layers.UpdateDialogs();
+            buildContent(ui);
+            DialogControl.BuildAll(ui);
+        });
         Ui = new Ui(Layout, PopupLayout, fonts);
         Focus = Ui.Focus;
         Input = new InputRouter(Ui, Focus, Ui.Layers);
@@ -93,6 +112,9 @@ public sealed class UiWindow
         Inspector = new LayoutInspector(Ui, Layout, PopupLayout);
 #endif
     }
+
+    /// <inheritdoc cref="Ui.Layers"/>
+    internal Layers Layers => Ui.Layers;
 
     /// <summary>Makes the next input or frame build the content. Call after other code has run, which may have changed the content.</summary>
     public void SetOutdated() => IsOutdated = true;
@@ -103,44 +125,76 @@ public sealed class UiWindow
     /// </summary>
     /// <param name="input">Input to handle.</param>
     /// <param name="time">Time of the frame.</param>
-    public void HandleInput(in InputEvent input, TimeSpan time)
+    /// <returns>False when a control has only returned a change to the view. Run the posted work, and pass the same input again.</returns>
+    public bool HandleInput(in InputEvent input, TimeSpan time)
     {
 #if DEBUG
         if (Inspector.Handle(input))
         {
             IsOutdated = true;
-            return;
+            return true;
         }
 #endif
 
         Ui.Time = time;
-        bool isHandled;
 
-        do
+        // Let the input reach a control that has just opened, and none that was removed, disabled or hidden
+        if (IsOutdated && BuildUnpainted())
         {
-            if (IsOutdated)
-            {
-                // Let the input reach a control that has just opened, and none that was removed, disabled or hidden
-                BuildUnpainted(time);
-            }
-
-            var menu = Ui.Layers.Menu;
-            isHandled = Input.Handle(input, out var control);
-
-            IsOutdated |= HasFailedPage() || Ui.Layers.Menu != menu;
-
-            if (control != null)
-            {
-                // Before the input is handled, the control has only lost the focus
-                Ui.UsedControl = isHandled ? control : null;
-                ReturnResult(control, time);
-            }
-            else if (Ui.PressedShortcut != null)
-            {
-                ReturnShortcut(time);
-            }
+            return false;
         }
-        while (!isHandled);
+
+        var received = input;
+        var pastes = input is { Kind: InputKind.KeyPressed, Text: not null, PasteTarget: null };
+
+        if (pastes && Ui.CopiedText is { } copied)
+        {
+            // A text that was copied in the same frame has not reached the clipboard yet
+            received = input with { Text = copied };
+        }
+
+        var menu = Ui.Layers.Menu;
+        var focused = Focus.Control;
+        var (control, isRepeated) = Input.Handle(received);
+
+        if (Ui.PressedShortcut != null && Focus.TakeChange() is { } changed)
+        {
+            // The command has to see what the user has typed
+            Ui.PressedShortcut = null;
+            control = changed;
+            isRepeated = true;
+        }
+
+        IsOutdated |= HasFailedPage() || Ui.Layers.Menu != menu || Focus.Control != focused;
+
+        if (control != null)
+        {
+            ReturnResult(control);
+        }
+        else if (Ui.PressedShortcut != null)
+        {
+            ReturnShortcut();
+        }
+
+        return !isRepeated;
+    }
+
+    /// <summary>
+    /// Keeps the mouse and keyboard from everything but the dialogs that open from now on, until <see cref="UnblockContent"/>.
+    /// The focused control returns its last change to the view first. Call between two builds.
+    /// </summary>
+    public void BlockContent()
+    {
+        Ui.Layers.Block();
+        BuildUnpainted();
+        IsOutdated = true;
+    }
+
+    /// <summary>Ends <see cref="BlockContent"/>, and returns the focus.</summary>
+    public void UnblockContent()
+    {
+        Ui.Layers.Unblock();
+        IsOutdated = true;
     }
 
     /// <summary>Takes the text that a control has copied since the last call, or null.</summary>
@@ -151,13 +205,11 @@ public sealed class UiWindow
         return text;
     }
 
-    /// <summary>Whether a control has called <see cref="Ui.Paste"/> since the last call.</summary>
-    public bool TakeRequestedPaste()
-    {
-        var hasRequested = Ui.HasRequestedPaste;
-        Ui.HasRequestedPaste = false;
-        return hasRequested;
-    }
+    /// <summary>
+    /// Takes the oldest input that a control has requested with <see cref="Ui.Paste"/>, or null.
+    /// Pass the input to <see cref="HandleInput"/>, with the text of the clipboard.
+    /// </summary>
+    public InputEvent? TakeRequestedPaste() => Ui.RequestedPastes.TryDequeue(out var paste) ? paste : null;
 
     /// <summary>Whether a control has called <see cref="Ui.EndComposition"/> since the last call.</summary>
     public bool TakeEndedComposition()
@@ -174,7 +226,7 @@ public sealed class UiWindow
 
         foreach (var node in Ui.Nodes)
         {
-            if (node is not Control control)
+            if (node is not Control { IsPictureOnly: false } control)
             {
                 continue;
             }
@@ -191,7 +243,7 @@ public sealed class UiWindow
         return entries;
     }
 
-    /// <summary>Gets the place of a control at the end of the transitions of all areas around.</summary>
+    /// <summary>Gets the place of a control after the areas around have scrolled to their targets.</summary>
     private static Rectangle GetFinalPlace(Control control)
     {
         var place = control.Place;
@@ -212,6 +264,9 @@ public sealed class UiWindow
     /// <summary>Describes the box of a control, as of the last call of <see cref="Build"/>.</summary>
     /// <param name="entry">Entry of a control that is not hidden.</param>
     public LayoutInspection InspectLayout(ControlEntry entry) => Inspector.Inspect(entry.Control);
+
+    /// <summary>Searches the last call of <see cref="Build"/> for missing names, and for content and texts that don't fit.</summary>
+    public LayoutFindings CheckLayout() => Inspector.Check();
 #endif
 
     /// <summary>
@@ -221,24 +276,45 @@ public sealed class UiWindow
     /// <param name="entry">Entry of the control from <see cref="Describe"/> after the last frame.</param>
     /// <param name="action">Action to perform.</param>
     /// <param name="value">New value for <see cref="ControlAction.Set"/>, or null.</param>
-    /// <returns>False when the control does not support the action, or was removed, disabled or hidden before taking the focus.</returns>
-    public bool Act(ControlEntry entry, ControlAction action, string? value = null)
+    /// <param name="row">Index of the row in a list that the action is for, or null for the control.</param>
+    /// <returns>False when the control does not support the action, or was removed, disabled or hidden since the last frame.</returns>
+    public bool Act(ControlEntry entry, ControlAction action, string? value = null, int? row = null)
     {
         var control = entry.Control;
 
-        var isDone = action switch
+        if (IsOutdated)
         {
-            ControlAction.Focus => TryFocus(control),
-            ControlAction.ScrollIntoView => TryScrollTo(control),
-            _ => control.OnAction(Ui, action, value),
-        };
+            // Another action since the last frame can have removed, disabled or hidden the control
+            BuildUnpainted();
+        }
+
+        var canTakeInput = Ui.CanTakeInput(control);
+
+        bool isDone;
+
+        if (row is { } index)
+        {
+            isDone = canTakeInput && index < control.Total && control.OnRowAction(Ui, action, index);
+        }
+        else
+        {
+            isDone = action switch
+            {
+                // Scrolling also reaches a disabled control
+                ControlAction.ScrollIntoView => TryScrollTo(control),
+                ControlAction.Focus => TryFocus(control),
+                ControlAction.Press => canTakeInput && control.Press(Ui, isByKey: false),
+                _ => canTakeInput && control.OnAction(Ui, action, value),
+            };
+        }
 
         if (isDone)
         {
-            Ui.UsedControl = control;
-            ReturnResult(control, Ui.Time);
+            ReturnResult(control);
         }
 
+        // BuildUnpainted has reset the flag, also when the action failed
+        IsOutdated = true;
         return isDone;
     }
 
@@ -256,15 +332,13 @@ public sealed class UiWindow
         {
             if (!Ui.CanTakeInput(control))
             {
-                // Show the last change, which was built without painting
-                IsOutdated = true;
                 return false;
             }
 
             if (Focus.Lose() is { } previous)
             {
-                ReturnResult(previous, Ui.Time);
-                BuildUnpainted(Ui.Time);
+                ReturnResult(previous);
+                BuildUnpainted();
                 continue;
             }
 
@@ -277,10 +351,10 @@ public sealed class UiWindow
     }
 
     /// <summary>Scrolls to a control with the next build.</summary>
-    /// <returns>False when no area around the control scrolls.</returns>
+    /// <returns>False when no area around the control scrolls, or the control was removed or hidden.</returns>
     private bool TryScrollTo(Control control)
     {
-        if (Ui.FindArea(control) == null)
+        if (!Ui.IsBuilt(control) || control.IsHidden || Ui.FindArea(control) == null)
         {
             return false;
         }
@@ -298,7 +372,9 @@ public sealed class UiWindow
     /// <param name="time">Time of the frame.</param>
     public bool NeedsBuild(Size size, float scale, TimeSpan time)
     {
-        if (IsOutdated || size != DrawList.Size || scale != Scale || time >= WakeTime || AtlasVersion != Fonts.AtlasVersion)
+        var isAtlasNew = AtlasVersion != Fonts.AtlasVersion;
+
+        if (IsOutdated || IsResized(size, scale) || isAtlasNew || time >= WakeTime)
         {
             return true;
         }
@@ -314,13 +390,22 @@ public sealed class UiWindow
         return false;
     }
 
+    /// <summary>Whether the size or scale of the window differs from the last call of <see cref="Build"/>.</summary>
+    private bool IsResized(Size size, float scale) => size != DrawList.Size || scale != Scale;
+
     /// <summary>Builds the content without input, and paints into <see cref="DrawList"/>.</summary>
     /// <param name="size">Size of the window in pixels.</param>
     /// <param name="scale">Scale of the window, 1 for 100%.</param>
     /// <param name="time">Time of the frame.</param>
     public void Build(Size size, float scale, TimeSpan time)
     {
-        Scale = scale;
+        if (IsResized(size, scale) && Ui.Layers.Dropdown != null)
+        {
+            Ui.Layers.Close();
+        }
+
+        Ui.Scale = new Scale(scale);
+        Ui.Time = time;
         OpenRequestedMenu();
 
         do
@@ -328,9 +413,9 @@ public sealed class UiWindow
             do
             {
                 LastPaintedBuild = Fonts.BeginBuild(LastPaintedBuild);
-                Ui.Run(Page, new Scale(Scale), time, LastPaintedBuild);
+                Ui.Run(Page, LastPaintedBuild, isPainted: true);
             }
-            while (HasFailedPage() || UpdateFocus(time));
+            while (HasFailedPage() || UpdateFocus());
 
             Ui.RemoveOldItems();
             IsOutdated = false;
@@ -341,7 +426,7 @@ public sealed class UiWindow
                 CalculateLayouts(size);
             }
 
-            if (Focus.HasNewTarget(Ui.Layers.Opener))
+            if (Focus.NeedsUpdate(Ui.Layers.Opener))
             {
                 // Build again before the next input, and in the next frame
                 IsOutdated = true;
@@ -362,10 +447,16 @@ public sealed class UiWindow
         AtlasVersion = Fonts.AtlasVersion;
     }
 
-    /// <summary>Lays out the content and the open popup.</summary>
+    /// <summary>Lays out the content, the dialogs below the title bar, and the open popup.</summary>
     private void CalculateLayouts(Size size)
     {
         Layout.Calculate(size);
+        var top = Ui.Find(Role.TitleBar)?.Place.Bottom ?? 0;
+
+        foreach (var dialog in Ui.Layers.Dialogs)
+        {
+            dialog.CalculateLayout(new Rectangle(0, top, size.Width, size.Height - top), Ui.Scale);
+        }
 
         if (Ui.Layers.Menu is { } menu)
         {
@@ -385,21 +476,15 @@ public sealed class UiWindow
         titleBar.IsMenuActive = Ui.Layers.IsActive;
 
         // Before the controls, because Add needs the height
-        foreach (var node in Ui.Nodes)
+        if (Ui.Find(Role.TitleBar) is { } bar)
         {
-            if (node is Control { Role: Role.TitleBar } bar)
-            {
-                titleBar.Height = bar.Place.Bottom;
-                titleBar.SmallestWidth = Layout.GetSmallestWidth(bar.Element) / Scale;
-            }
+            titleBar.Height = bar.Place.Bottom;
+            titleBar.SmallestWidth = Layout.GetSmallestWidth(bar.Element) / Scale;
         }
 
-        foreach (var node in Ui.Nodes)
+        foreach (var control in Input.Shown)
         {
-            if (node is Control { IsInteractive: true, IsHidden: false } control)
-            {
-                titleBar.Add(Rectangle.Intersect(control.PointerPlace, control.Clip), control.TitleBarPart);
-            }
+            titleBar.Add(Rectangle.Intersect(control.PointerPlace, control.Clip), control.TitleBarPart);
         }
     }
 
@@ -420,6 +505,12 @@ public sealed class UiWindow
     {
         foreach (var page in Ui.Pages)
         {
+            if (page is { HasFailed: true, RepeatedError: { } error })
+            {
+                // The callback has not replaced the page, which would fail in each build
+                ExceptionDispatchInfo.Throw(error);
+            }
+
             if (page.HasFailed)
             {
                 return true;
@@ -430,89 +521,104 @@ public sealed class UiWindow
     }
 
     /// <summary>Builds the content without input and without painting.</summary>
-    private void BuildUnpainted(TimeSpan time)
+    /// <returns>Whether the content was built more than once, such as after the last change of a control.</returns>
+    private bool BuildUnpainted()
     {
         OpenRequestedMenu();
+        RunUnpainted(Page);
+        var isRepeated = false;
 
-        do
+        while (HasFailedPage() || UpdateFocus())
         {
-            RunUnpainted(Page, time);
+            RunUnpainted(Page);
+            isRepeated = true;
         }
-        while (HasFailedPage() || UpdateFocus(time));
 
         IsOutdated = false;
+        return isRepeated;
     }
 
     /// <summary>Takes the focus and the mouse from removed, disabled and hidden controls. Only after a build without input.</summary>
-    /// <returns>Whether the content has to be built again, because a control has returned a result or a menu has closed.</returns>
-    private bool UpdateFocus(TimeSpan time)
+    /// <returns>Whether the content has to be built again, after a last result of a control or a closed menu.</returns>
+    private bool UpdateFocus()
     {
-        Input.Update();
-
-        var closesMenu = Ui.Layers.Opener is { } opener && !Ui.CanTakeInput(opener);
+        var closesMenu = Ui.Layers.Menu is { } menu && (menu.IsTargetGone || !Ui.CanTakeInput(menu.Opener));
 
         if (closesMenu)
         {
             Ui.Layers.Close();
         }
 
-        if (Focus.Update(Ui.Layers.Opener) is not { } control)
+        if (Focus.Update(Ui.Layers.Opener) is { } control)
         {
-            return closesMenu;
+            ReturnResult(control);
+            return true;
         }
 
-        ReturnResult(control, time);
-        return true;
+        // Last, because a drag ends when the control loses the focus
+        if (Input.Update() is { } released)
+        {
+            ReturnResult(released);
+            return true;
+        }
+
+        return closesMenu;
     }
 
-    /// <summary>Builds the content with the result of a control, and runs the work that the view has posted.</summary>
-    private void ReturnResult(Control control, TimeSpan time)
+    /// <summary>Builds the content with the result of a control.</summary>
+    private void ReturnResult(Control control)
     {
-        if (control is { Role: Role.MenuItem, IsClicked: true })
+        if (control is PressableControl { Role: Role.MenuItem, IsClicked: true })
         {
             // The command runs for the control that had the focus before the menu
             Ui.ChosenMenu = Ui.Layers.Menu;
             Ui.Layers.Close();
         }
 
-        // Build a page that is gone alone and out of sight
-        var page = control.Page!;
-        var builtPage = Ui.IsBuilt(page.Root) ? Page : page;
-
         try
         {
-            RunUnpainted(builtPage, time);
+            if (Ui.IsBuilt(control.Page!.Root))
+            {
+                RunUnpainted(Page);
+            }
+            else
+            {
+                // Build a page that is gone alone and out of sight
+                RunUnpainted(control.Page, control.Dialog);
+            }
         }
         finally
         {
             // Automation continues after an error in the view. The next build must not return the result again.
             control.ClearResult();
-            Ui.UsedControl = null;
 
             // The item can have changed the text of the field that has opened the menu
             Ui.ChosenMenu?.Opener.ClearResult();
             Ui.ChosenMenu = null;
             IsOutdated = true;
         }
-
-        RunPosted?.Invoke();
     }
 
-    /// <summary>Builds the content with the pressed shortcut, and runs the work that the view has posted.</summary>
-    private void ReturnShortcut(TimeSpan time)
+    /// <summary>Builds the content with the pressed shortcut.</summary>
+    private void ReturnShortcut()
     {
-        RunUnpainted(Page, time);
-        Ui.PressedShortcut = null;
-        IsOutdated = true;
-
-        RunPosted?.Invoke();
+        try
+        {
+            RunUnpainted(Page);
+        }
+        finally
+        {
+            // The next build must not run the command again after an error
+            Ui.PressedShortcut = null;
+            IsOutdated = true;
+        }
     }
 
-    private void RunUnpainted(Page page, TimeSpan time) => Ui.Run(page, new Scale(Scale), time, Fonts.BeginUnpaintedBuild());
+    private void RunUnpainted(Page page, Dialog? dialog = null) => Ui.Run(page, Fonts.BeginUnpaintedBuild(), isPainted: false, dialog);
 
     private void Paint(Size size)
     {
-        Painter.Begin(size, new Scale(Scale));
+        Painter.Begin(size, Ui.Scale);
         Painter.Box(new Rectangle(Point.Empty, size), Theme.Current.AppMiddle);
 
         // A control can also show the look of the controls inside
@@ -524,12 +630,52 @@ public sealed class UiWindow
             }
         }
 
-        PaintLayer(isPopup: false);
-        PaintLayer(isPopup: true);
+        foreach (var node in Ui.Nodes)
+        {
+            if (node is Control control && (!control.IsHidden || control.IsPictureOnly))
+            {
+                control.Animate(Ui);
+            }
+        }
+
+        var hasMoved = Layout.CalculatePicture(size);
+        PaintLayer(dialog: null, isPopup: false);
+
+        foreach (var dialog in Ui.Layers.Dialogs)
+        {
+            PaintLayer(dialog, isPopup: false);
+        }
+
+        if (Ui.Layers.Opener is { } opener)
+        {
+            PaintMenu();
+            opener.DrawAboveMenu(Painter);
+        }
+
+        if (hasMoved)
+        {
+            // Input goes by the final places
+            Layout.Calculate(size);
+        }
+
         PaintTooltip(size);
 #if DEBUG
         Inspector.Paint(Painter);
 #endif
+    }
+
+    /// <summary>Paints the open menu, scaled as one picture while it grows. Input goes by the final places.</summary>
+    private void PaintMenu()
+    {
+        var first = DrawList.Rects.Length;
+        PaintLayer(Ui.Layers.TopDialog, isPopup: true);
+
+        var scale = Ui.Layers.UpdateMenuScale(Ui);
+
+        if (scale < 1)
+        {
+            DrawList.Scale(first, PopupLayout.PopupOrigin, scale);
+        }
     }
 
     /// <summary>Lays out and paints the tooltip above everything else, if one shows now.</summary>
@@ -540,23 +686,28 @@ public sealed class UiWindow
 
         if (tooltip.Update(Ui) is { } anchor)
         {
-            TooltipLayout.Begin(new Scale(Scale));
+            TooltipLayout.Begin(Ui.Scale);
             TooltipLayout.Add(Tooltip.Style, tooltip);
             TooltipLayout.CalculatePopup(size, anchor);
             Painter.Draw(tooltip);
         }
     }
 
-    private void PaintLayer(bool isPopup)
+    private void PaintLayer(Dialog? dialog, bool isPopup)
+    {
+        PaintControls(dialog, isPopup, isRaised: false);
+        PaintControls(dialog, isPopup, isRaised: true);
+        Painter.EndLayer();
+    }
+
+    private void PaintControls(Dialog? dialog, bool isPopup, bool isRaised)
     {
         foreach (var node in Ui.Nodes)
         {
-            if (node is Control control && control.IsInPopup == isPopup)
+            if (node is Control control && control.Dialog == dialog && control.IsInPopup == isPopup && control.IsRaised == isRaised)
             {
                 Painter.Draw(control);
             }
         }
-
-        Painter.EndLayer();
     }
 }

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,82 +13,49 @@ namespace ValveResourceFormat.UI.Base;
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "A task that the job has left may still use its token")]
 public sealed class Job
 {
-    private readonly TimeProvider TimeProvider;
+    /// <summary>Number of idle threads that stay. The Nvidia driver leaks about 16 KB for each thread that ends.</summary>
+    private const int LargestIdleCount = 64;
 
-    private CancellationTokenSource Stopping = new();
-    private bool IsCancelRequested;
-    private bool IsDropRequested;
+    /// <summary>Threads for <see cref="RunLong"/>, of which up to <see cref="LargestIdleCount"/> stay idle.</summary>
+    private static readonly ReusedThreads LongWorkThreads = new(nameof(RunLong), ThreadPriority.Normal, LargestIdleCount);
 
-    /// <summary>Whether <see cref="RunAndKeep"/> has returned, after which only <see cref="Drop"/> cancels the job.</summary>
-    private bool KeepsResult;
+    private readonly CancellationTokenSource Stopping = new();
 
-    private volatile bool WasCancelled;
+    /// <summary>Timestamp of <see cref="Stopwatch"/> at the start.</summary>
+    private readonly long StartedAt = Stopwatch.GetTimestamp();
+
+    /// <summary>Time since the start.</summary>
+    public TimeSpan Elapsed => Stopwatch.GetElapsedTime(StartedAt);
+
+    /// <summary>Owner that has started the job.</summary>
+    internal JobOwner Owner { get; }
 
     /// <summary>Description of the work, such as "Verifying package".</summary>
     public string Title { get; }
 
-    /// <summary>
-    /// Whether the job was cancelled or dropped before the end.
-    /// Stays true when the job continues with the result of <see cref="RunAndKeep"/>.
-    /// </summary>
-    public bool IsCancelled => WasCancelled;
+    /// <summary>Current step of the work, or empty.</summary>
+    public string Status { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Whether <see cref="Cancel"/> and <see cref="Drop"/> take effect at once.
-    /// While false, both are delayed until the value is true again.
-    /// </summary>
-    public bool CanCancel
-    {
-        get;
-        set
-        {
-            field = value;
-            ApplyRequests();
-        }
-    } = true;
+    /// <summary>Whether <see cref="Cancel"/> was called before the end.</summary>
+    public bool IsCancelled => Stopping.IsCancellationRequested;
 
     /// <summary>Token that tells the work to stop.</summary>
-    public CancellationToken Token => CanCancel ? Stopping.Token : CancellationToken.None;
+    public CancellationToken Token => Stopping.Token;
 
     /// <summary>Task that ends when the method of the job has ended, and never fails.</summary>
     public Task Ended { get; internal set; } = Task.CompletedTask;
 
-    private bool MustStop => CanCancel && (IsCancelRequested || IsDropRequested);
-
-    internal Job(string title, TimeProvider timeProvider)
+    internal Job(JobOwner owner, string title)
     {
+        Owner = owner;
         Title = title;
-        TimeProvider = timeProvider;
     }
 
-    /// <summary>
-    /// Cancels the job for the user, but keeps the partial result of <see cref="RunAndKeep"/>.
-    /// Does nothing once <see cref="RunAndKeep"/> has returned.
-    /// </summary>
+    /// <summary>Tells the work to stop. Does nothing once the job has ended.</summary>
     public void Cancel()
     {
-        if (KeepsResult)
+        if (!Ended.IsCompleted)
         {
-            return;
-        }
-
-        IsCancelRequested = true;
-        ApplyRequests();
-    }
-
-    /// <summary>Cancels the job and discards any result, because nobody needs the job any more.</summary>
-    public void Drop()
-    {
-        IsDropRequested = true;
-        ApplyRequests();
-    }
-
-    private void ApplyRequests()
-    {
-        if (MustStop && !Ended.IsCompleted)
-        {
-            WasCancelled = true;
-
             // Cancel() would run registered callbacks before returning
             Stopping.CancelAsync();
         }
@@ -114,65 +82,68 @@ public sealed class Job
     /// Runs the work on the thread pool. After a cancel, throws only once the work has stopped,
     /// so the job can close files that the work reads. A late result is disposed.
     /// </summary>
-    public async Task<T> Run<T>(Func<Task<T>> work)
-    {
-        ThrowIfStopped();
+    public Task<T> Run<T>(Func<Task<T>> work) => TakeResult(RunOnPool(work));
 
-        var task = RunOnPool(work);
-        await WithAllErrors(task);
-        return TakeResult(await task);
-    }
+    /// <inheritdoc cref="RunLong{T}(Func{Task{T}})"/>
+    public Task RunLong(Action work) => RunLong(() =>
+    {
+        work();
+        return true;
+    });
+
+    /// <inheritdoc cref="RunLong{T}(Func{Task{T}})"/>
+    public Task RunLong(Func<Task> work) => RunLong(async () =>
+    {
+        await WithAllErrors(work());
+        return true;
+    });
+
+    /// <inheritdoc cref="RunLong{T}(Func{Task{T}})"/>
+    public Task<T> RunLong<T>(Func<T> work) => RunLong(() => Task.FromResult(work()));
 
     /// <summary>
-    /// Runs work that returns a partial result when <see cref="Token"/> is cancelled.
-    /// After <see cref="Cancel"/>, the job continues with the partial result.
-    /// Once the work has returned, only <see cref="Drop"/> cancels the job.
+    /// Runs work that can take seconds, such as the load of a file, as <see cref="Run{T}(Func{Task{T}})"/> does.
+    /// The part before the first unfinished await gets a separate thread, and leaves the thread pool free for short work.
     /// </summary>
-    public async Task<T> RunAndKeep<T>(Func<T> work)
+    public Task<T> RunLong<T>(Func<Task<T>> work) => TakeResult(RunOnSeparateThread(work));
+
+    /// <summary>Waits until work has stopped, and disposes the result after a cancel.</summary>
+    private async Task<T> TakeResult<T>(Task<T> task)
     {
-        ThrowIfStopped();
-        var result = await RunOnPool(() => Task.FromResult(work()));
+        await WithAllErrors(task);
+        var result = await task;
 
-        KeepsResult = true;
-
-        if (IsCancelRequested && !IsDropRequested)
+        if (IsCancelled)
         {
-            // Continue the job with a token that is not cancelled
-            IsCancelRequested = false;
-            Stopping = new CancellationTokenSource();
+            await DisposeAsync(result);
         }
 
-        return TakeResult(result);
+        ThrowIfCancelled();
+        return result;
     }
 
-    /// <inheritdoc cref="Wait{T}(Task{T})"/>
-    public Task Wait(Task task)
+    /// <inheritdoc cref="Wait(Task)"/>
+    public async Task<T> Wait<T>(Task<T> task)
     {
-        return Wait(WithResult());
-
-        async Task<bool> WithResult()
-        {
-            await WithAllErrors(task);
-            return true;
-        }
+        await Wait((Task)task);
+        return await task;
     }
 
     /// <summary>
     /// Waits for a task that the job doesn't run, such as the answer of a dialog.
-    /// After a cancel, throws at once without stopping the task, and disposes a late result.
+    /// After a cancel, throws at once without stopping the task. A late result is not disposed, and a late error is logged.
     /// </summary>
-    public async Task<T> Wait<T>(Task<T> task)
+    public async Task Wait(Task task)
     {
-        await ((Task)task).WaitAsync(Token).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+        await task.WaitAsync(Token).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
 
-        if (MustStop)
+        if (IsCancelled)
         {
-            DisposeLateResult(task);
+            LogLateError(task);
         }
 
-        ThrowIfStopped();
+        ThrowIfCancelled();
         await WithAllErrors(task);
-        return await task;
     }
 
     /// <summary>
@@ -193,42 +164,44 @@ public sealed class Job
 
 #pragma warning disable RS0030 // Everything else in the app starts work and delays through a job
     /// <summary>Waits for the given time, or throws at once after a cancel.</summary>
-    public Task Delay(TimeSpan delay) => Wait(Task.Delay(delay, TimeProvider, Token));
+    public Task Delay(TimeSpan delay) => Wait(Task.Delay(delay, Token));
 
-    private static Task<T> RunOnPool<T>(Func<Task<T>> work) => Task.Run(work);
+    private Task<T> RunOnPool<T>(Func<Task<T>> work) => Task.Run(work, Token);
 
-    /// <summary>Disposes the result of an abandoned task once the task has ended, or logs the error.</summary>
-    private void DisposeLateResult<T>(Task<T> task) => task.ContinueWith(ended =>
+    // From the pool, because the UI thread would wait until a new thread runs
+    private Task<T> RunOnSeparateThread<T>(Func<Task<T>> work) => RunOnPool(() =>
     {
-        if (ended.Exception != null)
+        // Without the token, because RunSynchronously throws for a cancelled task
+        var task = new Task<Task<T>>(() =>
         {
-            LogError(ended.Exception);
-        }
-        else if (ended.IsCompletedSuccessfully)
-        {
-            (ended.Result as IDisposable)?.Dispose();
-        }
-    }, TaskScheduler.Default);
+            Token.ThrowIfCancellationRequested();
+            return work();
+        });
+        LongWorkThreads.Run(task.RunSynchronously);
+        return task.Unwrap();
+    });
+
+    /// <summary>
+    /// Logs the error of an abandoned task. Runs on the thread pool, because the UI thread may have ended.
+    /// Gets only the title, because the task can go on for long and would keep the job in memory.
+    /// </summary>
+    private void LogLateError(Task task)
+        => task.ContinueWith(static (ended, title) => LogError((string)title!, ended.Exception!), Title, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
 #pragma warning restore RS0030
 
-    internal void ThrowIfStopped()
+    private static async ValueTask DisposeAsync<T>(T result)
     {
-        if (MustStop)
+        if (result is IAsyncDisposable asyncDisposable)
         {
-            throw new OperationCanceledException(Stopping.Token);
+            await asyncDisposable.DisposeAsync();
         }
-    }
-
-    private T TakeResult<T>(T result)
-    {
-        if (MustStop)
+        else
         {
             (result as IDisposable)?.Dispose();
         }
-
-        ThrowIfStopped();
-        return result;
     }
 
-    internal void LogError(Exception exception) => Log.Error(nameof(Job), $"Failed on \"{Title}\": {exception}");
+    internal void ThrowIfCancelled() => Token.ThrowIfCancellationRequested();
+
+    internal static void LogError(string title, Exception exception) => Log.Error(nameof(Job), $"Failed on \"{title}\": {exception}");
 }

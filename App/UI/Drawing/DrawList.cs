@@ -52,5 +52,43 @@ public sealed class DrawList
         AllBatches.Add(new DrawBatch(AllRects.Count - 1, 1, viewport));
     }
 
+    /// <summary>Scales the last rectangles as one picture. Call once for each of them, and not for pictures of viewports.</summary>
+    /// <param name="first">Index of the first rectangle to scale.</param>
+    /// <param name="origin">Point that stays in place.</param>
+    /// <param name="scale">Factor for all sizes.</param>
+    internal void Scale(int first, Point origin, float scale)
+    {
+        var originEdges = new Vector4(origin.X, origin.Y, origin.X, origin.Y);
+
+        foreach (ref var rect in CollectionsMarshal.AsSpan(AllRects)[first..])
+        {
+            var place = rect.Place;
+
+            rect = rect with
+            {
+                Place = Vector4.Lerp(originEdges, place, scale),
+                Clip = Vector4.Lerp(originEdges, rect.Clip, scale),
+                Radii = rect.Radii * scale,
+                LineWidth = rect.LineWidth * scale,
+                FadeWidth = rect.FadeWidth * scale,
+                TextureSize = new Vector2(place.Z - place.X, place.W - place.Y),
+            };
+        }
+    }
+
+    /// <summary>Finds the place of a viewport in pixels of the window, or returns null for a hidden one.</summary>
+    public Rectangle? FindPlace(IViewport viewport)
+    {
+        foreach (var place in Viewports)
+        {
+            if (place.Viewport == viewport)
+            {
+                return place.Place;
+            }
+        }
+
+        return null;
+    }
+
     internal void AddViewport(IViewport viewport, Rectangle place) => AllViewports.Add(new ViewportPlace(viewport, place, viewport.PictureSize));
 }

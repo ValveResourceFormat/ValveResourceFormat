@@ -20,6 +20,12 @@ public sealed class ThreadQueue : SynchronizationContext
     private bool IsWoken;
     private bool IsClosed;
 
+    // Ends waits inside of Close, because the thread pool can be full
+    private readonly TaskCompletionSource ClosedSource = new();
+
+    /// <summary>Task that ends inside of <see cref="Close"/>.</summary>
+    public Task Closed => ClosedSource.Task;
+
     /// <summary>Token that is cancelled when the queue closes.</summary>
     public CancellationToken ClosingToken => Closing.Token;
 
@@ -34,6 +40,9 @@ public sealed class ThreadQueue : SynchronizationContext
         Scheduler = TaskScheduler.FromCurrentSynchronizationContext();
         SetSynchronizationContext(previous);
     }
+
+    /// <summary>Queues work for the thread, or drops the work when the queue is closed.</summary>
+    public void Post(Action work) => Post(static state => ((Action)state!)(), work);
 
     /// <summary>Queues the callback for the thread, or drops the callback when the queue is closed.</summary>
     public override void Post(SendOrPostCallback d, object? state)
@@ -60,12 +69,11 @@ public sealed class ThreadQueue : SynchronizationContext
     /// Runs the work on the thread of the queue. Cancelling the token or closing the queue ends the task at once.
     /// Work that has not started by then never runs.
     /// </summary>
-    public async Task<T> Run<T>(Func<T> work, CancellationToken token = default)
+    public Task<T> Run<T>(Func<T> work, CancellationToken token = default)
     {
-        using var ending = CancellationTokenSource.CreateLinkedTokenSource(token, Closing.Token);
-        var task = Task.Factory.StartNew(work, ending.Token, TaskCreationOptions.DenyChildAttach, Scheduler);
-
-        return await task.WaitAsync(ending.Token).ConfigureAwait(false);
+        // Code after an await would need a free thread of the pool, which can take long
+        var task = Task.Factory.StartNew(work, token, TaskCreationOptions.DenyChildAttach, Scheduler);
+        return task.WaitAsync(token).WaitAsync(Closing.Token);
     }
 
     /// <summary>Wakes the thread to run posted work, or to read changed state such as the size of a window.</summary>
@@ -147,6 +155,7 @@ public sealed class ThreadQueue : SynchronizationContext
 
         // Cancel() would run registered callbacks before returning
         Closing.CancelAsync();
+        ClosedSource.TrySetResult();
         Wake();
     }
 }

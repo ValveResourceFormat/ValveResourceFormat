@@ -15,6 +15,7 @@
     <AdditionalFiles Include="..\BannedSymbols.txt" />
   </ItemGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Text\Inter-Regular.ttf" LogicalName="Inter-Regular.ttf" />
+    <EmbeddedResource Include="..\Icons\Sort*.svg" LogicalName="%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Text\Fonts\*.ttf" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

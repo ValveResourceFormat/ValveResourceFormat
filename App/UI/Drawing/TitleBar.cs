@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Runtime.InteropServices;
+using ValveResourceFormat.UI.Core;
 
 namespace ValveResourceFormat.UI.Drawing;
 
@@ -28,9 +29,7 @@ public sealed class TitleBar
     /// <param name="part">Part that <see cref="Find"/> returns there.</param>
     public void Add(Rectangle place, TitleBarPart part)
     {
-        var isVisible = place.Width > 0 && place.Height > 0;
-
-        if (isVisible && place.Top < Height)
+        if (place.HasArea() && place.Top < Height)
         {
             Controls.Add((place, part));
         }

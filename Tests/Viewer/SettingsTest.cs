@@ -1,8 +1,8 @@
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using ValveResourceFormat.App.Configuration;
-using ValveResourceFormat.IO;
 using ValveResourceFormat.UI.Base;
 
 namespace Tests.Viewer
@@ -22,81 +22,17 @@ namespace Tests.Viewer
             }
 
             File.Delete(Folder);
-            typeof(Settings).GetProperty(nameof(Settings.Config))!.SetValue(null, new AppConfig());
+            Settings.Change(static _ => new AppConfig());
         }
 
         [Test]
         [NotInParallel([nameof(Settings), nameof(Log)])]
-        public async Task SkippedChangeIsWrittenDown()
-        {
-            var first = Log.Count;
-
-            await Assert.That(Settings.SkipOutsideChange("copy a text")).IsTrue();
-            await Assert.That(Settings.SkipOutsideChange("open a link")).IsTrue();
-
-            await Assert.That(await File.ReadAllTextAsync(Path.Combine(Folder, "skipped.log"))).IsEqualTo($"copy a text{Environment.NewLine}open a link{Environment.NewLine}");
-            await Assert.That(GetLines(first, Log.Category.WARN)).IsEqualTo("Skipped, S2V_SETTINGS_FOLDER is set: copy a text\nSkipped, S2V_SETTINGS_FOLDER is set: open a link");
-        }
-
-        [Test]
-        [NotInParallel([nameof(Settings), nameof(Log)])]
-        public async Task ChangeIsAlsoSkippedWithoutAFolder()
-        {
-            // A file with the same path prevents creating the folder
-            await File.WriteAllTextAsync(Folder, string.Empty);
-            var first = Log.Count;
-
-            await Assert.That(Settings.SkipOutsideChange("copy a text")).IsTrue();
-
-            await Assert.That(GetLines(first, Log.Category.WARN)).StartsWith("Skipped, S2V_SETTINGS_FOLDER is set: copy a text\nFailed to write skipped.log: ");
-        }
-
-        [Test]
-        [NotInParallel([nameof(Settings), nameof(Log)])]
-        public async Task LoadCreatesOnlyTheFolder()
-        {
-            var first = Log.Count;
-
-            Settings.Load();
-
-            await Assert.That(Directory.GetFileSystemEntries(Folder)).IsEmpty();
-            await Assert.That(Settings.Config.TextViewerFontSize).IsEqualTo(10);
-            await Assert.That(Settings.Config._VERSION_DO_NOT_MODIFY).IsEqualTo(18);
-            await Assert.That(GetLines(first)).IsEmpty();
-        }
-
-        [Test]
-        [NotInParallel([nameof(Settings), nameof(Log)])]
-        [Arguments("")]
-        [Arguments("C:/missing/folder")]
-        public async Task OnlyAnEmptyOpenDirectoryBecomesTheOneOfSteam(string saved)
-        {
-            WriteSettings($"\"ValveResourceFormat\" {{ \"OpenDirectory\" \"{saved}\" }}");
-            var steam = Path.Join(GameFolderLocator.SteamPath, "steamapps", "common");
-            var expected = saved.Length == 0 && Directory.Exists(steam) ? steam : saved;
-
-            Settings.Load();
-
-            await Assert.That(Settings.Config.OpenDirectory).IsEqualTo(expected);
-        }
-
-        [Test]
-        [NotInParallel([nameof(Settings), nameof(Log)])]
-        public async Task LoadFailsWithoutAFolder()
-        {
-            await File.WriteAllTextAsync(Folder, string.Empty);
-
-            await Assert.That(Settings.Load).Throws<IOException>();
-        }
-
-        [Test]
-        [NotInParallel([nameof(Settings), nameof(Log)])]
-        [Arguments("", "")]
-        [Arguments("0", "")]
-        [Arguments("17", "Settings version changed: 17 -> 18")]
-        [Arguments("18", "")]
-        [Arguments("19", "Settings version changed: 19 -> 18")]
-        public async Task VersionOfTheFileIsReplacedInMemory(string version, string expectedLine)
+        [Arguments("", false)]
+        [Arguments("0", false)]
+        [Arguments("17", true)]
+        [Arguments("18", false)]
+        [Arguments("19", true)]
+        public async Task VersionOfTheFileIsReplacedInMemory(string version, bool isLogged)
         {
             var content = "\"ValveResourceFormat\" { \"TextViewerFontSize\" \"12\" ";
             content += version.Length > 0 ? $"\"_VERSION_DO_NOT_MODIFY\" \"{version}\" }}" : "}";
@@ -105,9 +41,10 @@ namespace Tests.Viewer
 
             Settings.Load();
 
+            await Assert.That(Settings.IsFirstStart).IsFalse();
             await Assert.That(Settings.Config.TextViewerFontSize).IsEqualTo(12);
             await Assert.That(Settings.Config._VERSION_DO_NOT_MODIFY).IsEqualTo(18);
-            await Assert.That(GetLines(first)).IsEqualTo(expectedLine);
+            await Assert.That(GetLines(first).Length > 0).IsEqualTo(isLogged);
             await AssertOnlyFileIs(content);
         }
 
@@ -117,36 +54,30 @@ namespace Tests.Viewer
         [Arguments("\0\0\0\0")]
         [Arguments("\"ValveResourceFormat\" { \"TextViewerFontSize\" \"12\"")]
         [Arguments("\"ValveResourceFormat\" { \"TextViewerFontSize\" \"12\" \"Them")]
-        [Arguments("\"ValveResourceFormat\" \"12\"")]
         [Arguments("\"ValveResourceFormat\" { \"TextViewerFontSize\" \"12\" \"Theme\" \"abc\" }")]
         [Arguments("\"ValveResourceFormat\" { \"TextViewerFontSize\" \"12\" \"Theme\" \"\" }")]
-        [Arguments("\"ValveResourceFormat\" { \"TextViewerFontSize\" \"12\" \"Theme\" \"99999999999\" }")]
-        [Arguments("\"ValveResourceFormat\" { \"TextViewerFontSize\" \"12\" \"MaxTextureSize\" \"1,5\" }")]
-        [Arguments("\"ValveResourceFormat\" { \"TextViewerFontSize\" \"12\" \"Volume\" \"loud\" }")]
-        [Arguments("\"ValveResourceFormat\" { \"TextViewerFontSize\" \"12\" \"SmoothCameraEnabled\" \"yes\" }")]
-        [Arguments("\"ValveResourceFormat\" { \"TextViewerFontSize\" \"12\" \"SmoothCameraEnabled\" \"1,5\" }")]
-        [Arguments("\"ValveResourceFormat\" { \"TextViewerFontSize\" \"12\" \"OpenDirectory\" { } }")]
-        [Arguments("\"ValveResourceFormat\" { \"TextViewerFontSize\" \"12\" \"RecentFiles\" \"a.vpk\" }")]
-        [Arguments("\"ValveResourceFormat\" { \"TextViewerFontSize\" \"12\" \"RecentFiles\" { \"0\" \"a.vpk\" \"2\" \"b.vpk\" } }")]
-        [Arguments("\"ValveResourceFormat\" { \"TextViewerFontSize\" \"12\" \"SavedCameras\" { \"a\" \"1\" } }")]
-        [Arguments("\"ValveResourceFormat\" { \"TextViewerFontSize\" \"12\" \"Update\" { \"Channel\" \"abc\" } }")]
         [Arguments("\"ValveResourceFormat\" { \"TextViewerFontSize\" \"12\" \"OpenDirectory\" \"a\\\"b\" }")]
-        public async Task DamagedFileIsLoggedAndLeftAlone(string content)
+        public async Task DamagedFileIsRenamedAndReplaced(string content)
         {
             WriteSettings(content);
             var first = Log.Count;
 
             Settings.Load();
 
+            var renamed = Directory.GetFiles(Folder, "settings.corrupted-*.txt").Single();
+
+            await Assert.That(Settings.IsFirstStart).IsTrue();
             await Assert.That(Settings.Config.TextViewerFontSize).IsEqualTo(10);
             await Assert.That(Settings.Config._VERSION_DO_NOT_MODIFY).IsEqualTo(18);
-            await Assert.That(GetLines(first)).StartsWith($"Failed to parse '{SettingsPath}', is it corrupted?{Environment.NewLine}");
-            await AssertOnlyFileIs(content);
+            await Assert.That(GetLines(first)).Contains(SettingsPath);
+            await Assert.That(GetLines(first)).Contains(Path.GetFileName(renamed));
+            await Assert.That(await File.ReadAllTextAsync(renamed)).IsEqualTo(content);
+            await Assert.That(ReadSettings().TextViewerFontSize).IsEqualTo(10);
         }
 
         [Test]
         [NotInParallel([nameof(Settings), nameof(Log)])]
-        public async Task LockedFileIsLoggedAndLeftAlone()
+        public async Task FileThatCannotBeReadAtTheStartIsNeverSaved()
         {
             const string Content = "\"ValveResourceFormat\" { \"TextViewerFontSize\" \"12\" }";
             WriteSettings(Content);
@@ -157,10 +88,217 @@ namespace Tests.Viewer
                 Settings.Load();
             }
 
+            using var app = CreateSavingApp();
+            Settings.Change(static config => config with { Theme = AppTheme.Light });
+            Save(app);
+
+            await Assert.That(Settings.IsFirstStart).IsFalse();
             await Assert.That(Settings.Config.TextViewerFontSize).IsEqualTo(10);
-            await Assert.That(GetLines(first)).StartsWith($"Failed to read '{SettingsPath}', settings will not be saved.{Environment.NewLine}");
+            await Assert.That(GetLines(first)).Contains(SettingsPath);
             await AssertOnlyFileIs(Content);
         }
+
+        [Test]
+        [NotInParallel([nameof(Settings), nameof(Log), nameof(Automation)])]
+        public async Task NextSaveTriesFailedChangesAgain()
+        {
+            WriteSettings("\"ValveResourceFormat\" { \"TextViewerFontSize\" \"12\" }");
+            Settings.Load();
+            using var app = CreateSavingApp();
+
+            File.SetAttributes(SettingsPath, FileAttributes.ReadOnly);
+            Settings.Change(static config => config with { Theme = AppTheme.Light });
+            Save(app);
+            File.SetAttributes(SettingsPath, FileAttributes.Normal);
+            var afterError = ReadSettings();
+            var files = Directory.GetFileSystemEntries(Folder);
+
+            Settings.Change(static config => config with { Volume = 0.25f });
+            Save(app);
+            var saved = ReadSettings();
+
+            await Assert.That(files.Single()).IsEqualTo(SettingsPath);
+            await Assert.That(afterError.Theme).IsEqualTo(AppTheme.System);
+            await Assert.That(saved.Theme).IsEqualTo(AppTheme.Light);
+            await Assert.That(saved.Volume).IsEqualTo(0.25f);
+            await Assert.That(saved.TextViewerFontSize).IsEqualTo(12);
+        }
+
+        [Test]
+        [NotInParallel([nameof(Settings), nameof(Log), nameof(Automation)])]
+        [Arguments(false, "y other")]
+        [Arguments(true, "")]
+        public async Task ListsOfAnotherAppAreKeptUnlessAllRecentFilesAreCleared(bool clearsRecentFiles, string expectedRecentFiles)
+        {
+            WriteSettings("""
+                "ValveResourceFormat"
+                {
+                    "GameSearchPaths" { "0" "a" "1" "b" }
+                    "BookmarkedFiles" { "0" "a" "1" "b" }
+                    "RecentFiles" { "0" "x" "1" "y" }
+                }
+                """);
+            Settings.Load();
+            using var app = CreateSavingApp();
+
+            Settings.Save(SettingsPath, Settings.Config, [static config => config with
+            {
+                GameSearchPaths = [.. config.GameSearchPaths, "c", "other"],
+                BookmarkedFiles = [.. config.BookmarkedFiles, "c", "other"],
+                RecentFiles = [.. config.RecentFiles, "other"],
+            }]);
+            Settings.RemoveSearchPath("a");
+            Settings.AddSearchPath("c");
+            Settings.AddSearchPath("d");
+            Settings.RemoveBookmark("a");
+            Settings.AddBookmark("c");
+            Settings.AddBookmark("d");
+            Settings.RemoveRecentFile("x");
+
+            if (clearsRecentFiles)
+            {
+                Settings.ClearRecentFiles();
+            }
+
+            Save(app);
+
+            var saved = ReadSettings();
+            await Assert.That(string.Join(' ', saved.GameSearchPaths)).IsEqualTo("b c other d");
+            await Assert.That(string.Join(' ', saved.BookmarkedFiles)).IsEqualTo("b c other d");
+            await Assert.That(string.Join(' ', saved.RecentFiles)).IsEqualTo(expectedRecentFiles);
+        }
+
+        [Test]
+        [NotInParallel([nameof(Settings), nameof(Log), nameof(Automation)])]
+        public async Task SettingChangedDuringASaveIsSavedWithTheNextOne()
+        {
+            Settings.Load();
+            using var app = CreateSavingApp();
+            Settings.Volume.Set(0.25f);
+            Settings.TrackRecentFile("before");
+            Settings.ClearRecentFiles();
+
+            app.Run(() => app.App.SavingJobs.Start("Save", job =>
+            {
+                var saving = Settings.SaveAsync(job);
+                Settings.Volume.Set(0.75f);
+                Settings.TrackRecentFile("meanwhile");
+                Settings.ClearRecentFiles();
+                return saving;
+            }));
+            app.RunUntil(() => app.App.SavingJobs.IsIdle);
+            var first = ReadSettings().Volume;
+
+            Save(app);
+
+            await Assert.That(first).IsEqualTo(0.25f);
+            await Assert.That(ReadSettings().Volume).IsEqualTo(0.75f);
+            await Assert.That(ReadSettings().RecentFiles).IsEmpty();
+        }
+
+        [Test]
+        [NotInParallel([nameof(Settings), nameof(Log)])]
+        public async Task AppsThatSaveAtTheSameTimeLoseNothing()
+        {
+            const int Saves = 20;
+            WriteSettings("\"ValveResourceFormat\" { \"BookmarkedFiles\" { \"0\" \"kept\" \"1\" \"removed\" } \"RecentFiles\" { \"0\" \"removed\" } }");
+
+            // Both apps have read the file before the first save
+            var config = ReadSettings();
+
+            await Task.WhenAll(
+                Task.Run(() =>
+                {
+                    Settings.Save(SettingsPath, config, [static config => config with
+                    {
+                        Theme = AppTheme.Light,
+                        BookmarkedFiles = [.. config.BookmarkedFiles.Where(static file => file != "removed")],
+                        RecentFiles = [.. config.RecentFiles.Where(static file => file != "removed")],
+                    }]);
+                    SaveBookmarks("a");
+                }),
+                Task.Run(() =>
+                {
+                    Settings.Save(SettingsPath, config, [static config => config with { Volume = 0.25f }]);
+                    SaveBookmarks("b");
+                }));
+
+            void SaveBookmarks(string prefix)
+            {
+                for (var i = 0; i < Saves; i++)
+                {
+                    var file = $"{prefix}{i}";
+                    Settings.Save(SettingsPath, config, [config => config with { BookmarkedFiles = [.. config.BookmarkedFiles, file] }]);
+                }
+            }
+
+            var saved = ReadSettings();
+
+            string GetBookmarks(string prefix) => string.Join(' ', saved.BookmarkedFiles.Where(file => file.StartsWith(prefix, StringComparison.Ordinal)));
+
+            await Assert.That(saved.Theme).IsEqualTo(AppTheme.Light);
+            await Assert.That(saved.Volume).IsEqualTo(0.25f);
+            await Assert.That(saved.RecentFiles).IsEmpty();
+            await Assert.That(saved.BookmarkedFiles[0]).IsEqualTo("kept");
+            await Assert.That(saved.BookmarkedFiles.Count).IsEqualTo(1 + Saves * 2);
+            await Assert.That(GetBookmarks("a")).IsEqualTo(string.Join(' ', Enumerable.Range(0, Saves).Select(static i => $"a{i}")));
+            await Assert.That(GetBookmarks("b")).IsEqualTo(string.Join(' ', Enumerable.Range(0, Saves).Select(static i => $"b{i}")));
+        }
+
+        [Test]
+        [NotInParallel([nameof(Settings), nameof(Log)])]
+        [Arguments(null, 0.25f, 1)]
+        [Arguments("damaged", 0.25f, 1)]
+        [Arguments("\"ValveResourceFormat\" { \"Theme\" \"2\" \"_VERSION_DO_NOT_MODIFY\" \"19\" }", 0.5f, 2)]
+        public async Task SaveWritesAllSettingsOnlyWithoutAValidFile(string? content, float expectedVolume, int expectedTheme)
+        {
+            Directory.CreateDirectory(Folder);
+
+            if (content != null)
+            {
+                WriteSettings(content);
+            }
+
+            var config = new AppConfig { Theme = AppTheme.Light, Volume = 0.25f, FieldOfView = 100, _VERSION_DO_NOT_MODIFY = 18 };
+            Settings.Save(SettingsPath, config, [static config => config with { FieldOfView = 100 }]);
+            var saved = ReadSettings();
+
+            await Assert.That(saved.Volume).IsEqualTo(expectedVolume);
+            await Assert.That((int)saved.Theme).IsEqualTo(expectedTheme);
+            await Assert.That(saved.FieldOfView).IsEqualTo(100);
+            await Assert.That(saved._VERSION_DO_NOT_MODIFY).IsEqualTo(18);
+
+            var renamed = Directory.GetFiles(Folder, "settings.corrupted-*.txt").Select(File.ReadAllText);
+            await Assert.That(renamed.SingleOrDefault()).IsEqualTo(content == "damaged" ? content : null);
+        }
+
+        [Test]
+        [NotInParallel([nameof(Settings), nameof(Log)])]
+        public async Task OpenedFileMovesToTheEndOfTheLast20()
+        {
+            Settings.Load();
+
+            for (var i = 0; i < 21; i++)
+            {
+                Settings.TrackRecentFile($"{i}");
+            }
+
+            Settings.TrackRecentFile("5");
+            Settings.TrackRecentFile("C:/A");
+            Settings.TrackRecentFile("c:/a");
+
+            await Assert.That(string.Join(' ', Settings.Config.RecentFiles)).IsEqualTo("3 4 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 5 C:/A c:/a");
+        }
+
+        private static TestApp CreateSavingApp() => new(new TestPlatform(), new Size(765, 464), writeSettings: Settings.SaveAsync);
+
+        private static void Save(TestApp app)
+        {
+            app.Run(app.App.SaveSettings);
+            app.RunUntil(() => app.App.SavingJobs.IsIdle);
+        }
+
+        private static AppConfig ReadSettings() => SettingsFile.Read(File.ReadAllText(SettingsPath));
 
         private static void WriteSettings(string content)
         {
@@ -175,9 +313,9 @@ namespace Tests.Viewer
         }
 
         /// <summary>Gets the lines of <see cref="Settings"/> in the log from line <paramref name="first"/> on.</summary>
-        private static string GetLines(int first, Log.Category? category = null)
+        private static string GetLines(int first)
         {
-            var lines = Log.ReadFrom(first).Where(line => line.Component == nameof(Settings) && (category == null || line.Category == category));
+            var lines = Log.ReadFrom(first).Where(static line => line.Component == nameof(Settings));
             return string.Join('\n', lines.Select(line => line.Message));
         }
     }

@@ -1,0 +1,295 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
+using ValveResourceFormat.UI.Base;
+using ValveResourceFormat.UI.Drawing;
+
+namespace ValveResourceFormat.UI.Controls;
+
+/// <summary>
+/// Items as the rows of a table, with the column and direction that sort them.
+/// Sorts in the background, and shows the old rows until then.
+/// </summary>
+/// <typeparam name="T">Item of a row, equal only to itself. Best a small struct or a class that exists already.</typeparam>
+/// <param name="jobs">Owner of the sorting, such as the tab.</param>
+/// <param name="columns">Columns from left to right.</param>
+/// <param name="sortedBy">Column that sorts the first rows upwards, or null to show rows in the order in which they come.</param>
+public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T>? sortedBy = null) : ListRows where T : notnull
+{
+    /// <param name="Items">Items in the order from the view. Never changed, because a job reads the array.</param>
+    /// <param name="SortedBy">Column that sorts the rows, or null for none.</param>
+    /// <param name="IsDescending">Whether the column sorts downwards.</param>
+    private readonly record struct Content(T[] Items, TableColumn<T>? SortedBy, bool IsDescending);
+
+    private Content Shown = new([], sortedBy, IsDescending: false);
+
+    /// <summary>Newest items and order from the view and the user, which show at the end of <see cref="SortJob"/>.</summary>
+    private Content Wanted = new([], sortedBy, IsDescending: false);
+
+    /// <summary>Index in the items of <see cref="Shown"/> for each row.</summary>
+    private int[] Order = [];
+
+    /// <summary>Whether <see cref="Wanted"/> has other content, which shows from the start.</summary>
+    private bool StartsOver;
+
+    /// <summary>Item that gets the focus after <see cref="StartsOver"/>, or the default value for the first row.</summary>
+    private T? NextFocused;
+
+    private Job? SortJob;
+
+    internal TableColumn<T>[] Columns { get; } = columns;
+
+    /// <summary>Column that sorts the rows, or null while the order is the one from the view.</summary>
+    public TableColumn<T>? SortedBy => Shown.SortedBy;
+
+    /// <summary>Whether <see cref="SortedBy"/> sorts downwards.</summary>
+    public bool IsDescending => Shown.IsDescending;
+
+    /// <summary>Task that ends when the newest items show in the newest order.</summary>
+    public Task Sorted => SortJob?.Ended ?? Task.CompletedTask;
+
+    internal override bool SelectsSeveral => true;
+
+    /// <summary>Item of the only selected row, or the default value for none and for several.</summary>
+    public T? SelectedItem => Selected < 0 ? default : GetItem(Selected);
+
+    /// <summary>Item of the row where keys start, or the default value without rows.</summary>
+    internal T? FocusedItem => Focused < 0 ? default : GetItem(Focused);
+
+    internal override int Count => Order.Length;
+
+    internal override int ColumnCount => Columns.Length;
+
+    private T GetItem(int row) => Shown.Items[Order[row]];
+
+    /// <summary>Gets the items of all selected rows in the order of the rows. Call only for a command, because a table can have a million rows.</summary>
+    public T[] GetSelectedItems()
+    {
+        var items = new T[SelectedCount];
+        var found = 0;
+
+        for (var row = 0; found < items.Length; row++)
+        {
+            if (IsSelected(row))
+            {
+                items[found] = GetItem(row);
+                found++;
+            }
+        }
+
+        return items;
+    }
+
+    /// <summary>Gets the icon in the first column, or null for none.</summary>
+    protected virtual Icon? GetItemIcon(T item) => null;
+
+    /// <summary>Whether an item has a context menu, which the view builds.</summary>
+    protected virtual bool HasMenu(T item) => false;
+
+    internal override Icon? GetIcon(int row) => GetItemIcon(GetItem(row));
+
+    internal override object? GetMenuTarget(int row)
+    {
+        var item = GetItem(row);
+        return HasMenu(item) ? item : null;
+    }
+
+    internal override void AppendText(int row, int column, ref DefaultInterpolatedStringHandler text) => Columns[column].AppendCell(GetItem(row), ref text);
+
+    internal override Func<string> ReadCopiedText()
+    {
+        var items = GetSelectedItems();
+        return () => JoinTexts(items);
+    }
+
+    /// <summary>Joins the texts of items to one line for each, with tabs between the columns.</summary>
+    private string JoinTexts(T[] items)
+    {
+        var text = new DefaultInterpolatedStringHandler(0, 0, CultureInfo.InvariantCulture);
+
+        for (var i = 0; i < items.Length; i++)
+        {
+            if (i > 0)
+            {
+                text.AppendLiteral(Environment.NewLine);
+            }
+
+            for (var column = 0; column < Columns.Length; column++)
+            {
+                if (column > 0)
+                {
+                    text.AppendLiteral("\t");
+                }
+
+                Columns[column].AppendCell(items[i], ref text);
+            }
+        }
+
+        return text.ToStringAndClear();
+    }
+
+    /// <summary>Shows other content, from the start and with nothing selected.</summary>
+    /// <param name="items">Item of each row, which nobody changes afterwards.</param>
+    /// <param name="focused">Item that gets the focus and scrolls into view, or the default value for the first row.</param>
+    public void Show(T[] items, T? focused = default)
+    {
+        StartsOver = true;
+        NextFocused = focused;
+        Update(Wanted with { Items = items });
+    }
+
+    /// <summary>Replaces the items after a change of the same content. The selected items stay selected, and the focused one scrolls into view.</summary>
+    /// <param name="items">Item of each row, which nobody changes afterwards.</param>
+    public void Set(T[] items) => Update(Wanted with { Items = items });
+
+    /// <summary>
+    /// Sorts by a column after a click on the header, which turns the order around when the column sorts already.
+    /// Rows that are equal in the column keep the order in which they came, in both directions.
+    /// </summary>
+    internal void Sort(TableColumn<T> column)
+    {
+        var isDescending = column == Wanted.SortedBy ? !Wanted.IsDescending : column.StartsDescending;
+        Update(Wanted with { SortedBy = column, IsDescending = isDescending });
+    }
+
+    private void Update(Content content)
+    {
+        Wanted = content;
+        jobs.Restart(ref SortJob, "Sort rows", SortAsync);
+    }
+
+    private async Task SortAsync(Job job)
+    {
+        var content = Wanted;
+        var shownItems = Shown.Items;
+        var shownOrder = Order;
+
+        var order = await job.Run(() => SortItems(content));
+        int[] oldRows = [];
+
+        if (!StartsOver)
+        {
+            oldRows = await job.Run(() => FindOldRows(content.Items, order, shownItems, shownOrder));
+        }
+
+        Apply(order, oldRows);
+    }
+
+    /// <summary>Throws for equal items, of which <see cref="FindOldRows"/> could not tell the rows apart. Debug builds only.</summary>
+    [Conditional("DEBUG")]
+    private static void ThrowIfRepeated(T[] items)
+    {
+        var found = new HashSet<T>(items.Length);
+
+        foreach (var item in items)
+        {
+            if (!found.Add(item))
+            {
+                throw new ArgumentException($"The table has equal items: {item}");
+            }
+        }
+    }
+
+    /// <summary>Finds the row that showed the item of each row before.</summary>
+    /// <param name="items">New items.</param>
+    /// <param name="order">Index in <paramref name="items"/> for each new row.</param>
+    /// <param name="oldItems">Items before.</param>
+    /// <param name="oldOrder">Index in <paramref name="oldItems"/> for each row before.</param>
+    /// <returns>Index of the old row for each new one, or -1 for a new item.</returns>
+    private static int[] FindOldRows(T[] items, int[] order, T[] oldItems, int[] oldOrder)
+    {
+        var oldRows = new int[order.Length];
+
+        if (items == oldItems)
+        {
+            var rowOfItem = new int[items.Length];
+
+            for (var row = 0; row < oldOrder.Length; row++)
+            {
+                rowOfItem[oldOrder[row]] = row;
+            }
+
+            for (var row = 0; row < order.Length; row++)
+            {
+                oldRows[row] = rowOfItem[order[row]];
+            }
+
+            return oldRows;
+        }
+
+        var rowOfOldItem = new Dictionary<T, int>(oldOrder.Length);
+
+        for (var row = 0; row < oldOrder.Length; row++)
+        {
+            rowOfOldItem[oldItems[oldOrder[row]]] = row;
+        }
+
+        for (var row = 0; row < order.Length; row++)
+        {
+            oldRows[row] = rowOfOldItem.GetValueOrDefault(items[order[row]], -1);
+        }
+
+        return oldRows;
+    }
+
+    /// <summary>Gets the index of the item for each row.</summary>
+    private static int[] SortItems(Content content)
+    {
+        ThrowIfRepeated(content.Items);
+        int[] order = [.. Enumerable.Range(0, content.Items.Length)];
+
+        if (content.SortedBy != null)
+        {
+            Array.Sort(order, Compare);
+        }
+
+        return order;
+
+        int Compare(int first, int second)
+        {
+            var result = content.SortedBy.Compare(content.Items[first], content.Items[second], content.IsDescending);
+
+            // Array.Sort doesn't keep the order of equal items
+            return result == 0 ? first - second : result;
+        }
+    }
+
+    /// <summary>Shows <see cref="Wanted"/>. Another order alone leaves the lists where they are scrolled to.</summary>
+    /// <param name="order">New value of <see cref="Order"/>.</param>
+    /// <param name="oldRows">Result of <see cref="FindOldRows"/>, which nothing reads after <see cref="StartsOver"/>.</param>
+    private void Apply(int[] order, int[] oldRows)
+    {
+        var hasNewItems = Wanted.Items != Shown.Items;
+
+        if (StartsOver)
+        {
+            var hasFocused = !EqualityComparer<T?>.Default.Equals(NextFocused, default);
+            var focused = hasFocused ? Array.IndexOf(Wanted.Items, NextFocused) : -1;
+            FocusRow(Array.IndexOf(order, focused));
+            ScrollToStart();
+            ShowFocusedRow();
+        }
+        else
+        {
+            Rearrange(oldRows);
+
+            if (hasNewItems && SelectedCount > 0)
+            {
+                ShowFocusedRow();
+            }
+        }
+
+        if (Focused < 0 && order.Length > 0)
+        {
+            FocusRow(0);
+        }
+
+        Shown = Wanted;
+        Order = order;
+        StartsOver = false;
+        NextFocused = default;
+        ForgetShownRows();
+    }
+}

@@ -13,7 +13,7 @@ public readonly record struct SourceLine(string File, int Line)
     /// <summary>Folder of the repository at the time of the build, with a separator at the end.</summary>
     private static readonly string Repository = GetRepository();
 
-    /// <summary>Gets the path in the repository and the line, such as "App/Shell/Gallery.cs:57".</summary>
+    /// <summary>Gets the path in the repository and the line, such as "App/Shell/MainPage.cs:57".</summary>
     public override string ToString()
     {
         var path = File.StartsWith(Repository, StringComparison.OrdinalIgnoreCase) ? File[Repository.Length..] : File;

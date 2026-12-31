@@ -33,8 +33,11 @@ public readonly record struct DrawRect
     /// <summary>Distance from the edges inwards over which the color fades in, or 0 for sharp edges.</summary>
     public float FadeWidth { get; init; }
 
-    /// <summary>Texel at the upper left corner. The texture is never scaled.</summary>
+    /// <summary>Texel at the upper left corner.</summary>
     public Vector2 TextureOrigin { get; init; }
+
+    /// <summary>Size of a scaled glyph or icon in texels, or empty for one texel per pixel.</summary>
+    public Vector2 TextureSize { get; init; }
 
     public TextureKind Texture { get; init; }
 }

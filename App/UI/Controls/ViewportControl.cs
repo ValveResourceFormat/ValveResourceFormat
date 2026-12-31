@@ -11,10 +11,22 @@ public static class ViewportControl
     {
         public IViewport? Viewport { get; set; }
 
-        public override void Draw(Painter painter) => painter.Picture(Place, Viewport!);
+        public override bool IsInteractive => true;
+
+        public override void BeforeBuild() => Viewport = null;
+
+        public override void Draw(Painter painter)
+        {
+            painter.Picture(Place, Viewport!);
+
+            if (Look.HasFocusRing)
+            {
+                painter.Border(Place, Theme.Current.FocusedFrameLine);
+            }
+        }
     }
 
-    /// <summary>Shows the picture of a viewport, and grows into all free space in both directions.</summary>
+    /// <summary>Shows the picture of a viewport, which can have the focus, and grows into all free space in both directions.</summary>
     /// <param name="ui">Builder of the content.</param>
     /// <param name="name">Name for automation.</param>
     /// <param name="viewport">Owner of the picture.</param>
