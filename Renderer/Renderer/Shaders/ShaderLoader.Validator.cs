@@ -73,7 +73,7 @@ namespace ValveResourceFormat.Renderer.Shaders
             // A Source 2 shader name loaded as the file under test instead of resolving to a game's file
             void CompileVariant(string vfxName, string shaderFileName, IReadOnlyDictionary<string, byte>? arguments = null)
             {
-                loader.LoadShaderFile(vfxName, shaderFileName, Game.Unknown, arguments ?? EmptyArgs, blocking: false);
+                loader.LoadShaderFile(vfxName, shaderFileName, GetOrParseShader(shaderFileName), Game.Unknown, arguments ?? EmptyArgs, blocking: false);
                 LinkIfBatchIsFull();
             }
 
@@ -112,10 +112,9 @@ namespace ValveResourceFormat.Renderer.Shaders
 
                     if (!string.IsNullOrWhiteSpace(log) && reportedLinkLogs.Add(log))
                     {
-                        var parsed = GetOrParseShader(compiledShader.FileName);
-                        var argsDescription = GetArgumentDescription(SortAndFilterArguments(parsed.Defines, compiledShader.Parameters));
+                        var argsDescription = GetArgumentDescription(SortAndFilterArguments(compiledShader.ParsedData.Defines, compiledShader.Parameters));
 
-                        logger.LogWarning("Link log for {FileName}{Arguments}:\n{Log}", compiledShader.FileName, argsDescription, log.Trim());
+                        logger.LogWarning("Link log for {FileName}{Arguments}:\n{Log}", compiledShader.SourceFile, argsDescription, log.Trim());
                     }
                 }
 
