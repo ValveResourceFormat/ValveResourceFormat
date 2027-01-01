@@ -25,14 +25,15 @@ internal static class GraphModelLayout
     }
 
     /// <summary>
-    /// Runs <see cref="GraphLayout.Refine(Vector2[], Vector2[], GraphLayoutEdge[], Vector2[][], int)"/>
+    /// Runs <see cref="GraphLayout.Refine(Vector2[], Vector2[], GraphLayoutEdge[], Vector2[][], int, CancellationToken)"/>
     /// on an island in place, starting from the current routes of its wires.
     /// </summary>
     public static void Refine(
         List<GraphNode> component,
         List<GraphWire> componentWires,
         GraphGeometry geometry,
-        int budgetMs)
+        int budgetMs,
+        CancellationToken cancellationToken)
     {
         var (sizes, edges) = Describe(component, componentWires, geometry);
         var positions = new Vector2[component.Count];
@@ -51,7 +52,7 @@ internal static class GraphModelLayout
             }
         }
 
-        GraphLayout.Refine(positions, sizes, edges, routes, budgetMs);
+        GraphLayout.Refine(positions, sizes, edges, routes, budgetMs, cancellationToken);
         Apply(component, componentWires, geometry, positions, routes);
     }
 

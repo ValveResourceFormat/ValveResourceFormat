@@ -104,7 +104,8 @@ internal static class GraphLayout
     /// <param name="edges">The wires between them. A wire from a node to itself is ignored.</param>
     /// <param name="routes">Current route of each wire, indexed like <paramref name="edges"/>; updated in place.</param>
     /// <param name="budgetMs">Milliseconds each pass may spend, or zero for unlimited.</param>
-    public static void Refine(Vector2[] positions, Vector2[] sizes, GraphLayoutEdge[] edges, Vector2[]?[] routes, int budgetMs)
+    /// <param name="cancellationToken">Ends the passes early. The positions reached so far are valid.</param>
+    public static void Refine(Vector2[] positions, Vector2[] sizes, GraphLayoutEdge[] edges, Vector2[]?[] routes, int budgetMs, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(positions);
         ArgumentNullException.ThrowIfNull(sizes);
@@ -117,7 +118,7 @@ internal static class GraphLayout
         }
 
         var placed = positions[..];
-        var deadline = LayoutDeadline.After(budgetMs);
+        var deadline = LayoutDeadline.After(budgetMs, cancellationToken);
 
         Refine(positions, sizes, edges, routes, deadline, deadline, deadline, static () => null, () =>
         {

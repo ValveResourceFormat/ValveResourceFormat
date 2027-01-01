@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace ValveResourceFormat.Graphs;
 
 /// <summary>Measured size and layout freshness of one node.</summary>
@@ -107,6 +109,21 @@ internal sealed class GraphGeometry
     /// <summary>The route of a wire, or null when it has none.</summary>
     /// <param name="wire">The wire to look up.</param>
     public WireRoute? TryRouteOf(GraphWire wire) => routes.GetValueOrDefault(wire);
+
+    /// <summary>Gives a wire the points of another route, or a plain curve when that has none.</summary>
+    /// <param name="wire">The wire to change.</param>
+    /// <param name="source">The route to copy, or null.</param>
+    public void CopyRoute(GraphWire wire, WireRoute? source)
+    {
+        if (source is { IsRouted: true })
+        {
+            RouteOf(wire).SetRoute(CollectionsMarshal.AsSpan(source.Waypoints));
+        }
+        else
+        {
+            TryRouteOf(wire)?.ClearRoute();
+        }
+    }
 
     /// <summary>Drops the route of a wire that no longer exists.</summary>
     /// <param name="wire">The wire that was removed.</param>

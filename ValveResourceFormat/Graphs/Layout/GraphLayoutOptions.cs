@@ -3,8 +3,8 @@ using System.Threading;
 namespace ValveResourceFormat.Graphs;
 
 /// <summary>
-/// Wall-clock cutoff shared by the refining passes of one island's layout. A default instance
-/// never expires. The unlimited full-quality command uses it. A cancelled layout expires at once.
+/// Wall-clock cutoff shared by the refining passes of one island's layout. Without a time it
+/// expires only when the layout is cancelled.
 /// </summary>
 readonly struct LayoutDeadline
 {
@@ -19,7 +19,7 @@ readonly struct LayoutDeadline
     }
 
     /// <summary>A deadline <paramref name="milliseconds"/> from now, or an unlimited one when that is not positive.</summary>
-    public static LayoutDeadline After(int milliseconds, CancellationToken cancellationToken = default)
+    public static LayoutDeadline After(int milliseconds, CancellationToken cancellationToken)
     {
         var expiresAt = milliseconds > 0
             ? System.Diagnostics.Stopwatch.GetTimestamp() + (milliseconds * System.Diagnostics.Stopwatch.Frequency / 1000)

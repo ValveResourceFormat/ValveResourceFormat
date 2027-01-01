@@ -31,7 +31,7 @@ internal sealed class GraphDocument
     public List<GraphLegendEntry> Legend { get; } = [];
 
     /// <summary>Which layout improvements the placement engine applies.</summary>
-    public GraphLayoutOptions LayoutOptions { get; } = new();
+    public GraphLayoutOptions LayoutOptions { get; private init; } = new();
 
     /// <summary>Live search filter; nodes that do not match are meant to be drawn dimmed.</summary>
     public string? SearchHighlight
@@ -87,10 +87,15 @@ internal sealed class GraphDocument
         }
 
         var wire = new GraphWire(from, to) { Dashed = dashed, Label = label };
-        from.Wires.Add(wire);
-        to.Wires.Add(wire);
-        wires.Add(wire);
+        AddWire(wire);
         return wire;
+    }
+
+    private void AddWire(GraphWire wire)
+    {
+        wire.From.Wires.Add(wire);
+        wire.To.Wires.Add(wire);
+        wires.Add(wire);
     }
 
     /// <summary>
@@ -745,7 +750,8 @@ internal sealed class GraphDocument
     /// packed. A graph the budgeted pass gave up on gets the full treatment when the user
     /// explicitly asks for it. Wires whose ends moved are routed again.
     /// </summary>
-    public void ReduceVisualComplexity()
+    /// <param name="cancellationToken">Ends the passes early. The places reached so far are valid.</param>
+    public void ReduceVisualComplexity(CancellationToken cancellationToken = default)
     {
         EnsureGeometry();
 
@@ -756,8 +762,83 @@ internal sealed class GraphDocument
         {
             if (components[i].Count > 1)
             {
-                GraphModelLayout.Refine(components[i], componentWires[i], Geometry, budgetMs: 0);
+                GraphModelLayout.Refine(components[i], componentWires[i], Geometry, budgetMs: 0, cancellationToken);
             }
+        }
+    }
+
+    /// <summary>
+    /// Copies the nodes with their sizes and sockets, and the wires with their routes, so another
+    /// thread can lay out the copy while this graph stays in use.
+    /// </summary>
+    public GraphDocument CopyForLayout()
+    {
+        EnsureGeometry();
+
+        var copy = new GraphDocument { LayoutOptions = LayoutOptions };
+        var sockets = new Dictionary<GraphSocket, GraphSocket>();
+
+        foreach (var node in nodes)
+        {
+            var nodeCopy = new GraphNode { Sequence = node.Sequence, Position = node.Position, Hidden = node.Hidden };
+            copy.nodes.Add(nodeCopy);
+
+            foreach (var socket in node.Inputs)
+            {
+                CopySocket(socket, nodeCopy.AddInput(socket.Name, socket.Hue, socket.AllowMultiple));
+            }
+
+            foreach (var socket in node.Outputs)
+            {
+                CopySocket(socket, nodeCopy.AddOutput(socket.Name, socket.Hue));
+            }
+
+            // Mark the copy as measured
+            var geometry = copy.Geometry.NodeOf(nodeCopy);
+            geometry.Size = Geometry.SizeOf(node);
+            geometry.ComputedVersion = nodeCopy.ContentVersion;
+        }
+
+        foreach (var wire in wires)
+        {
+            var wireCopy = new GraphWire(sockets[wire.From], sockets[wire.To]) { Dashed = wire.Dashed };
+            copy.AddWire(wireCopy);
+            copy.Geometry.CopyRoute(wireCopy, Geometry.TryRouteOf(wire));
+        }
+
+        return copy;
+
+        void CopySocket(GraphSocket socket, GraphSocket socketCopy)
+        {
+            sockets[socket] = socketCopy;
+            copy.Geometry.SetPivotOffset(socketCopy, Geometry.PivotOffsetOf(socket));
+        }
+    }
+
+    /// <summary>
+    /// Takes over the places of all nodes and the routes of all wires from a copy. The z-order of
+    /// the nodes may have changed since <see cref="CopyForLayout"/>, but not the nodes and wires.
+    /// </summary>
+    /// <param name="copy">The copy after its layout.</param>
+    public void TakeLayout(GraphDocument copy)
+    {
+        ArgumentNullException.ThrowIfNull(copy);
+
+        var places = new Vector2[nextNodeSequence];
+
+        foreach (var node in copy.nodes)
+        {
+            places[node.Sequence] = node.Position;
+        }
+
+        foreach (var node in nodes)
+        {
+            node.Position = places[node.Sequence];
+        }
+
+        for (var i = 0; i < wires.Count; i++)
+        {
+            Geometry.CopyRoute(wires[i], copy.Geometry.TryRouteOf(copy.wires[i]));
         }
     }
 
