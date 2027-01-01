@@ -33,7 +33,7 @@ internal sealed class ViewerValues(ThreadQueue uiQueue, ThreadQueue viewerQueue)
     /// <summary>Value of <see cref="PublishedNumber"/> in the taken copies. UI thread only.</summary>
     private long TakenNumber;
 
-    /// <summary>Adds a value. Call before the viewer starts.</summary>
+    /// <summary>Adds a value. Call before the viewer starts, or on the viewer thread during the load.</summary>
     /// <inheritdoc cref="ViewerValue{T}" path="/param"/>
     public ViewerValue<T> Add<T>(Func<T> read, Action<T>? change = null, Action<bool>? hold = null)
     {

@@ -97,6 +97,7 @@ namespace Tests.Resources
         {
             var lod = new ModelLodInfo(TestFixtures.ModelLodData(TruckMasks, TruckSwitches));
             var noSwitches = new ModelLodInfo(TestFixtures.ModelLodData(TruckMasks, []));
+            var emptyMiddle = new ModelLodInfo(TestFixtures.ModelLodData([1, 4], [0f, 5f, 10f]));
 
             using (Assert.Multiple())
             {
@@ -107,6 +108,9 @@ namespace Tests.Resources
 
                 // No switch data: everything collapses to an open range from 0.
                 await Assert.That(noSwitches.GetMetricRange(0)).IsEqualTo((0f, null));
+
+                // A level without meshes belongs to the range before it.
+                await Assert.That(emptyMiddle.GetMetricRange(0)).IsEqualTo((0f, 10f));
 
             }
         }

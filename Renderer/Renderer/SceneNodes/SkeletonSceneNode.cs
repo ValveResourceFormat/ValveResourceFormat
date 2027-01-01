@@ -64,9 +64,9 @@ namespace ValveResourceFormat.Renderer.SceneNodes
 
             if (ShowAttachments)
             {
-                foreach (var attachmentName in SelectedAttachments)
+                foreach (var (attachmentName, attachment) in attachments)
                 {
-                    if (attachments.TryGetValue(attachmentName, out var attachment))
+                    if (SelectedAttachments.Contains(attachmentName))
                     {
                         DrawAttachment(attachment, vertices, context.Camera, context.TextRenderer);
                     }

@@ -37,7 +37,12 @@ internal sealed class CheckRowsControl : TreeControl.State<CheckItem>
             return null;
         }
 
+        var outerGroup = ui.GroupName;
         using var group = ui.Group(name, file, line);
+
+        // Automation names the group around, because the title is the name of the control
+        ui.GroupName = outerGroup ?? name;
+
         int? largestHeight = largestRowCount is { } count ? GetHeight(ui, count, ItemBox.Size, padding: 0) : null;
 
         var control = ui.Add<CheckRowsControl>(role, name, file, line, new LayoutStyle

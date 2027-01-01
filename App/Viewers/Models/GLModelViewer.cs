@@ -26,6 +26,15 @@ internal sealed class GLModelViewer : GLSingleNodeViewer
     /// <summary>Texts about <see cref="ModelNode"/>, set by the load.</summary>
     private ModelTexts? ModelTexts;
 
+    public ModelOverlays Overlays { get; }
+
+    public ModelParts Parts { get; }
+
+    public ModelConfigs Configs { get; }
+
+    /// <summary>Flex controllers of the model, set by the load.</summary>
+    public ModelFlexController[] FlexControllers { get; private set; } = [];
+
     public CollisionFilter Collision { get; }
 
     /// <summary>Selection of the model or its collision, or null for a file with only physics.</summary>
@@ -39,6 +48,10 @@ internal sealed class GLModelViewer : GLSingleNodeViewer
     {
         File = file;
         Model = file.DataBlock as Model;
+
+        Overlays = new ModelOverlays(Values);
+        Parts = new ModelParts(Values);
+        Configs = new ModelConfigs(Values);
 
         Tools.OpaqueCollision = true;
         Collision = new CollisionFilter(Values, Renderer, Tools);
@@ -76,7 +89,7 @@ internal sealed class GLModelViewer : GLSingleNodeViewer
         ModelTexts = new ModelTexts(model, node);
         Scene.Add(node, dynamic: true);
 
-        var hasSpawnConfig = new ModelConfigs(Scene, model, node).ApplySpawnConfig();
+        var hasSpawnConfig = Configs.Load(node);
 
         // The config draws body and clothes that belong together
         if (!hasSpawnConfig && ViewerStart?.Model is { } start)
@@ -89,10 +102,9 @@ internal sealed class GLModelViewer : GLSingleNodeViewer
             ShowOverlay(mesh);
         }
 
-        foreach (var particles in ParticleSceneNode.CreateModelParticles(Scene, model, node))
-        {
-            Scene.Add(particles, dynamic: true);
-        }
+        Overlays.Load(node);
+        Parts.Load(node);
+        FlexControllers = ModelFlexController.CreateAll(Values, node);
 
         Input.OrbitTargetProvider = () => node.BoundingBox.Center;
     }
