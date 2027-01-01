@@ -115,11 +115,10 @@ internal sealed class GraphInput(ViewerValues values, ThreadQueue viewerQueue, P
 
     protected override void EndDrag(in InputEvent input)
     {
-        Drag(input);
-
         if (input.Button != MouseButton.Right)
         {
-            // Copy the state, which the next press can replace before the viewer reads it
+            // The place of the last movement, because a release on the title bar has no position.
+            // Copied, because the next press can replace the state before the viewer reads it.
             var state = State;
             Values.Send(() => pointer.Release(state));
         }

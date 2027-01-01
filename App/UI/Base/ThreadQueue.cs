@@ -154,7 +154,7 @@ public sealed class ThreadQueue : SynchronizationContext
         }
 
         // Cancel() would run registered callbacks before returning
-        Closing.CancelAsync();
+        _ = Closing.CancelAsync();
         ClosedSource.TrySetResult();
         Wake();
     }

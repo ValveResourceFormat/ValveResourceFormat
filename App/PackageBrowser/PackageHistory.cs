@@ -6,7 +6,7 @@ namespace ValveResourceFormat.App.PackageBrowser;
 /// <summary>Folders and searches that a package has shown, for Back and Forward.</summary>
 internal sealed class PackageHistory
 {
-    /// <summary>Steps from the oldest to the newest, without two of the same place behind each other.</summary>
+    /// <summary>Steps from the oldest to the newest.</summary>
     private readonly List<PackageVisit> Visits = [];
 
     /// <summary>Index of the current step, or -1 before the first one.</summary>

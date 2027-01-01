@@ -4,20 +4,45 @@ using System.IO;
 using System.IO.Enumeration;
 using System.Linq;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using ValveResourceFormat.App.Files;
 using ValveResourceFormat.IO;
+using ValveResourceFormat.UI.Base;
 
 namespace ValveResourceFormat.App.Welcome;
 
 /// <summary>Search for the packages and workshop items of installed games.</summary>
 internal static class GameScan
 {
-    /// <summary>Searches the folders of several games at the same time. The first error ends the search.</summary>
-    /// <param name="installedGames">Installed apps, ordered by app id.</param>
-    /// <param name="found">Receiver of each game with packages, as soon as the folder is done.</param>
+    private static readonly ReusedThreads Threads = new(nameof(GameScan), ThreadPriority.Normal, largestIdleCount: 0);
+
+    /// <summary>Starts the search in the background, which begins once <see cref="InstalledSteamGames"/> are found. Any thread.</summary>
     /// <param name="token">Token that stops the search.</param>
-    public static void Run(IEnumerable<GameFolderLocator.SteamLibraryGameInfo> installedGames, IProgress<ExplorerGame> found, CancellationToken token)
+    /// <returns>Each game with packages, as soon as the folder is done. Waiting for the next one throws the error that has ended the search.</returns>
+    public static ChannelReader<ExplorerGame> Start(CancellationToken token = default)
+    {
+        var found = Channel.CreateUnbounded<ExplorerGame>();
+        Threads.Run(() => Run(found.Writer, token));
+        return found.Reader;
+    }
+
+    private static void Run(ChannelWriter<ExplorerGame> found, CancellationToken token)
+    {
+        try
+        {
+            var installedGames = InstalledSteamGames.FindAsync().GetAwaiter().GetResult();
+            ScanGames(installedGames, found, token);
+            found.Complete();
+        }
+        catch (Exception e)
+        {
+            found.Complete(e);
+        }
+    }
+
+    /// <summary>Searches the folders of several games at the same time. The first error ends the search.</summary>
+    private static void ScanGames(List<GameFolderLocator.SteamLibraryGameInfo> installedGames, ChannelWriter<ExplorerGame> found, CancellationToken token)
     {
         var games = installedGames
             // Ignore Apex Legends, Titanfall, Titanfall 2 because Respawn has customized VPK format and VRF can't open it
@@ -37,7 +62,7 @@ internal static class GameScan
         {
             if (ScanGame(game, token) is { } result)
             {
-                found.Report(result);
+                found.TryWrite(result);
             }
         });
     }

@@ -77,6 +77,9 @@ public abstract class ListRows
     /// <summary>Gets the icon before the text of the first cell, or null for none.</summary>
     internal virtual Icon? GetIcon(int row) => null;
 
+    /// <summary>Gets the image that a grid shows in place of the icon, in the same size in pixels. Null for none.</summary>
+    internal virtual Image? GetImage(int row) => null;
+
     /// <summary>Gets the tooltip of a row, which replaces the one for a cut text. Null for none.</summary>
     internal virtual string? GetTooltip(int row) => null;
 

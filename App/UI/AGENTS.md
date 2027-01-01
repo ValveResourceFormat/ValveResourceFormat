@@ -10,7 +10,7 @@ Changes to the framework and the shared controls in this folder. `App/AGENTS.md`
     - `Layers/`: dialogs, menus and tooltips above the content. `Motion/`: transitions and blinking. `Automation/`: what a control tells tools and screen readers.
 - `Text/`: `Fonts/`, and `Glyphs/` with their pictures. `Shaping/`: from a text to glyphs and lines. `Documents/`: long texts, what selects, searches and edits a text, and `DocumentRows`, which knows the rows that folding leaves.
 - `Syntax/`: tokens of code. `Languages/`: `SyntaxLanguage` and a class derived from it for each language. `Folds/`: the blocks of a text that can fold.
-- `Drawing/`: `Theme`, `Painter`, `DrawList`, and `Icons/`.
+- `Drawing/`: `Theme`, `Painter`, `DrawList`, `Image` for pictures that are no icons, and `Icons/`.
 - `Controls/`: a folder for each kind of control.
     - `Parts/`: what several controls contain, such as an icon. `Containers/`: groups, panels and other controls around controls. `Window/`: title bar, bottom panel, list of tasks and the frame of a dialog. `Menus/`: also dropdowns.
 

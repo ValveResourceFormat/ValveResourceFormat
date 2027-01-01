@@ -51,7 +51,7 @@ internal sealed class ModelView(Tab tab, GLModelViewer viewer) : SingleNodeView<
                     {
                         using (ui.Item(graph))
                         {
-                            GraphRows.Build(ui, graph.Parameters);
+                            GraphParameterRows.Build(ui, graph.Parameters);
                         }
 
                         BuildPlayback(ui, graphs, playback);

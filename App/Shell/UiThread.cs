@@ -228,7 +228,7 @@ internal sealed class UiThread
 
             var isPresented = Renderer?.Present(window.PlatformWindow, window.Content.DrawList) ?? true;
 
-            if (isPresented && window == App.Windows[0] && !App.FirstFrame.IsCompleted && !window.Content.LacksIcons)
+            if (isPresented && window == App.Windows[0] && !App.FirstFrame.IsCompleted)
             {
                 App.OnFirstFrame();
             }

@@ -13,10 +13,10 @@ internal sealed class MaterialView : SingleNodeView<GLMaterialViewer>
 {
     private static readonly KeyHint[] Hints =
     [
-        new("Drag", "Orbit", AppIcons.Icons["Keys.MouseLeft"]),
+        new("Drag", "Orbit", AppIcons.Icons["Keys.MouseLeftDrag"]),
         new("Right drag", "Pan", AppIcons.Icons["Keys.MouseRight"]),
         new("Scroll", "Zoom", AppIcons.Icons["Keys.MouseScroll"]),
-        new("Ctrl+Drag", "Adjust sun", AppIcons.Icons["Keys.Ctrl"], AppIcons.Icons["Keys.MouseLeft"]),
+        new("Ctrl+Drag", "Adjust sun", AppIcons.Icons["Keys.Ctrl"], AppIcons.Icons["Keys.MouseLeftDrag"]),
         new("F11", "Fullscreen", AppIcons.Icons["Keys.F11"]),
         new("Ctrl+C", "Screenshot", AppIcons.Icons["Keys.Ctrl"], AppIcons.Icons["Keys.C"]),
     ];

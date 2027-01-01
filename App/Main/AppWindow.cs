@@ -365,5 +365,5 @@ internal sealed class AppWindow
     }
 
     /// <summary>Builds the content for the current size and scale of the window.</summary>
-    public void Build(TimeSpan time) => Content.Build(PlatformWindow.Size, PlatformWindow.Scale, time);
+    public void Build(TimeSpan time) => Content.Build(PlatformWindow.Size, PlatformWindow.Scale, time, isUrgent: !App.FirstFrame.IsCompleted);
 }

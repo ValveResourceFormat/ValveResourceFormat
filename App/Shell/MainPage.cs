@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Linq;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using ValveResourceFormat.App.Configuration;
 using ValveResourceFormat.App.Export;
@@ -230,30 +231,35 @@ internal sealed class MainPage(Application app, AppWindow window)
         }
     }
 
+    /// <summary>Whether a start with these files searches for the installed games, unless the gallery is open.</summary>
+    /// <param name="files">Files of the command line.</param>
+    public static bool ListsGamesAtStart(IReadOnlyList<string> files)
+        => Settings.IsFirstStart || (files.Count == 0 && Settings.OpensExplorerOnStart.Value);
+
     /// <summary>
     /// Opens the welcome page at the first start, and the files after it. Later starts without files open the explorer when the setting is on.
     /// </summary>
     /// <param name="files">Files of the command line.</param>
-    public void OpenFirstTabs(IReadOnlyList<string> files)
+    /// <param name="gameScan">Running <see cref="GameScan"/>, or null when the explorer starts one.</param>
+    public void OpenFirstTabs(IReadOnlyList<string> files, ChannelReader<ExplorerGame>? gameScan = null)
     {
         // The gallery can be open already, beside the console
         var isEmpty = app.ActiveTab.IsPinned;
-        var showsWelcome = isEmpty && Settings.IsFirstStart;
-        var showsExplorer = isEmpty && !Settings.IsFirstStart && files.Count == 0 && Settings.OpensExplorerOnStart.Value;
+        var listsGames = isEmpty && ListsGamesAtStart(files);
 
-        if (showsWelcome || showsExplorer)
+        if (listsGames)
         {
-            Explorer.StartScan();
+            Explorer.StartScan(gameScan);
         }
 
         // An agent opens the pages when needed, and finds the games there
-        if (!Automation.IsEnabled)
+        if (listsGames && !Automation.IsEnabled)
         {
-            if (showsWelcome)
+            if (Settings.IsFirstStart)
             {
                 OpenWelcomePage();
             }
-            else if (showsExplorer)
+            else
             {
                 OpenExplorer(app.ActiveTabs);
             }

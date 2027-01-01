@@ -4,7 +4,7 @@ using ValveResourceFormat.UI.Core;
 namespace ValveResourceFormat.App.Viewers;
 
 /// <summary>Rows of the sidebar for the parameters of an animation graph.</summary>
-internal static class GraphRows
+internal static class GraphParameterRows
 {
     /// <summary>Longest text of the buttons at the end of a row, which all have the same width.</summary>
     private const string WidestButton = "Signal";

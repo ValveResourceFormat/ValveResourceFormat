@@ -63,6 +63,10 @@ namespace Tests.Viewer
             panZoom.Scale(2f);
             panZoom.Resize(1.5f * ViewSize, centers: false);
             await AssertShown(panZoom, 1f, 0, 0);
+
+            // In a window, the new size can arrive one frame after the scale
+            panZoom.Resize(3f * ViewSize, centers: false);
+            await AssertShown(panZoom, 1f, -150, -150);
         }
 
         [Test]

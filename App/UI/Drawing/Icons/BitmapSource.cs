@@ -9,12 +9,17 @@ internal sealed class BitmapSource : GlyphSource
 {
     private readonly SKImage Image;
 
+    /// <summary>Radius of the corners as a part of the side, 0 for square ones.</summary>
+    private readonly float CornerRadius;
+
     /// <param name="file">File of the picture, which is decoded at once.</param>
+    /// <param name="cornerRadius">Radius of the corners as a part of the side, 0 for square ones.</param>
     /// <exception cref="InvalidDataException">The file is damaged or no picture.</exception>
-    public BitmapSource(Stream file)
+    public BitmapSource(Stream file, float cornerRadius)
     {
         using var bitmap = SKBitmap.Decode(file) ?? throw new InvalidDataException("Failed to decode the picture");
         Image = SKImage.FromBitmap(bitmap);
+        CornerRadius = cornerRadius;
     }
 
     /// <param name="picture">Decoded picture, which is copied.</param>
@@ -33,6 +38,11 @@ internal sealed class BitmapSource : GlyphSource
             ? new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear)
             : new SKSamplingOptions(SKCubicResampler.Mitchell);
 
-        return GlyphRasterizer.Draw(place, offset: 0, SKColorType.Rgba8888, canvas => canvas.DrawImage(Image, place, sampling));
+        return GlyphRasterizer.Draw(place, offset: 0, SKColorType.Rgba8888, canvas =>
+        {
+            using var outline = new SKRoundRect(place, CornerRadius * key.Size);
+            canvas.ClipRoundRect(outline, antialias: true);
+            canvas.DrawImage(Image, place, sampling);
+        });
     }
 }

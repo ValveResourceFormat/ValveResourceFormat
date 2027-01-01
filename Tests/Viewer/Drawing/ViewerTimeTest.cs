@@ -185,7 +185,7 @@ namespace Tests.Viewer
 
 #if DEBUG
         /// <summary>Draws frames of a hidden view for a tool, and waits for the end.</summary>
-        private Task DrawFrames(FrameViewer viewer, int count, Action? beforeFrame = null)
+        private Task<bool> DrawFrames(FrameViewer viewer, int count, Action? beforeFrame = null)
         {
             var drawn = viewer.Queue.Run(() => viewer.DrawFrames(count, new Size(8, 8), CancellationToken.None, isFast: true, beforeFrame)).Unwrap();
             TestApp.RunUntilEnded(drawn);

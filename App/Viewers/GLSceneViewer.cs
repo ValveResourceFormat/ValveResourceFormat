@@ -272,7 +272,7 @@ internal abstract partial class GLSceneViewer : GLBaseControl
         };
 
         // TODO: load soundevents once per game not per sub context
-        SoundPlayer.LoadAsync();
+        _ = SoundPlayer.LoadAsync();
     }
 
     protected override void UpdateSound()

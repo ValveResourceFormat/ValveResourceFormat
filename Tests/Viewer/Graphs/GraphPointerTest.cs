@@ -159,6 +159,22 @@ namespace Tests.Viewer
             await Assert.That(graph.Second.Position).IsEqualTo(new Vector2(500, 100));
         }
 
+        [Test]
+        public async Task EndNodeDragKeepsTheViewDrag()
+        {
+            using var graph = new TestGraph();
+            var place = graph.Alone.Position;
+
+            graph.Press(TestGraph.GetCorner(graph.Alone));
+            graph.Pointer.EndNodeDrag();
+            graph.DragTo(new Point(400, 400));
+            await Assert.That(graph.Alone.Position).IsEqualTo(place);
+
+            graph.Press(new Point(10, 10));
+            graph.Pointer.EndNodeDrag();
+            await Assert.That(graph.DragTo(new Point(5, 5))).IsTrue();
+        }
+
         /// <summary>The node has a wire to both sides, one with a label, and one to itself.</summary>
         [Test]
         public void DragAllocatesNothing()
@@ -267,7 +283,11 @@ namespace Tests.Viewer
             input.MoveTo(corner);
             input.Press();
             input.MoveTo(corner + new Size(50, 20));
+
+            // A release on the title bar has no position
+            testApp.Window.IsFrame = static _ => true;
             input.Release();
+            testApp.Window.IsFrame = null;
             Run();
             await Assert.That(graph.Alone.Position).IsEqualTo(new Vector2(350, 320));
 

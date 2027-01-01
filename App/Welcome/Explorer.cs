@@ -1,6 +1,7 @@
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using ValveResourceFormat.App.Configuration;
 using ValveResourceFormat.App.Files;
@@ -84,8 +85,9 @@ internal sealed class Explorer : TreeRows<ExplorerItem>
         Open(RecentFiles);
     }
 
-    /// <summary>Starts to search the folders of all installed games, unless that has happened already.</summary>
-    public void StartScan()
+    /// <summary>Starts to list the packages of all installed games, unless that has happened already.</summary>
+    /// <param name="runningScan">Running <see cref="GameScan"/>, or null to start one.</param>
+    public void StartScan(ChannelReader<ExplorerGame>? runningScan = null)
     {
         if (Scanning != null)
         {
@@ -94,21 +96,28 @@ internal sealed class Explorer : TreeRows<ExplorerItem>
 
         ShowsScanItem = true;
         UpdateRows();
-        Scanning = App.Jobs.Start("Scan game folders", ScanAsync);
+        Scanning = App.Jobs.Start("Scan game folders", job => ScanAsync(job, runningScan));
     }
 
-    private async Task ScanAsync(Job job)
+    private async Task ScanAsync(Job job, ChannelReader<ExplorerGame>? runningScan)
     {
-        var found = new Progress<ExplorerGame>(AddGame);
+        var found = runningScan ?? GameScan.Start(job.Token);
 
         try
         {
-            var installedGames = await job.Wait(InstalledSteamGames.FindAsync());
+            await job.Wait(InstalledSteamGames.FindAsync());
 
             // Add the names and icons of the games to the listed files
             UpdateFiles();
 
-            await job.RunLong(() => GameScan.Run(installedGames, found, job.Token));
+            while (await job.Wait(found.WaitToReadAsync(job.Token).AsTask()))
+            {
+                while (found.TryRead(out var game))
+                {
+                    AddGame(game);
+                }
+            }
+
             ShowsScanItem = false;
         }
         catch (Exception e) when (!job.IsCancelled)

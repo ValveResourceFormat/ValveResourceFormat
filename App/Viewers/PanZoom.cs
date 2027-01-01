@@ -29,7 +29,18 @@ internal sealed class PanZoom(Func<bool> canGlide)
     public float Zoom { get; private set; } = 1f;
 
     /// <summary>Upper left corner of the view at the end of the glide, in pixels of the zoomed content.</summary>
-    private Vector2 Position;
+    private Vector2 Position
+    {
+        get;
+        set
+        {
+            field = value;
+            UnlimitedPosition = value;
+        }
+    }
+
+    /// <summary><see cref="Position"/> before the limits of the last <see cref="Resize"/>. A new scale can reach the view one frame before the new size.</summary>
+    private Vector2 UnlimitedPosition;
 
     /// <summary>Value of <see cref="Shown"/> before the last step.</summary>
     private (float Zoom, Vector2 Position) Start;
@@ -117,14 +128,14 @@ internal sealed class PanZoom(Func<bool> canGlide)
 
         ContentSize *= factor;
         ContentStart *= factor;
-        Position *= factor;
+        Position = UnlimitedPosition * factor;
         IsScaled = true;
         EndGlide();
     }
 
     /// <summary>Changes the size of the view at once. The zoom stays, and so does the upper left corner, unless a limit moves it.</summary>
     /// <param name="viewSize">New size in pixels.</param>
-    /// <param name="centers">Whether content that fits and isn't moved goes to the middle.</param>
+    /// <param name="centers">Whether content that fits and isn't moved goes to the middle. Otherwise content that a limit has moved goes back once there is room.</param>
     public void Resize(Vector2 viewSize, bool centers = true)
     {
         if (viewSize == ViewSize && !IsScaled)
@@ -135,7 +146,17 @@ internal sealed class PanZoom(Func<bool> canGlide)
         ViewSize = viewSize;
         IsScaled = false;
         EndGlide();
-        LimitPosition(centers);
+
+        if (centers)
+        {
+            LimitPosition();
+            return;
+        }
+
+        var unlimited = UnlimitedPosition;
+        Position = unlimited;
+        PushInside();
+        UnlimitedPosition = unlimited;
     }
 
     /// <summary>Shows all of the content in the middle at once, at a zoom of 1 if that fits. Tiny content gets the smallest zoom.</summary>
@@ -277,16 +298,21 @@ internal sealed class PanZoom(Func<bool> canGlide)
         IsMoved = Fits;
     }
 
-    /// <summary>Keeps large content over the whole view and small content inside.</summary>
-    /// <param name="centers">Whether small content that isn't moved goes to the middle.</param>
-    private void LimitPosition(bool centers = true)
+    /// <summary>Puts small content that isn't moved into the middle, and any other inside of the limits.</summary>
+    private void LimitPosition()
     {
-        if (centers && Fits && !IsMoved)
+        if (Fits && !IsMoved)
         {
             Position = (NearLimit + FarLimit) / 2f;
             return;
         }
 
+        PushInside();
+    }
+
+    /// <summary>Keeps large content over the whole view and small content inside.</summary>
+    private void PushInside()
+    {
         Position = Vector2.Clamp(Position, Vector2.Min(NearLimit, FarLimit), Vector2.Max(NearLimit, FarLimit));
         IsMoved &= Fits;
     }

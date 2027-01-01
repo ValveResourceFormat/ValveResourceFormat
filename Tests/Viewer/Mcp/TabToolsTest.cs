@@ -24,8 +24,8 @@ namespace Tests.Viewer
 
         private readonly TestMcpApp TestApp;
 
-        /// <summary>Task that every load waits for, also after a cancel.</summary>
-        private Task Held = Task.CompletedTask;
+        /// <summary>Gate that every load goes through, also after a cancel. Closed while a test holds it.</summary>
+        private readonly SemaphoreSlim LoadGate = new(1);
 
         public TabToolsTest()
         {
@@ -40,12 +40,14 @@ namespace Tests.Viewer
         public void Dispose()
         {
             TestApp.Dispose();
+            LoadGate.Dispose();
             Directory.Delete(Folder, recursive: true);
         }
 
         private async Task<IViewer> LoadAsync(VrfGuiContext context, CancellationToken cancellationToken)
         {
-            await Held;
+            await LoadGate.WaitAsync(CancellationToken.None);
+            LoadGate.Release();
             return await ViewerFactory.CreateAndLoadAsync(context, cancellationToken);
         }
 
@@ -76,8 +78,7 @@ namespace Tests.Viewer
         [Test]
         public async Task CallThatWaitsForALoadEndsWithTheTabOrACancel()
         {
-            var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            Held = held.Task;
+            await LoadGate.WaitAsync();
 
             var closed = Open(PackagePath);
             await WaitForTab();
@@ -95,7 +96,7 @@ namespace Tests.Viewer
 
             // Only the call has ended, and the load goes on
             var listing = TestApp.Call("list_package", []);
-            held.SetResult();
+            LoadGate.Release();
             await Assert.That(await listing.WaitAsync(Timeout)).Contains("maps/inner.vpk");
             await Assert.That(await TestApp.App.UiQueue.Run(() => TestApp.App.Pane.AllTabs.Last())).IsSameReferenceAs(tab);
         }

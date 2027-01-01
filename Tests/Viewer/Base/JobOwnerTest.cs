@@ -86,7 +86,7 @@ namespace Tests.Viewer
 
             var job = await UiThread.Queue.Run(() =>
             {
-                Owner.CloseAsync();
+                _ = Owner.CloseAsync();
                 return Owner.Start(nameof(ClosedOwnerStartsNothing), async _ => hasRun = true);
             });
             await job.Ended.WaitAsync(Timeout);

@@ -1,5 +1,7 @@
 #if DEBUG
+using System.Drawing;
 using System.Linq;
+using SkiaSharp;
 using ValveResourceFormat.App.Files;
 using ValveResourceFormat.App.Main;
 using ValveResourceFormat.UI.Base;
@@ -26,6 +28,54 @@ internal sealed class GalleryGrids : GalleryPage
         protected override Icon GetItemIcon(string item) => AppIcons.Icons["File"];
     }
 
+    /// <summary>Discs with a soft edge, which are images in place of icons.</summary>
+    private sealed class DiscRows : TableRows<Color>
+    {
+        private static readonly TableColumn<Color>[] Columns = [new("Color", static (item, ref text) => text.AppendLiteral(item.Name))];
+
+        private readonly Dictionary<Color, Image> Images = [];
+
+        /// <summary>Width and height of the images in pixels.</summary>
+        private int Size;
+
+        /// <param name="jobs">Owner of the background work of the tab.</param>
+        /// <param name="colors">Color in the middle of each disc.</param>
+        /// <param name="selected">Colors whose items are selected.</param>
+        public DiscRows(JobOwner jobs, Color[] colors, Color[] selected) : base(jobs, Columns)
+        {
+            Set(colors, isAtOnce: true);
+            Select(selected);
+        }
+
+        /// <summary>Draws the images again in another size.</summary>
+        /// <param name="size">Width and height of the icons in pixels.</param>
+        public void SetSize(int size)
+        {
+            if (size == Size)
+            {
+                return;
+            }
+
+            Size = size;
+
+            foreach (var color in Items)
+            {
+                Images[color] = DrawDisc(color, size);
+            }
+        }
+
+        private static Image DrawDisc(Color color, int size)
+        {
+            var center = new SKPoint(size / 2f, size / 2f);
+            var opaque = new SKColor(color.R, color.G, color.B);
+            using var shader = SKShader.CreateRadialGradient(center, size / 2f, [opaque, opaque, opaque.WithAlpha(0)], [0, 0.5f, 1], SKShaderTileMode.Clamp);
+            using var paint = new SKPaint { Shader = shader };
+            return new Image(new Size(size, size), canvas => canvas.DrawPaint(paint));
+        }
+
+        protected override Image? GetItemImage(Color item) => Images[item];
+    }
+
     private static readonly string[] Names =
     [
         "a",
@@ -47,6 +97,7 @@ internal sealed class GalleryGrids : GalleryPage
     private readonly NameRows DisabledRows;
     private readonly NameRows NarrowRows;
     private readonly NameRows NoRows;
+    private readonly DiscRows Discs;
 
     private float IconSize = 64;
 
@@ -57,12 +108,15 @@ internal sealed class GalleryGrids : GalleryPage
         DisabledRows = new NameRows(tab.Jobs, Names);
         NarrowRows = new NameRows(tab.Jobs, Names);
         NoRows = new NameRows(tab.Jobs, []);
+        Discs = new DiscRows(tab.Jobs, [Color.White, Color.Gray, Color.Black, Color.Red, Color.Yellow, Color.Cyan], selected: [Color.White, Color.Black, Color.Yellow]);
     }
 
     protected override void Build(Ui ui)
     {
         ui.NextMaxWidth(SliderWidth);
         ui.Slider("Icon size", ref IconSize, 32, 128, step: 32, hasTicks: true);
+
+        Discs.SetSize(ui.ToPixels((int)IconSize));
 
         BuildGrid(ui, "Few items", Rows);
         BuildGrid(ui, "Many items", ManyRows);
@@ -72,11 +126,12 @@ internal sealed class GalleryGrids : GalleryPage
             BuildGrid(ui, "Disabled items", DisabledRows);
         }
 
+        BuildGrid(ui, "Images with soft edges", Discs);
         BuildGrid(ui, "Grid for one item in a line", NarrowRows, GalleryState.Width);
         BuildGrid(ui, "Grid without items", NoRows);
     }
 
-    private void BuildGrid(Ui ui, string title, NameRows rows, int width = int.MaxValue)
+    private void BuildGrid<T>(Ui ui, string title, TableRows<T> rows, int width = int.MaxValue) where T : notnull
     {
         using (ui.Item(title))
         using (ui.Group(title))

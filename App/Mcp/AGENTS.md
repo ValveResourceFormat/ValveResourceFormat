@@ -41,8 +41,8 @@ Lets an agent drive the viewer over MCP: `Source2Viewer.exe --mcp[=port]`, debug
 
 ### Time
 
-- `Application.Clock` holds the time of all viewers for `pause`, and advances one of them for `step` and `record_video`. Each viewer passes the time of the clock to `OnPaint`. `OnUpdate` gets the real time, so the camera still moves.
-- Two pictures of the same moment have to be equal to the pixel. So nothing that a tool can capture takes the time from another clock, or draws by chance while `Clock.IsHeld` is set.
+- `Application.Clock` holds the time of all scenes for `pause`, and advances one of them for `step` and `record_video`. Each viewer passes the time of the clock to `OnPaint`. `OnUpdate` gets the real time, so the camera still moves.
+- Two pictures of the same moment have to be equal to the pixel. So nothing that a tool can capture takes the time from another clock, or draws by chance while `Clock.IsHeld` is set. Only sprite sheets and the list of graph events keep the real time, so turn "Autoplay" of a sheet off before you compare pictures.
 - Move the camera for a tool without a glide, with `SaveCameraForTransition(0)`, because a glide stands still while the time is held.
 
 ### Eval

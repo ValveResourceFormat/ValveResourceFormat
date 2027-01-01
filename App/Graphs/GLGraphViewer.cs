@@ -242,17 +242,18 @@ internal abstract class GLGraphViewer : GLFlatViewer
     /// <summary>Copies the graph for a layout on another thread, after all changes that were sent before. Any thread.</summary>
     public Task<GraphDocument> CopyForLayoutAsync() => Queue.Run(Document.CopyForLayout);
 
-    /// <summary>Ends a drag, and takes over the positions and routes of a copy. Any thread.</summary>
+    /// <summary>Ends the drag of a node, and takes over the positions and routes of a copy. Any thread.</summary>
     /// <param name="copy">Result of <see cref="CopyForLayoutAsync"/>, which another thread has laid out.</param>
-    /// <param name="showsAll">Whether to glide to the visible nodes afterwards.</param>
+    /// <param name="showsAll">Whether to also end a drag of the view, and glide to the visible nodes.</param>
     public Task TakeLayoutAsync(GraphDocument copy, bool showsAll) => Queue.Run(() =>
     {
-        Pointer.End();
+        Pointer.EndNodeDrag();
         Document.TakeLayout(copy);
         Canvas.ClearWireShapes();
 
         if (showsAll)
         {
+            Pointer.End();
             ShowVisible();
         }
 

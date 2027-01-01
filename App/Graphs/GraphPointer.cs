@@ -125,6 +125,12 @@ internal sealed class GraphPointer(GraphDocument document, GraphCanvas canvas, P
     public void End()
     {
         DragsView = false;
+        EndNodeDrag();
+    }
+
+    /// <summary>Ends the drag of a node. A drag of the view goes on.</summary>
+    public void EndNodeDrag()
+    {
         DraggedNode = null;
         StartPlaces.Clear();
         StartRoutes.Clear();

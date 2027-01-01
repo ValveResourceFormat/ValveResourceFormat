@@ -4,7 +4,7 @@ using ValveResourceFormat.UI.Drawing;
 
 namespace ValveResourceFormat.UI.Controls;
 
-/// <summary>List of background tasks above the <see cref="BottomPanelControl"/>, with the same background.</summary>
+/// <summary>List of background tasks above the <see cref="BottomPanelControl"/>, on a blue background.</summary>
 public static class TaskStripControl
 {
     /// <summary>Height at which the strip begins to scroll, in pixels at 100% scale. Enough for three tasks that run.</summary>
@@ -20,7 +20,7 @@ public static class TaskStripControl
     {
         public override void Draw(Painter painter)
         {
-            painter.Box(Place, Theme.Current.App);
+            painter.Box(Place, Theme.Current.TaskBackground);
             base.Draw(painter);
         }
     }
@@ -42,7 +42,7 @@ public static class TaskStripControl
             }
         }
 
-        public override void Draw(Painter painter) => painter.Box(Place with { Height = painter.LineWidth }, Theme.Current.Border);
+        public override void Draw(Painter painter) => painter.Box(Place with { Height = painter.LineWidth }, Theme.Current.TaskLine);
     }
 
     /// <summary>Arranges tasks from top to bottom over the whole width. Scrolls when they are too high.</summary>

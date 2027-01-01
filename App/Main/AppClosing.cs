@@ -67,11 +67,11 @@ internal sealed class AppClosing(Application app)
     public void CloseAfterFrame(Tab tab)
     {
         tab.View?.Stop();
-        tab.Loads.CloseAsync();
+        _ = tab.Loads.CloseAsync();
 
         foreach (var preview in tab.View?.Previews ?? [])
         {
-            preview.Loads.CloseAsync();
+            _ = preview.Loads.CloseAsync();
         }
 
         ClosedTabs.Add(tab);

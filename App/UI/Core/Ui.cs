@@ -610,6 +610,9 @@ public sealed class Ui
         return false;
     }
 
+    /// <summary>Converts a size at 100% scale to pixels of the window, for an <see cref="Image"/>.</summary>
+    public int ToPixels(int size) => Scale.ToPixels(size);
+
     /// <summary>Requests a frame at the given time, even when nothing else happens until then.</summary>
     public void WakeAt(TimeSpan time)
     {

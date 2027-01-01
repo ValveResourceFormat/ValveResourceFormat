@@ -10,7 +10,8 @@ namespace ValveResourceFormat.App.PackageBrowser;
 /// <summary>Folders and files that are directly in a folder of a package, below a row that leads to the parent. Or the files that a search has found.</summary>
 /// <param name="jobs">Owner of the sorting.</param>
 /// <param name="isEditor">Whether the package is edited, and empty space has the context menu of the shown folder.</param>
-internal sealed class PackageFiles(JobOwner jobs, bool isEditor) : TableRows<PackageItem>(jobs, Columns, sortedBy: Columns[0])
+/// <param name="thumbnails">Images of the files for the grid.</param>
+internal sealed class PackageFiles(JobOwner jobs, bool isEditor, Thumbnails thumbnails) : TableRows<PackageItem>(jobs, Columns, sortedBy: Columns[0])
 {
     private static readonly TableColumn<PackageItem>[] Columns =
     [
@@ -120,6 +121,8 @@ internal sealed class PackageFiles(JobOwner jobs, bool isEditor) : TableRows<Pac
     }
 
     protected override Icon GetItemIcon(PackageItem item) => item.Icon;
+
+    protected override Image? GetItemImage(PackageItem item) => item.File == null ? null : thumbnails.Find(item.File);
 
     protected override bool HasMenu(PackageItem item) => true;
 

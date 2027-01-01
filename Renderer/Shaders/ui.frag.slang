@@ -6,6 +6,7 @@
 const uint TEXTURE_PICTURE = 1u;
 const uint TEXTURE_GLYPH = 2u;
 const uint TEXTURE_COLOR_GLYPH = 3u;
+const uint TEXTURE_IMAGE = 4u;
 
 // Added coverage at the edges of white text, which looks too thin when blended in sRGB
 const float LIGHT_TEXT_CONTRAST = 0.5;
@@ -81,6 +82,10 @@ void main()
     else if (nTexture == TEXTURE_COLOR_GLYPH)
     {
         color *= ReadAtlas(g_tColorGlyphs, fraction, texel);
+    }
+    else if (nTexture == TEXTURE_IMAGE)
+    {
+        color *= texelFetch(g_tPicture, texel, 0);
     }
 
     float distance = GetEdgeDistance(gl_FragCoord.xy);

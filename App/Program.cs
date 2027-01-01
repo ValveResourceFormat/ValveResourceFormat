@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Runtime.Versioning;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using SkiaSharp;
 using ValveResourceFormat.App.Configuration;
@@ -14,11 +15,13 @@ using ValveResourceFormat.App.FileTypes;
 using ValveResourceFormat.App.Main;
 using ValveResourceFormat.App.Platform;
 using ValveResourceFormat.App.Shell;
+using ValveResourceFormat.App.Welcome;
 using ValveResourceFormat.Graphs;
 using ValveResourceFormat.Renderer;
 using ValveResourceFormat.TextureDecoders;
 using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Drawing;
+using ValveResourceFormat.UI.Text;
 
 namespace ValveResourceFormat.App;
 
@@ -85,26 +88,32 @@ internal static class Program
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.InvariantCulture;
 
-        Settings.Load();
-        InstalledSteamGames.FindAsync();
-        AppIcons.StartParsing();
+#pragma warning disable RS0030 // No job can run before the UI thread, and the main thread takes both results
+        var loadingSettings = Task.Run(() => LoadSettings(args));
+        var creatingFonts = Task.Run(() => CreateFontsAndDecoder(platform));
+#pragma warning restore RS0030
 
+        // The driver takes the longest, and SDL needs the main thread
         platform.StartVideo();
-        Theme.Current = Application.GetTheme(platform);
 
         if (!platform.TryCreateSharedContext(out var error))
         {
             FailWithoutOpenGL(platform, error);
         }
 
+        var gameScan = loadingSettings.GetAwaiter().GetResult();
+        Theme.Current = Application.GetTheme(platform);
+
         var platformWindow = platform.CreateMainWindow(AppWindow.FormatTitle(null), MainPage.FirstWindowSize, MainPage.SmallestWindowHeight, Automation.IsEnabled, Settings.GetWindowPlacement());
+
+        var (fonts, textureDecoder) = creatingFonts.GetAwaiter().GetResult();
 
         var app = new Application(platform, ViewerFactory.CreateAndLoadAsync, Settings.SaveAsync, ConsoleView.CreateTab)
         {
-            TextureDecoder = new GLTextureDecoder(platform),
+            Fonts = fonts,
+            TextureDecoder = textureDecoder,
         };
-        HardwareAcceleratedTextureDecoder.Decoder = app.TextureDecoder;
-        GraphMetrics.SetTypeface(app.Fonts.RegularTypeface, SKFontManager.Default.MatchCharacter);
+        HardwareAcceleratedTextureDecoder.Decoder = textureDecoder;
 
         var window = new AppWindow(app, platformWindow);
         var mainPage = new MainPage(app, window);
@@ -138,7 +147,7 @@ internal static class Program
 #endif
         if (!onlyValidatesShaders)
         {
-            app.UiQueue.Post(() => mainPage.OpenFirstTabs(args));
+            app.UiQueue.Post(() => mainPage.OpenFirstTabs(args, gameScan));
         }
 
         app.UiQueue.Post(app.UpdateTabsWithGames);
@@ -175,6 +184,26 @@ internal static class Program
             // Exit before the platform is disposed, because a stuck viewer still uses a window and OpenGL context
             Environment.Exit(0);
         }
+    }
+
+    /// <summary>Loads the settings, then starts to parse the icons and to search for the games.</summary>
+    /// <param name="files">Files of the command line.</param>
+    /// <returns>Running search for the games, or null when the start needs none.</returns>
+    private static ChannelReader<ExplorerGame>? LoadSettings(string[] files)
+    {
+        Settings.Load();
+        _ = InstalledSteamGames.FindAsync();
+        AppIcons.StartParsing();
+
+        return MainPage.ListsGamesAtStart(files) ? GameScan.Start() : null;
+    }
+
+    private static (Fonts Fonts, GLTextureDecoder TextureDecoder) CreateFontsAndDecoder(SdlPlatform platform)
+    {
+        var fonts = new Fonts();
+        GraphMetrics.SetTypeface(fonts.RegularTypeface, SKFontManager.Default.MatchCharacter);
+
+        return (fonts, new GLTextureDecoder(platform));
     }
 
     /// <summary>Installs the app without a window or message, as winget does.</summary>

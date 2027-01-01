@@ -155,7 +155,7 @@ internal static class AppIcons
             }
 
             using var file = OpenShared(Path.Join(LibraryCache, appID.ToString(CultureInfo.InvariantCulture), fileName));
-            return new Icon(file);
+            return new Icon(file, cornerRadius: 0.2f);
         }
         catch (Exception)
         {

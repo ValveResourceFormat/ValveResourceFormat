@@ -58,7 +58,7 @@ internal sealed class Application
     /// <summary>Tasks that run, and those whose result the user has not closed yet, in the order of the start.</summary>
     public List<AppTask> Tasks { get; } = [];
 
-    public Fonts Fonts { get; } = new();
+    public required Fonts Fonts { get; init; }
 
     /// <summary>All windows, with the main window first.</summary>
     public List<AppWindow> Windows { get; } = [];
@@ -94,7 +94,7 @@ internal sealed class Application
     /// <summary>Width of the tree in the next package that opens, in pixels at 100% scale.</summary>
     public float PackageTreeWidth { get; set; } = 320;
 
-    /// <summary>Task that ends when the first frame with all icons was presented. Never ends when the app closes earlier.</summary>
+    /// <summary>Task that ends when the first frame was presented. Never ends when the app closes earlier.</summary>
     public Task FirstFrame => FirstFrameDone.Task;
 
     /// <param name="platform">Platform of the app.</param>
@@ -431,7 +431,7 @@ internal sealed class Application
         return tab.Viewer.CreateView(tab);
     }
 
-    /// <summary>Shows the main window, which stays hidden until a frame with all icons was presented.</summary>
+    /// <summary>Shows the main window, which stays hidden until a frame was presented.</summary>
     public void OnFirstFrame()
     {
         Platform.ShowWindow(Windows[0].PlatformWindow);

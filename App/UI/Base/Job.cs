@@ -63,7 +63,7 @@ public sealed class Job
         if (!Ended.IsCompleted)
         {
             // Cancel() would run registered callbacks before returning
-            Stopping.CancelAsync();
+            _ = Stopping.CancelAsync();
         }
     }
 

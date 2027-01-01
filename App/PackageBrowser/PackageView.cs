@@ -39,6 +39,7 @@ internal sealed class PackageView : View
 
     private readonly PackageTree Tree;
     private readonly PackageFiles Files;
+    private readonly Thumbnails Thumbnails;
 
     /// <summary>Page around <see cref="Tree"/>, to know whether the tree has the focus.</summary>
     private readonly Page TreePage;
@@ -127,7 +128,8 @@ internal sealed class PackageView : View
         TreePage = new Page(jobs: tab.Jobs);
         FilesPage = new Page(jobs: tab.Jobs);
         Preview = new QuickPreview(tab);
-        Files = new PackageFiles(tab.Jobs, tab.IsEditor);
+        Thumbnails = new Thumbnails(tab);
+        Files = new PackageFiles(tab.Jobs, tab.IsEditor, Thumbnails);
         Menu = new PackageMenu(tab);
         SearchBar = new SearchBar(tab, Tree);
         TreeWidth = tab.App.PackageTreeWidth;
@@ -407,10 +409,13 @@ internal sealed class PackageView : View
 
         if (!ShowsGrid)
         {
+            Thumbnails.Stop();
             return ui.Table("Files", Files);
         }
 
-        var result = ui.Grid("Files", Files, IconSizes[IconSizeIndex], out var zoomSteps);
+        var iconSize = IconSizes[IconSizeIndex];
+        var result = ui.Grid("Files", Files, iconSize, out var zoomSteps);
+        Thumbnails.Update(Files, ui.ToPixels(iconSize));
 
         if (zoomSteps != 0)
         {
@@ -684,6 +689,7 @@ internal sealed class PackageView : View
         var replacedRows = replaced.ToDictionary(static file => new PackageItem(file.Key), static file => new PackageItem(file.Value));
         History.FollowChange(replacedRows, removed);
         Tree.ShowChange(replacedRows, opened);
+        Thumbnails.FollowChange(replaced, removed);
         Files.Refresh(replacedRows, removed);
         Summary?.FollowChange();
         SearchBar.FollowChange();

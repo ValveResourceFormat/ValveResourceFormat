@@ -150,6 +150,12 @@ public sealed class Theme
     /// <summary>Background that stands out more than <see cref="AppMiddle"/>.</summary>
     public required Color AppSoft { get; init; }
 
+    /// <summary>Blue background of the list of tasks, which has to be noticed.</summary>
+    internal Color TaskBackground => Mix(App, HoverAccent, 0.5f);
+
+    /// <summary>Line above each task, over <see cref="TaskBackground"/>.</summary>
+    internal Color TaskLine => Color.FromArgb(48, Contrast);
+
     /// <summary>Lines between parts of the window, and fill of a button.</summary>
     public required Color Border { get; init; }
 

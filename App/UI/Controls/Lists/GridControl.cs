@@ -15,6 +15,9 @@ public static class GridControl
 
         private WheelNotches Notches;
 
+        /// <summary>Visible rows that the last build of the view could read, from the layout before.</summary>
+        private (int First, int Count) ReadRows;
+
         /// <summary>Width and height of the icons in pixels at 100% scale.</summary>
         public int ItemIconSize { get; set; }
 
@@ -74,6 +77,27 @@ public static class GridControl
             ZoomSteps = 0;
         }
 
+        /// <summary>Updates <see cref="ReadRows"/>. Call in each build.</summary>
+        public void OnRowsRead() => ReadRows = GetShownRows();
+
+        /// <summary>Gets the visible rows, which are always one range. New content clears them until the next layout.</summary>
+        private (int First, int Count) GetShownRows()
+        {
+            var rows = RowsPlace.ShownRows;
+            return rows.Count == 0 ? default : (rows[0].Row, rows.Count);
+        }
+
+        /// <summary>Requests one more build when the view doesn't know the visible rows yet.</summary>
+        public override void Animate(Ui ui)
+        {
+            base.Animate(ui);
+
+            if (GetShownRows() != ReadRows)
+            {
+                ui.WakeAt(ui.Time);
+            }
+        }
+
         public override void Draw(Painter painter)
         {
             if (ShowsFocusLine)
@@ -84,13 +108,17 @@ public static class GridControl
             base.Draw(painter);
         }
 
-        /// <summary>Draws the icon with the name centered below.</summary>
+        /// <summary>Draws the image or icon with the name centered below.</summary>
         protected override void DrawContent(Painter painter, int row, Rectangle place)
         {
             var iconSize = Scale.ToPixels(IconSize);
             var iconPlace = new Rectangle(place.X + (place.Width - iconSize) / 2, place.Y + ItemPadding, iconSize, iconSize);
 
-            if (Rows.GetIcon(row) is { } icon)
+            if (Rows.GetImage(row) is { } image)
+            {
+                painter.Image(iconPlace.Location, image);
+            }
+            else if (Rows.GetIcon(row) is { } icon)
             {
                 painter.Icon(iconPlace, icon, isDisabled: !IsEnabled);
             }
@@ -122,6 +150,7 @@ public static class GridControl
         zoomSteps = grid.ZoomSteps;
         grid.ItemIconSize = iconSize;
         grid.Update(ui, rows);
+        grid.OnRowsRead();
 
         var menu = (RowMenu<T>?)ui.GetMenu(grid)?.Target;
         return new RowResult<T>(grid.Action, rows.FocusedItem, grid.Button, menu);

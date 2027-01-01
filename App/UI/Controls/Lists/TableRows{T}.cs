@@ -127,8 +127,20 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
         return items;
     }
 
+    /// <summary>Adds the visible items of the last layout to a list, in the order of the rows. A grid builds once more after they have changed.</summary>
+    public void AddShownItems(List<T> items)
+    {
+        foreach (var shown in MainPlace.ShownRows)
+        {
+            items.Add(GetItem(shown.Row));
+        }
+    }
+
     /// <summary>Gets the icon in the first column, or null for none.</summary>
     protected virtual Icon? GetItemIcon(T item) => null;
+
+    /// <summary>Gets the image that a grid shows in place of the icon, in the same size in pixels. Null for none.</summary>
+    protected virtual Image? GetItemImage(T item) => null;
 
     /// <summary>Whether an item has a context menu, which the view builds.</summary>
     protected virtual bool HasMenu(T item) => false;
@@ -140,6 +152,8 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
     protected virtual T? GetEmptySpaceItem() => default;
 
     internal override Icon? GetIcon(int row) => GetItemIcon(GetItem(row));
+
+    internal override Image? GetImage(int row) => GetItemImage(GetItem(row));
 
     internal override bool HasRowMenu(int row) => isForReading || HasMenu(GetItem(row));
 

@@ -31,10 +31,10 @@ public sealed class DrawList
         AllViewports.Clear();
     }
 
-    /// <summary>Adds a rectangle. Starts a new batch when the last one has the picture of another viewport.</summary>
+    /// <summary>Adds a rectangle. Starts a new batch when the last one has another source.</summary>
     /// <param name="rect">Rectangle to add.</param>
-    /// <param name="viewport">Owner of the picture in the rectangle, or null for none.</param>
-    internal void Add(in DrawRect rect, IViewport? viewport = null)
+    /// <param name="source">Value of <see cref="DrawBatch.Source"/> for the rectangle, or null for none.</param>
+    internal void Add(in DrawRect rect, object? source = null)
     {
         AllRects.Add(rect);
 
@@ -42,17 +42,17 @@ public sealed class DrawList
         {
             var last = AllBatches[^1];
 
-            if (viewport == null || last.Viewport == null || last.Viewport == viewport)
+            if (source == null || last.Source == null || last.Source == source)
             {
-                AllBatches[^1] = new DrawBatch(last.First, last.Count + 1, last.Viewport ?? viewport);
+                AllBatches[^1] = new DrawBatch(last.First, last.Count + 1, last.Source ?? source);
                 return;
             }
         }
 
-        AllBatches.Add(new DrawBatch(AllRects.Count - 1, 1, viewport));
+        AllBatches.Add(new DrawBatch(AllRects.Count - 1, 1, source));
     }
 
-    /// <summary>Scales the last rectangles as one picture. Call once for each of them, and not for pictures of viewports.</summary>
+    /// <summary>Scales the last rectangles as one picture. Call once for each of them, and not for pictures of viewports and images.</summary>
     /// <param name="first">Index of the first rectangle to scale.</param>
     /// <param name="origin">Point that stays in place.</param>
     /// <param name="scale">Factor for all sizes.</param>

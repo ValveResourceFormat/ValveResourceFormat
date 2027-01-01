@@ -13,6 +13,7 @@ using ValveResourceFormat.App.Shell;
 using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Controls;
 using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Text;
 
 namespace Tests.Viewer
 {
@@ -50,7 +51,10 @@ namespace Tests.Viewer
         public TestApp(IPlatform platform, Size size, Func<VrfGuiContext, CancellationToken, Task<IViewer>>? loadViewer = null, Func<Job, Task>? writeSettings = null, bool isActive = true)
         {
             Window.RequestFrame(size, 1);
-            App = new Application(platform, loadViewer ?? ViewerFactory.CreateAndLoadAsync, writeSettings ?? (static _ => Task.CompletedTask), ConsoleView.CreateTab);
+            App = new Application(platform, loadViewer ?? ViewerFactory.CreateAndLoadAsync, writeSettings ?? (static _ => Task.CompletedTask), ConsoleView.CreateTab)
+            {
+                Fonts = new Fonts(),
+            };
             App.Windows.Add(new AppWindow(App, Window));
             UiThread = new UiThread(App);
             Input = new TestInput(Window);
@@ -220,8 +224,8 @@ namespace Tests.Viewer
             RunFrames();
         }
 
-        /// <summary>Runs frames until the last one shows all icons.</summary>
-        public void RunUntilIconsShow() => RunUntil(() => !Content.LacksIcons);
+        /// <summary>Runs frames until the last one shows all icons and glyphs.</summary>
+        public void RunUntilIconsShow() => RunUntil(() => App.Fonts.IsIdle);
 
         /// <summary>Runs a frame each time that background work has ended, until the condition is true.</summary>
         public void RunUntil(Func<bool> condition)

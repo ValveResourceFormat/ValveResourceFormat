@@ -14,4 +14,7 @@ public enum TextureKind : uint
 
     /// <summary>Glyph or icon in <see cref="Text.Fonts.ColorAtlas"/>, multiplied with the color of the rectangle.</summary>
     ColorGlyph = 3,
+
+    /// <summary>The <see cref="Drawing.Image"/> in the batch, with premultiplied alpha.</summary>
+    Image = 4,
 }

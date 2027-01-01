@@ -43,7 +43,7 @@ internal sealed class ColorView
     public Task CloseAsync()
     {
         All.Remove(this);
-        Viewer.CloseAsync();
+        _ = Viewer.CloseAsync();
         return Ended;
     }
 }

@@ -24,10 +24,11 @@ public sealed class Icon
 
     /// <summary>Creates an icon from a picture with pixels, such as a JPEG file. Can be called on any thread.</summary>
     /// <param name="file">File of the picture, which is decoded at once.</param>
+    /// <param name="cornerRadius">Radius of the corners as a part of the side, 0 for square ones.</param>
     /// <exception cref="InvalidDataException">The file is damaged or no picture.</exception>
-    public Icon(Stream file)
+    public Icon(Stream file, float cornerRadius)
     {
-        DarkPicture = new BitmapSource(file);
+        DarkPicture = new BitmapSource(file, cornerRadius);
     }
 
     /// <summary>Creates an icon from a decoded picture, such as a texture. Can be called on any thread.</summary>

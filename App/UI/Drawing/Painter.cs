@@ -15,8 +15,8 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     /// <summary>Rectangles that <see cref="EndLayer"/> draws over all controls of the layer, like focus outlines.</summary>
     private readonly List<DrawRect> Overlays = [];
 
-    /// <summary>Whether an icon of the current build is still rasterized in the background.</summary>
-    public bool LacksIcons { get; private set; }
+    /// <summary>Whether all new glyphs and icons are urgent in the current build.</summary>
+    private bool IsBuildUrgent;
 
     public Scale Scale { get; private set; }
 
@@ -24,12 +24,15 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     public int LineWidth => Scale.ToPixels(1);
 
     /// <summary>Clears the draw list for a new build.</summary>
-    public void Begin(Size window, Scale scale)
+    /// <param name="window">Size of the window in pixels.</param>
+    /// <param name="scale">Scale of the window.</param>
+    /// <param name="isUrgent">Whether to rasterize all new glyphs and icons at once and not in the background.</param>
+    public void Begin(Size window, Scale scale, bool isUrgent)
     {
         drawList.Begin(window);
         Scale = scale;
         Clip = new Rectangle(Point.Empty, window);
-        LacksIcons = false;
+        IsBuildUrgent = isUrgent;
     }
 
     /// <summary>Draws what lies over all controls of a layer. Call after the last one.</summary>
@@ -389,6 +392,19 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
         }
     }
 
+    /// <summary>Draws an image in its own size.</summary>
+    /// <param name="position">Upper left corner of the image in the window.</param>
+    /// <param name="image">Image to draw.</param>
+    public void Image(Point position, Image image)
+    {
+        var place = new Rectangle(position, image.Size);
+
+        if (IsVisible(place))
+        {
+            AddTexture(place, TextureKind.Image, Point.Empty, Color.White, image);
+        }
+    }
+
     /// <summary>Draws a text from the upper left corner of the place. A line that is too wide is cut with "...".</summary>
     /// <param name="place">Place of the text in the window.</param>
     /// <param name="text">Text to draw.</param>
@@ -604,7 +620,7 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
         var steps = MathF.Round(origin.X * GlyphKey.StepsPerPixel);
         var x = (int)MathF.Floor(steps / GlyphKey.StepsPerPixel);
         var step = (int)steps - x * GlyphKey.StepsPerPixel;
-        var glyph = fonts.GetGlyph(new GlyphKey(font, id, fontSize, step), isUrgent);
+        var glyph = fonts.GetGlyph(new GlyphKey(font, id, fontSize, step), isUrgent || IsBuildUrgent);
         DrawImage(glyph, new Point(x, (int)MathF.Round(origin.Y)), color);
     }
 
@@ -615,9 +631,8 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     /// <param name="isDisabled">Whether the icon is more transparent, as on a disabled button.</param>
     public void Icon(Rectangle place, Icon icon, bool isUrgent = false, bool isDisabled = false)
     {
-        var glyph = fonts.GetIcon(icon, place.Width, isUrgent);
+        var glyph = fonts.GetIcon(icon, place.Width, isUrgent || IsBuildUrgent);
         var color = isDisabled ? Theme.DisabledIcon : Color.White;
-        LacksIcons |= glyph.Image == null;
         DrawImage(glyph, place.Location, color);
     }
 
@@ -696,14 +711,14 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     /// <param name="texture">Texture that contains the part.</param>
     /// <param name="origin">Texel at the upper left corner of the rectangle.</param>
     /// <param name="color">Color that is multiplied with the texture.</param>
-    /// <param name="viewport">Owner of the picture, or null for a glyph.</param>
-    private void AddTexture(Rectangle place, TextureKind texture, Point origin, Color color, IViewport? viewport = null)
+    /// <param name="source">Value of <see cref="DrawBatch.Source"/>, or null for a glyph.</param>
+    private void AddTexture(Rectangle place, TextureKind texture, Point origin, Color color, object? source = null)
     {
         drawList.Add(CreateRect(place, color) with
         {
             TextureOrigin = new Vector2(origin.X, origin.Y),
             Texture = texture,
-        }, viewport);
+        }, source);
     }
 
     private void Add(Rectangle place, Color color, int radius, int lineWidth)

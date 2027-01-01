@@ -42,9 +42,6 @@ public sealed class UiWindow
     /// <summary>Scale of the last call of <see cref="Build"/>, 1 for 100%.</summary>
     public float Scale => Ui.Scale.Factor;
 
-    /// <summary>Whether an icon was still missing in the last call of <see cref="Build"/>, because icons are rasterized in the background.</summary>
-    public bool LacksIcons => Painter.LacksIcons;
-
     /// <summary>Time of the next build when nothing else happens until then, or null.</summary>
     public TimeSpan? WakeTime => Ui.WakeTime;
 
@@ -459,7 +456,8 @@ public sealed class UiWindow
     /// <param name="size">Size of the window in pixels.</param>
     /// <param name="scale">Scale of the window, 1 for 100%.</param>
     /// <param name="time">Time of the frame.</param>
-    public void Build(Size size, float scale, TimeSpan time)
+    /// <param name="isUrgent">Whether to rasterize all new glyphs and icons at once and not in the background.</param>
+    public void Build(Size size, float scale, TimeSpan time, bool isUrgent = false)
     {
         if (IsResized(size, scale) && Ui.Layers.Dropdown != null)
         {
@@ -497,11 +495,11 @@ public sealed class UiWindow
 
             Input.OnShown();
             UpdateTitleBar();
-            Paint(size);
+            Paint(size, isUrgent);
 
             if (Fonts.MakeRoom())
             {
-                Paint(size);
+                Paint(size, isUrgent);
             }
 
             PointerShape = Input.GetPointerShape();
@@ -681,9 +679,9 @@ public sealed class UiWindow
 
     private void RunUnpainted(Page page, Dialog? dialog = null) => Ui.Run(page, Fonts.BeginUnpaintedBuild(), isPainted: false, dialog);
 
-    private void Paint(Size size)
+    private void Paint(Size size, bool isUrgent)
     {
-        Painter.Begin(size, Ui.Scale);
+        Painter.Begin(size, Ui.Scale, isUrgent);
         Painter.Box(new Rectangle(Point.Empty, size), Theme.Current.AppMiddle);
 
         // A control can also show the look of the controls inside

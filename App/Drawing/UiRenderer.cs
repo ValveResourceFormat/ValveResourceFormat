@@ -9,6 +9,7 @@ using ValveResourceFormat.IO;
 using ValveResourceFormat.Renderer;
 using ValveResourceFormat.Renderer.Buffers;
 using ValveResourceFormat.Renderer.Shaders;
+using ValveResourceFormat.UI.Core;
 using ValveResourceFormat.UI.Drawing;
 using ValveResourceFormat.UI.Text;
 
@@ -44,6 +45,7 @@ internal sealed class UiRenderer : IDisposable
 
     private readonly AtlasTexture Glyphs;
     private readonly AtlasTexture ColorGlyphs;
+    private readonly ImageTextures Images = new();
 
     /// <summary>Framebuffer that each frame is drawn into, stored with the top row first.</summary>
     private readonly Framebuffer Backbuffer;
@@ -133,11 +135,20 @@ internal sealed class UiRenderer : IDisposable
         {
             foreach (var batch in drawList.Batches)
             {
+                var picture = batch.Source switch
+                {
+                    IViewport viewport => (RenderTexture?)viewport.Picture,
+                    Image image => Images.Get(image),
+                    _ => null,
+                };
+
                 // Bind the texture again in each frame, or writes of the viewer context may not be visible
-                RectShader.SetTexture("g_tPicture", (RenderTexture?)batch.Viewport?.Picture);
+                RectShader.SetTexture("g_tPicture", picture);
                 GL.DrawArraysInstancedBaseInstance(PrimitiveType.TriangleStrip, 0, 4, batch.Count, batch.First);
             }
         }
+
+        Images.DeleteUnused();
     }
 
     /// <summary>Draws a frame and reads the pixels back for automation. Waits for the GPU.</summary>
@@ -151,6 +162,7 @@ internal sealed class UiRenderer : IDisposable
     {
         Glyphs.Delete();
         ColorGlyphs.Delete();
+        Images.Delete();
         VertexArray.Delete(RectVertexArray);
         RectBuffer.Delete();
         Backbuffer.Delete();
