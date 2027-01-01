@@ -5,13 +5,15 @@ using System.Threading.Tasks;
 using SDL;
 using ValveResourceFormat.UI.Controls;
 using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Drawing;
 
 namespace Tests.Viewer
 {
     /// <summary>Tests of the paths and check boxes of a tree, and of its mouse and keys.</summary>
     public sealed class CheckTreeTest : IDisposable
     {
-        private readonly TestApp TestApp = new(new TestPlatform(), new Size(300, 300));
+        private readonly TestPlatform Platform = new();
+        private readonly TestApp TestApp;
 
         /// <summary>Changes that the view got, such as "+Path" for a checked item.</summary>
         private readonly List<string> Changes = [];
@@ -26,6 +28,11 @@ namespace Tests.Viewer
         private string Rows => string.Join(' ', Entry.GetRows(0, Entry.Total).Select(Describe));
 
         private string Focused => Entry.GetRows(0, Entry.Total).Single(static row => row.IsFocused).Text;
+
+        public CheckTreeTest()
+        {
+            TestApp = new TestApp(Platform, new Size(300, 300));
+        }
 
         public void Dispose() => TestApp.Dispose();
 
@@ -176,6 +183,60 @@ namespace Tests.Viewer
 
             Type(SDL_Keycode.SDLK_RIGHT);
             await Assert.That(Focused).IsEqualTo("Group");
+        }
+
+        /// <summary>Gets the length of the only thumb in the picture, in pixels.</summary>
+        private float GetThumbLength()
+        {
+            // The same number in both orders of the channels, because the color is gray
+            var color = (uint)Theme.Current.ScrollThumb.ToArgb();
+            var place = TestApp.Content.DrawList.Rects.ToArray().Single(rect => rect.TopLeftColor == color).Place;
+            return place.W - place.Y;
+        }
+
+        [Test]
+        [Arguments(true, ControlAction.Expand)]
+        [Arguments(true, ControlAction.Collapse)]
+        [Arguments(false, ControlAction.Expand)]
+        [Arguments(false, ControlAction.Collapse)]
+        public async Task ThumbFollowsEvenlyWhenMoreRowsFoldThanFit(bool isInSidebar, ControlAction action)
+        {
+            var paths = Enumerable.Range(0, 300).Select(static i => $"Group/{i}").Concat(Enumerable.Range(0, 20).Select(static i => $"Row {i}"));
+            var rows = new CheckRows(new CheckItems(paths, static _ => false, out _), startsFolded: action == ControlAction.Expand);
+
+            TestApp.App.Windows[0].BuildContent = ui =>
+            {
+                if (!isInSidebar)
+                {
+                    ui.Tree("Tree", rows);
+                    return;
+                }
+
+                using (ui.Scroll("Sidebar"))
+                {
+                    ui.CheckTree("Tree", rows, Checked);
+                }
+            };
+            Wait();
+
+            Platform.InputSettings = Platform.InputSettings with { RunsTransitions = true };
+            var start = GetThumbLength();
+            var length = start;
+            var steps = new List<float>();
+            TestApp.Content.Act(Entry, action, row: 0);
+
+            for (var i = 0; i <= 12; i++)
+            {
+                TestApp.RunFrame(Time);
+                var next = GetThumbLength();
+                steps.Add(Math.Abs(next - length));
+                length = next;
+                Time += Transition.Length / 12;
+            }
+
+            await Assert.That(steps[0]).IsEqualTo(0);
+            await Assert.That(steps.Max()).IsBetween(1, Math.Abs(length - start) / 3);
+            await Assert.That(steps[^1]).IsLessThanOrEqualTo(1);
         }
     }
 }

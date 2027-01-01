@@ -13,6 +13,9 @@ internal sealed class RowFolding
     /// <summary>Transition from the first painted build on, or null before.</summary>
     private Transition? Motion;
 
+    /// <summary>Value of <see cref="ScrollArea.ContentHeight"/> at the start of <see cref="Motion"/>.</summary>
+    private double StartHeight;
+
     public bool IsRunning { get; private set; }
 
     /// <summary>Index of the first row below the opened or closed ones. This row and all further ones move.</summary>
@@ -23,6 +26,9 @@ internal sealed class RowFolding
 
     /// <summary>Distance in pixels from the final place of the rows from <see cref="Below"/> on, negative for up.</summary>
     public int Shift { get; private set; }
+
+    /// <summary>Value for <see cref="ScrollArea.KeepOffset"/>.</summary>
+    public double ThumbChange { get; private set; }
 
     /// <summary>Starts the transition of opened rows.</summary>
     /// <param name="below">Value for <see cref="Below"/>.</param>
@@ -57,21 +63,26 @@ internal sealed class RowFolding
     {
         IsRunning = false;
         Shift = 0;
+        ThumbChange = 0;
     }
 
     /// <summary>Goes on with the transition, and requests the next frame. Call in each painted build.</summary>
     /// <param name="ui">Builder of the window.</param>
     /// <param name="rowHeight">Height of a row in pixels.</param>
-    /// <param name="viewHeight">Height of the visible part of the list in pixels, which is the largest distance that rows move.</param>
-    public void Update(Ui ui, int rowHeight, int viewHeight)
+    /// <param name="area">Area that scrolls the rows, or null. They move at most by the visible height.</param>
+    public void Update(Ui ui, int rowHeight, ScrollArea? area)
     {
         if (!IsRunning)
         {
             return;
         }
 
-        var motion = Motion ?? Transition.Start(ui);
-        Motion = motion;
+        if (Motion is not { } motion)
+        {
+            motion = Transition.Start(ui);
+            Motion = motion;
+            StartHeight = area?.ContentHeight ?? 0;
+        }
 
         if (!motion.IsRunning(ui.Time))
         {
@@ -79,11 +90,28 @@ internal sealed class RowFolding
             return;
         }
 
+        var viewHeight = area?.ContentPlace.Height ?? int.MaxValue;
         var height = Count * rowHeight;
         var distance = Math.Min(height, viewHeight);
-        var rest = (int)MathF.Round(distance * motion.Update(ui));
+        var rest = motion.Update(ui);
+        var restDistance = (int)MathF.Round(distance * rest);
 
         // The opened rows beyond the distance are out of view
-        Shift = IsOpening ? distance - height - rest : rest;
+        Shift = IsOpening ? distance - height - restDistance : restDistance;
+
+        var endHeight = IsOpening ? StartHeight + height : StartHeight - height;
+        ThumbChange = GetThumbHeight(endHeight, viewHeight, rest) - endHeight - Shift;
+    }
+
+    /// <summary>Gets the height of the content that the thumb shows.</summary>
+    /// <param name="endHeight">Height of the content after the change in pixels.</param>
+    /// <param name="viewHeight">Height of the visible part in pixels.</param>
+    /// <param name="rest">Part of the change that is left.</param>
+    private double GetThumbHeight(double endHeight, double viewHeight, float rest)
+    {
+        // Change the visible part evenly and not the height, or the thumb of many rows jumps in a single frame
+        var startPart = Math.Min(viewHeight / StartHeight, 1);
+        var endPart = Math.Min(viewHeight / endHeight, 1);
+        return viewHeight / double.Lerp(endPart, startPart, rest);
     }
 }

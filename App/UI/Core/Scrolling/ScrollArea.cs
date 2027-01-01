@@ -21,6 +21,9 @@ internal class ScrollArea : Control
     /// <summary>Distance in pixels that the last layout moved the content up.</summary>
     protected int ShownOffset => (int)Math.Round(Scrollbar.ShownOffset);
 
+    /// <summary>Height of the whole content in the last layout, in pixels.</summary>
+    public double ContentHeight => Scrollbar.ContentSize;
+
     /// <summary>Largest distance in pixels that the content scrolls, or 0 when everything fits.</summary>
     public override int ScrollRange => (int)Scrollbar.Range;
 
@@ -57,12 +60,18 @@ internal class ScrollArea : Control
         }
 
         Scrollbar.KeepsOffset = false;
+        Scrollbar.ThumbChange = 0;
         LineHeight = ui.Fonts.GetLineHeight(Scale.ToFontPixels(TextSize.Normal));
         Scrollbar.Update(ui, IsHeld);
     }
 
     /// <summary>Keeps the content in place while its height changes in a transition. Call in each build of the transition, after <see cref="Update"/>.</summary>
-    public void KeepOffset() => Scrollbar.KeepsOffset = true;
+    /// <param name="thumbChange">Height in pixels to add to <see cref="Scrollbar.ThumbChange"/>.</param>
+    public void KeepOffset(double thumbChange = 0)
+    {
+        Scrollbar.KeepsOffset = true;
+        Scrollbar.ThumbChange += thumbChange;
+    }
 
     /// <summary>Scrolls to the start at once, for other content.</summary>
     public void Reset() => Scrollbar.ScrollTo(0);

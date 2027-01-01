@@ -37,7 +37,8 @@ internal sealed class Scrollbar(bool isHorizontal, bool stopsAtUnits)
     /// <summary>Pointer position in pixels of the window, or null.</summary>
     private Point? Pointer;
 
-    private double ContentSize;
+    /// <summary>Size of the whole content.</summary>
+    public double ContentSize { get; private set; }
 
     /// <summary>Size of the visible part of the content.</summary>
     private double VisibleSize;
@@ -77,6 +78,12 @@ internal sealed class Scrollbar(bool isHorizontal, bool stopsAtUnits)
     /// The end of the content moves with the height, and comes back when the change is undone.
     /// </summary>
     public bool KeepsOffset { get; set; }
+
+    /// <summary>Distance from the end of the content in the picture to the one that the thumb shows during a transition.</summary>
+    public double ThumbChange { get; set; }
+
+    /// <summary>Value from the last <see cref="Show"/>.</summary>
+    private double SizeChange;
 
     /// <summary>Distance that the last painted frame has scrolled the content, which differs from <see cref="Offset"/> during a motion.</summary>
     public double ShownOffset { get; private set; }
@@ -157,7 +164,10 @@ internal sealed class Scrollbar(bool isHorizontal, bool stopsAtUnits)
     /// <summary>Updates <see cref="ShownOffset"/> for the frame that is painted next.</summary>
     /// <param name="sizeChange">Distance from the final end of the content to the one that the frame shows, negative for a shorter content.</param>
     public void Show(double sizeChange = 0)
-        => ShownOffset = Math.Clamp(Motion.GetPosition(Time), 0, Math.Max(ContentSize + sizeChange - VisibleSize, 0));
+    {
+        SizeChange = sizeChange;
+        ShownOffset = Math.Clamp(Motion.GetPosition(Time), 0, Math.Max(ContentSize + sizeChange - VisibleSize, 0));
+    }
 
     /// <summary>Sets the offset at once after the size of the content has changed. The next <see cref="SetSizes"/> limits it.</summary>
     public void SetOffset(double offset) => Motion = new ScrollMotion { Target = offset };
@@ -301,7 +311,7 @@ internal sealed class Scrollbar(bool isHorizontal, bool stopsAtUnits)
         NextPage = Time + ui.InputSettings.RepeatDelay;
 
         var at = GetAlong(position);
-        var thumb = GetThumb(ShownOffset);
+        var thumb = GetThumb(ShownOffset, ContentSize);
         PressedAt = at;
         PointerAt = at;
 
@@ -322,7 +332,7 @@ internal sealed class Scrollbar(bool isHorizontal, bool stopsAtUnits)
     /// <summary>Scrolls by a page in the direction of the press, unless the thumb has reached the pointer.</summary>
     private void ScrollPageToPointer(Ui ui)
     {
-        var thumb = GetThumb(Offset);
+        var thumb = GetThumb(Offset, ContentSize);
         var isReached = PageDirection < 0 ? GetStart(thumb) <= PointerAt : GetEnd(thumb) > PointerAt;
 
         if (isReached)
@@ -418,7 +428,7 @@ internal sealed class Scrollbar(bool isHorizontal, bool stopsAtUnits)
         }
 
         var track = Track;
-        var freeLength = GetLength(track) - GetLength(GetThumb(Offset));
+        var freeLength = GetLength(track) - GetLength(GetThumb(Offset, ContentSize));
 
         // Back at the start, restore the exact offset. A pixel of the thumb can be many pixels of the content.
         if (PointerAt == PressedAt || freeLength == 0)
@@ -433,15 +443,16 @@ internal sealed class Scrollbar(bool isHorizontal, bool stopsAtUnits)
 
     /// <summary>Gets the part of <see cref="Track"/> that the thumb takes.</summary>
     /// <param name="offset">Distance that the content is scrolled.</param>
-    private Rectangle GetThumb(double offset)
+    /// <param name="contentSize">Size of the content, larger than the visible part.</param>
+    private Rectangle GetThumb(double offset, double contentSize)
     {
         var track = Track;
         var trackLength = GetLength(track);
-        var visibleLength = (int)(trackLength * VisibleSize / ContentSize);
+        var visibleLength = (int)(trackLength * VisibleSize / contentSize);
         var length = Math.Min(Math.Max(visibleLength, Scale.ToPixels(SmallestThumbLength)), trackLength);
 
-        // During a transition, the content can be scrolled beyond the final range
-        var start = (int)Math.Round((trackLength - length) * Math.Min(offset / Range, 1));
+        // During a transition, the content can be scrolled beyond the range of this size
+        var start = (int)Math.Round((trackLength - length) * Math.Min(offset / (contentSize - VisibleSize), 1));
 
         return CreatePart(GetStart(track) + start, length);
     }
@@ -450,14 +461,16 @@ internal sealed class Scrollbar(bool isHorizontal, bool stopsAtUnits)
     /// <param name="isHovered">Whether the pointer can press the bar.</param>
     public void Draw(Painter painter, bool isHovered)
     {
-        // Also empty while a group closes that leaves no scrollbar
-        if (!Place.HasArea())
+        var thumbSize = ContentSize + SizeChange + ThumbChange;
+
+        // The place is empty while a group closes that leaves no scrollbar, and the content fits when a tree begins to open
+        if (!Place.HasArea() || thumbSize <= VisibleSize)
         {
             return;
         }
 
         var theme = Theme.Current;
-        var thumb = GetThumb(ShownOffset);
+        var thumb = GetThumb(ShownOffset, thumbSize);
         var color = theme.ScrollThumb;
         var width = Scale.ToPixels(ThumbWidth);
 

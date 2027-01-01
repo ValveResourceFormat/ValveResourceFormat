@@ -292,7 +292,7 @@ internal abstract class ListControl : ScrollArea
 
         if (ui.IsPainted)
         {
-            folding.Update(ui, RowHeight, area?.ContentPlace.Height ?? int.MaxValue);
+            folding.Update(ui, RowHeight, area);
         }
 
         PictureHeightPart = null;
@@ -302,7 +302,7 @@ internal abstract class ListControl : ScrollArea
             return;
         }
 
-        area?.KeepOffset();
+        area?.KeepOffset(folding.ThumbChange);
 
         if (FitsRows)
         {
