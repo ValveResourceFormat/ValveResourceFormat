@@ -28,7 +28,7 @@ namespace Tests.Renderer
             using var context = new RendererContext(fileLoader, NullLogger.Instance);
             using var scene = new Scene(context);
             using var device = new SilentDevice();
-            using var player = new SoundEventPlayer(fileLoader, device);
+            using var player = new SoundEventPlayer(context, device);
 
             // Waits out its first interval, so it is active without a sound file
             var data = KVObject.Collection();
@@ -41,10 +41,10 @@ namespace Tests.Renderer
 
             var system = new EntitySystem(context);
             var emitter = new Emitter(system, scene);
-            var sound = Sound.Play("test", emitter);
+            var sound = context.Sound.Play("test", emitter);
 
-            await Assert.That(Sound.Play("test", emitter).IsValid).IsFalse();
-            await Assert.That(Sound.Play("test", new Emitter(system, scene)).IsValid).IsTrue();
+            await Assert.That(context.Sound.Play("test", emitter).IsValid).IsFalse();
+            await Assert.That(context.Sound.Play("test", new Emitter(system, scene)).IsValid).IsTrue();
 
             emitter.Teleport(new Vector3(1f, 2f, 3f), null);
             player.Update(new Camera());

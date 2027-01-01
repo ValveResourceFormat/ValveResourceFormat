@@ -79,7 +79,7 @@ internal sealed class MpegFrameWalker : IMpegFrame
             var candidate = frameOffset;
             frameOffset = position;
 
-            if (HeaderValid() && position + FrameLength <= dataLength)
+            if (HeaderValid() && position + FrameLength <= dataLength && (position == from || IsFollowedByFrame()))
             {
                 return true;
             }
@@ -88,6 +88,21 @@ internal sealed class MpegFrameWalker : IMpegFrame
         }
 
         return false;
+    }
+
+    /// <summary>Checks the header behind the frame, because a picture in a tag can contain the bytes of a header.</summary>
+    private bool IsFollowedByFrame()
+    {
+        var next = frameOffset + FrameLength;
+
+        if (next + 4 > dataLength)
+        {
+            return true;
+        }
+
+        var hasSameVersionAndLayer = (data[next + 1] & 0xFE) == (data[frameOffset + 1] & 0xFE);
+        var hasSameSampleRate = (data[next + 2] & 0x0C) == (data[frameOffset + 2] & 0x0C);
+        return data[next] == 0xFF && hasSameVersionAndLayer && hasSameSampleRate;
     }
 
     private bool HeaderValid()

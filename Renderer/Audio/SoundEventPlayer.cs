@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using ValveResourceFormat.IO;
 using ValveResourceFormat.Renderer.Entities;
 using ValveResourceFormat.ResourceTypes;
@@ -115,7 +114,7 @@ public sealed class SoundEventPlayer : IDisposable
         set => dopplerScale = Math.Clamp(value, 0f, 2f);
     }
 
-    private readonly IFileLoader fileLoader;
+    private readonly RendererContext rendererContext;
     private readonly IAudioDevice device;
     private readonly ILogger logger;
     private readonly AudioMixer mixer;
@@ -170,13 +169,13 @@ public sealed class SoundEventPlayer : IDisposable
     }
 
     /// <summary>Creates a sound event player. Takes ownership of <paramref name="device"/> and starts the mixing thread immediately.</summary>
-    public SoundEventPlayer(IFileLoader fileLoader, IAudioDevice device, ILogger? logger = null)
+    public SoundEventPlayer(RendererContext rendererContext, IAudioDevice device)
     {
-        this.fileLoader = fileLoader;
+        this.rendererContext = rendererContext;
         this.device = device;
-        this.logger = logger ?? NullLogger.Instance;
+        logger = rendererContext.Logger;
 
-        SoundCache = new SoundCache(fileLoader, device.SampleRate, device.Channels, this.logger);
+        SoundCache = new SoundCache(rendererContext, device.SampleRate, device.Channels);
         Bank = new SoundEventBank();
         Soundscapes = new SoundscapeBank(Bank);
         mixer = new AudioMixer(this);
@@ -191,7 +190,7 @@ public sealed class SoundEventPlayer : IDisposable
         };
         mixingThread.Start();
 
-        Sound.Player = this;
+        rendererContext.Sound.Player = this;
     }
 
     private void MixingLoop()
@@ -302,25 +301,34 @@ public sealed class SoundEventPlayer : IDisposable
     /// <summary>
     /// Load sound events and sound scape scripts in the background, then swap them in on the next <see cref="Update"/>.
     /// </summary>
-    public Task LoadAsync(CancellationToken cancellationToken = default) => loading = Task.Run(() =>
+    public Task LoadAsync() => loading = LoadBanksAsync();
+
+    private async Task<SoundscapeBank> LoadBanksAsync()
+    {
+        using var scope = rendererContext.BeginLoading();
+
+        return await Task.Run(LoadBanks, rendererContext.CancellationToken).ConfigureAwait(false);
+    }
+
+    private SoundscapeBank LoadBanks()
     {
         var bank = new SoundEventBank();
         var soundscapes = new SoundscapeBank(bank);
 
-        LoadSoundEventsInto(bank, string.Empty, cancellationToken);
+        LoadSoundEventsInto(bank, string.Empty);
         LoadSoundscapesInto(bank, soundscapes);
 
-        cancellationToken.ThrowIfCancellationRequested();
+        rendererContext.CancellationToken.ThrowIfCancellationRequested();
         return soundscapes;
-    }, cancellationToken);
+    }
 
-    private void LoadSoundEventsInto(SoundEventBank bank, string filter, CancellationToken cancellationToken = default)
+    private void LoadSoundEventsInto(SoundEventBank bank, string filter)
     {
         var stopwatch = Stopwatch.StartNew();
 
         foreach (var soundEventsFile in GetSoundEventFiles())
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            rendererContext.CancellationToken.ThrowIfCancellationRequested();
 
             if (filter.Length == 0 || soundEventsFile.Contains(filter, StringComparison.OrdinalIgnoreCase))
             {
@@ -345,7 +353,7 @@ public sealed class SoundEventPlayer : IDisposable
 
     private void LoadSoundEventsFile(SoundEventBank bank, string fileName, bool optional)
     {
-        using var soundEventsFile = fileLoader.LoadFileCompiled(fileName);
+        using var soundEventsFile = rendererContext.FileLoader.LoadFileCompiled(fileName);
         if (soundEventsFile?.DataBlock == null)
         {
             if (!optional)
@@ -387,6 +395,8 @@ public sealed class SoundEventPlayer : IDisposable
 
         foreach (var entry in fileList)
         {
+            rendererContext.CancellationToken.ThrowIfCancellationRequested();
+
             if (!entry.Key.Equals("file", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
@@ -428,7 +438,7 @@ public sealed class SoundEventPlayer : IDisposable
 
     private KVObject? ReadKeyValues1(string file)
     {
-        using var stream = fileLoader.GetFileStream(file);
+        using var stream = rendererContext.FileLoader.GetFileStream(file);
 
         if (stream == null)
         {
@@ -777,14 +787,10 @@ public sealed class SoundEventPlayer : IDisposable
     }
 
     /// <summary>
-    /// Updates listener position and per-frame sound event logic, and claims <see cref="Sound.Player"/> as
-    /// the active global listener. Call once per frame, only for the viewer currently active/visible -
-    /// calling this from every open viewer's own renderer, active or not, would have each one stomp on
-    /// whichever is the current global listener.
+    /// Updates listener position and per-frame sound event logic. Call once per frame.
     /// </summary>
     public void Update(Camera camera)
     {
-        Sound.Player = this;
         ApplyLoadedBanks();
 
         mixer.Update(camera.Location, camera.Forward, camera.Right, camera.Up);
@@ -806,8 +812,13 @@ public sealed class SoundEventPlayer : IDisposable
             return;
         }
 
-        // Throws what failed the load
-        var loaded = done.GetAwaiter().GetResult();
+        if (done.IsFaulted)
+        {
+            logger.LogError(done.Exception, "Could not load the sound events");
+            return;
+        }
+
+        var loaded = done.Result;
 
         Bank.CopyRemovalsTo(loaded.EventBank);
         Bank = loaded.EventBank;
@@ -1079,7 +1090,7 @@ public sealed class SoundEventPlayer : IDisposable
             yield break;
         }
 
-        using var manifestResource = fileLoader.LoadFileCompiled(manifestFileName);
+        using var manifestResource = rendererContext.FileLoader.LoadFileCompiled(manifestFileName);
 
         if (manifestResource?.DataBlock is not ResourceManifest manifest)
         {
@@ -1108,9 +1119,9 @@ public sealed class SoundEventPlayer : IDisposable
     /// <summary>Stops the mixing thread and disposes the mixer and the audio device.</summary>
     public void Dispose()
     {
-        if (Sound.Player == this)
+        if (rendererContext.Sound.Player == this)
         {
-            Sound.Player = null;
+            rendererContext.Sound.Player = null;
         }
 
         stopping = true;

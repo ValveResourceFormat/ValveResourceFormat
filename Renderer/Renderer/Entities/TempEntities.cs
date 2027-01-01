@@ -26,6 +26,7 @@ public sealed class TempEntities
     private const int MaxParticles = 64;
 
     private readonly EntitySystem entitySystem;
+    private Sound Sound => entitySystem.RendererContext.Sound;
     private readonly Dictionary<string, ParticleSystem?> particleSystems = [];
     private readonly List<ParticleSceneNode> particles = [];
 

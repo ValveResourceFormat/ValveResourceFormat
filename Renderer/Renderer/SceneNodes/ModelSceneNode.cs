@@ -77,6 +77,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             LoadMeshes(model);
 
             AnimationController = new(model.Skeleton, model.FlexControllers, model.ClothRootPins);
+            AnimationController.Sound = Scene.RendererContext.Sound;
             AnimationController.TaggedSounds = LoadTaggedSounds(model);
 
             foreach (var skeletonName in model.NmSkeletonRefs)
@@ -555,7 +556,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             foreach (var anim in animations)
             {
                 Animations[anim.Name] = anim;
-                AnimationPlayer.PrewarmAnimationSounds(anim, AnimationController.TaggedSounds);
+                AnimationController.PrewarmAnimationSounds(anim);
             }
         }
 
@@ -566,7 +567,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         {
             var anim = new ClipAnimation(clip);
             Animations[anim.Name] = anim;
-            AnimationPlayer.PrewarmAnimationSounds(anim, AnimationController.TaggedSounds);
+            AnimationController.PrewarmAnimationSounds(anim);
             SetupSkinning();
         }
 

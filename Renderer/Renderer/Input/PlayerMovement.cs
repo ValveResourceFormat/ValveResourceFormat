@@ -160,6 +160,7 @@ public class PlayerMovement : IPlayerController
     private FootstepSoundTable.SurfaceSounds? CachedSurfaceSounds;
 
     private readonly GameFileLoader FileLoader;
+    private readonly Sound Sound;
     private FootstepSoundTable FootstepSounds = new();
 
     /// <summary>
@@ -316,11 +317,12 @@ public class PlayerMovement : IPlayerController
     /// Initializes a new <see cref="PlayerMovement"/> bound to the given user input source.
     /// </summary>
     /// <param name="input">The user input instance used to read key state.</param>
-    /// <param name="fileLoader">The loader for the footstep sounds of each surface.</param>
-    public PlayerMovement(UserInput input, GameFileLoader fileLoader)
+    /// <param name="rendererContext">The context that loads and plays the movement sounds.</param>
+    public PlayerMovement(UserInput input, RendererContext rendererContext)
     {
         Input = input;
-        FileLoader = fileLoader;
+        FileLoader = rendererContext.FileLoader;
+        Sound = rendererContext.Sound;
     }
 
     /// <summary>

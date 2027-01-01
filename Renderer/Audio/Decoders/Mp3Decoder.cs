@@ -5,17 +5,24 @@ namespace ValveResourceFormat.Renderer.Audio.Decoders;
 /// <summary>
 /// MP3 decoder built on NLayer's frame decoder (fully managed), fed by a <see cref="MpegFrameWalker"/>
 /// straight over the file bytes. The frame decoder and the walker are kept per decode thread, so
-/// steady-state decodes allocate nothing. Each frame decoder instance holds its own synthesis and
-/// reservoir buffers (layer-III lookup tables are shared statics).
+/// steady-state decodes of files with one sample rate allocate nothing. Each frame decoder instance
+/// holds its own synthesis and reservoir buffers (layer-III lookup tables are shared statics).
 /// Honors Xing/LAME gapless info: leading encoder delay and trailing padding are trimmed.
 /// </summary>
 internal static class Mp3Decoder
 {
+    /// <summary>Samples that every decoder of layer III adds at the start.</summary>
+    private const int DecoderDelay = 529;
+
     [ThreadStatic]
     private static MpegFrameWalker? cachedWalker;
 
     [ThreadStatic]
     private static MpegFrameDecoder? cachedDecoder;
+
+    // Sample rate of the last file, 0 before the first one
+    [ThreadStatic]
+    private static int cachedSampleRate;
 
     public static void Prewarm()
     {
@@ -33,8 +40,6 @@ internal static class Mp3Decoder
         truncated = false;
 
         var walker = cachedWalker ??= new MpegFrameWalker();
-        var decoder = cachedDecoder ??= new MpegFrameDecoder();
-        decoder.Reset();
         walker.SetData(data, dataLength);
 
         if (!walker.TryNextFrame())
@@ -45,6 +50,17 @@ internal static class Mp3Decoder
         var sampleRate = walker.SampleRate;
         var channels = walker.Channels;
 
+        // Reset keeps the short block windows of the last sample rate
+        if (cachedSampleRate != 0 && cachedSampleRate != sampleRate)
+        {
+            cachedDecoder = null;
+        }
+
+        cachedSampleRate = sampleRate;
+
+        var decoder = cachedDecoder ??= new MpegFrameDecoder();
+        decoder.Reset();
+
         // Gapless info: the Xing/Info tag frame carries the audio frame count and the encoder's
         // leading/trailing filler sample counts; the tag frame itself is not audio.
         long totalSamples = -1;
@@ -52,6 +68,13 @@ internal static class Mp3Decoder
 
         if (walker.TryParseXing(out var frameCount, out var encoderDelay, out var encoderPadding))
         {
+            // The header leaves out the delay of the decoder, which shifts the sound into the padding
+            if (encoderDelay > 0)
+            {
+                encoderDelay += DecoderDelay;
+                encoderPadding -= DecoderDelay;
+            }
+
             totalSamples = (long)frameCount * walker.SampleCount * channels;
             delaySamples = (long)encoderDelay * channels;
             totalSamples -= (long)encoderPadding * channels;

@@ -15,6 +15,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         private const int MaxSounds = 16;
         private const float StopFadeFallbackSeconds = 0.05f;
 
+        private readonly Sound sound;
         private readonly string soundName = string.Empty;
         private readonly float volumeScale = 1f;
         private readonly ParticleField volumeField = ParticleField.Alpha;
@@ -38,8 +39,10 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
 
         private bool drawn;
 
-        public RenderSound(ParticleDefinitionParser parse) : base(parse)
+        public RenderSound(ParticleDefinitionParser parse, RendererContext rendererContext) : base(parse)
         {
+            sound = rendererContext.Sound;
+
             if (parse.Data.ContainsKey("m_pszSoundName"))
             {
                 soundName = parse.Data.GetStringProperty("m_pszSoundName") ?? string.Empty;
@@ -52,7 +55,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
             // Decoding a vsnd on the update thread would stall the first particle that wants it.
             if (soundName.Length > 0)
             {
-                Sound.Cache(soundName);
+                sound.Cache(soundName);
             }
         }
 
@@ -124,7 +127,7 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
 
                 if (!slot.Played)
                 {
-                    slot.Handle = Sound.Play(soundName, slot.Position, volume: volumeScale * slot.Volume);
+                    slot.Handle = sound.Play(soundName, slot.Position, volume: volumeScale * slot.Volume);
                     slot.Played = true;
                 }
 

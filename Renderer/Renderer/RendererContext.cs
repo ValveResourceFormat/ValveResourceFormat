@@ -54,6 +54,11 @@ public class RendererContext : IDisposable
     /// </summary>
     public GPUMeshBufferCache MeshBufferCache { get; }
 
+    /// <summary>
+    /// Sound playback for everything loaded through this context.
+    /// </summary>
+    public Sound Sound { get; } = new();
+
     private bool disposed;
 
     /// <summary>

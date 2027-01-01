@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Threading;
 using Microsoft.Extensions.Logging;
-using ValveResourceFormat.IO;
 using ValveResourceFormat.Renderer.Audio.Decoders;
 
 namespace ValveResourceFormat.Renderer.Audio;
@@ -14,7 +13,7 @@ public sealed class SoundCache : IDisposable
 {
     private readonly record struct DecodeRequest(string FileName, CachedSound Sound);
 
-    private readonly IFileLoader fileLoader;
+    private readonly RendererContext rendererContext;
     private readonly ILogger logger;
     private readonly int sampleRate;
     private readonly int channels;
@@ -69,13 +68,13 @@ public sealed class SoundCache : IDisposable
         }
     }
 
-    /// <summary>Creates a sound cache that decodes into the given output format.</summary>
-    public SoundCache(IFileLoader fileLoader, int sampleRate, int channels, ILogger logger)
+    /// <summary>Creates a sound cache that decodes into the given output format, until loading on <paramref name="rendererContext"/> is cancelled.</summary>
+    public SoundCache(RendererContext rendererContext, int sampleRate, int channels)
     {
-        this.fileLoader = fileLoader;
+        this.rendererContext = rendererContext;
         this.sampleRate = sampleRate;
         this.channels = channels;
-        this.logger = logger;
+        logger = rendererContext.Logger;
 
         foregroundThread = new Thread(() => DecodeLoop(foregroundQueue))
         {
@@ -159,20 +158,21 @@ public sealed class SoundCache : IDisposable
         DecodeScratch.Prewarm();
         Mp3Decoder.Prewarm();
 
-        while (!stopping)
+        while (true)
         {
             DecodeRequest request;
 
             lock (sounds)
             {
-                while (queue.Count == 0)
+                // Dispose pulses only once, so look at stopping before each wait
+                while (!stopping && queue.Count == 0)
                 {
                     Monitor.Wait(sounds);
+                }
 
-                    if (stopping)
-                    {
-                        return;
-                    }
+                if (stopping)
+                {
+                    return;
                 }
 
                 request = queue.First!.Value;
@@ -181,6 +181,14 @@ public sealed class SoundCache : IDisposable
 
             try
             {
+                // Before the look at the token, or WaitForLoadingToStop could miss this decode
+                using var loading = rendererContext.BeginLoading();
+
+                if (rendererContext.CancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
                 DecodeSound(request.FileName, request.Sound);
             }
             catch (Exception e)
@@ -257,7 +265,7 @@ public sealed class SoundCache : IDisposable
 
     private void DecodeSound(string fileName, CachedSound sound)
     {
-        using var resource = fileLoader.LoadFileCompiled(fileName);
+        using var resource = rendererContext.FileLoader.LoadFileCompiled(fileName);
 
         if (resource?.DataBlock is not ResourceTypes.Sound soundData || soundData.StreamingDataSize == 0)
         {
