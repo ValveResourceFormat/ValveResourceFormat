@@ -10,8 +10,8 @@ using ValveResourceFormat.App.Platform;
 
 namespace Tests.Viewer
 {
-    /// <summary>Tests of <see cref="LinuxSecondStart"/>, which also work on Windows. On macOS, closing a Unix socket may not end Accept.</summary>
-    [ExcludeOn(OS.MacOS)]
+    /// <summary>Tests of <see cref="LinuxSecondStart"/>. Unix sockets of Windows can lose the end of a message, and closing one on macOS may not end Accept.</summary>
+    [RunOn(OS.Linux)]
     public sealed class LinuxSecondStartTest : IDisposable
     {
         /// <summary>Time after which an app counts as stuck.</summary>
@@ -123,9 +123,7 @@ namespace Tests.Viewer
             await Assert.That(Taken).IsEmpty();
         }
 
-        // Windows accepts an answer that nobody reads
         [Test]
-        [RunOn(OS.Linux)]
         public async Task AppDoesNotOpenTheFilesOfAStartThatHasGivenUp()
         {
             using var asked = new ManualResetEventSlim();
