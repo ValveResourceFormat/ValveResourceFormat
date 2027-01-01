@@ -31,6 +31,15 @@ internal sealed class AnimationGraphGizmos
     private volatile bool pressPending;
     private volatile bool dragging;
 
+    // Vector before the drag
+    private Vector4 vectorBeforeDrag;
+
+    // Target before the drag, null when unset
+    private FrameBone? targetBeforeDrag;
+
+    /// <summary>Whether the pointer was over a handle at the last <see cref="Update"/>, so that <see cref="Press"/> would drag it.</summary>
+    public bool IsHovered => gizmos.HoveredGizmo != null;
+
     public void SetPointerPosition(int x, int y)
         => Interlocked.Exchange(ref pointerPosition, ((long)x << 32) | (uint)y);
 
@@ -58,11 +67,45 @@ internal sealed class AnimationGraphGizmos
         return true;
     }
 
+    /// <summary>
+    /// Ends the drag and gives the parameter its value from before the press. Does nothing after <see cref="Release"/>.
+    /// Call on the render thread, between two calls of <see cref="Update"/>.
+    /// </summary>
+    /// <param name="graph">Graph of the last <see cref="Update"/>.</param>
+    public void Cancel(AnimationGraph graph)
+    {
+        if (!Release())
+        {
+            return;
+        }
+
+        pressPending = false;
+
+        if (gizmos.ActiveGizmo is not { } gizmo)
+        {
+            return;
+        }
+
+        gizmos.EndDrag();
+
+        var binding = FindBinding(shownBindings!, gizmo);
+
+        if (binding.IsTarget)
+        {
+            graph.TargetParameters[binding.ParameterName] = targetBeforeDrag;
+        }
+        else
+        {
+            graph.VectorParameters[binding.ParameterName] = vectorBeforeDrag;
+        }
+    }
+
     public void Update(ToolRenderContext context, Camera camera, AnimationGraph graph, List<Binding> bindings, Matrix4x4 nodeTransform, bool pointerOver)
     {
         if (shownBindings != bindings)
         {
             shownBindings = bindings;
+            pressPending = false;
             gizmos.EndDrag();
             gizmos.Gizmos.Clear();
 
@@ -91,7 +134,7 @@ internal sealed class AnimationGraphGizmos
         if (pressPending)
         {
             pressPending = false;
-            gizmos.BeginDrag(camera, mouse);
+            BeginDrag(camera, mouse, graph, bindings);
         }
 
         if (dragging && gizmos.ActiveGizmo is { } activeGizmo)
@@ -114,6 +157,27 @@ internal sealed class AnimationGraphGizmos
         }
 
         gizmos.Draw(context, camera);
+    }
+
+    private void BeginDrag(Camera camera, Vector2 mouse, AnimationGraph graph, List<Binding> bindings)
+    {
+        gizmos.BeginDrag(camera, mouse);
+
+        if (gizmos.ActiveGizmo is not { } gizmo)
+        {
+            return;
+        }
+
+        var binding = FindBinding(bindings, gizmo);
+
+        if (binding.IsTarget)
+        {
+            targetBeforeDrag = graph.TargetParameters[binding.ParameterName];
+        }
+        else
+        {
+            vectorBeforeDrag = graph.VectorParameters[binding.ParameterName];
+        }
     }
 
     private static Binding FindBinding(List<Binding> bindings, TransformGizmos.Gizmo gizmo)

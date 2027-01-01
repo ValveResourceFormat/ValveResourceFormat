@@ -39,6 +39,9 @@ internal sealed class TransformGizmos
     private int activeHandle = NoHandle;
     private (Vector3 Position, Quaternion Rotation, Vector3 Hit, Vector2 Mouse) dragStart;
 
+    // Whether horizontal mouse travel turns the dragged ring, decided once so that the rotation never jumps
+    private bool turnsByTravel;
+
     public void UpdateHover(Camera camera, Vector2 mouse)
     {
         HoveredGizmo = null;
@@ -72,7 +75,17 @@ internal sealed class TransformGizmos
         ActiveGizmo = HoveredGizmo;
         activeHandle = hoveredHandle;
         dragStart = (ActiveGizmo.Position, ActiveGizmo.Rotation, ActiveGizmo.Position, mouse);
-        dragStart.Hit = DragPoint(camera, mouse) ?? ActiveGizmo.Position;
+
+        var point = DragPoint(camera, mouse);
+        dragStart.Hit = point ?? ActiveGizmo.Position;
+
+        if (activeHandle >= Rotate)
+        {
+            // A ring seen edge on has no usable plane
+            var facing = Vector3.Dot(Axes[activeHandle - Rotate], camera.ScreenPointToDirection(mouse));
+            turnsByTravel = point == null || MathF.Abs(facing) < 0.1f;
+        }
+
         return true;
     }
 
@@ -97,14 +110,22 @@ internal sealed class TransformGizmos
 
         var axis = Axes[activeHandle - Rotate];
 
-        // A ring seen edge on has no usable plane, so the horizontal mouse travel turns it instead
-        var angle = (mouse.X - dragStart.Mouse.X) * 0.01f;
+        float angle;
 
-        if (point is { } ringHit && MathF.Abs(Vector3.Dot(axis, camera.ScreenPointToDirection(mouse))) >= 0.1f)
+        if (turnsByTravel)
+        {
+            angle = (mouse.X - dragStart.Mouse.X) * 0.01f;
+        }
+        else if (point is { } ringHit)
         {
             var from = dragStart.Hit - dragStart.Position;
             var to = ringHit - dragStart.Position;
             angle = MathF.Atan2(Vector3.Dot(axis, Vector3.Cross(from, to)), Vector3.Dot(from, to));
+        }
+        else
+        {
+            // The rotation stays while the pointer is beyond the plane of the ring
+            return;
         }
 
         ActiveGizmo.Rotation = Quaternion.Normalize(Quaternion.Concatenate(dragStart.Rotation, Quaternion.CreateFromAxisAngle(axis, angle)));
