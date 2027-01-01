@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
 using System.Threading;
+using System.Threading.Tasks;
 using SkiaSharp;
 using ValveResourceFormat.App.Drawing;
 using ValveResourceFormat.App.Viewers;
@@ -220,6 +221,44 @@ internal abstract class GLGraphViewer : GLFlatViewer
         ShowVisible();
     });
 
+    /// <summary>Clears the search and the selection, checks all types, shows all nodes, and draws curved wires. UI thread only.</summary>
+    public void Reset()
+    {
+        var types = ImmutableHashSet.Create(Summary.Value.Types);
+        SearchText.Set(string.Empty);
+        WireShape.Set(0);
+
+        // Without the filter, because all nodes show afterwards
+        CheckedTypes.Set(types, () => FilteredTypes = types);
+
+        Values.Send(() =>
+        {
+            LastMatch = null;
+            Document.ClearSelection();
+        });
+        ShowEverything();
+    }
+
+    /// <summary>Copies the graph for a layout on another thread, after all changes that were sent before. Any thread.</summary>
+    public Task<GraphDocument> CopyForLayoutAsync() => Queue.Run(Document.CopyForLayout);
+
+    /// <summary>Ends a drag, and takes over the positions and routes of a copy. Any thread.</summary>
+    /// <param name="copy">Result of <see cref="CopyForLayoutAsync"/>, which another thread has laid out.</param>
+    /// <param name="showsAll">Whether to glide to the visible nodes afterwards.</param>
+    public Task TakeLayoutAsync(GraphDocument copy, bool showsAll) => Queue.Run(() =>
+    {
+        Pointer.End();
+        Document.TakeLayout(copy);
+        Canvas.ClearWireShapes();
+
+        if (showsAll)
+        {
+            ShowVisible();
+        }
+
+        return true;
+    });
+
     /// <summary>Hides or shows nodes. Every change of <see cref="GraphNode.Hidden"/> goes through this method.</summary>
     private void ChangeShown(Action change)
     {
@@ -332,6 +371,9 @@ internal abstract class GLGraphViewer : GLFlatViewer
             action();
         }
     });
+
+    /// <summary>Draws the whole graph, whatever part shows.</summary>
+    protected internal override SKBitmap ReadFrame() => Canvas.DrawPicture();
 
     protected override void TrimRenderTargets()
     {

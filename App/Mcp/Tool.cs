@@ -173,7 +173,7 @@ internal sealed class Tool
     /// <summary>Whether a default tells a caller nothing: no value, false, zero or blank text.</summary>
     private static bool IsTrivialDefault(object? value) => value is null or false or 0 or 0L or 0f or "";
 
-    private static bool HasMaximum(RangeAttribute range) => range.Maximum is not int.MaxValue;
+    private static bool HasMaximum(RangeAttribute range) => range.Maximum is not (int.MaxValue or double.MaxValue);
 
     /// <summary>Checks the arguments of a call and returns a value for each parameter of the method.</summary>
     public object?[] ReadArguments(JsonObject givenArguments, CancellationToken cancellationToken)

@@ -10,10 +10,10 @@ internal sealed class ModelRootMotion
 {
     private readonly UserInput Input;
 
-    private readonly AnimationController Controller;
+    private AnimationController Controller;
 
     /// <summary>Nodes that stand at <see cref="Transform"/>.</summary>
-    private readonly SceneNode[] Nodes;
+    private SceneNode[] Nodes;
 
     /// <summary>Whether the model moves, published as <see cref="IsShown"/>.</summary>
     private bool IsOn;
@@ -34,6 +34,15 @@ internal sealed class ModelRootMotion
         Controller = controller;
         Nodes = nodes;
         IsShown = values.Add(() => IsOn, Restart);
+    }
+
+    /// <summary>Goes on with another model. Call <see cref="Restart"/> once the new animation plays.</summary>
+    /// <param name="controller">Controller of the animation.</param>
+    /// <param name="nodes">Nodes at the origin that move together.</param>
+    public void SetController(AnimationController controller, SceneNode[] nodes)
+    {
+        Controller = controller;
+        Nodes = nodes;
     }
 
     /// <summary>Moves the model back to the origin, and the camera back by the same distance. Movements of the camera by the user stay.</summary>

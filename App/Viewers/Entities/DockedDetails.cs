@@ -6,7 +6,7 @@ using ValveResourceFormat.UI.Core;
 
 namespace ValveResourceFormat.App.Viewers;
 
-/// <summary>Panel at the right of a map with the details of one object. Closed until the user opens an object. Keeps the last one until the next <see cref="Show"/>, or until the panel is closed.</summary>
+/// <summary>Panel at the right of a map with the details of one object. Closed until an object is opened. Keeps the last one until another is shown, or until the panel is closed.</summary>
 internal sealed class DockedDetails
 {
     /// <summary>Largest width at the start, in pixels at 100% scale.</summary>
@@ -14,7 +14,7 @@ internal sealed class DockedDetails
 
     private readonly EntityDetails Details;
 
-    /// <summary>Whether the user has opened the panel, which shows once the content has loaded.</summary>
+    /// <summary>Whether the panel is open, which shows once the content has loaded.</summary>
     private bool IsOpen;
 
     /// <summary>Width in pixels at 100% scale, which stays while the panel is closed. 0 before the panel first shows.</summary>
@@ -48,6 +48,13 @@ internal sealed class DockedDetails
         {
             Details.FocusTable();
         }
+    }
+
+    /// <summary>Opens the panel with an object, and leaves the focus where it is.</summary>
+    public void Open(ObjectDescription description)
+    {
+        IsOpen = true;
+        Show(description, opens: false);
     }
 
     private void Close()

@@ -166,7 +166,8 @@ internal sealed class GraphWires(GraphDocument document, GraphPalette palette) :
         return builder.Detach();
     }
 
-    private void ClearShapes()
+    /// <summary>Drops all shapes. Call after a change of routes, because a shape only notices moved ends.</summary>
+    public void ClearShapes()
     {
         foreach (var shape in Shapes.Values)
         {

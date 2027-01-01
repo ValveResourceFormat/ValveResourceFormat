@@ -17,7 +17,7 @@ internal sealed class StatsTools(ViewerFinder viewerFinder)
     /// <summary>Number of frames to draw first. They create the GPU queries, whose readings arrive some frames later.</summary>
     private const int WarmUpFrames = 4;
 
-    [Tool("Render new frames of a 3D tab and return its performance numbers. 'exposure' is auto while the scene sets it, or manual with the Exposure slider, and its value is the linear scalar applied before tonemapping. 'counters' are the last frame's, without zeros. 'frame' is the spread of the per-frame CPU, GPU, swap wait and swap to swap period. 'timings' are the CPU and GPU milliseconds of each render pass, averaged over the frames with their standard deviation and maximum, in frame order with 'depth' for nesting. GPU readings arrive a few frames late, so 'gpu_samples' counts them and a row may have none.")]
+    [Tool("Render new frames of a 3D tab and return its performance numbers. 'exposure' is auto while the scene sets it, or manual with the Exposure slider, and its value is the linear scalar applied before tonemapping. 'counters' are the last frame's, without zeros. 'frame' is the spread of the per-frame CPU, GPU, swap wait and swap to swap period. 'timings' are the CPU and GPU milliseconds of each render pass, averaged over the frames with their standard deviation and maximum, in frame order with 'depth' for nesting. GPU readings arrive a few frames late, so 'gpu_samples' counts them and a row may have none.", Viewer = typeof(GLSceneViewer))]
     private async Task<object> GetRenderStats(
         [Description("Tab id. Defaults to the active tab.")] int? tab = null,
         [Description("Frames to average the timings over.")][Range(1, 600)] int frames = 1,

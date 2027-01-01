@@ -58,6 +58,10 @@ internal sealed class SelectionRectangle
     /// <param name="place">Result of <see cref="GetPlace"/>.</param>
     public bool OpensDown(Rectangle place) => place.Top == Start.Y;
 
+    /// <summary>Whether the pointer is to the right of the press, or level with it.</summary>
+    /// <param name="place">Result of <see cref="GetPlace"/>.</param>
+    public bool OpensRight(Rectangle place) => place.Left == Start.X;
+
     /// <summary>Gets the pixels per second that the content scrolls down while the pointer is above or below the visible part.</summary>
     /// <param name="area">Visible part of the content in pixels of the window.</param>
     /// <param name="scale">Scale of the window.</param>

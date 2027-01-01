@@ -7,7 +7,7 @@ namespace ValveResourceFormat.App.Viewers;
 /// <summary>Playback of the animation in an <see cref="AnimationController"/>. All methods are for the viewer thread.</summary>
 internal sealed class AnimationPlayback
 {
-    private readonly AnimationController Controller;
+    private AnimationController Controller;
 
     /// <summary>Whether the animation plays while the user doesn't hold the <see cref="Frame"/>, published as <see cref="Autoplays"/>.</summary>
     private bool IsPlaying = true;
@@ -27,7 +27,7 @@ internal sealed class AnimationPlayback
     /// <summary>Time in the current loop in seconds.</summary>
     public ViewerValue<float> Time { get; }
 
-    /// <summary>Speed from 0 to 1, which is the normal one.</summary>
+    /// <summary>Speed from 0 to 1, which is the normal one. Also counts for an animation graph.</summary>
     public ViewerValue<float> Speed { get; }
 
     /// <summary>Whether the animation is added to the bind pose.</summary>
@@ -39,12 +39,27 @@ internal sealed class AnimationPlayback
     {
         Controller = controller;
 
-        Animation = values.Add(() => controller.ActiveAnimation);
+        Animation = values.Add(() => Controller.ActiveAnimation);
         Autoplays = values.Add(() => IsPlaying, SetPlaying);
-        Frame = values.Add(() => (float)controller.Frame, frame => controller.Frame = (int)frame, HoldFrame);
+        Frame = values.Add(() => (float)Controller.Frame, frame => Controller.Frame = (int)frame, HoldFrame);
         Time = values.Add(GetTime);
-        Speed = values.Add(() => controller.FrametimeMultiplier, speed => controller.FrametimeMultiplier = speed);
-        IsAdditive = values.Add(() => controller.ApplyAdditive, isOn => controller.ApplyAdditive = isOn);
+        Speed = values.Add(() => Controller.FrametimeMultiplier, speed => Controller.FrametimeMultiplier = speed);
+        IsAdditive = values.Add(() => Controller.ApplyAdditive, isOn => Controller.ApplyAdditive = isOn);
+    }
+
+    /// <summary>Goes on with the controller of another skeleton. Pause and speed stay.</summary>
+    public void SetController(AnimationController controller)
+    {
+        controller.FrametimeMultiplier = Controller.FrametimeMultiplier;
+        Controller = controller;
+        UpdatePause();
+    }
+
+    /// <summary>Plays at normal speed from now on. Call once the controller has the new animation or graph, because each can have another player.</summary>
+    public void Restart()
+    {
+        Controller.FrametimeMultiplier = 1f;
+        SetPlaying(true);
     }
 
     private void SetPlaying(bool isPlaying)

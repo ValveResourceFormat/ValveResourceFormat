@@ -11,6 +11,8 @@ internal sealed class GalleryNumbers(Tab tab) : GalleryPage(tab, "Numbers and sl
     /// <summary>Largest width of a slider in front of a text, in pixels at 100% scale. A longer text must not resize the bar during a drag.</summary>
     private const int SliderWidth = 90;
 
+    private const int FrameCount = 4;
+
     /// <summary>Largest width of a vector in pixels at 100% scale.</summary>
     private const int VectorWidth = 200;
 
@@ -21,6 +23,7 @@ internal sealed class GalleryNumbers(Tab tab) : GalleryPage(tab, "Numbers and sl
     private float Unlimited = 1234.5f;
     private float MouseSensitivity = 4;
     private float Volume = 0.5f;
+    private int Frame = 2;
 
     /// <summary>Number of all controls with a fixed state, above the limit of those beyond the range.</summary>
     private float Number = 80;
@@ -114,6 +117,13 @@ internal sealed class GalleryNumbers(Tab tab) : GalleryPage(tab, "Numbers and sl
                     ui.NextMaxWidth(SliderWidth);
                     ui.Slider("", ref Volume, 0, 1, keyStep: 0.05);
                     ui.Label($"{Volume:0%}");
+                }
+
+                using (ui.Row("Frame:"))
+                {
+                    ui.NextMaxWidth(SliderWidth);
+                    ui.FrameSlider("", ref Frame, FrameCount);
+                    ui.Label($"{Frame + 1} / {FrameCount}");
                 }
             }
 

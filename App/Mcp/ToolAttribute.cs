@@ -16,6 +16,9 @@ internal sealed class ToolAttribute(string description) : Attribute
 {
     public string Description => description;
 
+    /// <summary>Type of viewer that the tool needs, for the list of get_info. Null for a tool that takes any tab or none.</summary>
+    public Type? Viewer { get; init; }
+
     /// <summary>Whether the tool runs beside other calls instead of waiting for them.</summary>
     public bool Concurrent { get; init; }
 }

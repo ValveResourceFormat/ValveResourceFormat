@@ -27,8 +27,12 @@ internal sealed class GraphView(Tab tab, GLGraphViewer viewer) : FlatView<GLGrap
         new("Right click", "Menu", AppIcons.Icons["Keys.MouseRight"]),
         new("Ctrl+0", "Fit", AppIcons.Icons["Keys.Ctrl"], AppIcons.Icons["Keys.0"]),
         new("Ctrl+C", "Copy", AppIcons.Icons["Keys.Ctrl"], AppIcons.Icons["Keys.C"]),
+        new("Ctrl+S", "Save", AppIcons.Icons["Keys.Ctrl"], AppIcons.Icons["Keys.S"]),
         new("F11", "Fullscreen", AppIcons.Icons["Keys.F11"]),
     ];
+
+    private readonly GraphWork Work = new(tab, viewer);
+    private readonly PictureExport PictureExport = new(tab, viewer);
 
     /// <summary>Types of the nodes in <see cref="TypeRows"/>.</summary>
     private string[] Types = [];
@@ -48,6 +52,7 @@ internal sealed class GraphView(Tab tab, GLGraphViewer viewer) : FlatView<GLGrap
 
         Viewer.FileOpened += OpenFile;
         Viewer.MenuRequested += OpenMenu;
+        Viewer.ViewportInput.SaveRequested += PictureExport.Start;
     }
 
     private void OpenFile(string path) => Tab.Jobs.Start("Open file", job => Tab.App.OpenReferenceAsync(path, Tab.Context!, Tab, job));
@@ -79,9 +84,21 @@ internal sealed class GraphView(Tab tab, GLGraphViewer viewer) : FlatView<GLGrap
         }
 
         using (ui.Group("View"))
-        using (ui.Column("Wires:"))
         {
-            ui.Dropdown("", Viewer.WireShape, GLGraphViewer.WireShapeNames);
+            using (ui.Column("Wires:"))
+            {
+                ui.Dropdown("", Viewer.WireShape, GLGraphViewer.WireShapeNames);
+            }
+
+            ui.Label("Wires are untangled for up to four seconds when the graph opens.", wraps: true);
+
+            using (ui.Disable(Work.IsRunning))
+            {
+                if (ui.Button(Work.IsReducing ? "Working…" : "Reduce Graph Complexity"))
+                {
+                    Work.StartReducing();
+                }
+            }
         }
 
         if (summary.Types != Types)
@@ -97,6 +114,14 @@ internal sealed class GraphView(Tab tab, GLGraphViewer viewer) : FlatView<GLGrap
             BuildLegend(ui, "Line types", summary.Lines);
             BuildLegend(ui, "Node types", summary.NodeColors);
         }
+
+        if (ui.Button("Reset view"))
+        {
+            Viewer.Reset();
+            Work.StartLayout(isWhole: true);
+        }
+
+        PictureExport.Build(ui);
     }
 
     private void BuildSearch(Ui ui)
@@ -177,6 +202,11 @@ internal sealed class GraphView(Tab tab, GLGraphViewer viewer) : FlatView<GLGrap
         if (ui.MenuItem("Show everything"))
         {
             Viewer.ShowEverything();
+
+            if (Work.NeedsWholeLayout)
+            {
+                Work.StartLayout(isWhole: true);
+            }
         }
 
         if (node == null)
@@ -186,24 +216,31 @@ internal sealed class GraphView(Tab tab, GLGraphViewer viewer) : FlatView<GLGrap
 
         ui.MenuSeparator();
 
-        if (ui.MenuItem("Isolate chain"))
-        {
-            Viewer.Isolate(node, GraphIsolateMode.Chain);
-        }
+        BuildIsolate(ui, node, "Isolate chain", GraphIsolateMode.Chain);
+        BuildIsolate(ui, node, "Isolate upstream", GraphIsolateMode.Upstream);
+        BuildIsolate(ui, node, "Isolate downstream", GraphIsolateMode.Downstream);
 
-        if (ui.MenuItem("Isolate upstream"))
+        if (menu.GroupName is { } group)
         {
-            Viewer.Isolate(node, GraphIsolateMode.Upstream);
+            BuildIsolate(ui, node, $"Isolate group '{group}'", GraphIsolateMode.Group);
         }
+    }
 
-        if (ui.MenuItem("Isolate downstream"))
+    /// <summary>Builds an item that hides nodes, and another one that also lays out the others.</summary>
+    private void BuildIsolate(Ui ui, GraphNode node, string text, GraphIsolateMode mode)
+    {
+        using (ui.Item(text))
         {
-            Viewer.Isolate(node, GraphIsolateMode.Downstream);
-        }
+            if (ui.MenuItem(text))
+            {
+                Viewer.Isolate(node, mode);
+            }
 
-        if (menu.GroupName is { } group && ui.MenuItem($"Isolate group '{group}'"))
-        {
-            Viewer.Isolate(node, GraphIsolateMode.Group);
+            if (ui.MenuItem($"{text} (re-layout)"))
+            {
+                Viewer.Isolate(node, mode);
+                Work.StartLayout(isWhole: false);
+            }
         }
     }
 
@@ -213,5 +250,13 @@ internal sealed class GraphView(Tab tab, GLGraphViewer viewer) : FlatView<GLGrap
         {
             ui.Placeholder("Nothing to show");
         }
+
+        ui.LoadingBar(Work.Layout);
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        Work.Cancel();
+        await base.DisposeAsync();
     }
 }

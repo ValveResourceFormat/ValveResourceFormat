@@ -26,7 +26,7 @@ namespace Tests.Viewer
         {
             get
             {
-                var files = TestApp.FindEntry("Files", Role.Table);
+                var files = TestApp.FindEntry("Files", Role.ListBox);
                 return string.Join(' ', files.GetRows(0, files.Total).Select(static row => row.Text));
             }
         }
@@ -110,7 +110,7 @@ namespace Tests.Viewer
             PressKey(SDL_Keycode.SDLK_F, SDL_Keymod.SDL_KMOD_LCTRL);
             TestApp.Input.TypeText("nothing");
             PressKey(SDL_Keycode.SDLK_RETURN);
-            await Assert.That(TestApp.FindEntry("Files", Role.Table).Value).IsEqualTo("No results");
+            await Assert.That(TestApp.FindEntry("Files", Role.ListBox).Value).IsEqualTo("No results");
 
             // Also from another control of the bar
             PressKey(SDL_Keycode.SDLK_TAB);
@@ -180,11 +180,11 @@ namespace Tests.Viewer
         {
             Set("Search text", Role.TextField, "vjs");
             Press("Find");
-            TestApp.Click("Type");
+            Set("Sort by", Role.Dropdown, "Type");
             Wait();
             await Assert.That(Found).IsEqualTo("chess.vjs door.vjs");
 
-            TestApp.Click("Type");
+            TestApp.Click("Ascending");
             Wait();
             await Assert.That(Found).IsEqualTo("chess.vjs door.vjs");
         }
@@ -195,12 +195,12 @@ namespace Tests.Viewer
             Press("Filters");
             Set("Search text", Role.TextField, "door");
             Press("Find");
-            var rows = TestApp.FindEntry("Files", Role.Table).GetRows(0, 2);
+            var rows = TestApp.FindEntry("Files", Role.ListBox).GetRows(0, 2);
             await Assert.That(string.Join(' ', rows.SelectMany(static row => row.Cells))).IsEqualTo("4 B txt  10 B vjs maps/doors");
             await Assert.That(HasText("File name \"door\": 2 found")).IsTrue();
 
-            TestApp.Click("Folder");
-            TestApp.Click("Folder");
+            Set("Sort by", Role.Dropdown, "Folder");
+            TestApp.Click("Ascending");
             Wait();
             await Assert.That(Found).IsEqualTo("door.vjs door.txt");
 
@@ -208,8 +208,8 @@ namespace Tests.Viewer
             Set("Search text", Role.TextField, "other");
             PressKey(SDL_Keycode.SDLK_LEFT, SDL_Keymod.SDL_KMOD_LALT);
             await Assert.That(Found).IsEqualTo("maps door.txt");
-            await Assert.That(TestApp.Find("Name").Value).IsEqualTo("ascending");
-            await Assert.That(HasText("Folder")).IsFalse();
+            await Assert.That(TestApp.FindEntry("Sort by", Role.Dropdown).Value).IsEqualTo("Name");
+            await Assert.That(TestApp.FindEntry("Sort by", Role.Dropdown).GetRows(0, 9)).Count().IsEqualTo(3);
             await Assert.That(HasText("File name \"door\": 2 found")).IsFalse();
 
             // The press disables Forward, and no other button gets the focus
@@ -253,7 +253,7 @@ namespace Tests.Viewer
             Set("Search text", Role.TextField, "door");
             Press("Find");
 
-            TestApp.Post(() => TestApp.Content.Act(TestApp.FindEntry("Files", Role.Table), ControlAction.Menu, row: 0));
+            TestApp.Post(() => TestApp.Content.Act(TestApp.FindEntry("Files", Role.ListBox), ControlAction.Menu, row: 0));
             Wait();
             PressKey(SDL_Keycode.SDLK_ESCAPE);
             await Assert.That(TestApp.FindEntry("Folders", Role.Tree).Value).IsEqualTo("door.vjs");

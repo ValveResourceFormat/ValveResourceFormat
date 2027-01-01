@@ -139,6 +139,11 @@ internal sealed class GalleryChoices(Tab tab) : GalleryPage(tab, "Choices")
                     ui.RadioButtons("", ref Choice, Choices);
                 }
             }
+
+            using (OpenNamed(ui, "In a row", FormWidth))
+            {
+                ui.RadioButtons("", ref Choice, Choices, isRow: true);
+            }
         }
     }
 

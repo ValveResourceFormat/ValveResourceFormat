@@ -26,10 +26,10 @@ namespace Tests.Viewer
             /// <summary>Time of each frame in seconds, and whether the frame was paused.</summary>
             public ConcurrentQueue<(float Time, bool IsPaused)> Frames { get; } = [];
 
-            /// <summary>Value of <see cref="ChangesWithTime"/>, which the viewer thread reads.</summary>
-            public bool IsChanging { get; set; } = true;
+            /// <summary>Value of <see cref="TimeUntilChange"/> in milliseconds, or negative for null. The viewer thread reads it.</summary>
+            public int Interval { get; set; }
 
-            protected override bool ChangesWithTime => IsChanging;
+            protected override TimeSpan? TimeUntilChange => Interval < 0 ? null : TimeSpan.FromMilliseconds(Interval);
 
             protected override void OnPaint(float frameTime, Framebuffer target) => Frames.Enqueue((frameTime, StandsStill));
         }
@@ -112,7 +112,7 @@ namespace Tests.Viewer
         {
             using var files = new GameFileLoader(null, null);
             var viewer = CreateViewer(files);
-            viewer.IsChanging = false;
+            viewer.Interval = -1;
 
             (float Time, bool IsPaused) changed, resized;
             int firstCount, laterCount;
@@ -137,6 +137,33 @@ namespace Tests.Viewer
             await Assert.That(laterCount).IsEqualTo(firstCount);
             await Assert.That(changed).IsEqualTo((0f, false));
             await Assert.That(resized).IsEqualTo((0f, false));
+        }
+
+        /// <summary>The thread sleeps between two changes, and that time counts for the next frame.</summary>
+        [Test]
+        public async Task ViewerWaitsForTheNextChange()
+        {
+            using var files = new GameFileLoader(null, null);
+            var viewer = CreateViewer(files);
+            viewer.Interval = 60;
+
+            (float Time, bool IsPaused)[] frames;
+
+            using (TestApp.CreateRenderer())
+            {
+                TestApp.Post(() => TestApp.App.Windows[0].RunViewerAsync(viewer));
+                TestApp.ShowPictures();
+                TestApp.RunUntil(() => viewer.Frames.Count >= 3);
+                frames = [.. viewer.Frames.Take(3)];
+
+                TestApp.RunUntilEnded(viewer.CloseAsync());
+                TestApp.RunFrame();
+            }
+
+            await Assert.That(frames[0].Time).IsEqualTo(0);
+            await Assert.That(frames[1].Time).IsGreaterThanOrEqualTo(0.06f);
+            await Assert.That(frames[2].Time).IsGreaterThanOrEqualTo(0.06f);
+            await Assert.That(frames.Any(static frame => frame.IsPaused)).IsFalse();
         }
 
         /// <summary>A window that opens behind others gets no input about it.</summary>

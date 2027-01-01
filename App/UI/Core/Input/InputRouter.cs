@@ -293,7 +293,7 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
         PointerHolder?.ViewportInput?.OnPointerHeld(false);
         PointerHolder = control;
 
-        if (control != null && control == Captured)
+        if (control is { ViewportInput.KeepsPointerPlace: false } && control == Captured)
         {
             // The pointer shows again where the drag began
             ui.Pointer = LastPress.Position;
@@ -383,6 +383,7 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
             }
 
             SecondButton = input.Button;
+            LastPress = input;
             return new InputResult(Send(Captured, input));
         }
 

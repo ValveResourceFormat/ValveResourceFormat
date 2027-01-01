@@ -4,13 +4,18 @@ using System.Linq;
 
 namespace ValveResourceFormat.App.Viewers;
 
-/// <summary>Animations of a model below a header for each folder. Never changes, so any thread can read the list.</summary>
+/// <summary>Animation graphs of a model, and the animations below a header for each folder. Never changes, so any thread can read the list.</summary>
 internal sealed class AnimationList
 {
     /// <summary>Text of the header above animations without a folder.</summary>
     private const string Ungrouped = "Ungrouped";
 
-    /// <summary>Full name of the animation behind each of the <see cref="Texts"/>, or null for a header and the bind pose.</summary>
+    /// <summary>Index of the first graph, behind the bind pose and the header of the graphs.</summary>
+    private const int FirstGraph = 2;
+
+    private readonly int GraphCount;
+
+    /// <summary>Full name of the animation behind each of the <see cref="Texts"/>. Null for a header, a graph and the bind pose.</summary>
     private readonly string?[] Animations;
 
     /// <summary>Texts of all items and headers. The first item is the bind pose. Two items can have the same text.</summary>
@@ -19,14 +24,31 @@ internal sealed class AnimationList
     /// <summary>Indices of the headers in <see cref="Texts"/>.</summary>
     public FrozenSet<int> Headers { get; }
 
+    /// <param name="graphs">Names of the graphs.</param>
     /// <param name="animations">Full names of the animations.</param>
     /// <param name="folders">Folder of each animation in the list of folders of the model. Any other one is in the folder of its path.</param>
-    public AnimationList(IReadOnlyCollection<string> animations, IReadOnlyDictionary<string, string> folders)
+    public AnimationList(IReadOnlyCollection<string> graphs, IReadOnlyCollection<string> animations, IReadOnlyDictionary<string, string> folders)
     {
         var suffix = animations.Count == 1 ? "animation" : "animations";
-        var texts = new List<string> { $"({animations.Count} {suffix} available)" };
+        var bindPose = animations.Count == 0 ? "(bind pose)" : $"({animations.Count} {suffix} available)";
+        var texts = new List<string> { bindPose };
         var names = new List<string?> { null };
         var headers = new List<int>();
+
+        GraphCount = graphs.Count;
+
+        if (GraphCount > 0)
+        {
+            headers.Add(texts.Count);
+            texts.Add("Animation Graphs");
+            names.Add(null);
+        }
+
+        foreach (var graph in graphs)
+        {
+            texts.Add(graph);
+            names.Add(null);
+        }
 
         var groups = animations
             .GroupBy(animation => GetFolder(animation, folders))
@@ -62,8 +84,15 @@ internal sealed class AnimationList
         return (Path.GetDirectoryName(animation) ?? string.Empty).Replace('\\', '/');
     }
 
-    /// <summary>Gets the full name of the animation at an index in <see cref="Texts"/>, or null for the bind pose.</summary>
+    /// <summary>Gets the full name of the animation at an index in <see cref="Texts"/>. Null for a graph and the bind pose.</summary>
     public string? GetAnimation(int index) => Animations[index];
+
+    /// <summary>Gets the index among the graphs of the item at an index in <see cref="Texts"/>, or null for anything else.</summary>
+    public int? GetGraph(int index)
+    {
+        var graph = index - FirstGraph;
+        return graph >= 0 && graph < GraphCount ? graph : null;
+    }
 
     /// <summary>Gets the index of an animation in <see cref="Texts"/>. Any other name has the index of the bind pose.</summary>
     /// <param name="animation">Full name, without regard to case, or null for the bind pose.</param>

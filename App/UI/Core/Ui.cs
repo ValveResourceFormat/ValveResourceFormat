@@ -342,13 +342,19 @@ public sealed class Ui
     /// <param name="wraps">Whether content that doesn't fit wraps to the next line. The lines are only as high as the content, without free height to grow into.</param>
     /// <param name="hasSpacing">Whether the content is a line of controls, with space between them and centered vertically.</param>
     /// <param name="isTopAligned">Whether content with <paramref name="hasSpacing"/> begins at the top instead, such as groups of different heights.</param>
-    public Scope Row(bool wraps = false, bool hasSpacing = false, bool isTopAligned = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    /// <param name="hasLargeSpacing">Whether the content is a line of groups of controls, with more space between them than inside. Wrapped lines have the usual space.</param>
+    public Scope Row(bool wraps = false, bool hasSpacing = false, bool isTopAligned = false, bool hasLargeSpacing = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var style = new LayoutStyle { Arrangement = wraps ? Arrangement.WrappingRow : Arrangement.Row };
 
-        if (hasSpacing)
+        if (hasSpacing || hasLargeSpacing)
         {
             style = style with { Gap = Theme.Spacing, AlignY = isTopAligned ? Alignment.Start : Alignment.Center };
+        }
+
+        if (hasLargeSpacing)
+        {
+            style = style with { Gap = Theme.LargeSpacing, LineGap = Theme.Spacing };
         }
 
         return OpenContainer(style, file, line);

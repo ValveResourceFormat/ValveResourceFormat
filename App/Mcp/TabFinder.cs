@@ -77,6 +77,30 @@ internal sealed class TabFinder(Application app, ControlFinder controlFinder)
         }
     }
 
+    /// <summary>Waits for the load of a new tab, and describes the tab.</summary>
+    /// <param name="tab">New tab.</param>
+    /// <param name="what">Name of the content for the error messages, such as the path in quotation marks.</param>
+    /// <param name="cancellationToken">Token of the tool.</param>
+    public Task<object> WaitForOpened(Tab tab, string what, CancellationToken cancellationToken)
+    {
+        var id = IdOf(tab);
+
+        return WaitForLoad(tab, () =>
+        {
+            if (tab.Error != null)
+            {
+                throw new ToolException($"Tab {id} failed to load {what}: {ToolException.Describe(tab.Error)}");
+            }
+
+            if (tab.ViewerError != null)
+            {
+                throw new ToolException($"Tab {id} opened {what}, but its viewer failed: {FormatError(tab.ViewerError)}");
+            }
+
+            return Describe(tab);
+        }, cancellationToken, what);
+    }
+
     /// <summary>Gets the quick preview that the tab of a package shows, or the tab itself. Call on the UI thread.</summary>
     public static Tab GetShown(Tab tab) => (tab.View as PackageView)?.ShownPreview ?? tab;
 

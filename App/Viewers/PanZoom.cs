@@ -97,16 +97,12 @@ internal sealed class PanZoom(Func<bool> canGlide)
         LargestZoom = largestZoom;
     }
 
-    /// <summary>Glides to content of another size. The zoom stays.</summary>
-    /// <param name="size">Size in pixels at a zoom of 1.</param>
-    /// <param name="smallestZoom">Limit for <see cref="ZoomBy"/>.</param>
-    /// <param name="largestZoom">Limit for <see cref="ZoomBy"/>.</param>
-    /// <param name="shift">Distance of the view over the content in pixels at a zoom of 1, positive to the right and down.</param>
-    public void ChangeContent(Vector2 size, float smallestZoom, float largestZoom, Vector2 shift)
+    /// <summary>Glides the view over the content after another <see cref="SetContent"/>. The zoom stays.</summary>
+    /// <param name="distance">Distance in pixels at a zoom of 1, positive to the right and down.</param>
+    public void Shift(Vector2 distance)
     {
         BeginGlide();
-        SetContent(size, smallestZoom, largestZoom);
-        Position += shift * Zoom;
+        Position += distance * Zoom;
         LimitPosition();
     }
 
@@ -144,14 +140,28 @@ internal sealed class PanZoom(Func<bool> canGlide)
 
     /// <summary>Shows all of the content in the middle at once, at a zoom of 1 if that fits. Tiny content gets the smallest zoom.</summary>
     /// <param name="fillsView">Whether content that fits is enlarged as far as the view allows.</param>
-    public void Fit(bool fillsView = false)
+    public void Fit(bool fillsView = false) => ShowAll(GetFittingZoom(fillsView));
+
+    private float GetFittingZoom(bool fillsView)
     {
         var fitting = ViewSize / ContentSize;
         var largestFitting = Math.Min(fitting.X, fitting.Y);
 
-        var zoom = fillsView || largestFitting < 1f ? largestFitting : Math.Max(1f, SmallestZoom);
+        return fillsView || largestFitting < 1f ? largestFitting : Math.Max(1f, SmallestZoom);
+    }
 
-        ShowAll(zoom);
+    /// <summary>Glides to the middle of the content. The zoom stays.</summary>
+    public void GlideToMiddle()
+    {
+        IsMoved = false;
+        GlideTo(Zoom, ContentSize / 2f);
+    }
+
+    /// <summary>Glides to the middle of the content, at the zoom of <see cref="Fit"/>.</summary>
+    public void GlideToFit()
+    {
+        IsMoved = false;
+        GlideTo(GetFittingZoom(fillsView: false), ContentSize / 2f);
     }
 
     /// <summary>Shows the middle of the content in the middle of the view at once.</summary>

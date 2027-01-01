@@ -4,10 +4,10 @@ using ValveResourceFormat.UI.Core;
 
 namespace ValveResourceFormat.App.Viewers;
 
-/// <summary><see cref="SceneView{TViewer}"/> of a single object. Derived views build their groups before the base groups.</summary>
+/// <summary><see cref="SceneView{TViewer}"/> of a single object. A derived view builds the groups of the object before the base groups.</summary>
 /// <param name="tab">Tab that owns the view.</param>
 /// <param name="viewer">Viewer that draws the picture, not started yet.</param>
-internal abstract class SingleNodeView<TViewer>(Tab tab, TViewer viewer) : SceneView<TViewer>(tab, viewer)
+internal class SingleNodeView<TViewer>(Tab tab, TViewer viewer) : SceneView<TViewer>(tab, viewer)
     where TViewer : GLSingleNodeViewer
 {
     protected override void BuildSidebar(Ui ui)

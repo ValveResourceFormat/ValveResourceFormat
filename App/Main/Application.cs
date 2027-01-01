@@ -349,18 +349,17 @@ internal sealed class Application
     /// <param name="openedFrom">Tab that gets selected again when the new one closes.</param>
     /// <param name="job">Job of that tab, which searches for the file. The new tab loads without the job.</param>
     /// <param name="viewerStart">Value of <see cref="Tab.ViewerStart"/>.</param>
-    /// <returns>Whether the file was found.</returns>
-    public async Task<bool> OpenNamedFileAsync(string path, VrfGuiContext context, Tab openedFrom, Job job, ViewerStart? viewerStart = null)
+    /// <returns>New tab, or null when the file was not found.</returns>
+    public async Task<Tab?> OpenNamedFileAsync(string path, VrfGuiContext context, Tab openedFrom, Job job, ViewerStart? viewerStart = null)
     {
         var found = await job.RunLong(() => context.FindFileWithContext(path));
 
         if (found == null)
         {
-            return false;
+            return null;
         }
 
-        Open(VrfGuiContext.Create(found), openedFrom, isRecentFile: false, isFound: true, viewerStart: viewerStart);
-        return true;
+        return Open(VrfGuiContext.Create(found), openedFrom, isRecentFile: false, isFound: true, viewerStart: viewerStart);
     }
 
     /// <summary>Opens a file as <see cref="OpenNamedFileAsync"/> does. A dialog tells when the file is missing or on the network.</summary>
@@ -375,7 +374,7 @@ internal sealed class Application
         // Another package can have a file with the same path
         return OpenOnceAsync((path, context), job, async () =>
         {
-            if (!await OpenNamedFileAsync(path, context, openedFrom, job))
+            if (await OpenNamedFileAsync(path, context, openedFrom, job) == null)
             {
                 throw LinkedFile.CreateMissingError(path);
             }

@@ -234,6 +234,9 @@ public sealed class Theme
     /// <summary>Mark in a checked box that is disabled.</summary>
     public required Color DisabledCheckMark { get; init; }
 
+    /// <summary>Tick mark below a slider.</summary>
+    internal static Color TickMark => Color.FromArgb(196, 196, 196);
+
     /// <summary>Text in an empty field.</summary>
     public required Color Placeholder { get; init; }
 

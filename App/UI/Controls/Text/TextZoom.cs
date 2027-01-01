@@ -1,3 +1,5 @@
+using ValveResourceFormat.UI.Core;
+
 namespace ValveResourceFormat.UI.Controls;
 
 /// <summary>Font size of a text that the user changes by keys and by the wheel.</summary>
@@ -15,8 +17,7 @@ internal struct TextZoom
     /// <summary>Steps from <see cref="UsualSize"/>, negative for a smaller font.</summary>
     private int Steps;
 
-    /// <summary>Parts of a notch that the wheel turned since the last step.</summary>
-    private float TurnedNotches;
+    private WheelNotches Notches;
 
     /// <summary>Font size without zoom in points.</summary>
     public float UsualSize { get; set; }
@@ -49,17 +50,15 @@ internal struct TextZoom
     /// <param name="notches">Notches that the wheel turned, positive for a larger font.</param>
     public void Turn(float notches)
     {
-        TurnedNotches += notches;
+        var steps = Notches.Turn(notches);
 
-        while (TurnedNotches >= 1)
+        for (var i = 0; i < steps; i++)
         {
-            TurnedNotches--;
             Increase();
         }
 
-        while (TurnedNotches <= -1)
+        for (var i = 0; i > steps; i--)
         {
-            TurnedNotches++;
             Decrease();
         }
     }

@@ -7,7 +7,6 @@ using ValveResourceFormat.Renderer;
 using ValveResourceFormat.Renderer.Editor.Entities;
 using ValveResourceFormat.Renderer.Editor.Picking;
 using ValveResourceFormat.Renderer.SceneNodes;
-using ValveResourceFormat.Renderer.Utils;
 using ValveResourceFormat.Renderer.World;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.UI.Base;
@@ -198,11 +197,11 @@ internal sealed class GLWorldViewer : GLSceneViewer
 
         CameraPlaces.List(Loader.CameraNames, Loader.CameraMatrices);
 
-        Map = new LoadedMap(world, Loader.MainWorldNode);
+        Map = new LoadedMap(Loader.MapName, world, Loader.MainWorldNode);
     }
 
-    /// <summary>Gets <see cref="ListedEntities"/>, copied again after the list of the loader has grown.</summary>
-    private IReadOnlyList<EntityLump.Entity> GetEntities()
+    /// <summary>Gets <see cref="ListedEntities"/>, copied again after the list of the loader has grown. Viewer thread only.</summary>
+    internal IReadOnlyList<EntityLump.Entity> GetEntities()
     {
         if (Loader != null && Loader.Entities.Count != ListedEntities.Length)
         {
@@ -279,16 +278,11 @@ internal sealed class GLWorldViewer : GLSceneViewer
 
         foreach (var entity in entities)
         {
-            AABB place;
+            var (node, place) = FindPlace(entity);
 
-            if (Renderer.FindNode(entity) is { } node)
+            if (node != null)
             {
                 nodes.Add(node);
-                place = CameraPlacement.FocusBounds(node);
-            }
-            else
-            {
-                place = CameraPlacement.PointBounds(Renderer.EntitySystem.GetViewerOrigin(entity));
             }
 
             bounds = bounds?.Union(place) ?? place;

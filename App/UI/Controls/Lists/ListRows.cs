@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using ValveResourceFormat.UI.Drawing;
@@ -153,22 +154,34 @@ public abstract class ListRows
         }
     }
 
-    /// <summary>Selects only the rows that a rectangle touches, and focuses the one at the pointer.</summary>
-    /// <param name="first">Index of the first row.</param>
-    /// <param name="count">Number of rows. With 0, the focus stays where it is.</param>
-    /// <param name="opensDown">Whether the pointer is at the last row, and not at the first.</param>
-    internal void SelectTouched(int first, int count, bool opensDown)
+    /// <summary>Selects only the rows that a rectangle touches, and focuses the one at the pointer. Without any, the focus stays where it is.</summary>
+    /// <param name="block">Touched columns and lines, which can be below the last row.</param>
+    /// <param name="rowsPerLine">Number of rows beside each other in a line.</param>
+    /// <param name="opensDown">Whether the pointer is at the last line, and not at the first.</param>
+    /// <param name="opensRight">Whether the pointer is at the last column, and not at the first.</param>
+    internal void SelectTouched(Rectangle block, int rowsPerLine, bool opensDown, bool opensRight)
     {
-        Selection.SelectRange(first, count, Count, keepsOthers: false);
+        // Leaves out a shorter last line that ends before the block
+        var endLine = (Count - block.Left + rowsPerLine - 1) / rowsPerLine;
+        var lineCount = block.Width == 0 ? 0 : Math.Max(Math.Min(block.Bottom, endLine) - block.Top, 0);
 
-        if (count == 0)
+        var first = block.Top * rowsPerLine + block.Left;
+        Selection.SelectBlock(first, block.Width, lineCount, rowsPerLine, Count);
+
+        if (lineCount == 0)
         {
             return;
         }
 
-        var last = first + count - 1;
-        Focused = opensDown ? last : first;
-        RangeStart = opensDown ? first : last;
+        var lastLine = block.Top + lineCount - 1;
+        var lastColumn = block.Right - 1;
+        var focusedLine = opensDown ? lastLine : block.Top;
+        var focusedColumn = opensRight ? lastColumn : block.Left;
+        var startLine = opensDown ? block.Top : lastLine;
+        var startColumn = opensRight ? block.Left : lastColumn;
+
+        Focused = Math.Min(focusedLine * rowsPerLine + focusedColumn, Count - 1);
+        RangeStart = Math.Min(startLine * rowsPerLine + startColumn, Count - 1);
     }
 
     /// <summary>Selects only some rows, focuses the topmost one and scrolls there. Without any, the focus stays where it is.</summary>
@@ -346,6 +359,7 @@ public abstract class ListRows
         foreach (var place in Places)
         {
             place.PressedRow = FindOldRow(oldRows, place.PressedRow);
+            place.KeptRow = null;
             place.ShownRows.Clear();
         }
     }

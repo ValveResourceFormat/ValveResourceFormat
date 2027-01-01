@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using ValveResourceFormat.App.Drawing;
@@ -6,6 +7,7 @@ using ValveResourceFormat.App.Main;
 using ValveResourceFormat.Renderer;
 using ValveResourceFormat.Renderer.Editor.Collision;
 using ValveResourceFormat.Renderer.Editor.Picking;
+using ValveResourceFormat.Renderer.Editor.ToolRender;
 using ValveResourceFormat.Renderer.SceneNodes;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.ResourceTypes.ModelAnimation;
@@ -27,19 +29,26 @@ internal sealed class GLModelViewer : GLSingleNodeViewer
     /// <summary>Texts about <see cref="ModelNode"/>, set by the load.</summary>
     private ModelTexts? ModelTexts;
 
-    /// <summary>Index of the chosen animation, published as <see cref="ChosenAnimation"/>.</summary>
+    private readonly GraphStateText GraphStateText = new();
+
+    private readonly GraphGizmos GraphGizmos;
+
+    /// <summary>Index of the chosen item, published as <see cref="ChosenAnimation"/>.</summary>
     private int AnimationIndex;
 
-    /// <summary>Animations to choose from, or null for a model without any. Set by the load.</summary>
+    /// <summary>Animations and graphs to choose from, or null for a model without any. Set by the load.</summary>
     public AnimationList? Animations { get; private set; }
 
     /// <summary>Index in the texts of <see cref="Animations"/>.</summary>
     public ViewerValue<int> ChosenAnimation { get; }
 
-    /// <summary>Playback of the chosen animation, or null without <see cref="Animations"/>. Set by the load.</summary>
+    /// <summary>Playback of the chosen item, or null without <see cref="Animations"/>. Set by the load.</summary>
     public AnimationPlayback? Playback { get; private set; }
 
-    /// <summary>Root motion of the chosen animation, or null without <see cref="Animations"/>. Set by the load.</summary>
+    /// <summary>Animation graphs of the model, or null without <see cref="Animations"/>. Set by the load.</summary>
+    public ModelGraphs? AnimationGraphs { get; private set; }
+
+    /// <summary>Root motion of the chosen item, or null without <see cref="Animations"/>. Set by the load.</summary>
     public ModelRootMotion? RootMotion { get; private set; }
 
     /// <summary>Pose parameters of the model, set by the load. Empty without <see cref="Animations"/>.</summary>
@@ -55,6 +64,8 @@ internal sealed class GLModelViewer : GLSingleNodeViewer
     public ModelParameter[] FlexControllers { get; private set; } = [];
 
     public CollisionFilter Collision { get; }
+
+    private bool IsSelected => Selection is { Selected.IsEmpty: false };
 
     /// <summary>Selection of the model or its collision, or null for a file with only physics.</summary>
     public override SceneSelection? Selection { get; }
@@ -72,6 +83,7 @@ internal sealed class GLModelViewer : GLSingleNodeViewer
         Overlays = new ModelOverlays(Values);
         Parts = new ModelParts(Values);
         Configs = new ModelConfigs(Values);
+        GraphGizmos = new GraphGizmos(Values, ViewportInput);
 
         Tools.OpaqueCollision = true;
         Collision = new CollisionFilter(Values, Renderer, Tools);
@@ -142,7 +154,7 @@ internal sealed class GLModelViewer : GLSingleNodeViewer
         }
     }
 
-    /// <summary>Lists the animations that the model doesn't hide, and starts with one of them. Call after <see cref="ModelOverlays.Load"/>.</summary>
+    /// <summary>Lists the graphs, and the animations that the model doesn't hide, and starts with one of them. Call after <see cref="ModelOverlays.Load"/>.</summary>
     /// <param name="node">Node of the model.</param>
     /// <param name="startAnimation">Full name of the animation to start with, or null for the bind pose.</param>
     private void LoadAnimations(ModelSceneNode node, string? startAnimation)
@@ -152,31 +164,66 @@ internal sealed class GLModelViewer : GLSingleNodeViewer
             .Select(static animation => animation.Name)
             .ToArray();
 
-        if (names.Length == 0)
+        var graphs = new ModelGraphs(Values, node);
+
+        if (names.Length == 0 && graphs.All.Length == 0)
         {
             return;
         }
 
-        Animations = new AnimationList(names, node.Model.SequenceGroup.GetFaceposerFolders());
+        string[] graphNames = [.. graphs.All.Select(static graph => graph.Name)];
+        AnimationGraphs = graphs;
+        Animations = new AnimationList(graphNames, names, node.Model.SequenceGroup.GetFaceposerFolders());
         Playback = new AnimationPlayback(Values, node.AnimationController);
         RootMotion = new ModelRootMotion(Values, Input, node.AnimationController, [node, .. Overlays.PosedNodes]);
         PoseParameters = ModelParameter.CreatePoseParameters(Values, node.AnimationController);
-        ChooseAnimation(Animations.IndexOf(startAnimation));
+
+        var index = Animations.IndexOf(startAnimation);
+
+        // Setting the bind pose again would replace the bounds of the meshes by those of the bones
+        if (index > 0)
+        {
+            ChooseAnimation(index);
+        }
     }
 
-    /// <summary>Plays an animation from the first frame, and moves the model back to the origin.</summary>
+    /// <summary>
+    /// Plays an animation from the first frame, or goes on with a graph. Moves the model back to the origin.
+    /// Pause and speed only stay between two animations.
+    /// </summary>
     /// <param name="index">Index in the texts of <see cref="Animations"/>.</param>
     private void ChooseAnimation(int index)
     {
         Debug.Assert(ModelNode != null);
         Debug.Assert(Animations != null);
+        Debug.Assert(Playback != null);
+        Debug.Assert(AnimationGraphs != null);
         Debug.Assert(RootMotion != null);
 
         AnimationIndex = index;
+
+        if (Animations.GetGraph(index) is { } graphIndex)
+        {
+            AnimationGraphs.Play(AnimationGraphs.All[graphIndex]);
+            GraphGizmos.Show(AnimationGraphs.Active);
+            Playback.Restart();
+            RootMotion.Restart(isOn: true);
+            return;
+        }
+
+        var endsGraph = AnimationGraphs.Active != null;
         var name = Animations.GetAnimation(index);
         var animation = name == null ? null : ModelNode.Animations[name];
 
+        AnimationGraphs.Play(null);
+        GraphGizmos.Show(null);
         ModelNode.SetAnimation(animation);
+
+        if (endsGraph)
+        {
+            Playback.Restart();
+        }
+
         RootMotion.Restart(isOn: animation?.HasMovementData() ?? false);
     }
 
@@ -184,6 +231,8 @@ internal sealed class GLModelViewer : GLSingleNodeViewer
     {
         // Before the input, which applies the moved camera to this frame
         RootMotion?.Update();
+
+        AnimationGraphs?.Record(IsSelected);
         base.OnUpdate(frameTime);
     }
 
@@ -236,6 +285,27 @@ internal sealed class GLModelViewer : GLSingleNodeViewer
         return null;
     }
 
+    /// <summary>Adds the text about the meshes, below the state of the graph that plays.</summary>
+    private void AddStateText(string meshText)
+    {
+        if (AnimationGraphs?.Active is { } active)
+        {
+            AddUpperCornerText(GraphStateText.Format(active.Graph, meshText));
+        }
+        else
+        {
+            AddUpperCornerText(meshText);
+        }
+    }
+
+    protected override void AddShapes(ToolRenderContext context, Point? pointer)
+    {
+        if (ModelNode != null)
+        {
+            GraphGizmos.Update(context, Renderer.Camera, ModelNode.Transform, pointer);
+        }
+    }
+
     protected override void AddTexts()
     {
         base.AddTexts();
@@ -247,9 +317,11 @@ internal sealed class GLModelViewer : GLSingleNodeViewer
 
         ModelTexts.Update();
 
-        if (Selection is { Selected.IsEmpty: false })
+        AnimationGraphs?.UpdateEvents();
+
+        if (IsSelected)
         {
-            AddUpperCornerText(ModelTexts.GetMeshText());
+            AddStateText(ModelTexts.GetMeshText());
         }
 
         // "Paused" stands alone in the corner

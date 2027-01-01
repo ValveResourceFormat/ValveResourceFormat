@@ -11,6 +11,9 @@ public interface IViewportInput
     /// <summary>Whether the window should hide the pointer, and send every mouse input to the viewport.</summary>
     bool WantsPointer => false;
 
+    /// <summary>Whether a pointer hidden during a drag shows again at the last visible place instead of the press.</summary>
+    bool KeepsPointerPlace => false;
+
     /// <summary>Whether the viewport gets the middle button, which never moves the focus.</summary>
     bool TakesMiddleButton => false;
 

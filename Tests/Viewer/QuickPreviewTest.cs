@@ -224,7 +224,7 @@ namespace Tests.Viewer
         {
             ClickRow(Slow);
             TestApp.RunUntil(() => Built.Contains(Slow));
-            TestApp.Run(() => TestApp.Content.Act(TestApp.FindEntry("Files", Role.Table), ControlAction.Focus));
+            TestApp.Run(() => TestApp.Content.Act(TestApp.FindEntry("Files", Role.ListBox), ControlAction.Focus));
             TestApp.Type(SDLK_F, SDL_Keymod.SDL_KMOD_LCTRL);
             TestApp.RunFrames();
 
@@ -298,7 +298,7 @@ namespace Tests.Viewer
         public async Task TreeGetsTheFocusOfTheListThatAPreviewReplaces()
         {
             ClickRow(Quick);
-            TestApp.Run(() => TestApp.Content.Act(TestApp.FindEntry("Files", Role.Table), ControlAction.Focus));
+            TestApp.Run(() => TestApp.Content.Act(TestApp.FindEntry("Files", Role.ListBox), ControlAction.Focus));
             await Assert.That(TestApp.FocusedName).IsEqualTo("Files");
 
             TestApp.RunUntil(() => Package.ShownPreview != null);

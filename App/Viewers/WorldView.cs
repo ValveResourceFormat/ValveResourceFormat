@@ -56,6 +56,9 @@ internal sealed class WorldView(Tab tab, GLWorldViewer viewer, Action<LoadedMap>
         }
     }
 
+    /// <summary>Opens the details of an object without moving the focus, for the tools of the automation server.</summary>
+    public void OpenDetails(ObjectDescription description) => Details.Open(description);
+
     /// <summary>Builds the picture beside the details. The split is there without details too, so that the picture stays the same control.</summary>
     protected override void BuildPicture(Ui ui)
     {

@@ -44,6 +44,25 @@ internal sealed class RowSelection
         UpdateCount();
     }
 
+    /// <summary>Selects only the same part of several adjacent lines.</summary>
+    /// <param name="first">Index of the first row.</param>
+    /// <param name="count">Number of rows in each line. The last line can have less.</param>
+    /// <param name="lineCount">Number of lines, which can be 0.</param>
+    /// <param name="rowsPerLine">Distance between the first rows of two lines.</param>
+    /// <param name="rowCount">Number of rows in the list.</param>
+    public void SelectBlock(int first, int count, int lineCount, int rowsPerLine, int rowCount)
+    {
+        UpdateFlags(rowCount, keepsSelected: false);
+
+        for (var line = 0; line < lineCount; line++)
+        {
+            var start = first + line * rowsPerLine;
+            Flags.AsSpan(start, Math.Min(count, rowCount - start)).Fill(true);
+        }
+
+        UpdateCount();
+    }
+
     /// <summary>Adds a row to the selection, or removes the row.</summary>
     /// <param name="row">Index of the row.</param>
     /// <param name="rowCount">Number of rows in the list.</param>

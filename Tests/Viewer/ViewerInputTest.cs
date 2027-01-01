@@ -105,7 +105,7 @@ namespace Tests.Viewer
 
             await Assert.That(first.Keys).IsEqualTo(TrackedKeys.Space | TrackedKeys.MouseLeft);
             await Assert.That(first.Distance).IsNotEqualTo(Vector2.Zero);
-            await Assert.That(after).IsEqualTo(default(FrameInput));
+            await Assert.That((after.Keys, after.Distance)).IsEqualTo((TrackedKeys.None, Vector2.Zero));
         }
 
         [Test]
@@ -358,9 +358,79 @@ namespace Tests.Viewer
             Input.MoveTo(new Point(330, 150));
             Take();
             var after = Take();
-            await Assert.That(after).IsEqualTo(default(FrameInput));
+            await Assert.That((after.Keys, after.Distance)).IsEqualTo((TrackedKeys.None, Vector2.Zero));
             await Assert.That(Platform.HeldPointer).IsNull();
             await Assert.That(LooksAround).IsTrue();
+        }
+
+        [Test]
+        public async Task HandleFollowsThePointerUntilItsRelease()
+        {
+            var releases = new List<bool>();
+            ViewerInput.PressHandle = () => true;
+            ViewerInput.HandleReleased += releases.Add;
+            Clicks.Clear();
+
+            var start = TestApp.Find("View").Place.Location + new Size(50, 50);
+            Input.MoveTo(start);
+            Input.Press();
+            Input.MoveTo(start + new Size(30, 0));
+            var dragged = Take();
+            await Assert.That((dragged.Pointer, dragged.Keys, dragged.Distance)).IsEqualTo((new Point(80, 50), TrackedKeys.None, Vector2.Zero));
+            await Assert.That(Platform.HeldPointer).IsNull();
+
+            // The right button turns the camera, and the pointer comes back where it was last
+            Input.Press(SDLButton.SDL_BUTTON_RIGHT);
+            Input.MoveTo(start + new Size(40, 0));
+            TestApp.RunFrame();
+            await Assert.That(Platform.HeldPointer).IsEqualTo(start + new Size(40, 0));
+
+            Input.MoveTo(start + new Size(90, 0));
+            await Assert.That(Take().Pointer).IsEqualTo(new Point(90, 50));
+
+            Input.Release();
+            await Assert.That(Take().Pointer).IsNull();
+            Input.Release(SDLButton.SDL_BUTTON_RIGHT);
+            TestApp.RunFrame();
+            await Assert.That(releases.SequenceEqual([false])).IsTrue();
+
+            // Escape does nothing else, and the release after it is no click
+            TestApp.Type(SDLK_F11);
+            TestApp.Type(SDLK_H);
+            Input.Press();
+            TestApp.Type(SDLK_ESCAPE);
+            Input.Release();
+            TestApp.RunFrame();
+            await Assert.That(releases.SequenceEqual([false, true])).IsTrue();
+            await Assert.That((IsFullscreen, HasSelection, Clicks.Count)).IsEqualTo((true, true, 0));
+        }
+
+        [Test]
+        [Arguments(false)]
+        [Arguments(true)]
+        public async Task RightButtonAfterAHandleBeginsAtItsOwnPress(bool isCancelled)
+        {
+            ViewerInput.PressHandle = () => true;
+            Clicks.Clear();
+
+            var end = TestApp.Find("View").Place.Location + new Size(90, 50);
+            Input.MoveTo(end - new Size(40, 0));
+            Input.Press();
+            Input.MoveTo(end);
+
+            if (isCancelled)
+            {
+                TestApp.Type(SDLK_ESCAPE);
+            }
+
+            Input.Press(SDLButton.SDL_BUTTON_RIGHT);
+            Input.Release();
+            TestApp.RunFrame();
+            await Assert.That(Clicks.Count).IsEqualTo(0);
+
+            Input.MoveTo(end + new Size(30, 0));
+            TestApp.RunFrame();
+            await Assert.That(Platform.HeldPointer).IsEqualTo(end);
         }
     }
 }

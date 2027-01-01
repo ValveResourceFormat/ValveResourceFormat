@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using ValveResourceFormat.App.Drawing;
 using ValveResourceFormat.App.Main;
 using ValveResourceFormat.App.Shell;
 using ValveResourceFormat.UI.Base;
@@ -30,20 +31,23 @@ internal sealed class McpTools
         var finder = new ControlFinder(app, uiThread);
         var tabFinder = new TabFinder(app, finder);
         var viewerFinder = new ViewerFinder(app, tabFinder, finder);
+        var sceneObjects = new SceneObjects();
 
         AddTools(new AppTools(app, tabFinder));
         AddTools(new ControlTools(finder));
+        AddTools(new EntityTools(viewerFinder, sceneObjects));
         AddTools(new EvalTool(app, tabFinder, viewerFinder));
         AddTools(new ImageTools());
         AddTools(new LayoutTools(finder));
         AddTools(new PackageTools(app, tabFinder));
+        AddTools(new SceneTools(app, tabFinder, viewerFinder, sceneObjects));
         AddTools(new ShaderTools(app, viewerFinder));
         AddTools(new SidebarTools(app, tabFinder, viewerFinder, finder));
         AddTools(new StatsTools(viewerFinder));
         AddTools(new TabTools(app, tabFinder));
         AddTools(new TimeTools(app, viewerFinder));
         AddTools(new VideoTools(app, uiThread, viewerFinder));
-        AddTools(new ViewTools(app, tabFinder, viewerFinder));
+        AddTools(new ViewTools(app, tabFinder, viewerFinder, sceneObjects, this));
         AddTools(new WindowTools(app, uiThread));
     }
 
@@ -62,6 +66,10 @@ internal sealed class McpTools
     public bool Has(string name) => Tools.ContainsKey(name);
 
     public IEnumerable<string> Names => Tools.Keys;
+
+    /// <summary>Gets the names of the tools that work on a viewer, without those that take any tab.</summary>
+    public List<string> GetNamesFor(GLBaseControl viewer)
+        => [.. Tools.Values.Where(tool => tool.Info.Viewer?.IsInstanceOfType(viewer) == true).Select(static tool => tool.Name)];
 
     public JsonObject List() => new()
     {

@@ -24,6 +24,7 @@ internal sealed class GalleryPages : TreeRows<GalleryPage>
             new GallerySidebarRows(tab),
             new GalleryLists(tab),
             new GalleryTables(tab),
+            new GalleryGrids(tab),
             new GalleryTrees(tab),
             new GalleryTexts(tab),
             new GalleryMenus(tab),

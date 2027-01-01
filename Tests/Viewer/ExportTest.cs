@@ -155,11 +155,11 @@ namespace Tests.Viewer
             Platform.ChooseFiles = () => Task.FromResult<IReadOnlyList<string>>([output]);
             OpenPackage("a/1.txt", "a/2.txt", "a/b/3.txt", "c.txt");
 
-            ActOnRow("Files", Role.Table, "a", ControlAction.Open);
-            ActOnRow("Files", Role.Table, "..", ControlAction.Select);
-            ActOnRow("Files", Role.Table, "b", ControlAction.Toggle);
-            ActOnRow("Files", Role.Table, "1.txt", ControlAction.Toggle);
-            ActOnRow("Files", Role.Table, "1.txt", ControlAction.Menu);
+            ActOnRow("Files", Role.ListBox, "a", ControlAction.Open);
+            ActOnRow("Files", Role.ListBox, "..", ControlAction.Select);
+            ActOnRow("Files", Role.ListBox, "b", ControlAction.Toggle);
+            ActOnRow("Files", Role.ListBox, "1.txt", ControlAction.Toggle);
+            ActOnRow("Files", Role.ListBox, "1.txt", ControlAction.Menu);
             TestApp.Click("Export as is");
             TestApp.RunUntil(() => App.Tasks is [{ HasEnded: true }]);
 

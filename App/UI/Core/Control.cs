@@ -357,6 +357,9 @@ internal class Control : Node
     /// <summary>Whether the control has <see cref="Total"/> rows for automation, as a list, dropdown or grid has. False after the control was removed.</summary>
     public virtual bool HasRows => false;
 
+    /// <summary>Number of rows beside each other in each line of a grid, or 0 for any other control.</summary>
+    public virtual int ItemsPerLine => 0;
+
     /// <summary>Describes a row for automation and screen readers. Only while <see cref="HasRows"/>.</summary>
     /// <param name="row">Index of an existing row.</param>
     public virtual RowEntry DescribeRow(int row) => throw new NotSupportedException();

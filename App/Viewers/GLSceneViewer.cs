@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -17,6 +18,7 @@ using ValveResourceFormat.Renderer.Editor.ToolRender;
 using ValveResourceFormat.Renderer.Input;
 using ValveResourceFormat.Renderer.SceneEnvironment;
 using ValveResourceFormat.Renderer.SceneNodes;
+using ValveResourceFormat.Renderer.Utils;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Core;
@@ -26,7 +28,7 @@ namespace ValveResourceFormat.App.Viewers;
 
 /// <summary>Viewer that draws a <see cref="ValveResourceFormat.Renderer.Scene"/>.</summary>
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Disposed in DisposeGraphics")]
-internal abstract class GLSceneViewer : GLBaseControl
+internal abstract partial class GLSceneViewer : GLBaseControl
 {
     private const string DefaultCubemap = "ValveResourceFormat.App.Viewers.industrial_sunset_puresky.vtex_c";
 
@@ -58,6 +60,9 @@ internal abstract class GLSceneViewer : GLBaseControl
 
     /// <summary>Input of the current frame, or empty while the time stands still.</summary>
     private FrameInput FrameInput;
+
+    /// <summary>Whether the mouse turns the camera without a button, with the pointer hidden.</summary>
+    private bool IsLooking => FrameInput.HoldsPointer && (Input.WalkMode || Input.MouseLook);
 
     /// <summary>Turn of the wheel since the last whole notch while walking, in notches.</summary>
     private float WalkWheelRest;
@@ -103,6 +108,20 @@ internal abstract class GLSceneViewer : GLBaseControl
 
     /// <summary>Objects that the user selects, hides and opens, or null when clicks do nothing.</summary>
     public virtual SceneSelection? Selection => null;
+
+    /// <summary>Nodes with an outline. Without a <see cref="Selection"/>, only the tools of the automation server change them.</summary>
+    internal SelectionSet SelectedNodes => field ??= Selection?.Selected ?? new SelectionSet();
+
+    /// <summary>Finds the node of an entity, or null for one that draws nothing, and the bounds to look at. Viewer thread only.</summary>
+    internal (SceneNode? Node, AABB Bounds) FindPlace(EntityLump.Entity entity)
+    {
+        if (Renderer.FindNode(entity) is { } node)
+        {
+            return (node, CameraPlacement.FocusBounds(node));
+        }
+
+        return (null, CameraPlacement.PointBounds(Renderer.EntitySystem.GetViewerOrigin(entity)));
+    }
 
     /// <summary>Camera and state from the view that the file was opened from, or null. Set before <see cref="GLThread.Start"/>.</summary>
     public ViewerStart? ViewerStart { get; init; }
@@ -185,7 +204,7 @@ internal abstract class GLSceneViewer : GLBaseControl
         TextRenderer.Load();
         Renderer.Postprocess.Load(NumSamples);
 
-        SelectionVisuals = new(Selection?.Selected ?? new SelectionSet(), EntityVisuals, Tools, RendererContext);
+        SelectionVisuals = new(SelectedNodes, EntityVisuals, Tools, RendererContext);
         ToolsPass = new(RendererContext, MainFramebuffer);
         Selection?.Load();
         RenderModes.Load(SelectionVisuals);
@@ -521,13 +540,14 @@ internal abstract class GLSceneViewer : GLBaseControl
 
             OverlayShapes.Clear();
             OverlayContext.Reset();
+            AddShapes(OverlayContext, GetPointer());
             SceneDebug.DrawShapes(OverlayContext, Input);
         }
 
         ToolsPass.ShowGrid = ShowsGrid;
 
         // The outline is paler where the scene hides a selected node, and the scene hides the names of the axes
-        Renderer.ForceResolveSceneDepth = ShowsGrid || Selection is { Selected.IsEmpty: false };
+        Renderer.ForceResolveSceneDepth = ShowsGrid || !SelectedNodes.IsEmpty;
 
         if (!StandsStill && SoundPlayer is { } soundPlayer)
         {
@@ -557,7 +577,7 @@ internal abstract class GLSceneViewer : GLBaseControl
             DrawModeLabel(modeLabel);
         }
 
-        if (ShowsSpeed && FrameInput.HoldsPointer && (Input.WalkMode || Input.MouseLook))
+        if (ShowsSpeed && IsLooking)
         {
             TextRenderer.AddTextRelative(new TextRenderer.TextRenderRequest
             {
@@ -611,6 +631,25 @@ internal abstract class GLSceneViewer : GLBaseControl
     /// <param name="share">Part of the height of the picture above the baseline, when the buttons end higher.</param>
     protected float GetTopLine(float share = 0f)
         => Math.Max(share * Renderer.Camera.WindowSize.Y, CoveredHeight + TopLineDistance * DisplayScale);
+
+    /// <summary>Gets the pixel under the pointer. A hidden pointer is in the middle while walking and with mouse look.</summary>
+    /// <returns>Null while the pointer is elsewhere, and while a button turns the camera.</returns>
+    private Point? GetPointer()
+    {
+        if (FrameInput.Pointer != null && IsLooking)
+        {
+            return new Point(MainFramebuffer!.Width / 2, MainFramebuffer.Height / 2);
+        }
+
+        return FrameInput.Pointer;
+    }
+
+    /// <summary>Adds lines and shapes over the picture. Called in each frame, after the update of the scene and the selection.</summary>
+    /// <param name="context">Receiver of the shapes.</param>
+    /// <param name="pointer">Pixel of the picture under the pointer, or null while it is elsewhere or turns the camera.</param>
+    protected virtual void AddShapes(ToolRenderContext context, Point? pointer)
+    {
+    }
 
     /// <summary>Adds texts over the picture. Called in each frame, after the update of the scene and the selection.</summary>
     protected virtual void AddTexts()

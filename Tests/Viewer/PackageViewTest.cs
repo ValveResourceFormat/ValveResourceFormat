@@ -20,12 +20,20 @@ namespace Tests.Viewer
 
         private PackageView View => (PackageView)TestApp.App.ActiveTab.View!;
 
-        private ControlEntry Files => TestApp.FindEntry("Files", Role.Table);
+        private ControlEntry Files => TestApp.FindEntry("Files", Role.ListBox);
 
         /// <summary>Selected row of the tree, and the rows of the list. The selected one is in brackets, and the focused one has a star.</summary>
         private string Shown => $"{Tree.Value}: {string.Join(' ', Files.GetRows(0, Files.Total).Select(Describe))}";
 
-        private string FirstShown => Files.GetRows(0, Files.Total).First(static row => row.Bounds != null).Text;
+        /// <summary>Names of the items in the first visible line.</summary>
+        private string FirstLine
+        {
+            get
+            {
+                var shown = Files.GetRows(0, Files.Total).FindAll(static row => row.Bounds != null);
+                return string.Join(' ', shown.TakeWhile(row => row.Bounds!.Value.Top == shown[0].Bounds!.Value.Top).Select(static row => row.Text));
+            }
+        }
 
         public PackageViewTest()
         {
@@ -257,7 +265,7 @@ namespace Tests.Viewer
             TestApp.Post(() => TestApp.Content.Act(Files, ControlAction.ScrollIntoView, row: 64));
             Wait();
             Click(Files, "158.txt");
-            var first = FirstShown;
+            var first = FirstLine.Split(' ')[0];
 
             // Above the first visible row, the focused one, and the last one
             HashSet<PackageEntry> removed = [files[3], files[58], files[99]];
@@ -267,14 +275,17 @@ namespace Tests.Viewer
             await Assert.That(Shown).Contains(" 157.txt *159.txt ");
             await Assert.That(Shown).DoesNotContain("[");
             await Assert.That(first).IsNotEqualTo("..");
-            await Assert.That(FirstShown).IsEqualTo(first);
+            await Assert.That(FirstLine).Contains(first);
 
             var renamed = files[50];
-            Click(Files, "150.txt");
+            var renamedRow = Files.GetRows(0, Files.Total).First(static row => row.Text == "150.txt").Index;
+            TestApp.Post(() => TestApp.Content.Act(Files, ControlAction.Select, row: renamedRow));
+            Wait();
             renamed.FileName = "1575";
             Root.MoveFile(renamed, Root.FindFolder("a")!);
+
+            // In the first frame, without one that has the new name at the old place
             TestApp.Run(() => View.ShowChange([], [], opened: null));
-            Wait();
             await Assert.That(Shown).Contains(" 157.txt *[1575.txt] 159.txt ");
         }
 
@@ -301,25 +312,24 @@ namespace Tests.Viewer
         }
 
         [Test]
-        [Arguments("Name", 0, "ascending", ".. a|Y.vmdl_c|x|z.txt")]
-        [Arguments("Name", 1, "descending", ".. a|z.txt|x|Y.vmdl_c")]
-        [Arguments("Size", 1, "descending", ".. a|Y.vmdl_c|x|z.txt")]
-        [Arguments("Size", 2, "ascending", ".. a|x|z.txt|Y.vmdl_c")]
-        [Arguments("Type", 1, "ascending", ".. a|x|z.txt|Y.vmdl_c")]
-        [Arguments("Type", 2, "descending", ".. a|Y.vmdl_c|z.txt|x")]
-        public async Task EveryColumnSortsInBothDirections(string title, int clicks, string direction, string expected)
+        [Arguments("Name", "Ascending", ".. a|Y.vmdl_c|x|z.txt", ".. a|z.txt|x|Y.vmdl_c")]
+        [Arguments("Size", "Descending", ".. a|Y.vmdl_c|x|z.txt", ".. a|x|z.txt|Y.vmdl_c")]
+        [Arguments("Type", "Ascending", ".. a|x|z.txt|Y.vmdl_c", ".. a|Y.vmdl_c|z.txt|x")]
+        public async Task EveryColumnSortsInBothDirections(string title, string direction, string expected, string turnedAround)
         {
             Click(Files, "a", count: 2);
             Click(Files, "b", count: 2);
 
-            for (var i = 0; i < clicks; i++)
-            {
-                TestApp.Input.Click(TestApp.Find(title));
-                Wait();
-            }
+            TestApp.Post(() => TestApp.Content.Act(TestApp.FindEntry("Sort by", Role.Dropdown), ControlAction.Set, title));
+            Wait();
+            await Assert.That(TestApp.FindEntry("Sort by", Role.Dropdown).Value).IsEqualTo(title);
+            await Assert.That(JoinFiles()).IsEqualTo(expected);
 
-            await Assert.That(TestApp.Find(title).Value).IsEqualTo(direction);
-            await Assert.That(string.Join('|', Files.GetRows(0, Files.Total).Select(static row => row.Text))).IsEqualTo(expected);
+            TestApp.Click(direction);
+            Wait();
+            await Assert.That(JoinFiles()).IsEqualTo(turnedAround);
+
+            string JoinFiles() => string.Join('|', Files.GetRows(0, Files.Total).Select(static row => row.Text));
         }
     }
 }

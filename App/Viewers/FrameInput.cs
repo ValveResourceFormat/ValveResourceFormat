@@ -1,3 +1,4 @@
+using System.Drawing;
 using ValveResourceFormat.Renderer.Input;
 
 namespace ValveResourceFormat.App.Viewers;
@@ -16,4 +17,10 @@ internal record struct FrameInput
 
     /// <summary>Whether the pointer is hidden and held in the view.</summary>
     public bool HoldsPointer;
+
+    /// <summary>
+    /// Pixel of the picture under the pointer, or the last one while the pointer is hidden. Outside of the picture only while the user drags a handle.
+    /// Null while the pointer is elsewhere, and while a button turns the camera.
+    /// </summary>
+    public Point? Pointer;
 }

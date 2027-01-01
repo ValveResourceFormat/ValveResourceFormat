@@ -20,6 +20,9 @@ namespace ValveResourceFormat.App.Drawing;
 /// </summary>
 internal abstract partial class GLBaseControl : GLThread
 {
+    /// <summary>Largest time that counts for a frame, which keeps particles from jumping.</summary>
+    private static readonly TimeSpan LongestFrameTime = TimeSpan.FromSeconds(1);
+
     /// <summary>Number of started viewers that have not ended yet.</summary>
     private static int Instances;
 
@@ -49,8 +52,11 @@ internal abstract partial class GLBaseControl : GLThread
     /// <summary>Whether to draw a frame also without the time, after posted work or for a tool.</summary>
     private bool IsOutdated;
 
-    /// <summary>Whether the picture changes with the time while the view runs. Otherwise the thread sleeps until work is posted or the size changes.</summary>
-    protected virtual bool ChangesWithTime => true;
+    /// <summary>
+    /// Time from the last frame until the picture changes while the view runs, or zero when each frame differs.
+    /// Null for a picture at rest, whose thread sleeps until work is posted or the size changes.
+    /// </summary>
+    protected virtual TimeSpan? TimeUntilChange => TimeSpan.Zero;
 
     /// <summary>Whether a change of the picture may glide, because the view runs and the user wants transitions. Any thread can read the value.</summary>
     protected bool RunsTransitions => Pictures.RunningSince != 0 && (Settings.Config.SmoothTransitions ?? Platform.InputSettings.RunsTransitions);
@@ -145,7 +151,12 @@ internal abstract partial class GLBaseControl : GLThread
         var size = Size.Empty;
         AddRequestedFrame(ref isRunning, ref size);
 
-        if (size.IsEmpty && NeedsFrame(isRunning))
+        if (size.IsEmpty && !NeedsFrame(isRunning))
+        {
+            // GetTimeToSleep has no limit while a frame waits for a free picture
+            WaitStart = 0;
+        }
+        else if (size.IsEmpty)
         {
             if (!Pictures.TryBegin(out size) && WaitStart == 0)
             {
@@ -181,7 +192,33 @@ internal abstract partial class GLBaseControl : GLThread
             return true;
         }
 
-        return isRunning ? ChangesWithTime : !StandsStill;
+        return isRunning ? GetTimeUntilFrame() <= TimeSpan.Zero : !StandsStill;
+    }
+
+    /// <summary>Gets the time from now until <see cref="TimeUntilChange"/> has passed, or null for a picture at rest. A long time is waited for in several frames.</summary>
+    private TimeSpan? GetTimeUntilFrame()
+    {
+        if (TimeUntilChange is not { } time)
+        {
+            return null;
+        }
+
+        var wait = time < LongestFrameTime ? time : LongestFrameTime;
+        return wait - Stopwatch.GetElapsedTime(LastUpdate);
+    }
+
+    protected sealed override TimeSpan? GetTimeToSleep()
+    {
+        // The UI thread wakes the queue when a picture is free
+        var isWaiting = WaitStart != 0;
+
+        if (isWaiting || Pictures.RunningSince == 0 || GetTimeUntilFrame() is not { } time)
+        {
+            return null;
+        }
+
+        // The time can have passed since the check in NeedsFrame
+        return TimeSpan.FromMilliseconds(Math.Max(0, Math.Ceiling(time.TotalMilliseconds)));
     }
 
     /// <summary>Lets the time run for the frames of a tool. Sets the size of those that fill no picture.</summary>
@@ -240,8 +277,7 @@ internal abstract partial class GLBaseControl : GLThread
         StandsStill = isPaused;
         IsOutdated = false;
 
-        // Clamp frametime so it does not cause issues in things like particle rendering
-        var frameTime = MathF.Min(1f, (float)elapsed.TotalSeconds);
+        var frameTime = (float)Math.Min(elapsed.TotalSeconds, LongestFrameTime.TotalSeconds);
 
         OnFrameStarting();
         OnUpdate(frameTime);
@@ -258,7 +294,7 @@ internal abstract partial class GLBaseControl : GLThread
         }
 
         // The next frame can come much later
-        StandsStill |= !ChangesWithTime;
+        StandsStill |= TimeUntilChange == null;
 
         // Draw again as soon as a picture is free
         Queue.Wake();

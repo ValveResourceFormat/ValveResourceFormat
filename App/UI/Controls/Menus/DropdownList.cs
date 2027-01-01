@@ -63,7 +63,7 @@ internal sealed class DropdownList : ListControl
     private void ShowFromStart(Ui ui)
     {
         MeasuredItems = null;
-        RowsPlace.TypedText = string.Empty;
+        RowsPlace.ScrollToStart();
 
         // The release of the click that opens the list must not find the old rows
         RowsPlace.ForgetShownRows();

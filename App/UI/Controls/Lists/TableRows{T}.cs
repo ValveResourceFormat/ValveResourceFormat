@@ -29,6 +29,9 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
     /// <param name="IsDescending">Whether the column sorts downwards.</param>
     private readonly record struct Content(T[] Items, TableColumn<T>[] Columns, TableColumn<T>? SortedBy, bool IsDescending);
 
+    /// <summary>Number of items that <see cref="Set"/> can sort at once. More are sorted in the background.</summary>
+    private const int SortedAtOnce = 10_000;
+
     private readonly TableColumn<T>? FirstSortedBy = sortedBy;
 
     private Content Shown = new([], columns, sortedBy, IsDescending: false);
@@ -69,6 +72,12 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
 
     /// <summary>Whether <see cref="SortedBy"/> sorts downwards.</summary>
     public bool IsDescending => Shown.IsDescending;
+
+    /// <summary>Column of the newest order, which can still wait for the sort. Null while the order is the one from the view.</summary>
+    public TableColumn<T>? WantedSortedBy => Wanted.SortedBy;
+
+    /// <summary>Whether <see cref="WantedSortedBy"/> sorts downwards.</summary>
+    public bool WantedIsDescending => Wanted.IsDescending;
 
     /// <summary>Task that ends when the newest items show in the newest order.</summary>
     public Task Sorted => SortJob?.Ended ?? Task.CompletedTask;
@@ -201,7 +210,8 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
     /// <param name="items">Item of each row, which nobody changes afterwards.</param>
     /// <param name="scrolling">Where to scroll.</param>
     /// <param name="replaced">New item for each replaced one, which takes over the selection. Nobody changes the dictionary afterwards. Null for none.</param>
-    public void Set(T[] items, RowScrolling scrolling = RowScrolling.ToFocused, Dictionary<T, T>? replaced = null)
+    /// <param name="isAtOnce">Whether to sort up to <see cref="SortedAtOnce"/> items on this thread, when texts have changed that the rows show already.</param>
+    public void Set(T[] items, RowScrolling scrolling = RowScrolling.ToFocused, Dictionary<T, T>? replaced = null, bool isAtOnce = false)
     {
         Replaced = replaced;
 
@@ -211,7 +221,19 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
             Scrolling = scrolling;
         }
 
-        Update(Wanted with { Items = items });
+        var content = Wanted with { Items = items };
+
+        if (!isAtOnce || items.Length > SortedAtOnce)
+        {
+            Update(content);
+            return;
+        }
+
+        SortJob?.Cancel();
+        SortJob = null;
+        Wanted = content;
+        var order = SortItems(content);
+        Apply(order, FindOldRows(items, order, Shown.Items, Order, replaced));
     }
 
     /// <summary>Selects and focuses only the row of an item, without scrolling there. Call once the rows are <see cref="Sorted"/>.</summary>
@@ -233,10 +255,10 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
     }
 
     /// <summary>
-    /// Sorts by a column after a click on the header, which turns the order around when the column sorts already.
-    /// Rows that are equal in the column keep the order in which they came, in both directions.
+    /// Sorts by a column in its usual direction, or turns the order around when the column sorts already.
+    /// Rows that are equal in the column keep the order of the items, in both directions.
     /// </summary>
-    internal void Sort(TableColumn<T> column)
+    public void Sort(TableColumn<T> column)
     {
         if (!Wanted.Columns.Contains(column))
         {

@@ -27,6 +27,9 @@ internal sealed class GraphCanvas(GraphDocument document, GraphPalette palette) 
     /// <summary>Space around the nodes that belongs to the graph, in units.</summary>
     private const float Padding = 200f;
 
+    /// <summary>Largest width and height of <see cref="DrawPicture"/> in pixels.</summary>
+    private const float LargestPictureSize = 8192f;
+
     /// <summary>Distance that the glow of a selected node reaches beyond the edge, in units.</summary>
     private const float GlowReach = 36f;
 
@@ -99,6 +102,9 @@ internal sealed class GraphCanvas(GraphDocument document, GraphPalette palette) 
     /// <inheritdoc cref="GraphWires.IsAt"/>
     public bool IsAt(GraphWire wire, Vector2 point) => Wires.IsAt(wire, point);
 
+    /// <inheritdoc cref="GraphWires.ClearShapes"/>
+    public void ClearWireShapes() => Wires.ClearShapes();
+
     /// <summary>Gets the area of the visible nodes with the space around, or a fixed one without any.</summary>
     public SKRect GetBounds()
     {
@@ -157,6 +163,23 @@ internal sealed class GraphCanvas(GraphDocument document, GraphPalette palette) 
         }
 
         DrawTier(frame, Tier.Focus);
+    }
+
+    /// <summary>Draws the whole graph on the processor with one pixel for each unit, or smaller to fit into <see cref="LargestPictureSize"/>.</summary>
+    /// <returns>Picture that the caller disposes.</returns>
+    public SKBitmap DrawPicture()
+    {
+        var bounds = GetBounds();
+        var scale = Math.Min(1f, LargestPictureSize / Math.Max(bounds.Width, bounds.Height));
+        var width = Math.Max(1, (int)(bounds.Width * scale));
+        var height = Math.Max(1, (int)(bounds.Height * scale));
+        var picture = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
+
+        using var canvas = new SKCanvas(picture);
+        canvas.Scale(scale);
+        canvas.Translate(-bounds.Left, -bounds.Top);
+        Draw(new GraphFrame(canvas, bounds, scale, scale));
+        return picture;
     }
 
     private void DrawTier(in GraphFrame frame, Tier tier)

@@ -25,6 +25,9 @@ internal sealed class MapSimulation
     /// <summary>State for the buttons, with a choice that the viewer hasn't applied yet. UI thread only.</summary>
     public SimulationState State => StateValue.Value;
 
+    /// <summary>Whether the logic of the map runs. Viewer thread only.</summary>
+    public bool IsPlaying => AppliedState == SimulationState.Playing;
+
     /// <summary>Text for the upper edge of the picture, or null while stopped. Viewer thread only.</summary>
     public string? Label => AppliedState switch
     {

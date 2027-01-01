@@ -1,6 +1,7 @@
 using System.Linq;
 using System.Threading.Tasks;
 using ValvePak;
+using ValveResourceFormat.App.Configuration;
 using ValveResourceFormat.App.Files;
 using ValveResourceFormat.App.Main;
 using ValveResourceFormat.UI.Base;
@@ -14,6 +15,17 @@ internal sealed class PackageView : View
 {
     /// <summary>Smallest width of the right side in pixels at 100% scale, which the three columns of the list need.</summary>
     private const int SmallestListWidth = 190;
+
+    /// <summary>Width of the slider for the size of the icons, in pixels at 100% scale.</summary>
+    private const int SizeSliderWidth = 110;
+
+    /// <summary>Largest width of the dropdown that sorts the grid, in pixels at 100% scale.</summary>
+    private const int SortWidth = 90;
+
+    private static readonly string[] ViewNames = ["List", "Grid"];
+
+    /// <summary>Widths and heights of the icons in the grid, in pixels at 100% scale.</summary>
+    private static readonly int[] IconSizes = [24, 64, 128, 192, 256];
 
     /// <summary>Place of the user in the package.</summary>
     /// <param name="MoveCount">Value of <see cref="MoveCount"/>.</param>
@@ -56,6 +68,12 @@ internal sealed class PackageView : View
 
     /// <summary>Width of the tree in pixels at 100% scale.</summary>
     private float TreeWidth;
+
+    /// <summary>Whether the files show as a grid of icons, and not as a list.</summary>
+    private bool ShowsGrid = Settings.Config.PackageGridView != 0;
+
+    /// <summary>Index in <see cref="IconSizes"/>.</summary>
+    private int IconSizeIndex = Settings.Config.PackageGridSize;
 
     /// <summary>Number of steps, searches and selections in the list so far.</summary>
     private int MoveCount;
@@ -214,7 +232,7 @@ internal sealed class PackageView : View
                 using (ui.Page(FilesPage))
                 using (ui.Area())
                 {
-                    BuildSummary(ui);
+                    BuildViewOptions(ui);
                     BuildFiles(ui);
                 }
             }
@@ -309,21 +327,102 @@ internal sealed class PackageView : View
         }
     }
 
-    /// <summary>Builds the text about the results above the list. Part of the list, so that the next preview has the whole height behind.</summary>
-    private void BuildSummary(Ui ui)
+    /// <summary>Builds the row with the form of the list and the text about the results. Part of the list, so that the next preview has the whole height behind.</summary>
+    private void BuildViewOptions(Ui ui)
     {
-        if (Summary != null)
+        using (ui.Column(hasSpacing: true))
+        using (ui.Row(wraps: true, hasLargeSpacing: true))
         {
-            using (ui.Column(hasSpacing: true))
+            var view = ShowsGrid ? 1 : 0;
+
+            if (ui.RadioButtons("View", ref view, ViewNames, isRow: true))
             {
-                Summary.Build(ui, Files.ItemCount);
+                SetView(view);
+            }
+
+            if (ShowsGrid)
+            {
+                BuildSizeSlider(ui);
+                BuildSorting(ui);
+            }
+
+            Summary?.Build(ui, Files.ItemCount);
+        }
+    }
+
+    private void BuildSizeSlider(Ui ui)
+    {
+        var size = (float)IconSizeIndex;
+        ui.NextMaxWidth(SizeSliderWidth);
+
+        if (ui.Slider("Thumbnail size", ref size, 0, IconSizes.Length - 1, step: 1, hasTicks: true))
+        {
+            SetIconSize((int)size);
+        }
+    }
+
+    /// <summary>Builds the controls for the order of the grid, which has no headers.</summary>
+    private void BuildSorting(Ui ui)
+    {
+        using (ui.Row(hasSpacing: true))
+        {
+            var column = Files.SortIndex;
+            ui.NextMaxWidth(SortWidth);
+
+            if (ui.Dropdown("Sort by", ref column, Files.SortTitles))
+            {
+                Files.SortBy(column);
+            }
+
+            var direction = Files.WantedIsDescending ? "Descending" : "Ascending";
+            var icon = Files.WantedIsDescending ? "SortDown" : "SortUp";
+
+            if (ui.IconButton(direction, AppIcons.Icons[icon]))
+            {
+                Files.TurnAround();
             }
         }
     }
 
+    /// <param name="view">Index in <see cref="ViewNames"/>.</param>
+    private void SetView(int view)
+    {
+        ShowsGrid = view == 1;
+        Settings.Change(config => config with { PackageGridView = view });
+    }
+
+    /// <summary>Changes the size of the icons in the grid.</summary>
+    /// <param name="index">Index in <see cref="IconSizes"/>. The closest one counts when there is none.</param>
+    private void SetIconSize(int index)
+    {
+        var size = Math.Clamp(index, 0, IconSizes.Length - 1);
+        IconSizeIndex = size;
+        Settings.Change(config => config with { PackageGridSize = size });
+    }
+
+    /// <summary>Builds the grid or the table. Both show the same rows, with the same selection and place.</summary>
+    private RowResult<PackageItem> BuildRows(Ui ui)
+    {
+        ui.NextIsMain();
+
+        if (!ShowsGrid)
+        {
+            return ui.Table("Files", Files);
+        }
+
+        var result = ui.Grid("Files", Files, IconSizes[IconSizeIndex], out var zoomSteps);
+
+        if (zoomSteps != 0)
+        {
+            SetIconSize(IconSizeIndex + zoomSteps);
+        }
+
+        return result;
+    }
+
     private void BuildFiles(Ui ui)
     {
-        var result = ui.Table("Files", Files);
+        var result = BuildRows(ui);
 
         if (result.Action == RowAction.Selected)
         {

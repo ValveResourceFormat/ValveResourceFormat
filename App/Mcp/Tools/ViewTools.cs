@@ -3,19 +3,22 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using SkiaSharp;
 using ValveResourceFormat.App.Drawing;
 using ValveResourceFormat.App.Main;
 using ValveResourceFormat.App.Viewers;
+using ValveResourceFormat.Renderer;
+using ValveResourceFormat.Renderer.Utils;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.App.Mcp;
 
 /// <summary>Tools that look at and move around what a tab renders.</summary>
-internal sealed class ViewTools(Application app, TabFinder tabFinder, ViewerFinder viewerFinder)
+internal sealed class ViewTools(Application app, TabFinder tabFinder, ViewerFinder viewerFinder, SceneObjects sceneObjects, McpTools tools)
 {
     /// <summary>Cameras saved by name for the camera tool, with exact values instead of the rounded numbers in its replies.</summary>
     private readonly Dictionary<string, SavedCamera> SavedCameras = new(StringComparer.OrdinalIgnoreCase);
@@ -25,7 +28,6 @@ internal sealed class ViewTools(Application app, TabFinder tabFinder, ViewerFind
     /// <param name="FieldOfView">Field of view in degrees.</param>
     private readonly record struct SavedCamera(Vector3 Location, Vector3 Angles, float FieldOfView);
 
-    // TODO: Add the scenes, the map and the tools of the viewer
     [Tool("Describe a tab without selecting it: its file, its viewer and the tools specific to that viewer. A 3D tab adds the camera, its scenes, and the map with its entity count.")]
     private async Task<object> GetInfo(
         [Description("Tab id. Defaults to the active tab.")] int? tab = null,
@@ -34,7 +36,7 @@ internal sealed class ViewTools(Application app, TabFinder tabFinder, ViewerFind
         var (found, viewer, description) = await app.OnUi(() =>
         {
             var found = tabFinder.Find(tab);
-            return (found, TabFinder.GetViewer(found) as GLSceneViewer, tabFinder.Describe(found));
+            return (found, TabFinder.GetViewer(found), tabFinder.Describe(found));
         }, cancellationToken).ConfigureAwait(false);
 
         if (viewer == null)
@@ -42,11 +44,32 @@ internal sealed class ViewTools(Application app, TabFinder tabFinder, ViewerFind
             return description;
         }
 
-        var camera = await viewerFinder.Run(found, viewer, () => DescribeCamera(viewer, viewer.DrawnSize), cancellationToken).ConfigureAwait(false);
-        return McpJson.Merge(description, new { Camera = camera });
+        description = McpJson.Merge(description, new { Tools = tools.GetNamesFor(viewer) });
+
+        if (viewer is not GLSceneViewer sceneViewer)
+        {
+            return description;
+        }
+
+        var scene = await viewerFinder.Run(found, viewer, () => DescribeScene(sceneViewer), cancellationToken).ConfigureAwait(false);
+        return McpJson.Merge(description, scene);
     }
 
-    [Tool("Capture what a tab renders: a 3D view as the window shows it without the overlay text, or a whole texture, image or graph. Returns a downscaled JPEG. 'path' also writes the full resolution PNG, or with a .raw path the BGRA pixels, top row first, and then no JPEG.")]
+    /// <summary>Describes the camera, the scenes and the map. Viewer thread only.</summary>
+    private object DescribeScene(GLSceneViewer viewer) => new
+    {
+        Camera = DescribeCamera(viewer, viewer.DrawnSize),
+        Scenes = viewer.Renderer.Scenes.Select(scene => new
+        {
+            Nodes = scene.AllNodes.Count(),
+            SpawnGroup = SceneObjects.FindSpawnGroup(viewer, scene)?.MapName,
+            Sky = McpJson.Flag(scene.WorldGroup != null),
+        }).ToList(),
+        Map = (viewer as GLWorldViewer)?.Map?.Name,
+        Entities = sceneObjects.FindEntities(viewer)?.Count,
+    };
+
+    [Tool("Capture what a tab renders: a 3D view as the window shows it without the overlay text, or a whole texture, image or graph. Returns a downscaled JPEG. 'path' also writes the full resolution PNG, or with a .raw path the BGRA pixels, top row first, and then no JPEG.", Viewer = typeof(GLBaseControl))]
     private async Task<object> Screenshot(
         [Description("Tab id. Defaults to the active tab.")] int? tab = null,
         [Description("Absolute path of a .png or .raw file for the full resolution capture.")] string? path = null,
@@ -105,7 +128,7 @@ internal sealed class ViewTools(Application app, TabFinder tabFinder, ViewerFind
         }
     }
 
-    [Tool("Read the camera of a 3D tab, move it at once, or save it by name. 'viewport' is the pixel size of the render area that pick reads.")]
+    [Tool("Read the camera of a 3D tab, move it at once, or save it by name. 'viewport' is the pixel size of the render area that pick reads.", Viewer = typeof(GLSceneViewer))]
     private async Task<object> Camera(
         [Description("Tab id. Defaults to the active tab.")] int? tab = null,
         [Description("World position to move to.")] Vector3? position = null,
@@ -165,7 +188,7 @@ internal sealed class ViewTools(Application app, TabFinder tabFinder, ViewerFind
         return described;
     }
 
-    [Tool("Render a tab at an exact pixel size, capped to the window, so screenshots of two builds compare. Pass no size to follow the window again.")]
+    [Tool("Render a tab at an exact pixel size, capped to the window, so screenshots of two builds compare. Pass no size to follow the window again.", Viewer = typeof(GLBaseControl))]
     private async Task<object> SetViewport(
         [Description("Tab id. Defaults to the active tab.")] int? tab = null,
         [Description("Render width in pixels.")][Range(1, int.MaxValue)] int? width = null,
@@ -254,6 +277,141 @@ internal sealed class ViewTools(Application app, TabFinder tabFinder, ViewerFind
         {
             camera.SetFromQAngle(new Vector3(MathUtils.Wrap(facing.X, -180f, 180f), facing.Y, 0f));
             camera.ClampRotation();
+        }
+    }
+
+    [Tool("Move the camera of a 3D tab at once to frame an entity, a node or a box, or the whole scene with none of them.", Viewer = typeof(GLSceneViewer))]
+    private async Task<object> Frame(
+        [Description("Tab id. Defaults to the active tab.")] int? tab = null,
+        [Description("Entity id.")] int? entity = null,
+        [Description("Node id.")] int? node = null,
+        [Description("One corner of a world box, with 'max'.")] Vector3? min = null,
+        [Description("Opposite corner of the box.")] Vector3? max = null,
+        [Description("Also select the entity or node and enable its layer and physics group. 'selected' is its node id.")] bool select = false,
+        CancellationToken cancellationToken = default)
+    {
+        var (found, viewer) = await viewerFinder.Find<GLSceneViewer>(tab, cancellationToken).ConfigureAwait(false);
+
+        // The tab gets selected also when the arguments are wrong together
+        var size = await viewerFinder.Show(found, viewer, cancellationToken).ConfigureAwait(false);
+        var hasBox = min != null || max != null;
+        var hasObject = entity != null || node != null;
+
+        if ((entity != null && node != null) || (hasObject && hasBox))
+        {
+            throw new ArgumentException("Pass one of 'entity', 'node' or 'min' with 'max'.");
+        }
+
+        if (min == null != (max == null))
+        {
+            throw new ArgumentException("Pass both 'min' and 'max'.");
+        }
+
+        var described = await viewerFinder.Run(found, viewer, () =>
+        {
+            SceneNode? framed = null;
+            AABB bounds;
+
+            if (entity != null)
+            {
+                var entities = sceneObjects.FindEntities(viewer) ?? throw new ToolException("'entity' needs a map tab.");
+                (framed, bounds) = viewer.FindPlace(entities[entity.Value].Data);
+            }
+            else if (node != null)
+            {
+                framed = sceneObjects.FindNode(viewer, node.Value);
+                bounds = CameraPlacement.FocusBounds(framed);
+            }
+            else if (min != null && max != null)
+            {
+                bounds = new AABB(Vector3.Min(min.Value, max.Value), Vector3.Max(min.Value, max.Value));
+            }
+            else
+            {
+                bounds = GetShownBounds(viewer) ?? throw new ToolException("Nothing in the scene has bounds to frame.");
+            }
+
+            var selected = select ? framed : null;
+
+            if (selected != null)
+            {
+                Select(viewer, selected);
+            }
+
+            PlaceCamera(viewer, bounds, size);
+
+            return new
+            {
+                Camera = DescribeCamera(viewer, size),
+                bounds.Center,
+                bounds.Size,
+                Selected = selected == null ? (int?)null : sceneObjects.IdOf(selected),
+            };
+        }, cancellationToken).ConfigureAwait(false);
+
+        await viewerFinder.Redraw(found, viewer, size, cancellationToken).ConfigureAwait(false);
+        return described;
+    }
+
+    /// <summary>Selects a node, also in a view where clicks select nothing, and reveals the node in a map. Viewer thread only.</summary>
+    private static void Select(GLSceneViewer viewer, SceneNode node)
+    {
+        if (viewer.Selection is { } selection)
+        {
+            selection.Click(node);
+        }
+        else
+        {
+            viewer.SelectedNodes.Select(node);
+        }
+
+        (viewer as GLWorldViewer)?.Reveal([node]);
+    }
+
+    /// <summary>Gets the bounds of all shown nodes outside of the 3D sky, or null without any. Viewer thread only.</summary>
+    private static AABB? GetShownBounds(GLSceneViewer viewer)
+    {
+        AABB? bounds = null;
+
+        foreach (var scene in viewer.Renderer.Scenes)
+        {
+            if (scene.WorldGroup != null)
+            {
+                continue;
+            }
+
+            foreach (var node in scene.AllNodes)
+            {
+                var longestSide = node.BoundingBox.Size.MaxComponent();
+
+                if (!node.LayerEnabled || !node.Visible || longestSide <= 0f || longestSide >= 1e6f)
+                {
+                    continue;
+                }
+
+                var nodeBounds = node.BoundingBox.Transform(scene.ToViewerWorld);
+                bounds = bounds?.Union(nodeBounds) ?? nodeBounds;
+            }
+        }
+
+        return bounds;
+    }
+
+    /// <summary>Moves the camera at once to a place from which the bounds fill the view. Viewer thread only.</summary>
+    private static void PlaceCamera(GLSceneViewer viewer, AABB bounds, Size size)
+    {
+        // A view that was hidden gets its size only with the next frame
+        if (!size.IsEmpty)
+        {
+            viewer.Input.Camera.SetViewportSize(size.Width, size.Height);
+        }
+
+        viewer.Input.FocusOnBounds(bounds);
+        viewer.Input.SaveCameraForTransition(transitionDuration: 0f);
+
+        if (viewer.Input.OrbitMode)
+        {
+            viewer.Input.OrbitTarget = bounds.Center;
         }
     }
 

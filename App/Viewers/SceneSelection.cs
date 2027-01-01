@@ -20,7 +20,6 @@ internal sealed class SceneSelection
     private readonly ViewerInput Input;
     private readonly ThreadQueue UiQueue;
     private readonly Renderer.Renderer Renderer;
-    private readonly Func<PickResult, FileToOpen?> FindFile;
     private readonly bool SelectsSeveral;
 
     /// <summary>Finds what is drawn at a pixel, or null while loading.</summary>
@@ -39,6 +38,9 @@ internal sealed class SceneSelection
     private readonly ViewerValue<bool> HasSelected;
 
     public SelectionSet Selected { get; } = new();
+
+    /// <summary>Finds the file of what was hit, or null for none.</summary>
+    public Func<PickResult, FileToOpen?> FindFile { get; }
 
     /// <summary>
     /// Raised on the UI thread when the user opens an object. Not raised after a newer press in the view.
@@ -92,7 +94,20 @@ internal sealed class SceneSelection
 
     public void Delete() => Picker?.Delete();
 
-    /// <summary>Raises <see cref="ObjectClicked"/> after a jump to an object. Opens no details.</summary>
+    /// <summary>Selects a node as a click does, for the tools of the automation server.</summary>
+    /// <param name="node">Node to select.</param>
+    /// <param name="isAdded">Whether the click has Ctrl, which adds or removes the node in a view that selects several.</param>
+    public void Click(SceneNode node, bool isAdded = false)
+    {
+        Select(node, isAdded);
+
+        if (DescribeNode != null)
+        {
+            Report(DescribeNode(node));
+        }
+    }
+
+    /// <summary>Raises <see cref="ObjectClicked"/> for an object that was selected without the mouse. Opens no details.</summary>
     public void Report(ObjectDescription description) => UiQueue.Post(() => ObjectClicked?.Invoke(description, false));
 
     private void OnClick(ViewerClick click)
@@ -222,7 +237,7 @@ internal sealed class SceneSelection
             return;
         }
 
-        Select(node, isAdded: SelectsSeveral && result.Has(PickModifiers.Control));
+        Select(node, isAdded: result.Has(PickModifiers.Control));
 
         if (DescribeNode != null)
         {
@@ -234,7 +249,7 @@ internal sealed class SceneSelection
 
     private void Select(SceneNode node, bool isAdded)
     {
-        if (isAdded)
+        if (isAdded && SelectsSeveral)
         {
             Selected.Toggle(node);
         }

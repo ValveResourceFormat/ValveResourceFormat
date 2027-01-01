@@ -44,6 +44,15 @@ internal sealed class PackageFiles(JobOwner jobs, bool isEditor) : TableRows<Pac
         },
     ];
 
+    private static readonly string[] ColumnTitles = [.. Columns.Select(static column => column.Title)];
+    private static readonly string[] ResultColumnTitles = [.. ResultColumns.Select(static column => column.Title)];
+
+    /// <summary>Titles of the columns that can sort the files of <see cref="Visit"/>.</summary>
+    public string[] SortTitles => Folder == null ? ResultColumnTitles : ColumnTitles;
+
+    /// <summary>Index in <see cref="SortTitles"/> of the column that the user has chosen last.</summary>
+    public int SortIndex => Array.IndexOf(ResultColumns, WantedSortedBy);
+
     /// <summary>Step whose files show, or will show once the rows are sorted. Null before the first one.</summary>
     public PackageVisit? Visit { get; private set; }
 
@@ -51,6 +60,13 @@ internal sealed class PackageFiles(JobOwner jobs, bool isEditor) : TableRows<Pac
     public PackageFolder? Folder => Visit?.Folder;
 
     public override string? EmptyText => Folder == null ? "No results" : null;
+
+    /// <summary>Sorts by another column.</summary>
+    /// <param name="index">Index in <see cref="SortTitles"/>.</param>
+    public void SortBy(int index) => Sort(ResultColumns[index]);
+
+    /// <summary>Turns the order around.</summary>
+    public void TurnAround() => Sort(WantedSortedBy!);
 
     /// <summary>Shows a folder at the place of a step. Leaves the list as it is when the folder shows already.</summary>
     /// <param name="visit">Step of the folder.</param>
@@ -73,13 +89,15 @@ internal sealed class PackageFiles(JobOwner jobs, bool isEditor) : TableRows<Pac
     /// <param name="removed">Files that the package doesn't have any more, without the replaced ones.</param>
     public void Refresh(Dictionary<PackageItem, PackageItem> replaced, HashSet<PackageEntry> removed)
     {
+        // At once, or a new name would show at the old place until the end of a job
         if (Folder != null)
         {
-            Set(GetItems(Folder), RowScrolling.None, replaced);
+            Set(GetItems(Folder), RowScrolling.None, replaced, isAtOnce: true);
         }
         else
         {
-            Set([.. Items.Where(item => !replaced.ContainsKey(item) && !removed.Contains(item.File!))], RowScrolling.None);
+            PackageItem[] left = [.. Items.Where(item => !replaced.ContainsKey(item) && !removed.Contains(item.File!))];
+            Set(left, RowScrolling.None, isAtOnce: true);
         }
     }
 

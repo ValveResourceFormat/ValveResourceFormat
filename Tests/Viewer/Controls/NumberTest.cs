@@ -381,6 +381,19 @@ namespace Tests.Viewer
         }
 
         [Test]
+        [Arguments(ControlAction.Set, "0.74", 2)]
+        [Arguments(ControlAction.Set, "1", 3)]
+        [Arguments(ControlAction.Increment, null, 3)]
+        public async Task FrameSliderRoundsDownAndEndsAtTheLastFrame(ControlAction action, string? value, int expected)
+        {
+            var frame = 3;
+            TestApp.App.Windows[0].BuildContent = ui => ui.FrameSlider("Frame", ref frame, 4);
+            TestApp.RunFrame();
+            TestApp.Run(() => Content.Act(Find("Frame"), action, value));
+            await Assert.That(frame).IsEqualTo(expected);
+        }
+
+        [Test]
         public async Task SliderWithoutSpaceLeavesTheInputToTheField()
         {
             TestApp.Window.RequestFrame(new Size(65, 200), 1);

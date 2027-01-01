@@ -19,7 +19,7 @@ internal sealed class TimeTools(Application app, ViewerFinder viewerFinder)
     }
 
     [Tool("Pause, advance a 3D tab by exactly 'seconds' in fixed frames, and stay paused. Returns the scene time in seconds, which is short of the full step when pause ended it. A tab reloaded while paused restarts at time zero, so two runs with the same steps match. "
-        + "A particle system restarted in place plays differently each time, unless set_particles pins its seed.")]
+        + "A particle system restarted in place plays differently each time, unless set_particles pins its seed.", Viewer = typeof(GLSceneViewer))]
     private async Task<object> Step(
         [Description("Tab id. Defaults to the active tab.")] int? tab,
         [Description("Seconds to simulate.")][Range(0d, 600d, MinimumIsExclusive = true)] float seconds,
@@ -54,7 +54,7 @@ internal sealed class TimeTools(Application app, ViewerFinder viewerFinder)
 
     [Tool("Read or set the world simulation of a map tab, as its Play, Pause and Stop buttons do. "
         + "Playing from stopped spawns the map's entities again at round start, and runs their logic. The camera keeps flying until walk mode is turned on. Stopping puts the world back as it loaded and leaves walk mode. Entities keep their ids. "
-        + "A playing world advances only while time runs. So while the pause tool holds time, step to run logic such as logic_auto outputs and point_template spawns.")]
+        + "A playing world advances only while time runs. So while the pause tool holds time, step to run logic such as logic_auto outputs and point_template spawns.", Viewer = typeof(GLWorldViewer))]
     private async Task<object> Simulation(
         [Description("Tab id. Defaults to the active tab.")] int? tab = null,
         [Description("State to set. Paused from stopped plays first, so the world spawns and holds. Omit to read the state.")] SimulationState? state = null,

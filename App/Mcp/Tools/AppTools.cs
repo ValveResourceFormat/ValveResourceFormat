@@ -4,7 +4,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
-using System.Text.RegularExpressions;
+using System.Runtime;
 using System.Threading;
 using System.Threading.Tasks;
 using ValveResourceFormat.App.Configuration;
@@ -21,7 +21,9 @@ internal sealed class AppTools(Application app, TabFinder tabFinder)
     private readonly long StartedAt = Stopwatch.GetTimestamp();
 
     [Tool("Return the viewer status and the open tabs. 'vsync' is the swap interval (0 is off) and the only frame cap. 'last_error' would have shown a dialog. A map tab has 'simulation' unless it is stopped. Answers while another call runs. 'ui_busy' replaces the tabs when the UI thread is busy.", Concurrent = true)]
-    private async Task<object> GetStatus(CancellationToken cancellationToken = default)
+    private async Task<object> GetStatus(
+        [Description("Add memory use in MB after a full compacting GC. The pools release a buffer only after up to a minute without use.")] bool memory = false,
+        CancellationToken cancellationToken = default)
     {
         string? busy = null;
         List<object>? tabs = null;
@@ -48,6 +50,7 @@ internal sealed class AppTools(Application app, TabFinder tabFinder)
             LastError = ReportedErrors.Latest,
             UiBusy = busy,
             Tabs = tabs,
+            Memory = memory ? DescribeMemory() : null,
         };
     }
 
@@ -70,8 +73,8 @@ internal sealed class AppTools(Application app, TabFinder tabFinder)
         [Description("Case insensitive regular expression for lines to omit.")] string? exclude = null,
         [Description("Maximum lines. Keeps the newest.")][Range(1, int.MaxValue)] int limit = 200)
     {
-        var includePattern = Pattern(include, nameof(include));
-        var excludePattern = Pattern(exclude, nameof(exclude));
+        var includePattern = ToolPattern.Create(include, nameof(include));
+        var excludePattern = ToolPattern.Create(exclude, nameof(exclude));
 
         var cursor = Log.Count;
         var firstNew = (int)Math.Clamp(since, 0, cursor);
@@ -142,23 +145,28 @@ internal sealed class AppTools(Application app, TabFinder tabFinder)
         };
     }
 
-    /// <summary>Compiles a case insensitive regular expression, or returns null without a pattern.</summary>
-    /// <param name="argument">Name of the tool argument, for the error message.</param>
-    private static Regex? Pattern(string? pattern, string argument)
+    /// <summary>Measures the memory after everything that is not used any more was collected.</summary>
+    private static object DescribeMemory()
     {
-        if (pattern == null)
-        {
-            return null;
-        }
+        GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+        GC.WaitForPendingFinalizers();
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
 
-        try
+        using var process = Process.GetCurrentProcess();
+        var info = GC.GetGCMemoryInfo();
+
+        return new
         {
-            return new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
-        }
-        catch (RegexParseException e)
-        {
-            throw new ArgumentException($"'{argument}' is a regular expression, not a wildcard. {e.Message}");
-        }
+            PrivateMb = ToMegabytes(process.PrivateMemorySize64),
+            WorkingSetMb = ToMegabytes(process.WorkingSet64),
+            ManagedLiveMb = ToMegabytes(GC.GetTotalMemory(forceFullCollection: false)),
+            ManagedHeapMb = ToMegabytes(info.HeapSizeBytes),
+            ManagedFragmentedMb = ToMegabytes(info.FragmentedBytes),
+            GcCounts = new[] { GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2) },
+        };
     }
+
+    private static double ToMegabytes(long bytes) => Math.Round(bytes / (1024.0 * 1024.0), 1);
 }
 #endif

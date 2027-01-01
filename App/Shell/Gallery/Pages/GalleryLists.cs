@@ -23,6 +23,19 @@ internal sealed class GalleryLists : GalleryPage
 
     private static readonly string[] Paths = [.. Enumerable.Range(1, 9).Select(static number => $@"D:\Steam\steamapps\common\Game with a long name {number}\game\csgo\pak01_dir.vpk")];
 
+    private const int LineCount = 4;
+
+    /// <summary>Lines that are cut at the end or in the middle, and some without the second text.</summary>
+    private static readonly ListLine[] Lines =
+    [
+        new("Weapon.Clipout", "Sound"),
+        new("Footstep & a name that is too long for the narrow list", "TaggedSound", IsSoft: true),
+        new("particles/weapons/cs_weapon_fx/weapon_muzzle_flash_assaultrifle.vpcf", "Particle"),
+        new("", "Foot"),
+    ];
+
+    private static readonly ListLine[] NoLines = [new("No events", IsSoft: true)];
+
     private readonly TextRows SelectedPaths = new(Paths) { SelectedText = Paths[1] };
     private readonly TextRows FocusedPaths = new(Paths);
     private readonly TextRows DisabledPaths = new(Paths) { SelectedText = Paths[1] };
@@ -43,8 +56,38 @@ internal sealed class GalleryLists : GalleryPage
             BuildPathLists(ui);
         }
 
+        using (ui.Group("Lines that only show"))
+        using (ui.Row(wraps: true, hasSpacing: true))
+        {
+            BuildLines(ui);
+        }
+
         Checks.BuildAttachments(ui);
         Checks.Build(ui, hasCollision: false);
+    }
+
+    private static void BuildLines(Ui ui)
+    {
+        using (OpenNamed(ui, "Wide", FormWidth))
+        {
+            ui.LineList("Wide", Lines);
+        }
+
+        using (OpenNamed(ui, "Narrow"))
+        {
+            ui.LineList("Narrow", Lines);
+        }
+
+        using (OpenNamed(ui, "Fixed height"))
+        {
+            ui.LineList("Fixed height", NoLines, LineCount);
+        }
+
+        using (OpenNamed(ui, "Disabled"))
+        using (ui.Disable(true))
+        {
+            ui.LineList("Disabled", Lines);
+        }
     }
 
     private void BuildPathLists(Ui ui)

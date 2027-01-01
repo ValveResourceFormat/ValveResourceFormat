@@ -80,7 +80,7 @@ namespace Tests.Viewer
 
         private void ActOnRow(string text, ControlAction action)
         {
-            var files = TestApp.FindEntry("Files", Role.Table);
+            var files = TestApp.FindEntry("Files", Role.ListBox);
             var row = files.GetRows(0, files.Total).Single(row => row.Text == text);
             TestApp.Run(() => TestApp.Content.Act(files, action, row: row.Index));
             TestApp.WaitForJobs();
@@ -207,13 +207,13 @@ namespace Tests.Viewer
         {
             var package = OpenPackage("a/1.txt", "a/2.txt", "a/3.txt", "a/4.txt", "a/5.txt", "a/6.txt");
             package.FindEntry("a/2.txt")!.CRC32++;
-            TestApp.Run(() => TestApp.Content.Act(TestApp.FindEntry("Files", Role.Table), ControlAction.Focus));
+            TestApp.Run(() => TestApp.Content.Act(TestApp.FindEntry("Files", Role.ListBox), ControlAction.Focus));
             TestApp.Type(SDL_Keycode.SDLK_A, SDL_Keymod.SDL_KMOD_LCTRL);
 
             foreach (var answer in new[] { "Cancel", "Open" })
             {
                 await Assert.That(OpenedFiles).IsEmpty();
-                TestApp.Run(() => TestApp.Content.Act(TestApp.FindEntry("Files", Role.Table), ControlAction.Menu, row: 1));
+                TestApp.Run(() => TestApp.Content.Act(TestApp.FindEntry("Files", Role.ListBox), ControlAction.Menu, row: 1));
                 TestApp.RunFrame();
                 TestApp.Click("Open with default app");
                 TestApp.RunUntil(() => TestApp.Content.TopDialog is ConfirmDialog);

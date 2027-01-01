@@ -3,8 +3,25 @@ namespace ValveResourceFormat.UI.Controls;
 /// <summary>Scroll position of one list in its <see cref="ListRows"/>, which moves along when rows come and go. UI thread only.</summary>
 public sealed class ListPlace
 {
-    /// <summary>Index of the first visible row at the end of any scrolling, plus the hidden part of the row. The list scrolls to a new value.</summary>
-    internal double TopRow { get; set; }
+    /// <summary>Index of the first visible row at the end of any scrolling, plus the hidden part of the row. The list scrolls to a new value, which ends <see cref="KeptRow"/>.</summary>
+    internal double TopRow
+    {
+        get;
+        set
+        {
+            field = value;
+            KeptRow = null;
+        }
+    }
+
+    /// <summary>
+    /// Value of <see cref="TopRow"/> that another <see cref="Size"/> brings back. Differs in the middle of a line, and where the list ends too early.
+    /// Null after the user has scrolled, and once the rows have changed.
+    /// </summary>
+    internal double? KeptRow { get; set; }
+
+    /// <summary>Sizes of the last layout in pixels. Two lists that share the place in turns have different ones.</summary>
+    internal (int RowHeight, int RowsPerLine, int Height) Size { get; set; }
 
     /// <summary>Whether the user has pressed, opened or closed a row in the list. New rows then leave the first visible one in place.</summary>
     internal bool IsTouched { get; set; }
@@ -48,6 +65,7 @@ public sealed class ListPlace
     internal void ForgetShownRows()
     {
         PressedRow = -1;
+        KeptRow = null;
         ShownRows.Clear();
         MustEndDrag = true;
     }

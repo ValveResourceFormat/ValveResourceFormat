@@ -15,7 +15,7 @@ namespace ValveResourceFormat.App.Mcp;
 /// <summary>Tools that read and change the controls of a view, in the sidebar and over the picture.</summary>
 internal sealed class SidebarTools(Application app, TabFinder tabFinder, ViewerFinder viewerFinder, ControlFinder controlFinder)
 {
-    [Tool("List the sidebar and toolbar controls of a tab, top to bottom, in runs that share a 'group'. Kinds: checkbox, toggle, dropdown, list (checked items), tree (checked items by path, where an item checks the items below it), slider (0 to 1), number (with its range), vector, button and text. The render mode dropdown is in the Toolbar group.")]
+    [Tool("List the sidebar and toolbar controls of a tab, top to bottom, in runs that share a 'group'. Kinds: checkbox, toggle, dropdown, list (checked items), tree (checked items by path, where an item checks the items below it), slider (0 to 1), number (with its range), vector, button and text. The render mode dropdown is in the Toolbar group.", Viewer = typeof(GLBaseControl))]
     private async Task<object> ListControls(
         [Description("Tab id. Defaults to the active tab.")] int? tab = null,
         [Description("Include the items of dropdowns, lists and trees. An animation list can have hundreds.")] bool items = false,
@@ -104,7 +104,7 @@ internal sealed class SidebarTools(Application app, TabFinder tabFinder, ViewerF
         return states;
     }
 
-    [Tool("Change sidebar or toolbar controls in order, as a user would. Stops at the first change that fails and keeps the changes before it. Returns each changed control. On a map, the Exposure slider sets a manual exposure of 10 times its value, even when the value does not change, until the tab is reloaded. 'exposure' then gives the mode and value.")]
+    [Tool("Change sidebar or toolbar controls in order, as a user would. Stops at the first change that fails and keeps the changes before it. Returns each changed control. On a map, the Exposure slider sets a manual exposure of 10 times its value, even when the value does not change, until the tab is reloaded. 'exposure' then gives the mode and value.", Viewer = typeof(GLBaseControl))]
     private async Task<object> SetControls(
         [Description("Tab id. Defaults to the active tab.")] int? tab,
         [Description("'name' is the name from list_controls. Give 'group' only when two controls share a name. 'item' is the list item or the tree path, such as 'Clip/Player Clip'. 'value' is true or false for a checkbox, toggle or item, the item text or index for a dropdown, a number for a slider or number, and a number array for a vector. Omit it to press a button.")] List<ControlChange> changes,

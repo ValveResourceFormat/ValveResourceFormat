@@ -161,7 +161,7 @@ namespace Tests.Viewer
 
         /// <summary>The node has a wire to both sides, one with a label, and one to itself.</summary>
         [Test]
-        public async Task DragAllocatesNothing()
+        public void DragAllocatesNothing()
         {
             using var graph = new TestGraph();
             using var bitmap = new SKBitmap(1000, 600);
@@ -170,22 +170,21 @@ namespace Tests.Viewer
             var start = TestGraph.GetCorner(graph.Second);
             graph.Press(start);
 
-            void Move(GraphPointerState state)
+            // The UI thread creates the states
+            var near = graph.CreateDrag(start + new Size(10, 10));
+            var far = graph.CreateDrag(start + new Size(40, 40));
+            var isFar = false;
+
+            void Move()
             {
+                isFar = !isFar;
+                var state = isFar ? far : near;
                 graph.Pointer.Follow(state);
                 graph.Canvas.GetBounds();
                 graph.Canvas.Draw(new GraphFrame(target, new SKRect(0, 0, 1000, 600), Zoom: 1, PixelsPerUnit: 1));
             }
 
-            Move(graph.CreateDrag(start + new Size(10, 10)));
-            Move(graph.CreateDrag(start + new Size(20, 20)));
-            Move(graph.CreateDrag(start + new Size(30, 30)));
-            var next = graph.CreateDrag(start + new Size(40, 40));
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            Move(next);
-            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-
-            await Assert.That(allocated).IsEqualTo(0);
+            RepeatedFrame.AllocatesNothing(Move, "a drag");
         }
 
         /// <summary>No drag asks for the menu, and no right click or key does during one.</summary>

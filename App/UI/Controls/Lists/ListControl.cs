@@ -8,7 +8,7 @@ using ValveResourceFormat.UI.Text;
 namespace ValveResourceFormat.UI.Controls;
 
 /// <summary>
-/// Scrolling list with rows of the same height. One is selected, or several in <see cref="ListRows.SelectsSeveral"/>, or none in <see cref="ListRows.SelectsNone"/>.
+/// Scrolling list with rows of the same height, or several beside each other in each line. One is selected, or several in <see cref="ListRows.SelectsSeveral"/>, or none in <see cref="ListRows.SelectsNone"/>.
 /// Rows and cells are no controls. Only the visible ones are read, and drawing allocates nothing.
 /// </summary>
 internal abstract class ListControl : ScrollArea
@@ -44,7 +44,7 @@ internal abstract class ListControl : ScrollArea
     private int ColumnCount = 1;
 
     /// <summary>Font size in pixels per em.</summary>
-    private int FontSize;
+    protected int FontSize { get; private set; }
 
     private bool IsWindowActive;
 
@@ -74,6 +74,9 @@ internal abstract class ListControl : ScrollArea
 
     /// <summary>Last value of <see cref="ListPlace.TopRow"/> that the list has scrolled to.</summary>
     private double TopRow;
+
+    /// <summary>Number of rows beside each other in a line.</summary>
+    protected int RowsPerLine { get; private set; } = 1;
 
     /// <summary>Text in place of the rows, or null for none.</summary>
     private ShapedText? EmptyText;
@@ -113,8 +116,14 @@ internal abstract class ListControl : ScrollArea
     /// <summary>Scroll position, visible and pressed rows of the list.</summary>
     protected ListPlace RowsPlace { get; private set; } = null!;
 
-    /// <summary>Height of a row in pixels.</summary>
+    /// <summary>Height of a line of rows in pixels, with the space below.</summary>
     protected int RowHeight { get; private set; }
+
+    /// <summary>Whether rows are beside each other, so that Left and Right go to the one before and after.</summary>
+    protected virtual bool HasRowsBeside => false;
+
+    /// <summary>Radius of the fill of a row in pixels at 100% scale.</summary>
+    protected virtual int FillRadius => 0;
 
     protected override int KeyDistance => RowHeight;
 
@@ -233,18 +242,16 @@ internal abstract class ListControl : ScrollArea
             IsEmptySpacePressed = false;
         }
 
-        var rowHeight = GetRowHeight(ui, IconSize, RowSpacing);
+        var rowHeight = MeasureRowHeight(ui);
 
         if (rowHeight != RowHeight)
         {
-            // Another scale can round the height of a row, so keep the first row in place and not the pixels
             RowHeight = rowHeight;
             RowsPlace.Folding.End();
-            Scrollbar.SetOffset(RowsPlace.TopRow * rowHeight);
         }
         else if (RowsPlace.TopRow != TopRow)
         {
-            Scrollbar.Follow((RowsPlace.TopRow - TopRow) * rowHeight);
+            Scrollbar.Follow(GetOffset(RowsPlace.TopRow) - GetOffset(TopRow));
         }
 
         TopRow = RowsPlace.TopRow;
@@ -301,6 +308,20 @@ internal abstract class ListControl : ScrollArea
         }
     }
 
+    /// <summary>Gets the distance in pixels that shows a value of <see cref="ListPlace.TopRow"/> at the top.</summary>
+    private double GetOffset(double topRow)
+    {
+        var row = (int)topRow;
+        return (row / RowsPerLine + topRow - row) * RowHeight;
+    }
+
+    /// <summary>Measures <see cref="RowHeight"/>.</summary>
+    protected virtual int MeasureRowHeight(Ui ui) => GetRowHeight(ui, IconSize, RowSpacing);
+
+    /// <summary>Gets the number of rows that fit beside each other, at least 1.</summary>
+    /// <param name="width">Width of the list in pixels, without the scrollbar.</param>
+    protected virtual int GetRowsPerLine(int width) => 1;
+
     /// <summary>Gets the height in pixels of a row with an icon and a text.</summary>
     /// <param name="ui">Builder of the window.</param>
     /// <param name="iconSize">Height of the icon at 100% scale.</param>
@@ -324,7 +345,12 @@ internal abstract class ListControl : ScrollArea
         return (int)MathF.Ceiling(pixels / ui.Scale.Factor);
     }
 
-    public override Measurement Measure(int width) => new(0, Rows.Count * RowHeight);
+    public override Measurement Measure(int width)
+    {
+        var rowsPerLine = GetRowsPerLine(width);
+        var lineCount = (Rows.Count + rowsPerLine - 1) / rowsPerLine;
+        return new(0, lineCount * RowHeight);
+    }
 
     /// <summary>Measures the width in pixels that shows the whole texts of a column in the visible rows.</summary>
     public int MeasureColumn(Ui ui, int column)
@@ -350,7 +376,24 @@ internal abstract class ListControl : ScrollArea
 
     public override int ScrollContent(int contentHeight)
     {
+        // Only here, the width is final
+        RowsPerLine = GetRowsPerLine(ContentPlace.Width);
+
+        var size = (RowHeight, RowsPerLine, ContentPlace.Height);
+        var hasNewSize = size != RowsPlace.Size;
+        var keptRow = RowsPlace.KeptRow;
+
+        if (hasNewSize)
+        {
+            RowsPlace.Size = size;
+            keptRow ??= RowsPlace.TopRow;
+            Scrollbar.SetOffset(GetOffset(keptRow.Value));
+        }
+
         base.ScrollContent(contentHeight);
+
+        // A new size alone counts as no scrolling
+        var position = hasNewSize ? ScrollPosition : (int)Math.Round(GetOffset(RowsPlace.TopRow));
 
         if (RowToShow is { } shown)
         {
@@ -366,8 +409,11 @@ internal abstract class ListControl : ScrollArea
         }
 
         FindShownRows();
-        TopRow = (double)ScrollPosition / RowHeight;
+
+        var line = ScrollPosition / RowHeight;
+        TopRow = line * RowsPerLine + (double)ScrollPosition / RowHeight - line;
         RowsPlace.TopRow = TopRow;
+        RowsPlace.KeptRow = ScrollPosition == position ? keptRow : null;
         return ShownOffset;
     }
 
@@ -410,21 +456,31 @@ internal abstract class ListControl : ScrollArea
     private void AddShownRows(int first, int end, int shift, int bottom)
     {
         var offset = ShownOffset - shift;
-        var firstShown = Math.Max(first, offset / RowHeight);
-        var endShown = Math.Min(end, (bottom + offset + RowHeight - 1) / RowHeight);
+        var firstShown = Math.Max(first, offset / RowHeight * RowsPerLine);
+        var endShown = Math.Min(end, (bottom + offset + RowHeight - 1) / RowHeight * RowsPerLine);
 
         for (var row = firstShown; row < endShown; row++)
         {
-            var top = row * RowHeight - offset;
+            var top = row / RowsPerLine * RowHeight - offset;
             RowsPlace.ShownRows.Add(new ShownRow(row, top, Math.Min(top + RowHeight, bottom)));
         }
     }
 
     /// <summary>Gets the place of a row on the screen, or beyond the edges of the list. Leaves out the transition of <see cref="ListPlace.Folding"/>.</summary>
-    protected Rectangle GetRowPlace(int row) => CreateRowPlace(row * RowHeight - ShownOffset);
+    protected Rectangle GetRowPlace(int row) => CreateRowPlace(row, row / RowsPerLine * RowHeight - ShownOffset);
 
-    /// <param name="top">Top edge of the row in pixels below the top of the list.</param>
-    private Rectangle CreateRowPlace(int top) => new(ContentPlace.X, ContentPlace.Y + top, RowsRight - ContentPlace.X, RowHeight);
+    /// <param name="row">Index of the row.</param>
+    /// <param name="top">Top edge of the line in pixels below the top of the list.</param>
+    private Rectangle CreateRowPlace(int row, int top)
+    {
+        var place = GetPlaceInLine(row % RowsPerLine);
+        place.Offset(ContentPlace.X, ContentPlace.Y + top);
+        return place;
+    }
+
+    /// <summary>Gets the place of a row in pixels from the upper left corner of the line. All rows have the same size.</summary>
+    /// <param name="column">Number of rows before this one in the line.</param>
+    protected virtual Rectangle GetPlaceInLine(int column) => new(0, 0, RowsRight - ContentPlace.X, RowHeight);
 
     /// <summary>Scrolls a row into view with the next layout.</summary>
     /// <param name="ui">Builder of the window.</param>
@@ -435,7 +491,7 @@ internal abstract class ListControl : ScrollArea
     /// <summary>Finds the row that the screen shows at a position, or -1. The rows can have changed since the last layout.</summary>
     protected int FindRow(Point position)
     {
-        if (!ContentPlace.Contains(position) || position.X >= RowsRight)
+        if (!ContentPlace.Contains(position))
         {
             return -1;
         }
@@ -444,7 +500,8 @@ internal abstract class ListControl : ScrollArea
 
         foreach (var shown in RowsPlace.ShownRows)
         {
-            if (y >= shown.Top && y < shown.Bottom)
+            // The next row can cover the bottom of the place
+            if (y < shown.Bottom && CreateRowPlace(shown.Row, shown.Top).Contains(position))
             {
                 return shown.Row;
             }
@@ -541,15 +598,26 @@ internal abstract class ListControl : ScrollArea
     private void SelectTouchedRows()
     {
         var place = SelectionRectangle.GetPlace(ContentPlace, ShownOffset);
-        var first = Math.Min(place.Top / RowHeight, Rows.Count);
-        var end = Math.Min((place.Bottom + RowHeight - 1) / RowHeight, Rows.Count);
+        var firstColumn = 0;
 
-        if (ContentPlace.X + place.Left >= RowsRight)
+        while (firstColumn < RowsPerLine && GetPlaceInLine(firstColumn).Right <= place.Left)
         {
-            end = first;
+            firstColumn++;
         }
 
-        Rows.SelectTouched(first, end - first, SelectionRectangle.OpensDown(place));
+        var endColumn = firstColumn;
+
+        while (endColumn < RowsPerLine && GetPlaceInLine(endColumn).Left < place.Right)
+        {
+            endColumn++;
+        }
+
+        var space = RowHeight - GetPlaceInLine(0).Height;
+        var firstLine = (place.Top + space) / RowHeight;
+        var endLine = (place.Bottom + RowHeight - 1) / RowHeight;
+
+        var block = Rectangle.FromLTRB(firstColumn, firstLine, endColumn, endLine);
+        Rows.SelectTouched(block, RowsPerLine, SelectionRectangle.OpensDown(place), SelectionRectangle.OpensRight(place));
         HasUnreportedSelection = true;
     }
 
@@ -748,10 +816,8 @@ internal abstract class ListControl : ScrollArea
 
         if (FindRowOfKey(input.Key) is { } row)
         {
-            var isArrow = input.Key is Key.Up or Key.Down;
-
             // Up in the first row and Down in the last one select nothing, as in Windows
-            if (isArrow && FindRowToSelect(row) == Rows.Focused)
+            if (IsArrow(input.Key) && FindRowToSelect(row) == Rows.Focused)
             {
                 ShowFocusedRow(ui, isSmooth: false);
             }
@@ -827,18 +893,33 @@ internal abstract class ListControl : ScrollArea
 
         return key switch
         {
-            Key.Up => Rows.Focused - 1,
-            Key.Down => Rows.Focused + 1,
-            Key.PageUp => Rows.Focused - page,
-            Key.PageDown => Rows.Focused + page,
+            Key.Left when HasRowsBeside => Rows.Focused - 1,
+            Key.Right when HasRowsBeside => Rows.Focused + 1,
+            Key.Up => FindRowInLine(-1),
+            Key.Down => FindRowInLine(1),
+            Key.PageUp => FindRowInLine(-page),
+            Key.PageDown => FindRowInLine(page),
             Key.Home => 0,
             Key.End => Rows.Count - 1,
             _ => null,
         };
     }
 
+    /// <summary>Finds the row some lines below the focused one. Rows beside each other stay in the column, and a shorter last line leads to the last row.</summary>
+    /// <param name="distance">Number of lines, negative for up.</param>
+    private int FindRowInLine(int distance)
+    {
+        var line = Rows.Focused / RowsPerLine;
+        var lastLine = (Rows.Count - 1) / RowsPerLine;
+        var nextLine = Math.Clamp(line + distance, 0, lastLine);
+        return Math.Min(Rows.Focused + (nextLine - line) * RowsPerLine, Rows.Count - 1);
+    }
+
+    /// <summary>Whether a key goes to the next row in one direction.</summary>
+    private static bool IsArrow(Key key) => key is Key.Left or Key.Right or Key.Up or Key.Down;
+
     /// <summary>Whether to scroll in a motion to the row of a key. A held key and small steps go at once.</summary>
-    private static bool IsSmoothKey(in InputEvent input) => !input.IsRepeat && input.Key is not (Key.Up or Key.Down);
+    private static bool IsSmoothKey(in InputEvent input) => !input.IsRepeat && !IsArrow(input.Key);
 
     /// <summary>Handles a key with only Ctrl. The page keys are left to the tabs.</summary>
     private bool PressCtrlKey(Ui ui, in InputEvent input)
@@ -869,8 +950,8 @@ internal abstract class ListControl : ScrollArea
 
                 return true;
 
-            case Key.Up or Key.Down or Key.Home or Key.End when selectsSeveral:
-                SelectByKey(ui, FindRowOfKey(input.Key)!.Value, IsSmoothKey(input), input.Modifiers);
+            case Key.Up or Key.Down or Key.Left or Key.Right or Key.Home or Key.End when selectsSeveral && FindRowOfKey(input.Key) is { } row:
+                SelectByKey(ui, row, IsSmoothKey(input), input.Modifiers);
                 return true;
 
             case Key.Up or Key.Down or Key.Home or Key.End:
@@ -1062,7 +1143,8 @@ internal abstract class ListControl : ScrollArea
 
         if (EmptyText != null)
         {
-            painter.CenteredText(ContentPlace with { Height = RowHeight }, EmptyText, FontSize, Theme.Current.ContrastSoft);
+            var height = LineHeight + Scale.ToPixels(Theme.Spacing);
+            painter.CenteredText(ContentPlace with { Height = height }, EmptyText, FontSize, Theme.Current.ContrastSoft);
         }
 
         IsCut = false;
@@ -1070,10 +1152,10 @@ internal abstract class ListControl : ScrollArea
 
     private void DrawRow(Painter painter, ShownRow shown)
     {
-        var place = CreateRowPlace(shown.Top);
-        var visible = place with { Height = shown.Bottom - shown.Top };
+        var place = CreateRowPlace(shown.Row, shown.Top);
+        var visible = place with { Height = Math.Min(shown.Bottom - shown.Top, place.Height) };
 
-        if (visible.Height < RowHeight)
+        if (visible.Height < place.Height)
         {
             painter.ReplaceClip(Rectangle.Intersect(visible, Rectangle.Intersect(ContentPlace, Clip)));
         }
@@ -1114,7 +1196,7 @@ internal abstract class ListControl : ScrollArea
             // The fill shows the focus of the only selected row, but not which cell has the focus
             if (Look.HasFocusRing && (row != Rows.Selected || FocusedColumn >= 0))
             {
-                painter.Border(focusPlace, Theme.Current.FocusedFrameLine);
+                painter.Border(focusPlace, Theme.Current.FocusedFrameLine, radius: FillRadius);
             }
         }
 
@@ -1160,11 +1242,11 @@ internal abstract class ListControl : ScrollArea
         {
             var hasFocus = IsFocused && IsWindowActive;
             var fill = hasFocus ? theme.SelectedRow : theme.UnfocusedRow;
-            painter.Box(place, fill);
+            painter.Box(place, fill, FillRadius);
         }
         else if (IsHighlighted(row))
         {
-            painter.Box(place, theme.HoveredRow);
+            painter.Box(place, theme.HoveredRow, FillRadius);
         }
     }
 
@@ -1218,7 +1300,7 @@ internal abstract class ListControl : ScrollArea
     }
 
     /// <summary>Lets the tooltips of the pointer and the focus show the whole text of a cell.</summary>
-    private void RememberCutText(int row, int column)
+    protected void RememberCutText(int row, int column)
     {
         if (row == PointedRow && column == PointedColumn)
         {
@@ -1235,7 +1317,8 @@ internal abstract class ListControl : ScrollArea
         }
     }
 
-    private ShapedText ShapeText(Painter painter, int row, int column)
+    /// <summary>Shapes the text of a cell. Creates no objects while the same rows show.</summary>
+    protected ShapedText ShapeText(Painter painter, int row, int column)
     {
         var text = new DefaultInterpolatedStringHandler(0, 0, CultureInfo.InvariantCulture);
         Rows.AppendText(row, column, ref text);

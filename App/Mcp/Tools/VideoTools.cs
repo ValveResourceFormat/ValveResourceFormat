@@ -33,7 +33,7 @@ internal sealed class VideoTools
     }
 
     [Tool("Record a video of a 3D tab: for each frame, step the simulation by 'timestep' as step does, and capture the frame as screenshot does, or with 'window' the whole window. ffmpeg on the PATH encodes the frames as libx264 yuv420p, at 1/timestep frames per second. "
-        + "'cameras' moves the camera before each frame, as the camera tool does. With 'finish' false the video stays open, so later calls add frames to it, such as one frame per call while other tools change the scene in between. Returns the frames written so far and the scene time.")]
+        + "'cameras' moves the camera before each frame, as the camera tool does. With 'finish' false the video stays open, so later calls add frames to it, such as one frame per call while other tools change the scene in between. Returns the frames written so far and the scene time.", Viewer = typeof(GLSceneViewer))]
     private async Task<object> RecordVideo(
         [Description("Tab id. Defaults to the active tab.")] int? tab,
         [Description("Absolute path of the .mp4 file. While a video is open, only calls with its path add to it.")] string path,

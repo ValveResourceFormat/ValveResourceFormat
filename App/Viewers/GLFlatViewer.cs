@@ -12,7 +12,10 @@ internal abstract class GLFlatViewer : GLBaseControl
     /// <summary>Zoom at the end of the glide, 1 for 100%.</summary>
     public ViewerValue<float> Zoom { get; }
 
-    protected override bool ChangesWithTime => PanZoom.IsChanging;
+    /// <summary>Whether <see cref="PanZoom"/> was changing in the last frame. The time before a change doesn't count for the glide.</summary>
+    private bool WasPanning;
+
+    protected override TimeSpan? TimeUntilChange => PanZoom.IsChanging ? TimeSpan.Zero : null;
 
     protected GLFlatViewer(ViewerSetup setup) : base(setup)
     {
@@ -30,6 +33,11 @@ internal abstract class GLFlatViewer : GLBaseControl
             PanZoom.EndGlide();
         }
 
-        PanZoom.Update(frameTime);
+        if (WasPanning)
+        {
+            PanZoom.Update(frameTime);
+        }
+
+        WasPanning = PanZoom.IsChanging;
     }
 }

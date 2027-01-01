@@ -56,6 +56,9 @@ public sealed class ControlEntry
     /// <inheritdoc cref="Control.Total"/>
     public int Total { get; }
 
+    /// <inheritdoc cref="Control.ItemsPerLine"/>
+    public int ItemsPerLine { get; }
+
     /// <summary>Place in pixels of the window, at the end of any scrolling. Empty or outdated for a hidden control.</summary>
     public Rectangle Bounds { get; }
 
@@ -95,6 +98,7 @@ public sealed class ControlEntry
         IsVectorComponent = control.Container is Control { Role: Role.Vector };
         Position = control.Position;
         Total = control.Total;
+        ItemsPerLine = control.ItemsPerLine;
         Bounds = bounds;
         ScrollPosition = control.ScrollPosition;
         ScrollRange = control.ScrollRange;

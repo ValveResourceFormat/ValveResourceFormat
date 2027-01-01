@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using ValveResourceFormat.App.Configuration;
 using ValveResourceFormat.App.Main;
 using ValveResourceFormat.App.Shell;
+using ValveResourceFormat.Renderer.Entities;
 using ValveResourceFormat.UI.Base;
 
 namespace ValveResourceFormat.App.Mcp;
@@ -54,6 +55,7 @@ internal sealed class McpServer : IDisposable
     public void Start()
     {
         Listener.Start();
+        EntitySystem.LogInputs = true;
         Stopping.Register(Dispose);
 #pragma warning disable RS0030 // The server runs beside the UI and has no JobOwner
         Task.Run(AcceptLoop);

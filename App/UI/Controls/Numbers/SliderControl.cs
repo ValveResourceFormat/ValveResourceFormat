@@ -20,10 +20,16 @@ public static class SliderControl
         /// <summary>Width and height of the knob in pixels at 100% scale.</summary>
         protected const int KnobSize = 14;
 
+        /// <summary>Height of a tick mark below the knob in pixels at 100% scale.</summary>
+        private const int TickHeight = 4;
+
         public EditedNumber Number { get; } = new();
 
         /// <inheritdoc cref="Ui.FieldSize"/>
         public Size FieldSize { get; set; }
+
+        /// <summary>Whether a tick mark below the bar shows each number that the user can choose.</summary>
+        public bool HasTicks { get; set; }
 
         /// <summary>Whether the slider uses the arrow keys, Home and End.</summary>
         public bool TakesKeys { get; set; } = true;
@@ -123,6 +129,9 @@ public static class SliderControl
         /// <summary>Changes the number to the one at the knob, which can be outside of the limits.</summary>
         protected virtual void DragTo(double number) => Number.DragTo(number);
 
+        /// <summary>Changes the number to the one that a key or a tool has chosen.</summary>
+        protected virtual void Choose(double number) => Number.Choose(number);
+
         /// <summary>Gets the number at a part of the range, from 0 to 1.</summary>
         private double GetNumber(double part) => double.Lerp(Number.Smallest, Number.Largest, part);
 
@@ -131,19 +140,19 @@ public static class SliderControl
             switch (key)
             {
                 case Key.Left or Key.Down:
-                    Number.Move(-1);
+                    Choose(Number.Value - Number.KeyStep);
                     return true;
 
                 case Key.Right or Key.Up:
-                    Number.Move(1);
+                    Choose(Number.Value + Number.KeyStep);
                     return true;
 
                 case Key.Home:
-                    Number.Choose(Number.Smallest);
+                    Choose(Number.Smallest);
                     return true;
 
                 case Key.End:
-                    Number.Choose(Number.Largest);
+                    Choose(Number.Largest);
                     return true;
 
                 default:
@@ -158,7 +167,7 @@ public static class SliderControl
                 case ControlAction.Set when EditedNumber.TryParse(value, isWhole: false, out var part):
                     // Calls SetHeld of the owner also for the same number. The next build ends the drag.
                     Number.BeginDrag();
-                    Number.Choose(GetNumber(part));
+                    Choose(GetNumber(part));
                     return true;
 
                 case ControlAction.Increment:
@@ -187,9 +196,28 @@ public static class SliderControl
             painter.Box(bar with { Width = knob.X + knob.Width / 2 - bar.X }, color, BarHeight);
             painter.Box(knob, color, KnobSize);
 
+            if (HasTicks)
+            {
+                DrawTicks(painter, knob);
+            }
+
             if (Look.HasFocusRing)
             {
                 painter.FocusFrame(knob, KnobSize);
+            }
+        }
+
+        /// <summary>Draws a line below the middle of the knob for each step.</summary>
+        private void DrawTicks(Painter painter, Rectangle knob)
+        {
+            var count = (int)Math.Round((Number.Largest - Number.Smallest) / Number.DragStep);
+            var left = Place.X + (knob.Width - painter.LineWidth) / 2;
+            var top = knob.Bottom + painter.LineWidth;
+
+            for (var i = 0; i <= count; i++)
+            {
+                var x = left + (int)Math.Round((double)i / count * FreeWidth);
+                painter.Box(new Rectangle(x, top, painter.LineWidth, Scale.ToPixels(TickHeight)), Theme.TickMark);
             }
         }
     }
@@ -202,16 +230,18 @@ public static class SliderControl
     /// <param name="max">Number at the right end.</param>
     /// <param name="step">Distance between two numbers that the user can set, counted from 0. Null for any number, where a drag goes in steps of 1, 0.1 or 0.01.</param>
     /// <param name="keyStep">Change by an arrow key, or null for <paramref name="step"/>.</param>
+    /// <param name="hasTicks">Whether a tick mark below the bar shows each step.</param>
     /// <returns>Whether the user changed the number.</returns>
-    public static bool Slider(this Ui ui, string name, ref float value, double min, double max, double? step = null, double? keyStep = null, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    public static bool Slider(this Ui ui, string name, ref float value, double min, double max, double? step = null, double? keyStep = null, bool hasTicks = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var slider = Add<State>(ui, name, Style, file, line);
         slider.Number.SetRange(min, max, step, keyStep);
+        slider.HasTicks = hasTicks;
         return slider.Number.Update(ref value, slider.IsHeld);
     }
 
     /// <param name="takesKeys">Whether the slider uses the arrow keys, Home and End. False leaves them to the shortcuts of the view.</param>
-    /// <inheritdoc cref="Slider(Ui, string, ref float, double, double, double?, double?, string, int)"/>
+    /// <inheritdoc cref="Slider(Ui, string, ref float, double, double, double?, double?, bool, string, int)"/>
     public static void Slider(this Ui ui, string name, IValue<float> value, double min, double max, double? step = null, double? keyStep = null, bool takesKeys = true, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var slider = Add<State>(ui, name, Style, file, line);

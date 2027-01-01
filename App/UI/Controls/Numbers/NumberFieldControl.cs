@@ -29,8 +29,7 @@ public static class NumberFieldControl
         /// <summary>X of the press that began the drag, in pixels of the window.</summary>
         private int PressedX;
 
-        /// <summary>Parts of a notch that the wheel turned since the last step.</summary>
-        private float TurnedNotches;
+        private WheelNotches Notches;
 
         public EditedNumber Number { get; } = new();
 
@@ -113,7 +112,7 @@ public static class NumberFieldControl
 
                 case InputKind.FocusLost:
                     var wasDragged = Number.IsDragged;
-                    TurnedNotches = 0;
+                    Notches.Reset();
                     Number.EndDrag();
                     TakeTypedNumber(ui);
                     return wasDragged || Number.IsChanged;
@@ -153,9 +152,7 @@ public static class NumberFieldControl
         /// <summary>Changes the number by a step for each notch. The small steps of a touchpad add up.</summary>
         private void Turn(Ui ui, float notches)
         {
-            TurnedNotches += notches;
-            var steps = (int)TurnedNotches;
-            TurnedNotches -= steps;
+            var steps = Notches.Turn(notches);
 
             if (steps != 0)
             {

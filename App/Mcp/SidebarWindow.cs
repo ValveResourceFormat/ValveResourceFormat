@@ -65,6 +65,12 @@ internal sealed class SidebarWindow
             return false;
         }
 
+        // Playback of an animation graph
+        if (entry is { Group: "SYSTEM", Name: "Speed" or "Pause" or "Play" or "Step" })
+        {
+            return false;
+        }
+
         return entry.Role switch
         {
             Role.Checkbox or Role.Toggle or Role.Dropdown or Role.Slider or Role.NumberField or Role.Vector => true,

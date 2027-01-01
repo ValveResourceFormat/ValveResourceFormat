@@ -17,7 +17,7 @@ namespace Tests.Viewer
 
         private ControlEntry Tree => TestApp.FindEntry("Folders", Role.Tree);
 
-        private ControlEntry Files => TestApp.FindEntry("Files", Role.Table);
+        private ControlEntry Files => TestApp.FindEntry("Files", Role.ListBox);
 
         private List<RowEntry> Rows => Files.GetRows(0, Files.Total);
 
@@ -124,7 +124,7 @@ namespace Tests.Viewer
             await Assert.That(Place).StartsWith("many/a/");
             TestApp.Input.Release(SDLButton.SDL_BUTTON_X1);
             Wait();
-            await Assert.That(Place).IsEqualTo("many/|a|a");
+            await Assert.That(Place).IsEqualTo("many/|..|a");
             await Assert.That(Files.Value).IsNull();
 
             // Without a row for the folder that was left, the list is where it was
@@ -141,7 +141,7 @@ namespace Tests.Viewer
             Act(Files, ControlAction.Open, row: "b");
             Act(Files, ControlAction.Focus);
             PressKey(SDL_Keycode.SDLK_BACKSPACE);
-            await Assert.That(Place).IsEqualTo("many/|b|b");
+            await Assert.That(Place).IsEqualTo("many/|..|b");
             await Assert.That(TestApp.Find("Forward").IsEnabled).IsFalse();
             PressKey(SDL_Keycode.SDLK_AC_BACK);
             await Assert.That(Place).StartsWith("many/b/");
@@ -154,7 +154,7 @@ namespace Tests.Viewer
             var focused = Rows[^5].Text;
             Act(Files, ControlAction.Select, row: focused);
             Act(Tree, ControlAction.Select, row: Tree.GetRows(0, 1)[0].Text);
-            TestApp.Click("Name");
+            TestApp.Click("Ascending");
             Wait();
             Act(TestApp.FindEntry("Back", Role.Button), ControlAction.Press);
 

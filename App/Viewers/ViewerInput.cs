@@ -18,7 +18,7 @@ internal sealed class ViewerInput(ViewerPictures pictures, ViewerValue<bool> isW
     private const TrackedKeys ModifierKeys = TrackedKeys.Shift | TrackedKeys.Control | TrackedKeys.Alt;
     private const TrackedKeys DirectionKeys = TrackedKeys.W | TrackedKeys.A | TrackedKeys.S | TrackedKeys.D;
 
-    /// <summary>Lock for <see cref="Next"/>, <see cref="Held"/> and <see cref="HoldsPointer"/>. All other fields are UI thread only.</summary>
+    /// <summary>Lock for <see cref="Next"/>, <see cref="Held"/>, <see cref="HoldsPointer"/>, <see cref="HoldsHandle"/> and <see cref="Pointer"/>. All other fields are UI thread only.</summary>
     private readonly Lock NextLock = new();
 
     /// <summary>Input for the next frame of the viewer, with the keys of all presses and moves since the last frame.</summary>
@@ -38,6 +38,15 @@ internal sealed class ViewerInput(ViewerPictures pictures, ViewerValue<bool> isW
 
     /// <summary>Whether the window hides the pointer for the view. Changes only on the UI thread, inside of <see cref="NextLock"/>.</summary>
     private bool HoldsPointer;
+
+    /// <summary>Whether the left button drags a handle in the picture, and so is no part of <see cref="Held"/>. Changes only on the UI thread, inside of <see cref="NextLock"/>.</summary>
+    private bool HoldsHandle;
+
+    /// <summary>Pixel of the picture from <see cref="OnPointerOver"/>, or null elsewhere. Also null during a drag outside.</summary>
+    private Point? PointerOver;
+
+    /// <summary>Visible pixel of the picture for <see cref="FrameInput.Pointer"/>. Changes only on the UI thread, inside of <see cref="NextLock"/>.</summary>
+    private Point? Pointer;
 
     /// <summary>Pixel of the picture where a button went down last, or null with mouse look and a hidden pointer.</summary>
     private Point? PressPosition;
@@ -67,21 +76,55 @@ internal sealed class ViewerInput(ViewerPictures pictures, ViewerValue<bool> isW
     /// <summary>Raised on the UI thread for Tab without a modifier, also for each repeat of a held key.</summary>
     public event Action? TabPressed;
 
+    /// <summary>Whether Tab without a modifier raises <see cref="TabPressed"/>, or else moves the focus on.</summary>
+    public bool HasTabKey { get; set; } = true;
+
     /// <summary>
     /// Callback for Delete, H and U without a modifier, and for Escape when nothing else ends, or null.
     /// Returns whether Escape has ended something. UI thread only.
     /// </summary>
     public Func<Key, bool>? PressSelectionKey { get; set; }
 
-    public bool IsMoving => IsLooking || HoldsButton || (Held & DirectionKeys) != 0;
+    /// <summary>
+    /// Callback for a press of the left button, or null. Returns whether a handle under the pointer takes the button until <see cref="HandleReleased"/>.
+    /// UI thread only.
+    /// </summary>
+    public Func<bool>? PressHandle { get; set; }
+
+    /// <summary>Raised on the UI thread when the user lets go of a handle. Passes whether Escape cancels the drag.</summary>
+    public event Action<bool>? HandleReleased;
+
+    public bool IsMoving => IsLooking || HoldsButton || HoldsHandle || (Held & DirectionKeys) != 0;
 
     public bool WantsPointer => IsDragging || (IsLooking && !IsPointerGivenBack);
+
+    public bool KeepsPointerPlace => HoldsHandle;
+
+    public bool TakesEscape => HoldsHandle;
 
     public void OnPointerHeld(bool isHeld)
     {
         lock (NextLock)
         {
             HoldsPointer = isHeld;
+        }
+    }
+
+    public void OnPointerOver(Point? position)
+    {
+        PointerOver = position;
+
+        if (!HoldsHandle)
+        {
+            SetPointer(position);
+        }
+    }
+
+    private void SetPointer(Point? position)
+    {
+        lock (NextLock)
+        {
+            Pointer = position;
         }
     }
 
@@ -95,7 +138,8 @@ internal sealed class ViewerInput(ViewerPictures pictures, ViewerValue<bool> isW
     {
         lock (NextLock)
         {
-            var taken = Next with { Keys = Next.Keys | Held, HoldsPointer = HoldsPointer };
+            var turnsCamera = HoldsButton && !HoldsHandle;
+            var taken = Next with { Keys = Next.Keys | Held, HoldsPointer = HoldsPointer, Pointer = turnsCamera ? null : Pointer };
             Next = default;
             return taken;
         }
@@ -133,6 +177,14 @@ internal sealed class ViewerInput(ViewerPictures pictures, ViewerValue<bool> isW
             case InputKind.PointerMoved:
                 Move(input);
                 return false;
+
+            case InputKind.ButtonPressed when input.Button == MouseButton.Left && PressHandle?.Invoke() == true:
+                HoldHandle(input.Position);
+                return true;
+
+            case InputKind.ButtonReleased when input.Button == MouseButton.Left && HoldsHandle:
+                ReleaseHandle(isCancelled: false);
+                return true;
 
             case InputKind.ButtonPressed:
                 IsPointerGivenBack = false;
@@ -181,6 +233,46 @@ internal sealed class ViewerInput(ViewerPictures pictures, ViewerValue<bool> isW
         IsClick = false;
         IsCtrlForMoving = false;
         Release(Held, KeyModifiers.None);
+
+        if (HoldsHandle)
+        {
+            ReleaseHandle(isCancelled: false);
+        }
+    }
+
+    /// <summary>Begins to drag a handle with the left button, which is no click. Leaves the pointer visible or hidden as it was.</summary>
+    private void HoldHandle(Point position)
+    {
+        PressCount++;
+        IsClick = false;
+        WasClick = false;
+
+        lock (NextLock)
+        {
+            HoldsHandle = true;
+        }
+
+        FollowHandle(position);
+    }
+
+    /// <summary>Moves the held handle along with the pointer. The position of a hidden one means nothing.</summary>
+    private void FollowHandle(Point position)
+    {
+        if (!HoldsPointer)
+        {
+            SetPointer(position);
+        }
+    }
+
+    private void ReleaseHandle(bool isCancelled)
+    {
+        lock (NextLock)
+        {
+            HoldsHandle = false;
+            Pointer = PointerOver;
+        }
+
+        HandleReleased?.Invoke(isCancelled);
     }
 
     /// <summary>Begins a click, or ends a double click.</summary>
@@ -191,7 +283,7 @@ internal sealed class ViewerInput(ViewerPictures pictures, ViewerValue<bool> isW
         PressCount++;
         PressPosition = hasMouseLook.Value && HoldsPointer ? null : input.Position;
         PressDistance = Vector2.Zero;
-        IsClick = !HoldsButton;
+        IsClick = !HoldsButton && !HoldsHandle;
         WasClick = false;
 
         if (IsClick && isDoubleClick)
@@ -204,7 +296,8 @@ internal sealed class ViewerInput(ViewerPictures pictures, ViewerValue<bool> isW
 
     private void EndPress(in InputEvent input)
     {
-        if (IsClick)
+        // The left button can go up after its drag was cancelled, while the right one is held
+        if (IsClick && !HoldsButton)
         {
             IsClick = false;
             WasClick = true;
@@ -231,6 +324,17 @@ internal sealed class ViewerInput(ViewerPictures pictures, ViewerValue<bool> isW
         if (!hasMouseLook.Value && (Math.Abs(PressDistance.X) >= DragDistance || Math.Abs(PressDistance.Y) >= DragDistance))
         {
             IsClick = false;
+        }
+
+        if (HoldsHandle)
+        {
+            FollowHandle(input.Position);
+        }
+
+        if (!HoldsButton && !HoldsPointer)
+        {
+            // Only the handle moves, and not the camera or the sun
+            return;
         }
 
         lock (NextLock)
@@ -261,11 +365,15 @@ internal sealed class ViewerInput(ViewerPictures pictures, ViewerValue<bool> isW
     {
         switch (input.Key)
         {
+            case Key.Escape when HoldsHandle:
+                ReleaseHandle(isCancelled: true);
+                return true;
+
             case Key.Escape:
                 return input.IsRepeat || GoBack();
 
-            // Only Shift+Tab leaves the view
-            case Key.Tab when input.Modifiers == KeyModifiers.None:
+            // With HasTabKey, only Shift+Tab leaves the view
+            case Key.Tab when HasTabKey && input.Modifiers == KeyModifiers.None:
                 TabPressed?.Invoke();
                 return true;
 

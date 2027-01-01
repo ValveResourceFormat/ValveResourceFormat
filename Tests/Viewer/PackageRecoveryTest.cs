@@ -33,7 +33,7 @@ namespace Tests.Viewer
 
         private ControlEntry Tree => TestApp.FindEntry("Folders", Role.Tree);
 
-        private ControlEntry Files => TestApp.FindEntry("Files", Role.Table);
+        private ControlEntry Files => TestApp.FindEntry("Files", Role.ListBox);
 
         public PackageRecoveryTest()
         {

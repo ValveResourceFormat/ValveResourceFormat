@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
@@ -23,12 +24,6 @@ internal sealed class GLTextureViewer : GLFlatViewer
     private const float SmallestSide = 25.6f;
     private const float LargestSide = 12800f;
 
-    private enum CubemapProjection
-    {
-        None,
-        Equirectangular,
-    }
-
     private enum TextureFilter
     {
         Point,
@@ -50,8 +45,8 @@ internal sealed class GLTextureViewer : GLFlatViewer
     /// <summary>Whether the picture is from a resource, and not from an image file.</summary>
     public bool IsResource => File != null;
 
-    /// <summary>Whether the user can choose <see cref="Channels"/> and <see cref="Sampling"/>.</summary>
-    public bool HasChannels => File?.DataBlock is not PostProcessing;
+    /// <summary>Color correction of a resource, or null for any other content.</summary>
+    public PostProcessing? ColorCorrection => File?.DataBlock as PostProcessing;
 
     /// <summary>Vector image that the texture is a drawing of, or null for any other content. One of a resource is there once <see cref="GLThread.Loaded"/> has completed.</summary>
     public UntrustedSvg? Svg { get; private set; }
@@ -59,6 +54,9 @@ internal sealed class GLTextureViewer : GLFlatViewer
     /// <summary>Uploaded picture, or null before the first drawing of a <see cref="Svg"/>.</summary>
     private RenderTexture? Texture;
     private Shader? Shader;
+
+    /// <summary>Picture that a job has to create, or null while the texture shows <see cref="Chosen"/>.</summary>
+    private PictureRequest? Missing;
 
     /// <summary>Whether the colors of <see cref="Texture"/> are multiplied by alpha.</summary>
     private bool IsPremultiplied;
@@ -74,16 +72,41 @@ internal sealed class GLTextureViewer : GLFlatViewer
 
     private ChannelChoice ChosenChannels = ChannelChoice.Opaque;
     private TextureFilter Filter;
-    private CubemapProjection Projection;
     private TextureCodec DecodeFlags;
 
-    /// <summary>Number of images beside each other. Always 1 for a panorama, which can't be separated.</summary>
-    private int ImageCount => Projection == CubemapProjection.None ? ChosenChannels.ImageCount : 1;
+    /// <summary>Names of the flags in <see cref="DecodeFlags"/>, published as <see cref="Conversions"/>.</summary>
+    private ImmutableHashSet<string> DecodeFlagNames = [];
+
+    /// <summary>Whether the image shows twice in both directions, to compare the edges.</summary>
+    private bool IsTiled;
+
+    /// <summary>Last choice of the user, published as <see cref="Choice"/>.</summary>
+    private TextureChoice Chosen;
+
+    /// <summary>Content of <see cref="Texture"/>. Differs from <see cref="Chosen"/> while a job decodes.</summary>
+    private TextureChoice Shown;
+
+    /// <summary>Animation of the texture, or null for one without sprites. Set by the load.</summary>
+    public SpritePlayer? Sprites { get; private set; }
+
+    /// <summary>Number of images for <see cref="ChosenChannels"/>. Always 1 for a tiled or projected texture, which can't be separated.</summary>
+    private int ImageCount => IsTiled || Shown.Projection != CubemapProjection.None ? 1 : ChosenChannels.ImageCount;
+
+    /// <summary>Number of images beside each other, also of the same ones.</summary>
+    private int ColumnCount => IsTiled ? 2 : ImageCount;
 
     public override PanZoomInput ViewportInput { get; }
 
-    /// <summary>Zoom at which <see cref="Svg"/> has to be drawn again, or null while the texture has the right size.</summary>
-    public ViewerValue<float?> OutdatedZoom { get; }
+    /// <summary>Picture that a job has to create for <see cref="ShowPicture"/>, or null for none.</summary>
+    public ViewerValue<PictureRequest?> MissingPicture { get; }
+
+    /// <summary>Shown part of a texture or color correction. A slice has to be below <see cref="GetSliceCount"/>.</summary>
+    public ViewerValue<TextureChoice> Choice { get; }
+
+    /// <summary>Names of the checked <see cref="TextureConversions.Items"/>.</summary>
+    public ViewerValue<ImmutableHashSet<string>> Conversions { get; }
+
+    public ViewerValue<bool> ShowsTiling { get; }
 
     /// <summary>Index in <see cref="ChannelChoice.All"/>.</summary>
     public ViewerValue<int> Channels { get; }
@@ -118,7 +141,10 @@ internal sealed class GLTextureViewer : GLFlatViewer
         RendererContext.MaxTextureSize = int.MaxValue;
 
         ViewportInput = new PanZoomInput(Values, PanZoom, PanZoom.Reset);
-        OutdatedZoom = Value(GetOutdatedZoom);
+        MissingPicture = Value(GetMissingPicture);
+        Choice = Value(() => Chosen, Choose);
+        Conversions = Value(() => DecodeFlagNames, ChooseConversions);
+        ShowsTiling = Value(() => IsTiled, ShowTiling);
         Channels = Value(() => Array.IndexOf(ChannelChoice.All, ChosenChannels), ChooseChannels);
         Sampling = Value(() => (int)Filter, ChooseFilter);
     }
@@ -161,37 +187,32 @@ internal sealed class GLTextureViewer : GLFlatViewer
         }
 
         UpdateFilter();
+        UpdateShader();
 
-        var target = Texture?.Target ?? TextureTarget.Texture2D;
-        Shader = RendererContext.ShaderLoader.LoadShader("texture_decode", (GLTextureDecoder.GetTextureTypeDefine(target), 1));
-
-        var size = GetContentSize();
-        var (smallestZoom, largestZoom) = GetZoomLimits(size);
-        PanZoom.SetContent(size, smallestZoom, largestZoom);
+        UpdateContent();
     }
 
     [MemberNotNull(nameof(Texture))]
     private void LoadTexture(Texture data)
     {
-        Texture = RendererContext.MaterialLoader.LoadTexture(File!);
-
-        // The library multiplies the colors of a stored image by alpha
-        IsPremultiplied = data.IsRawAnyImage;
-
         ImageSize = new Vector2(data.ActualWidth, data.ActualHeight);
+        UploadFile(data);
+        SetDecodeFlags(data.RetrieveCodecFromResourceEditInfo());
 
-        // A stored PNG, JPG or WebP has no padding
-        if (Texture.Width == data.Width && Texture.Height == data.Height)
-        {
-            UvScale = ImageSize / new Vector2(Texture.Width, Texture.Height);
-        }
-
-        DecodeFlags = data.RetrieveCodecFromResourceEditInfo();
+        // The graphics card can't read a stored PNG, JPG or WebP
+        Chosen = new TextureChoice { IsSoftwareDecoded = data.IsRawAnyImage };
 
         if ((data.Flags & VTexFlags.CUBE_TEXTURE) != 0)
         {
-            Projection = CubemapProjection.Equirectangular;
+            Chosen = Chosen with { HardwareProjection = CubemapProjection.Equirectangular };
             Filter = TextureFilter.Linear;
+        }
+
+        Shown = Chosen;
+
+        if (data.GetSpriteSheetData() is { Sequences.Length: > 0 } sheet)
+        {
+            Sprites = new SpritePlayer(sheet, Values, CenterContent);
         }
 
         if (File!.FileName!.Replace('\\', '/').Contains("materials/particle/", StringComparison.OrdinalIgnoreCase))
@@ -211,6 +232,23 @@ internal sealed class GLTextureViewer : GLFlatViewer
         ImageSize = new Vector2(resolution);
     }
 
+    /// <summary>Replaces the texture by all levels and slices of the file.</summary>
+    [MemberNotNull(nameof(Texture))]
+    private void UploadFile(Texture data)
+    {
+        Texture?.Delete();
+        Texture = RendererContext.MaterialLoader.LoadTexture(File!);
+
+        // The library multiplies the colors of a stored image by alpha
+        IsPremultiplied = data.IsRawAnyImage;
+
+        // A stored PNG, JPG or WebP has no padding
+        if (Texture.Width == data.Width && Texture.Height == data.Height)
+        {
+            UvScale = ImageSize / new Vector2(Texture.Width, Texture.Height);
+        }
+    }
+
     /// <summary>Replaces the texture by a bitmap, which the caller disposes.</summary>
     [MemberNotNull(nameof(Texture))]
     private void Upload(SKBitmap bitmap)
@@ -218,17 +256,27 @@ internal sealed class GLTextureViewer : GLFlatViewer
         Texture?.Delete();
         Texture = MaterialLoader.LoadBitmapTexture(bitmap);
         IsPremultiplied = bitmap.AlphaType == SKAlphaType.Premul;
+        UvScale = Vector2.One;
     }
 
-    /// <summary>Shows a new drawing of <see cref="Svg"/>, and disposes the drawing after the upload. UI thread only.</summary>
-    /// <param name="drawing">Drawing of the whole image.</param>
-    /// <param name="zoom">Zoom of the drawing.</param>
-    /// <returns>Task that ends after the upload. Cancelled when the viewer closes, which can still read the drawing until the end.</returns>
-    public Task ShowDrawing(SKBitmap drawing, float zoom) => Queue.Run(() =>
+    /// <summary>Shows a picture that a job has created, and disposes the picture after the upload. UI thread only.</summary>
+    /// <param name="request">Value of <see cref="MissingPicture"/> that asked for the picture. A decoded texture doesn't show after a newer choice.</param>
+    /// <param name="picture">Drawing of the whole vector image, or the decoded part of the texture.</param>
+    /// <returns>Task that ends after the upload. Cancelled when the viewer closes, which can still read the picture until the end.</returns>
+    public Task ShowPicture(PictureRequest request, SKBitmap picture) => Queue.Run(() =>
     {
-        using (drawing)
+        using (picture)
         {
-            UploadDrawing(drawing, zoom);
+            if (Svg != null)
+            {
+                UploadDrawing(picture, request.Zoom);
+            }
+            else if (request == Missing)
+            {
+                Upload(picture);
+                Missing = null;
+                ShowChosen();
+            }
         }
 
         return true;
@@ -241,10 +289,108 @@ internal sealed class GLTextureViewer : GLFlatViewer
         DrawnZoom = zoom;
     }
 
-    private float? GetOutdatedZoom()
+    private PictureRequest? GetMissingPicture()
     {
-        var hasDrawing = Svg != null && Texture != null;
-        return hasDrawing && DrawnZoom != PanZoom.Zoom ? PanZoom.Zoom : null;
+        if (Svg == null || Texture == null)
+        {
+            return Missing;
+        }
+
+        if (PanZoom.Zoom == DrawnZoom)
+        {
+            Missing = null;
+        }
+        else if (Missing?.Zoom != PanZoom.Zoom)
+        {
+            Missing = RequestDrawing(Svg, PanZoom.Zoom);
+        }
+
+        return Missing;
+    }
+
+    private static PictureRequest RequestDrawing(UntrustedSvg image, float zoom)
+        => new("Draw vector image", () => image.Draw(image.Size * zoom)) { Zoom = zoom };
+
+    private static PictureRequest RequestDecoding(Texture data, TextureChoice choice)
+    {
+        // The shader does all other conversions
+        var flags = choice.ForcesLdr ? TextureCodec.ForceLDR : TextureCodec.None;
+
+        return new("Decode texture", () => data.GenerateBitmap((uint)choice.Slice, choice.Face, (uint)choice.Level, flags, forceSoftwareDecode: true));
+    }
+
+    /// <summary>Gets the number of slices in a level. Zero for a level that has halved the depth of a volume below one. Any thread can call it after the load.</summary>
+    public int GetSliceCount(int level)
+    {
+        if (ColorCorrection is { } colorCorrection)
+        {
+            return colorCorrection.GetColorCorrectionLUTDimension();
+        }
+
+        var data = TextureData!;
+        var isVolume = (data.Flags & VTexFlags.VOLUME_TEXTURE) != 0;
+        return isVolume ? data.Depth >> level : data.Depth;
+    }
+
+    /// <summary>Shows another part of the texture, at once or after a job has decoded it.</summary>
+    private void Choose(TextureChoice choice)
+    {
+        choice = choice with { ForcesLdr = DecodeFlags.HasFlag(TextureCodec.ForceLDR) };
+
+        if (choice == Chosen)
+        {
+            return;
+        }
+
+        Chosen = choice;
+        Missing = null;
+
+        // Back from a choice that is not decoded yet
+        if (choice == Shown)
+        {
+            return;
+        }
+
+        // A stored PNG, JPG or WebP has only one picture
+        if (choice.IsSoftwareDecoded && TextureData is { IsRawAnyImage: false } data)
+        {
+            Missing = RequestDecoding(data, choice);
+            return;
+        }
+
+        if (Shown.IsSoftwareDecoded && !choice.IsSoftwareDecoded)
+        {
+            UploadFile(TextureData!);
+        }
+
+        ShowChosen();
+    }
+
+    /// <summary>Draws <see cref="Chosen"/> from now on, which <see cref="Texture"/> contains. Another projection fits into the view again.</summary>
+    private void ShowChosen()
+    {
+        var isProjectionChanged = Chosen.Projection != Shown.Projection;
+        Shown = Chosen;
+        UpdateFilter();
+        UpdateShader();
+
+        if (isProjectionChanged)
+        {
+            UpdateContent();
+            PanZoom.GlideToFit();
+        }
+    }
+
+    private void ChooseConversions(ImmutableHashSet<string> names)
+    {
+        SetDecodeFlags(TextureConversions.GetFlags(names));
+        Choose(Chosen);
+    }
+
+    private void SetDecodeFlags(TextureCodec flags)
+    {
+        DecodeFlags = flags;
+        DecodeFlagNames = TextureConversions.GetNames(flags);
     }
 
     private void ChooseFilter(int index)
@@ -264,46 +410,90 @@ internal sealed class GLTextureViewer : GLFlatViewer
             Texture?.SetFiltering(TextureMinFilter.NearestMipmapNearest, TextureMagFilter.Nearest);
         }
 
-        Texture?.SetWrapMode(RsTextureAddressMode.Clamp);
+        var wrapMode = IsTiled ? RsTextureAddressMode.Wrap : RsTextureAddressMode.Clamp;
+        Texture?.SetWrapMode(wrapMode);
+    }
+
+    /// <summary>Loads the shader for the kind of <see cref="Texture"/>, unless that has happened before.</summary>
+    private void UpdateShader()
+    {
+        var target = Texture?.Target ?? TextureTarget.Texture2D;
+        Shader = RendererContext.ShaderLoader.LoadShader("texture_decode", (GLTextureDecoder.GetTextureTypeDefine(target), 1));
     }
 
     private void ChooseChannels(int index)
     {
-        var oldCount = ImageCount;
+        var oldCount = ColumnCount;
         ChosenChannels = ChannelChoice.All[index];
+        ResizeContent(oldCount);
+    }
 
-        if (ImageCount == oldCount)
+    private void ShowTiling(bool isTiled)
+    {
+        var oldCount = ColumnCount;
+        IsTiled = isTiled;
+        UpdateFilter();
+        ResizeContent(oldCount);
+    }
+
+    /// <summary>Glides to the new size of the content with the same zoom.</summary>
+    /// <param name="oldCount">Value of <see cref="ColumnCount"/> before the change.</param>
+    private void ResizeContent(int oldCount)
+    {
+        var oldSize = PanZoom.ContentSize;
+        UpdateContent();
+
+        if (PanZoom.ContentSize == oldSize)
         {
             return;
         }
 
-        var size = GetContentSize();
-        var (smallestZoom, largestZoom) = GetZoomLimits(size);
+        // The same distance in both directions, so that turning an option on and off ends at the old place
+        PanZoom.Shift((PanZoom.ContentSize - oldSize) / Math.Max(oldCount, ColumnCount));
+    }
 
-        // The same distance in both directions, so that the old place shows again after separate channels
-        var shift = (size - PanZoom.ContentSize) / Math.Max(oldCount, ImageCount);
-        PanZoom.ChangeContent(size, smallestZoom, largestZoom, shift);
+    private void CenterContent()
+    {
+        UpdateContent();
+        PanZoom.GlideToMiddle();
     }
 
     /// <summary>Gets the size of all images together, in pixels at a zoom of 1.</summary>
     private Vector2 GetContentSize()
     {
-        if (Projection == CubemapProjection.Equirectangular)
+        var size = ImageSize * GetFaceCount(Shown.Projection);
+
+        if (Sprites is { DisplayMode: SpriteDisplay.CroppedFrame, Image: { } sprite })
         {
-            // A panorama is four faces wide and two high
-            return ImageSize * new Vector2(4, 2);
+            var frame = sprite.GetUncroppedRect((int)ImageSize.X, (int)ImageSize.Y);
+            size = new Vector2(frame.Width, frame.Height);
+        }
+
+        if (IsTiled)
+        {
+            return size * 2;
         }
 
         // Wide images are below each other
         return ImageSize.X > ImageSize.Y
-            ? ImageSize * new Vector2(1, ImageCount)
-            : ImageSize * new Vector2(ImageCount, 1);
+            ? size * new Vector2(1, ImageCount)
+            : size * new Vector2(ImageCount, 1);
     }
 
-    private static (float Smallest, float Largest) GetZoomLimits(Vector2 contentSize)
+    /// <summary>Gets the width and height of a projection in faces of the cube map.</summary>
+    private static Vector2 GetFaceCount(CubemapProjection projection) => projection switch
     {
-        var longerSide = Math.Max(contentSize.X, contentSize.Y);
-        return (SmallestSide / longerSide, LargestSide / longerSide);
+        CubemapProjection.Equirectangular => new Vector2(4, 2),
+        CubemapProjection.Cubic => new Vector2(4, 3),
+        _ => Vector2.One,
+    };
+
+    /// <summary>Passes the size of the content to <see cref="PanZoom"/>. What the view shows stays.</summary>
+    private void UpdateContent()
+    {
+        var size = GetContentSize();
+        var longerSide = Math.Max(size.X, size.Y);
+        PanZoom.SetContent(size, SmallestSide / longerSide, LargestSide / longerSide);
     }
 
     protected override void DisposeGraphics()
@@ -333,6 +523,23 @@ internal sealed class GLTextureViewer : GLFlatViewer
         }
     }
 
+    protected override TimeSpan? TimeUntilChange => base.TimeUntilChange ?? Sprites?.TimeUntilChange;
+
+    protected override void OnUpdate(float frameTime)
+    {
+        base.OnUpdate(frameTime);
+
+        if (Sprites == null)
+        {
+            return;
+        }
+
+        Sprites.Update(frameTime);
+
+        // Cropped frames can have different sizes, whose upper left corners stay in place
+        UpdateContent();
+    }
+
     protected override void OnPaint(float frameTime, Framebuffer target)
     {
         var (zoom, position) = PanZoom.Shown;
@@ -340,7 +547,7 @@ internal sealed class GLTextureViewer : GLFlatViewer
     }
 
     /// <summary>
-    /// Reads the whole texture in the original size, with transparency in place of the checkerboard.
+    /// Reads the whole texture in the size of the shown level, with transparency in place of the checkerboard.
     /// Draws a vector image again with all channels, in a size that depends on the zoom.
     /// </summary>
     protected internal override SKBitmap ReadFrame()
@@ -350,8 +557,42 @@ internal sealed class GLTextureViewer : GLFlatViewer
             return Svg.Draw(Svg.GetCopySize(PanZoom.Zoom));
         }
 
-        return ReadTransparent((int)PanZoom.ContentSize.X, (int)PanZoom.ContentSize.Y, target => Draw(target, zoom: 1f, Vector2.Zero, hasCheckerboard: false));
+        var zoom = 1f / (1 << Shown.Level);
+        var size = GetContentSize() * zoom;
+
+        return ReadTransparent((int)size.X, (int)size.Y, target => Draw(target, zoom, Vector2.Zero, hasCheckerboard: false));
     }
+
+    /// <summary>Sets what the shader needs for the current frame of a sprite sheet. A frame without an image shows the full sheet.</summary>
+    /// <param name="shader">Shader of the texture.</param>
+    /// <param name="hasOutline">Whether an outline can be drawn, which no copy has.</param>
+    private void SetSpriteUniforms(Shader shader, bool hasOutline)
+    {
+        shader.SetUniform("g_nSpriteSheetMode", (int)SpriteDisplay.FullSheet);
+
+        if (Sprites?.Image is not { } sprite)
+        {
+            return;
+        }
+
+        if (Sprites.DisplayMode == SpriteDisplay.OutlinedFrame && hasOutline)
+        {
+            shader.SetUniform("g_nSpriteSheetMode", (int)SpriteDisplay.OutlinedFrame);
+            shader.SetUniform("g_vSpriteCroppedMinMax", new Vector4(sprite.CroppedMin, sprite.CroppedMax.X, sprite.CroppedMax.Y));
+        }
+        else if (Sprites.DisplayMode == SpriteDisplay.CroppedFrame)
+        {
+            var frame = sprite.GetUncroppedRect((int)ImageSize.X, (int)ImageSize.Y);
+            var art = sprite.GetCroppedRect((int)ImageSize.X, (int)ImageSize.Y);
+            shader.SetUniform("g_nSpriteSheetMode", (int)SpriteDisplay.CroppedFrame);
+            shader.SetUniform("g_vSpriteFrameMinMax", GetUvRect(frame));
+            shader.SetUniform("g_vSpriteCroppedMinMax", GetUvRect(art));
+        }
+    }
+
+    /// <summary>Gets the left, top, right and bottom edge of pixels as parts of the image.</summary>
+    private Vector4 GetUvRect(SKRectI pixels)
+        => new Vector4(pixels.Left, pixels.Top, pixels.Right, pixels.Bottom) / new Vector4(ImageSize, ImageSize.X, ImageSize.Y);
 
     /// <summary>Draws the texture with the top row first.</summary>
     /// <param name="target">Framebuffer to fill.</param>
@@ -382,10 +623,19 @@ internal sealed class GLTextureViewer : GLFlatViewer
         Shader.SetUniform("g_vInputTextureSize", new Vector4(ImageSize, Texture.Depth, Texture.NumMipLevels));
         Shader.SetUniform("g_vTextureUvScale", UvScale);
         Shader.SetUniform("g_bPremultipliedAlpha", IsPremultiplied);
+
+        // A bitmap has only the shown part
+        var part = Shown.IsSoftwareDecoded ? default : Shown;
+        Shader.SetUniform("g_nSelectedMip", part.Level);
+        Shader.SetUniform("g_nSelectedDepth", part.Slice);
+        Shader.SetUniform("g_nSelectedCubeFace", (int)part.Face);
+
         Shader.SetUniform("g_nSelectedChannels", ChosenChannels.Channels.PackedValue);
         Shader.SetUniform("g_nChannelSplitMode", BitOperations.Log2((uint)ImageCount));
-        Shader.SetUniform("g_nCubemapProjectionType", (int)Projection);
+        Shader.SetUniform("g_bVisualizeTiling", IsTiled);
+        Shader.SetUniform("g_nCubemapProjectionType", (int)Shown.Projection);
         Shader.SetUniform("g_nDecodeFlags", (int)DecodeFlags);
+        SetSpriteUniforms(Shader, hasOutline: hasCheckerboard);
 
         GL.BindVertexArray(RendererContext.MeshBufferCache.EmptyVAO);
         GL.DrawArrays(PrimitiveType.Triangles, 0, 3);

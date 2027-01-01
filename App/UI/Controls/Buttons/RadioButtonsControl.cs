@@ -4,7 +4,7 @@ using ValveResourceFormat.UI.Drawing;
 
 namespace ValveResourceFormat.UI.Controls;
 
-/// <summary>Several choices below each other, of which one is on.</summary>
+/// <summary>Several choices below or beside each other, of which one is on.</summary>
 public static class RadioButtonsControl
 {
     /// <summary>All choices together, which have the focus as one control.</summary>
@@ -52,18 +52,27 @@ public static class RadioButtonsControl
     }
 
     /// <summary>
-    /// Shows a circle with a text for each choice, below each other. A text is cut with "..." when the space is too small.
+    /// Shows a circle with a text for each choice. A text is cut with "..." when the space is too small.
     /// All of them are one stop of the Tab key, and the arrow keys choose at once.
     /// </summary>
     /// <param name="ui">Builder of the content.</param>
     /// <param name="name">Name for automation.</param>
     /// <param name="selected">Index of the choice that is on, replaced after each other choice of the user.</param>
     /// <param name="texts">Text of each choice, at least one and all different.</param>
+    /// <param name="isRow">Whether the choices are beside each other, and not below.</param>
     /// <returns>Whether the user chose another one.</returns>
-    public static bool RadioButtons(this Ui ui, string name, ref int selected, IReadOnlyList<string> texts, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    public static bool RadioButtons(this Ui ui, string name, ref int selected, IReadOnlyList<string> texts, bool isRow = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var width = ui.WidthOfButton;
-        var group = ui.Add<Group>(Role.RadioGroup, name, file, line, new LayoutStyle { Arrangement = Arrangement.Column, Width = width, Gap = Theme.Spacing });
+        var style = new LayoutStyle { Arrangement = Arrangement.Column, Width = width, Gap = Theme.Spacing };
+
+        if (isRow)
+        {
+            // More space than between a circle and its text
+            style = style with { Arrangement = Arrangement.Row, Gap = Theme.LargeSpacing };
+        }
+
+        var group = ui.Add<Group>(Role.RadioGroup, name, file, line, style);
         var chosen = group.KeyTarget ?? selected;
 
         group.Parts.Clear();

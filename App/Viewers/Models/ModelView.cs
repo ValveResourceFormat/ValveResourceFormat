@@ -1,6 +1,6 @@
 using System.Threading.Tasks;
+using ValveResourceFormat.App.Files;
 using ValveResourceFormat.App.Main;
-using ValveResourceFormat.ResourceTypes.ModelAnimation;
 using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Controls;
 using ValveResourceFormat.UI.Core;
@@ -28,11 +28,35 @@ internal sealed class ModelView(Tab tab, GLModelViewer viewer) : SingleNodeView<
 
     protected override void BuildSidebar(Ui ui)
     {
-        if (Viewer is { Animations: { } animations, Playback: { } playback, RootMotion: { } rootMotion })
+        if (Viewer is { Animations: { } animations, Playback: { } playback, AnimationGraphs: { } graphs, RootMotion: { } rootMotion })
         {
             using (ui.Group("Animation"))
             {
-                BuildAnimation(ui, animations, playback, rootMotion);
+                using (ui.Column("Animation:"))
+                {
+                    ui.Dropdown("", Viewer.ChosenAnimation, animations.Texts, animations.Headers);
+                }
+
+                var graph = graphs.Playing.Value;
+
+                // Hidden and not left out, so that tools still list the controls
+                using (ui.Hide(graph != null))
+                {
+                    BuildAnimation(ui, playback, rootMotion);
+                }
+
+                if (graph != null)
+                {
+                    using (ui.PropertyRows())
+                    {
+                        using (ui.Item(graph))
+                        {
+                            GraphRows.Build(ui, graph.Parameters);
+                        }
+
+                        BuildPlayback(ui, graphs, playback);
+                    }
+                }
             }
         }
 
@@ -59,50 +83,43 @@ internal sealed class ModelView(Tab tab, GLModelViewer viewer) : SingleNodeView<
         base.BuildSidebar(ui);
     }
 
-    private void BuildAnimation(Ui ui, AnimationList animations, AnimationPlayback playback, ModelRootMotion rootMotion)
+    private void BuildAnimation(Ui ui, AnimationPlayback playback, ModelRootMotion rootMotion)
     {
-        var animation = playback.Animation.Value;
-
-        using (ui.Column("Animation:"))
-        {
-            ui.Dropdown("", Viewer.ChosenAnimation, animations.Texts, animations.Headers);
-        }
-
-        if (animation != null)
-        {
-            using (ui.Column())
-            {
-                ui.Label($"Frame: {playback.Frame.Value + 1,4} / {animation.FrameCount}", hasEqualDigits: true);
-                ui.Label($"Time: {playback.Time.Value:F2} / {animation.Duration:F2}", hasEqualDigits: true);
-                ui.Label($"FPS: {animation.Fps:F2}", hasEqualDigits: true);
-            }
-        }
-
-        var hasRootMotion = animation?.HasMovementData() ?? false;
-
-        // Sequences of a model can lack the mark of an additive one
-        var canBeAdditive = animation is SequenceAnimation or { IsAdditive: true };
-
-        using (ui.Disable(animation == null))
-        {
-            ui.Checkbox("Autoplay", playback.Autoplays);
-            ui.Slider("Animation Frame", playback.Frame, 0, animation?.CycleFrames ?? 0, step: 1);
-            ui.Slider("Animation Speed", playback.Speed, 0, 1);
-        }
-
-        using (ui.Disable(!hasRootMotion))
-        {
-            ui.Checkbox("Show Root Motion", rootMotion.IsShown);
-        }
-
-        using (ui.Disable(!canBeAdditive))
-        {
-            ui.Checkbox("Additive (over bind pose)", playback.IsAdditive);
-        }
+        AnimationControls.Build(ui, playback, rootMotion);
 
         if (Viewer.PoseParameters.Length > 0)
         {
             BuildParameters(ui, Viewer.PoseParameters);
+        }
+    }
+
+    /// <summary>Builds the speed, pause, step and events of the graph that plays, which stay the same controls for another graph.</summary>
+    private static void BuildPlayback(Ui ui, ModelGraphs graphs, AnimationPlayback playback)
+    {
+        using (ui.PropertySection("SYSTEM"))
+        using (ui.Row(hasSpacing: true))
+        {
+            ui.Slider("Speed", playback.Speed, 0, 1);
+
+            // One call for both states, or the button would lose the focus with each press
+            var isPaused = graphs.IsPaused.Value;
+            var name = isPaused ? "Play" : "Pause";
+            var icon = isPaused ? "AudioPlay" : "AudioPause";
+
+            if (ui.IconButton(name, AppIcons.Icons[icon]))
+            {
+                graphs.IsPaused.Set(!isPaused);
+            }
+
+            if (ui.IconButton("Step", AppIcons.Icons["AudioStepRight"], repeats: true))
+            {
+                graphs.Step();
+            }
+        }
+
+        using (ui.PropertySection("EVENTS"))
+        {
+            ui.LineList("Events", graphs.EventLines.Value, GraphEvents.LineCount);
         }
     }
 

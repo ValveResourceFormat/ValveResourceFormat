@@ -88,7 +88,7 @@ namespace Tests.Viewer
         }
 
         [Test]
-        public async Task DrawingAgainAllocatesNothing()
+        public void DrawingAgainAllocatesNothing()
         {
             var document = CreateGraph();
             document.SelectNode(document.Nodes[0]);
@@ -96,16 +96,7 @@ namespace Tests.Viewer
             using var bitmap = new SKBitmap(900, 400);
             using var target = new SKCanvas(bitmap);
 
-            for (var i = 0; i < 3; i++)
-            {
-                Draw(canvas, target);
-            }
-
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            Draw(canvas, target);
-            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-
-            await Assert.That(allocated).IsEqualTo(0);
+            RepeatedFrame.AllocatesNothing(() => Draw(canvas, target), "a graph");
         }
 
         /// <summary>The font of the app lacks some of the characters.</summary>

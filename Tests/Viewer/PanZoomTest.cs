@@ -102,6 +102,24 @@ namespace Tests.Viewer
             await AssertShown(panZoom, 1.6f, -260, -204);
         }
 
+        /// <summary>Other content glides to the middle from any place, and stays there after another size of the view.</summary>
+        [Test]
+        public async Task OtherContentFitsAgain()
+        {
+            var panZoom = Create(new Vector2(300, 120), glides: true);
+            panZoom.ShowAll(1f);
+            panZoom.Drag(new Vector2(50, 50));
+            panZoom.SetContent(new Vector2(4000, 1200), 0.01f, 3f);
+            panZoom.GlideToFit();
+            await AssertShown(panZoom, 1f, -400, -290);
+
+            panZoom.EndGlide();
+            await AssertShown(panZoom, 0.25f, 0, -150);
+
+            panZoom.Resize(new Vector2(1000, 800));
+            await AssertShown(panZoom, 0.25f, 0, -250);
+        }
+
         /// <summary>The picture fits at first, grows beyond the view in one direction and then in both, and fits again.</summary>
         [Test]
         public async Task StepsKeepThePointAndTheEdges()
@@ -172,11 +190,13 @@ namespace Tests.Viewer
             var (zoom, position) = panZoom.Shown;
             var point = (position + ViewSize / 2) / zoom;
 
-            panZoom.ChangeContent(larger, 0.01f, 10, shift);
+            panZoom.SetContent(larger, 0.01f, 10);
+            panZoom.Shift(shift);
             await AssertShown(panZoom, zoom, position.X + 2000 * zoom, position.Y);
 
             panZoom.ZoomBy(1);
-            panZoom.ChangeContent(size, 0.01f, 10, -shift);
+            panZoom.SetContent(size, 0.01f, 10);
+            panZoom.Shift(-shift);
             (zoom, position) = panZoom.Shown;
             await Assert.That(Vector2.Distance((position + ViewSize / 2) / zoom, point)).IsLessThan(2);
         }

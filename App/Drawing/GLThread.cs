@@ -114,6 +114,9 @@ internal abstract class GLThread
     /// <param name="hasRunWork">Whether posted work ran since the last call, which may have changed the picture.</param>
     protected abstract void Draw(bool hasRunWork);
 
+    /// <summary>Gets the longest time until the next <see cref="Draw"/>, or null to wait until the queue is woken.</summary>
+    protected virtual TimeSpan? GetTimeToSleep() => null;
+
     /// <summary>Silences the viewer at once, also while its thread waits for the driver. Called on the UI thread, or on the pool when a load is cancelled.</summary>
     protected virtual void SuspendSound()
     {
@@ -160,7 +163,7 @@ internal abstract class GLThread
             {
                 Draw(hasRunWork);
                 LoadedSource.TrySetResult();
-                Queue.Sleep();
+                Queue.Sleep(GetTimeToSleep());
                 hasRunWork = RunQueue();
             }
         }

@@ -284,7 +284,7 @@ namespace Tests.Viewer
         /// <param name="opensByKey">Whether the menu key opens the menu, and not the right button.</param>
         private void CreateFolder(string name, bool opensByKey = false)
         {
-            var list = TestApp.FindEntry("Files", Role.Table);
+            var list = TestApp.FindEntry("Files", Role.ListBox);
 
             if (opensByKey)
             {
@@ -322,14 +322,14 @@ namespace Tests.Viewer
             CreateFolder("one/two");
             CreateFolder("one");
             await Assert.That(GetRows("Folders", Role.Tree)).EndsWith("/test.vpk >one >>two >a.txt >b.txt");
-            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("one a.txt b.txt");
+            await Assert.That(GetRows("Files", Role.ListBox)).IsEqualTo("one a.txt b.txt");
 
             // The menu key keeps selected rows beside a focused one that isn't
-            TestApp.Run(() => Content.Act(TestApp.FindEntry("Files", Role.Table), ControlAction.Focus));
+            TestApp.Run(() => Content.Act(TestApp.FindEntry("Files", Role.ListBox), ControlAction.Focus));
             PressCtrl(SDL_Keycode.SDLK_A);
             PressCtrl(SDL_Keycode.SDLK_SPACE);
             PressKey(SDL_Keycode.SDLK_APPLICATION);
-            await Assert.That(TestApp.FindEntry("Files", Role.Table).GetRows(0, 3).Count(static row => row.IsSelected)).IsEqualTo(2);
+            await Assert.That(TestApp.FindEntry("Files", Role.ListBox).GetRows(0, 3).Count(static row => row.IsSelected)).IsEqualTo(2);
 
             CreateFolder("..");
             await Assert.That(Content.TopDialog).IsTypeOf<MessageDialog>();
@@ -359,7 +359,7 @@ namespace Tests.Viewer
             CreateFolder(@"\One//two/", opensByKey: true);
 
             await Assert.That(GetRows("Folders", Role.Tree)).IsEqualTo("new.vpk >one >>two");
-            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("one");
+            await Assert.That(GetRows("Files", Role.ListBox)).IsEqualTo("one");
         }
 
         /// <summary>Writes a folder with two files and a hidden one.</summary>
@@ -398,7 +398,7 @@ namespace Tests.Viewer
             WaitForLoad("Editing test.vpk");
             AddFromDisk("Add existing folder", WriteFolder());
             await Assert.That(GetRows("Folders", Role.Tree)).EndsWith("/test.vpk >more >a.txt >b.txt");
-            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("more a.txt b.txt");
+            await Assert.That(GetRows("Files", Role.ListBox)).IsEqualTo("more a.txt b.txt");
             await Check("[Editing test.vpk*]: Folders");
             await Assert.That(Platform.WindowTitle).EndsWith("test.vpk");
 
@@ -406,7 +406,7 @@ namespace Tests.Viewer
             TestApp.Input.TypeText("txt");
             PressKey(SDL_Keycode.SDLK_RETURN);
             WaitForAnswer();
-            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("a.txt b.txt one.txt two.txt");
+            await Assert.That(GetRows("Files", Role.ListBox)).IsEqualTo("a.txt b.txt one.txt two.txt");
 
             // Enter skips the file that exists, and the results don't get the new one
             var file = Path.Combine(Folder, "A.txt");
@@ -417,17 +417,17 @@ namespace Tests.Viewer
             PressKey(SDL_Keycode.SDLK_RETURN);
             WaitForAnswer();
             await Assert.That(GetRows("Folders", Role.Tree)).EndsWith(">more >a.txt >b.txt >c.txt");
-            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("a.txt b.txt one.txt two.txt");
+            await Assert.That(GetRows("Files", Role.ListBox)).IsEqualTo("a.txt b.txt one.txt two.txt");
 
             AddFromDisk("Add existing files", file);
             PressKey(SDL_Keycode.SDLK_ESCAPE);
             WaitForAnswer();
-            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("a.txt b.txt one.txt two.txt");
+            await Assert.That(GetRows("Files", Role.ListBox)).IsEqualTo("a.txt b.txt one.txt two.txt");
 
             AddFromDisk("Add existing files", file);
             TestApp.Click("Replace");
             WaitForAnswer();
-            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("b.txt one.txt two.txt");
+            await Assert.That(GetRows("Files", Role.ListBox)).IsEqualTo("b.txt one.txt two.txt");
             await Check("[Editing test.vpk*]: Search text");
 
             DoubleClick("a.txt");
@@ -477,13 +477,13 @@ namespace Tests.Viewer
 
             // The list stays in the folder while the one around gets another name
             AddFromDisk("Add existing folder", WriteFolder());
-            TestApp.Run(() => Content.Act(TestApp.FindEntry("Files", Role.Table), ControlAction.Open, row: 0));
+            TestApp.Run(() => Content.Act(TestApp.FindEntry("Files", Role.ListBox), ControlAction.Open, row: 0));
             WaitForAnswer();
-            TestApp.Run(() => Content.Act(TestApp.FindEntry("Files", Role.Table), ControlAction.Open, row: 1));
+            TestApp.Run(() => Content.Act(TestApp.FindEntry("Files", Role.ListBox), ControlAction.Open, row: 1));
             WaitForAnswer();
             Rename("more", "less");
             await Assert.That(TestApp.FindEntry("Path", Role.TextField).Value).IsEqualTo("less/sub/");
-            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo(".. less two.txt");
+            await Assert.That(GetRows("Files", Role.ListBox)).IsEqualTo(".. less two.txt");
             await Assert.That(GetRows("Folders", Role.Tree)).EndsWith(">less >>sub >>>two.txt >>one.txt >b.txt >z");
 
             // Only the second answer merges the folders
@@ -492,11 +492,11 @@ namespace Tests.Viewer
             Rename("old", "new");
             await Assert.That(Content.TopDialog!.Title).IsEqualTo("Rename folder");
             PressKey(SDL_Keycode.SDLK_ESCAPE);
-            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo(".. less new old two.txt");
+            await Assert.That(GetRows("Files", Role.ListBox)).IsEqualTo(".. less new old two.txt");
             Rename("old", "new");
             PressKey(SDL_Keycode.SDLK_RETURN);
             WaitForAnswer();
-            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo(".. less new two.txt");
+            await Assert.That(GetRows("Files", Role.ListBox)).IsEqualTo(".. less new two.txt");
 
             // Search results keep a file whose new name no longer matches
             PressCtrl(SDL_Keycode.SDLK_F);
@@ -504,13 +504,13 @@ namespace Tests.Viewer
             PressKey(SDL_Keycode.SDLK_RETURN);
             WaitForAnswer();
             Rename("one.txt", "c.data");
-            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("b.txt c.data two.txt");
+            await Assert.That(GetRows("Files", Role.ListBox)).IsEqualTo("b.txt c.data two.txt");
             Choose("less", "Remove this folder");
-            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("b.txt");
+            await Assert.That(GetRows("Files", Role.ListBox)).IsEqualTo("b.txt");
             await Assert.That(TestApp.FindEntry("Path", Role.TextField).Value).IsEmpty();
             PressKey(SDL_Keycode.SDLK_LEFT, SDL_Keymod.SDL_KMOD_LALT);
             WaitForAnswer();
-            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("b.txt z");
+            await Assert.That(GetRows("Files", Role.ListBox)).IsEqualTo("b.txt z");
             Close("Editing test.vpk*");
             await CheckClosed();
         }
@@ -526,7 +526,7 @@ namespace Tests.Viewer
             RunFrames();
 
             await Assert.That(GetRows("Folders", Role.Tree)).IsEqualTo("More.vpk >sub >one.txt");
-            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("sub one.txt");
+            await Assert.That(GetRows("Files", Role.ListBox)).IsEqualTo("sub one.txt");
             await Assert.That(Platform.WindowTitle).EndsWith(folder);
 
             // An empty folder has no files to add

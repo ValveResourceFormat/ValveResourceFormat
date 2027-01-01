@@ -10,6 +10,7 @@ using ValveResourceFormat.App.Viewers;
 using ValveResourceFormat.Blocks;
 using ValveResourceFormat.IO;
 using ValveResourceFormat.ResourceTypes;
+using ValveResourceFormat.ResourceTypes.ModelAnimation2;
 using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Syntax;
 using ValveResourceFormat.UI.Text;
@@ -90,6 +91,22 @@ internal sealed class Resource(VrfGuiContext vrfGuiContext, ValveResourceFormat.
         else if (File.DataBlock is Model)
         {
             view.AddViewer("MODEL", () => new ModelView(tab, CreateModelViewer(tab)));
+        }
+        else if (File.DataBlock is Mesh mesh)
+        {
+            view.AddViewer("MESH", () => new SingleNodeView<GLMeshViewer>(tab, new GLMeshViewer(tab.CreateViewerSetup(), mesh) { ViewerStart = tab.ViewerStart }));
+        }
+        else if (File.DataBlock is SmartProp smartProp)
+        {
+            view.AddViewer("SMART PROP", () => new SingleNodeView<GLSmartPropViewer>(tab, new GLSmartPropViewer(tab.CreateViewerSetup(), smartProp)));
+        }
+        else if (File.DataBlock is AnimationClip)
+        {
+            view.AddViewer("ANIMATION CLIP", () => new AnimationView(tab, new GLAnimationViewer(tab.CreateViewerSetup(), File)));
+        }
+        else if (File.ResourceType == ResourceType.NmSkeleton)
+        {
+            view.AddViewer("SKELETON", () => new AnimationView(tab, new GLAnimationViewer(tab.CreateViewerSetup(), File)));
         }
         else if (File.DataBlock is PhysAggregateData)
         {

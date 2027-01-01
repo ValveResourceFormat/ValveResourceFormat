@@ -17,7 +17,7 @@ internal sealed class TabTools(Application app, TabFinder tabFinder)
     {
         var tab = await app.RunJob($"Open {path}", job => app.OpenPathAsync(path, openedFrom: null, job), cancellationToken).ConfigureAwait(false);
 
-        return await WaitForOpened(tab, $"'{path}'", cancellationToken).ConfigureAwait(false);
+        return await tabFinder.WaitForOpened(tab, $"'{path}'", cancellationToken).ConfigureAwait(false);
     }
 
     [Tool("Reopen a tab from its file and wait for it to load. The tab gets a new id, and 'replaced' is the old one.")]
@@ -41,33 +41,9 @@ internal sealed class TabTools(Application app, TabFinder tabFinder)
             return reopened;
         }, cancellationToken).ConfigureAwait(false);
 
-        var description = await WaitForOpened(reopened, $"tab {replacedId}", cancellationToken).ConfigureAwait(false);
+        var description = await tabFinder.WaitForOpened(reopened, $"tab {replacedId}", cancellationToken).ConfigureAwait(false);
 
         return McpJson.Merge(description, new { Replaced = replacedId });
-    }
-
-    /// <summary>Waits for the load of a new tab, and describes the tab.</summary>
-    /// <param name="tab">New tab.</param>
-    /// <param name="what">File or replaced tab, as the error messages name it.</param>
-    /// <param name="cancellationToken">Token of the tool.</param>
-    private Task<object> WaitForOpened(Tab tab, string what, CancellationToken cancellationToken)
-    {
-        var id = tabFinder.IdOf(tab);
-
-        return tabFinder.WaitForLoad(tab, () =>
-        {
-            if (tab.Error != null)
-            {
-                throw new ToolException($"Tab {id} failed to load {what}: {ToolException.Describe(tab.Error)}");
-            }
-
-            if (tab.ViewerError != null)
-            {
-                throw new ToolException($"Tab {id} opened {what}, but its viewer failed: {TabFinder.FormatError(tab.ViewerError)}");
-            }
-
-            return tabFinder.Describe(tab);
-        }, cancellationToken, what);
     }
 
     [Tool("Close a tab.")]

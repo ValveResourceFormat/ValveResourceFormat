@@ -38,6 +38,9 @@ internal class PanZoomInput(ViewerValues values, PanZoom panZoom, Action resetZo
     /// <summary>Last pixel of the picture under the pointer during a drag.</summary>
     private Point DragPosition;
 
+    /// <summary>Raised when the user presses Ctrl+S. Without a listener, the key goes on to the app or moves the picture.</summary>
+    public event Action? SaveRequested;
+
     public bool IsFullscreen { get; set; }
 
     public bool TakesMiddleButton => true;
@@ -168,6 +171,14 @@ internal class PanZoomInput(ViewerValues values, PanZoom panZoom, Action resetZo
                 if (!input.IsRepeat)
                 {
                     ResetZoom();
+                }
+
+                return true;
+
+            case Key.S when input.Modifiers == KeyModifiers.Ctrl && SaveRequested != null:
+                if (!input.IsRepeat)
+                {
+                    SaveRequested();
                 }
 
                 return true;

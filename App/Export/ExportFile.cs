@@ -103,7 +103,8 @@ internal static class ExportFile
     /// <param name="app">App that runs the task.</param>
     /// <param name="context">Context of the file, which the caller closes.</param>
     /// <param name="file">File and where to write it.</param>
-    internal static void StartTask(Application app, VrfGuiContext context, FileToExport file)
+    /// <param name="createContent">Callback that makes <see cref="FileToExport.Content"/> before the file is created, or null.</param>
+    internal static void StartTask(Application app, VrfGuiContext context, FileToExport file, Func<Job, Task<byte[]>>? createContent = null)
         => app.StartTask("Extracting files…", file.OutputPath, context, async (task, job) =>
         {
             var name = Path.GetFileName(file.OutputPath);
@@ -119,6 +120,11 @@ internal static class ExportFile
             {
                 // The context of the task keeps this one open
                 await job.RunLong(() => context.MountGameAndSearchPaths(job.Token));
+            }
+
+            if (createContent != null)
+            {
+                file = file with { Content = await createContent(job) };
             }
 
             var exporter = new PackageExporter(task, Path.GetDirectoryName(file.OutputPath)!, isFlat: true);
