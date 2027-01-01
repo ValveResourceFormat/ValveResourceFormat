@@ -130,6 +130,11 @@ SharpGLTF
   Copyright (c) 2019 Vicente Penades
   https://github.com/vpenades/SharpGLTF
 
+Sigstore (GUI only)
+  License: MIT
+  Copyright (c) 2026 Mitch Denny
+  https://github.com/mitchdenny/sigstore-dotnet
+
 Skia
   License: BSD-3-Clause
   Copyright (c) 2011 Google Inc.
