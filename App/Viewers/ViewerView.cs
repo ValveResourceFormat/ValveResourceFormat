@@ -13,8 +13,8 @@ namespace ValveResourceFormat.App.Viewers;
 /// <param name="viewer">Viewer that draws the picture, not started yet.</param>
 internal abstract class ViewerView(Tab tab, GLBaseControl viewer) : View(tab)
 {
-    /// <summary>Width of the sidebar in pixels at 100% scale.</summary>
-    private float SidebarWidth = 220;
+    /// <summary>Width of the sidebar in pixels at 100% scale. A constructor can set another one to start with.</summary>
+    protected float SidebarWidth = 220;
 
     /// <summary>Task that ends when the viewer and all pictures are freed.</summary>
     private Task Ended = Task.CompletedTask;
@@ -29,7 +29,7 @@ internal abstract class ViewerView(Tab tab, GLBaseControl viewer) : View(tab)
     public override TabLabel? TitleLabel => PictureCopy.BusyLabel;
 #endif
 
-    private AppWindow Window => Tab.App.Windows[0];
+    protected AppWindow Window => Tab.App.Windows[0];
 
     /// <summary>Size of the picture in pixels for the tools, cut to the window. Null to follow the window.</summary>
     public Size? FixedSize { get; set; }

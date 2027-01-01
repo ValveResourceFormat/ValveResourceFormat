@@ -95,6 +95,15 @@ internal sealed class Resource(VrfGuiContext vrfGuiContext, ValveResourceFormat.
         {
             view.AddViewer("PHYSICS", () => new ModelView(tab, CreateModelViewer(tab)));
         }
+        else if (File.DataBlock is Material { ShaderName: "sky.vfx" })
+        {
+            view.AddViewer("SKYBOX", () => new SkyboxView(tab, new GLSkyboxViewer(tab.CreateViewerSetup(), File)));
+        }
+        else if (File.DataBlock is Material)
+        {
+            // Without the camera of the view before, because a material always starts at the same place
+            view.AddViewer("MATERIAL", () => new MaterialView(tab, new GLMaterialViewer(tab.CreateViewerSetup(), File)));
+        }
         else if (File.ResourceType is ResourceType.Texture or ResourceType.PanoramaVectorGraphic)
         {
             view.AddViewer("TEXTURE", () => new TextureView(tab, new GLTextureViewer(tab.CreateViewerSetup(), File)));

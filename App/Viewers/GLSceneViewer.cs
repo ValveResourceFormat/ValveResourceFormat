@@ -65,8 +65,8 @@ internal abstract class GLSceneViewer : GLBaseControl
     /// <summary>Whether the scene has the light of <see cref="LoadDefaultLighting"/>, which the user can turn.</summary>
     private bool HasDefaultLighting;
 
-    /// <summary>Pitch and yaw of the sun in degrees, only with <see cref="HasDefaultLighting"/>.</summary>
-    private Vector2 SunAngles = ValveResourceFormat.Renderer.Renderer.DefaultSunAngles;
+    /// <summary>Pitch and yaw of the sun in degrees, only with <see cref="HasDefaultLighting"/>. A constructor can set others to start with.</summary>
+    protected Vector2 SunAngles = ValveResourceFormat.Renderer.Renderer.DefaultSunAngles;
 
     /// <summary>Player of the sound events, or null while loading and without <see cref="HasSound"/>. The UI thread can only suspend it.</summary>
     private SoundEventPlayer? SoundPlayer
@@ -319,6 +319,7 @@ internal abstract class GLSceneViewer : GLBaseControl
         resource.Read(stream);
 
         ValveResourceFormat.Renderer.Renderer.LoadDefaultLighting(Scene, resource);
+        Scene.LightingInfo.SetSunDirectionFromAngles(SunAngles.AsVector3());
         HasDefaultLighting = true;
     }
 

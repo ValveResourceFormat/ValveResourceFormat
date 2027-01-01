@@ -17,13 +17,24 @@ internal abstract class SingleNodeView<TViewer>(Tab tab, TViewer viewer) : Scene
             ui.Checkbox("Show Wireframe", Viewer.IsWireframe);
         }
 
+        BuildDisplay(ui);
+        BuildDebug(ui);
+    }
+
+    /// <summary>Builds the group "Display".</summary>
+    /// <param name="ui">Builder of the content.</param>
+    /// <param name="hasGrid">Whether to add "Show Grid".</param>
+    protected void BuildDisplay(Ui ui, bool hasGrid = true)
+    {
         using (ui.Group("Display"))
         {
             ui.Checkbox("Light Background", Viewer.Display.IsBackgroundLight);
             ui.Checkbox("Solid Background", Viewer.Display.IsBackgroundSolid);
-            ui.Checkbox("Show Grid", Viewer.Display.ShowsGrid);
-        }
 
-        BuildDebug(ui);
+            if (hasGrid)
+            {
+                ui.Checkbox("Show Grid", Viewer.Display.ShowsGrid);
+            }
+        }
     }
 }
