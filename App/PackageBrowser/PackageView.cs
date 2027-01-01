@@ -157,11 +157,6 @@ internal sealed class PackageView : View
                     {
                         Search();
                     }
-
-                    if (Preview.Shown == null)
-                    {
-                        Summary?.Build(ui, Files.ItemCount);
-                    }
                 }
 
                 BuildContent(ui);
@@ -211,7 +206,9 @@ internal sealed class PackageView : View
             if (Preview.Shown == null)
             {
                 using (ui.Page(FilesPage))
+                using (ui.Area())
                 {
+                    BuildSummary(ui);
                     BuildFiles(ui);
                 }
             }
@@ -303,6 +300,18 @@ internal sealed class PackageView : View
         else
         {
             Preview.Close();
+        }
+    }
+
+    /// <summary>Builds the text about the results above the list. Part of the list, so that the next preview has the whole height behind.</summary>
+    private void BuildSummary(Ui ui)
+    {
+        if (Summary != null)
+        {
+            using (ui.Column(hasSpacing: true))
+            {
+                Summary.Build(ui, Files.ItemCount);
+            }
         }
     }
 
@@ -554,12 +563,13 @@ internal sealed class PackageView : View
     }
 
     /// <summary>Shows the files that the package has now. Places, selections and previews stay, and search results only lose files.</summary>
-    /// <param name="removed">Files that the package doesn't have any more.</param>
+    /// <param name="replaced">New file for each one that the package doesn't have any more.</param>
     /// <param name="opened">Folder to open in the tree, or null.</param>
-    public void ShowChange(HashSet<PackageEntry> removed, PackageFolder? opened)
+    public void ShowChange(Dictionary<PackageEntry, PackageEntry> replaced, PackageFolder? opened)
     {
-        Tree.ShowChange(opened);
-        Files.Refresh(removed);
+        var replacedRows = replaced.ToDictionary(static file => new PackageItem(file.Key), static file => new PackageItem(file.Value));
+        Tree.ShowChange(replacedRows, opened);
+        Files.Refresh(replacedRows);
         SearchBar.UpdateExtensions();
 
         // The search can have found removed files already

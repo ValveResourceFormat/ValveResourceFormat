@@ -11,6 +11,9 @@ public enum RowAction
     /// </summary>
     Selected,
 
+    /// <summary>Closed a row of a tree around the selected one, which has selected the closed row.</summary>
+    Folded,
+
     /// <summary>Double-clicked a row without children, or pressed Enter.</summary>
     Opened,
 }

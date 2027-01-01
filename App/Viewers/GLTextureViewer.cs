@@ -324,6 +324,9 @@ internal sealed class GLTextureViewer : GLFlatViewer
 
         PanZoom.Fit(fillsView: Svg != null);
 
+        // Tools can read the zoom before the first frame, which takes seconds for a large drawing
+        Values.Publish();
+
         if (Svg != null)
         {
             using var drawing = Svg.Draw(Svg.Size * PanZoom.Zoom);

@@ -104,14 +104,17 @@ public abstract class TreeRows<T> : ListRows where T : notnull
     }
 
     /// <summary>Reads the children of all open items again. Call after each change of the items in a tree with <see cref="SetRoot"/>.</summary>
-    protected void Refresh()
+    /// <param name="replaced">New item for each replaced one without children, which takes over the selection and the place. Null for none.</param>
+    protected void Refresh(Dictionary<T, T>? replaced = null)
     {
         T[] topItems = [.. Rows.Where(static row => row.Depth == 0).Select(static row => row.Item)];
-        ReplaceRows(topItems);
+        ReplaceRows(topItems, replaced);
     }
 
     /// <summary>Replaces all rows by the given top rows and the children of the open items.</summary>
-    private void ReplaceRows(ReadOnlySpan<T> items)
+    /// <param name="items">Items of the top rows.</param>
+    /// <param name="replaced">New item for each replaced one, or null for none.</param>
+    private void ReplaceRows(ReadOnlySpan<T> items, Dictionary<T, T>? replaced = null)
     {
         var rows = new List<Row>();
         AddItems(items, depth: 0, rows);
@@ -123,8 +126,20 @@ public abstract class TreeRows<T> : ListRows where T : notnull
             indices.Add(rows[i].Item, i);
         }
 
-        MoveIndices(row => indices.GetValueOrDefault(Rows[row].Item, -1));
+        MoveIndices(FindNewRow);
         Rows = rows;
+
+        int FindNewRow(int row)
+        {
+            var item = Rows[row].Item;
+
+            if (replaced != null && replaced.TryGetValue(item, out var newItem))
+            {
+                item = newItem;
+            }
+
+            return indices.GetValueOrDefault(item, -1);
+        }
     }
 
     /// <summary>Selects an item that has a row, without scrolling to the row.</summary>

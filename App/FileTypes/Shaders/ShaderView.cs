@@ -60,7 +60,7 @@ internal sealed class ShaderView(Tab tab, CompiledShader shader) : View(tab)
         ui.NextIsMain();
         var result = ui.Tree("Shader files", Tree, isSoft: true);
 
-        if (result is { Action: RowAction.Selected, Item: { } item } && item != ShownItem)
+        if (result is { Action: RowAction.Selected or RowAction.Folded, Item: { } item } && item != ShownItem)
         {
             Show(item);
         }

@@ -135,7 +135,7 @@ public static class TreeControl
             }
             else if (Tree.Collapse(row, GetAnimatedPlace(row)))
             {
-                Report(RowAction.Selected, button);
+                Report(RowAction.Folded, button);
             }
         }
 

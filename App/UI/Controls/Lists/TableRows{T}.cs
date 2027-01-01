@@ -48,6 +48,9 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
     /// <summary>Where to scroll once the items of the last <see cref="Set"/> are sorted.</summary>
     private RowScrolling Scrolling;
 
+    /// <summary>New item for each one that the last <see cref="Set"/> has replaced, until the items are sorted. Null for none.</summary>
+    private Dictionary<T, T>? Replaced;
+
     private Job? SortJob;
 
     internal TableColumn<T>[] Columns => Shown.Columns;
@@ -197,8 +200,11 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
     /// <summary>Replaces the items after a change of the same content. The selected items stay selected.</summary>
     /// <param name="items">Item of each row, which nobody changes afterwards.</param>
     /// <param name="scrolling">Where to scroll.</param>
-    public void Set(T[] items, RowScrolling scrolling = RowScrolling.ToFocused)
+    /// <param name="replaced">New item for each replaced one, which takes over the selection. Nobody changes the dictionary afterwards. Null for none.</param>
+    public void Set(T[] items, RowScrolling scrolling = RowScrolling.ToFocused, Dictionary<T, T>? replaced = null)
     {
+        Replaced = replaced;
+
         // A request for the start lasts until the rows are sorted
         if (Scrolling != RowScrolling.ToStart)
         {
@@ -238,13 +244,14 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
         var content = Wanted;
         var shownItems = Shown.Items;
         var shownOrder = Order;
+        var replaced = Replaced;
 
         var order = await job.Run(() => SortItems(content));
         int[] oldRows = [];
 
         if (NextPlace == null)
         {
-            oldRows = await job.Run(() => FindOldRows(content.Items, order, shownItems, shownOrder));
+            oldRows = await job.Run(() => FindOldRows(content.Items, order, shownItems, shownOrder, replaced));
         }
 
         Apply(order, oldRows);
@@ -270,8 +277,9 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
     /// <param name="order">Index in <paramref name="items"/> for each new row.</param>
     /// <param name="oldItems">Items before.</param>
     /// <param name="oldOrder">Index in <paramref name="oldItems"/> for each row before.</param>
+    /// <param name="replaced">New item for each replaced one, or null for none.</param>
     /// <returns>Index of the old row for each new one, or -1 for a new item.</returns>
-    private static int[] FindOldRows(T[] items, int[] order, T[] oldItems, int[] oldOrder)
+    private static int[] FindOldRows(T[] items, int[] order, T[] oldItems, int[] oldOrder, Dictionary<T, T>? replaced)
     {
         var oldRows = new int[order.Length];
 
@@ -296,7 +304,14 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
 
         for (var row = 0; row < oldOrder.Length; row++)
         {
-            rowOfOldItem[oldItems[oldOrder[row]]] = row;
+            var item = oldItems[oldOrder[row]];
+
+            if (replaced != null && replaced.TryGetValue(item, out var newItem))
+            {
+                item = newItem;
+            }
+
+            rowOfOldItem[item] = row;
         }
 
         for (var row = 0; row < order.Length; row++)
@@ -380,6 +395,7 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
         NextPlace = null;
         NextFocused = default;
         Scrolling = RowScrolling.None;
+        Replaced = null;
         OnRowsChanged(hasNewItems);
     }
 

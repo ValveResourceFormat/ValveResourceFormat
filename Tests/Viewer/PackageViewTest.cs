@@ -14,8 +14,11 @@ namespace Tests.Viewer
     public sealed class PackageViewTest : IDisposable
     {
         private readonly TestApp TestApp = new(new TestPlatform(), new Size(800, 600));
+        private readonly PackageFolder Root = new("test.vpk", null);
 
         private ControlEntry Tree => TestApp.FindEntry("Folders", Role.Tree);
+
+        private PackageView View => (PackageView)TestApp.App.ActiveTab.View!;
 
         private ControlEntry Files => TestApp.FindEntry("Files", Role.Table);
 
@@ -24,18 +27,16 @@ namespace Tests.Viewer
 
         public PackageViewTest()
         {
-            var root = new PackageFolder("test.vpk", null);
-
-            AddFile(root, "a/b", "z", "txt", 1);
-            AddFile(root, "a/b", "Y", "vmdl_c", 2000);
-            AddFile(root, "a/b", "x", " ", 1);
-            AddFile(root, "a/c", "w", "txt", 5);
-            AddFile(root, " ", "v", "txt", 1);
-            root.Sort();
+            AddFile(Root, "a/b", "z", "txt", 1);
+            AddFile(Root, "a/b", "Y", "vmdl_c", 2000);
+            AddFile(Root, "a/b", "x", " ", 1);
+            AddFile(Root, "a/c", "w", "txt", 5);
+            AddFile(Root, " ", "v", "txt", 1);
+            Root.Sort();
             TestApp.ShowMainPage();
-            var tab = new Tab(TestApp.App, "Package", AppIcons.Icons["File"], (tab, _) => Task.FromResult<View>(new PackageView(tab, root)))
+            var tab = new Tab(TestApp.App, "Package", AppIcons.Icons["File"], (tab, _) => Task.FromResult<View>(new PackageView(tab, Root)))
             {
-                Context = new VrfGuiContext("test.vpk", null),
+                Context = new VrfGuiContext("test.vpk", null) { CurrentPackage = new EditedPackage() },
             };
 
             TestApp.Post(() => TestApp.App.ActiveTabs.Add(tab));
@@ -132,11 +133,58 @@ namespace Tests.Viewer
 
             root.Folders.Remove("a");
             root.ChangeFiles([file], []);
-            tree.ShowChange(opened: null);
+            tree.ShowChange([], opened: null);
             tree.Reveal(folder, opens: true);
 
             await Assert.That(tree.Reveal(file)).IsFalse();
             await Assert.That(tree.SelectedRow).IsEqualTo(selected);
+        }
+
+        [Test]
+        public async Task ArrowOfAFolderAroundTheSelectedOneLeavesTheList()
+        {
+            Click(Files, "a", count: 2);
+            Click(Files, "b", count: 2);
+            var shown = Shown;
+
+            var row = Tree.GetRows(0, Tree.Total).First(static row => row.Text == "a").Bounds!.Value;
+            TestApp.Input.Click(new Point(row.X + 12, row.Y + row.Height / 2));
+            Wait();
+            await Assert.That(IsOpen("a")).IsFalse();
+            await Assert.That(Shown).IsEqualTo(shown.Replace("b:", "a:", StringComparison.Ordinal));
+
+            Click(Tree, "a");
+            await Assert.That(Shown).IsEqualTo("a: *.. b c");
+        }
+
+        [Test]
+        public async Task ReplacedFilesKeepPlacesAndSelections()
+        {
+            var old = Enumerable.Range(100, 100).Select(static number => new PackageEntry { DirectoryName = "a", FileName = $"{number}", TypeName = "txt", Length = 1 }).ToList();
+            Root.ChangeFiles([], old);
+            TestApp.Run(() => View.ShowChange([], opened: null));
+            Wait();
+            Click(Files, "a", count: 2);
+
+            foreach (var list in new[] { Tree, Files })
+            {
+                TestApp.Post(() => TestApp.Content.Act(list, ControlAction.Select, row: 60));
+                TestApp.Post(() => TestApp.Content.Act(list, ControlAction.ScrollIntoView, row: 70));
+                Wait();
+            }
+
+            var shown = Shown;
+            var places = (Tree.ScrollPosition, Files.ScrollPosition);
+
+            var replaced = old.ToDictionary(static file => file, static file => new PackageEntry { DirectoryName = "a", FileName = file.FileName, TypeName = "txt", Length = 2 });
+            Root.ChangeFiles([.. old], [.. replaced.Values]);
+            TestApp.Run(() => View.ShowChange(replaced, opened: null));
+            Wait();
+            await Assert.That(shown).Contains("[");
+            await Assert.That(Shown).IsEqualTo(shown);
+            await Assert.That(places.Item1).IsGreaterThan(0);
+            await Assert.That(places.Item2).IsGreaterThan(0);
+            await Assert.That((Tree.ScrollPosition, Files.ScrollPosition)).IsEqualTo(places);
         }
 
         [Test]

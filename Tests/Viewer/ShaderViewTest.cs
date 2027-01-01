@@ -88,6 +88,11 @@ namespace Tests.Viewer
             TestApp.WaitForJobs();
             var file = Text;
 
+            // The closed row has taken the selection
+            TestApp.Run(() => TestApp.Content.Act(Tree, ControlAction.Collapse, row: FindRow("ps.vcs").Index));
+            TestApp.WaitForJobs();
+            var folded = Text;
+
             TestApp.CloseTabs();
             OpenFilesAlone();
 
@@ -98,6 +103,7 @@ namespace Tests.Viewer
             await Assert.That(combo).Contains("PARENT STATIC COMBO");
             await Assert.That(isOpen).IsFalse();
             await Assert.That(file).Contains("#version");
+            await Assert.That(folded).IsEqualTo(program);
         }
 
         /// <summary>A package is searched only for files that end in ".vcs".</summary>

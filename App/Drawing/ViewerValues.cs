@@ -62,7 +62,7 @@ internal sealed class ViewerValues(ThreadQueue uiQueue, ThreadQueue viewerQueue)
     /// <param name="number">Number from <see cref="Send"/>, or 0 for no change.</param>
     public bool IsApplied(long number) => TakenNumber >= number;
 
-    /// <summary>Copies all values, and posts the copies to the UI thread when one has changed. Call on the viewer thread after each frame.</summary>
+    /// <summary>Copies all values, and posts the copies to the UI thread when one has changed. Call on the viewer thread after each frame, or before slow work in one.</summary>
     public void Publish()
     {
         lock (CopyLock)

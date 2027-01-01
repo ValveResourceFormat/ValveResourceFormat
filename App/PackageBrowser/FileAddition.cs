@@ -28,8 +28,8 @@ internal sealed class FileAddition(EditedPackage package, PackageFolder root)
     /// <summary>Files that are in the package since <see cref="Add"/>.</summary>
     public List<PackageEntry> AddedFiles { get; } = [];
 
-    /// <summary>Files that <see cref="Add"/> has removed for new ones.</summary>
-    public HashSet<PackageEntry> ReplacedFiles { get; } = [];
+    /// <summary>New file for each one that <see cref="Add"/> has removed.</summary>
+    public Dictionary<PackageEntry, PackageEntry> ReplacedFiles { get; } = [];
 
     /// <summary>Lines about files that <see cref="Add"/> has left out.</summary>
     public List<string> FailedFiles { get; } = [];
@@ -121,7 +121,7 @@ internal sealed class FileAddition(EditedPackage package, PackageFolder root)
         finally
         {
             // After an error too, because the files before it are in the package
-            root.ChangeFiles(ReplacedFiles, AddedFiles);
+            root.ChangeFiles([.. ReplacedFiles.Keys], AddedFiles);
         }
     }
 
@@ -139,7 +139,7 @@ internal sealed class FileAddition(EditedPackage package, PackageFolder root)
 
             if (replaced != null)
             {
-                ReplacedFiles.Add(replaced);
+                ReplacedFiles.Add(replaced, added);
             }
         }
         catch (IOException) when (writesChunkFile)
