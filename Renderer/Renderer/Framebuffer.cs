@@ -329,7 +329,8 @@ public class Framebuffer
     private RenderTexture CreateAttachment(ImageFormat format, int width, int height, string label, int numMips = 1, bool srgb = false)
     {
         var attachment = new RenderTexture(Target, width, height, 1, numMips, label);
-        var mipCount = Math.Min(RenderTexture.MaxMipCount(width, height), attachment.NumMipLevels);
+        var fullMipChain = int.Log2(Math.Max(width, height)) + 1;
+        var mipCount = Math.Min(fullMipChain, numMips);
 
         if (Target == TextureTarget.Texture2DMultisample)
         {
