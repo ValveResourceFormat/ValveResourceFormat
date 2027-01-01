@@ -22,15 +22,24 @@ Lets an agent drive the viewer over MCP: `Source2Viewer.exe --mcp[=port]`, debug
 
 ### Tools
 
-- A tool is a `[Tool]` method of a class that `McpTools` adds, named in snake_case. Its parameters make the input schema: each needs a `[Description]`, `[Range]` sets bounds, and a default makes it optional and goes into the schema. The server also accepts camelCase argument names.
+- A tool is a `[Tool]` method of a class that `McpTools` adds, named in snake_case. Its parameters make the input schema: each needs a `[Description]`, `[Range]` sets bounds, and a default makes it optional and goes into the schema. An argument with a type such as `int?` is optional without one too, so `tab` can stand before required arguments. The server also accepts camelCase argument names.
 - Threading: a method that returns `Task<object>`, or a `Concurrent` one, runs on the thread pool and reaches the state of the app only through `App.OnUi` and `ControlFinder`. All other methods run on the UI thread. Calls run one at a time, unless the tool is `Concurrent`.
 - `TabFinder` finds, describes and waits for tabs. A tool for a tab takes `int? tab = null`, and calls `TabFinder.Find` once on the UI thread, so that another active tab doesn't change a running call. `TabFinder.WaitForLoad` then waits for the content, and fails when the tab closes.
 - `ViewerFinder` finds the viewer of a tab and runs work on the viewer thread. A tool for a viewer calls `Find`, which waits for the load, and `Run`, whose work runs between two frames, also while the view is hidden. `Show` selects the tab and the inner tab first and returns the size of the view, for a tool that needs frames or changes what the view shows. End such a change with `Redraw`.
-- Draw frames for a tool with `RunFrames` and `GLBaseControl.DrawFrames`. The work continues on the viewer thread after each `await`, so don't use `ConfigureAwait(false)` there. Put back in a `finally` block what the tool has changed for its own frames, because that also runs after a cancel.
+- Draw frames for a tool with `RunFrames` and `GLBaseControl.DrawFrames`. All frames of one `RunFrames` share one time limit, so ask for many in groups of `LargestFrameGroup`. With `isFast`, only the last frame waits for the UI. Wrap the frames that a tool captures into `LoadAllTextures`, and also into `KeepRunning` when it reads the window.
+- The work in `RunFrames` continues on the viewer thread after each `await`, so don't use `ConfigureAwait(false)` there. Put back in a `finally` block what the tool has changed for its own frames, because that also runs after a cancel.
 - Take from a viewer only plain data. What only the tools need from it is in `GLBaseControl.Automation.cs`.
 - Run a method of the app that takes a `Job` with `App.RunJob`. The caller gets the errors, and a cancelled call cancels the job.
 - `ControlFinder` finds, operates and waits for controls, for the tools and the tests. A new kind of control describes its value in `Control.Value` or `Control.NumberInRange`, and handles its actions in `Control.OnAction`.
+- `SidebarWindow` builds the sidebar and the buttons of a view again in a window that nobody sees, for `list_controls` and `set_controls`. So a control in `ViewerView` shows a value of the viewer or the view and keeps none in itself. A new kind of control needs a `Role` in `SidebarWindow.IsListed` and a case in `ControlChange.Apply`.
+- `StartedWork` finds the jobs that an action starts. Wait until they end or ask the user before the reply.
 - For failures that the caller can fix, throw `ToolException` or `ArgumentException`. Time limits and files that can't be read or written count as such too. The server logs all other exceptions as bugs.
+
+### Time
+
+- `Application.Clock` holds the time of all viewers for `pause`, and advances one of them for `step` and `record_video`. Each viewer passes the time of the clock to `OnPaint`. `OnUpdate` gets the real time, so the camera still moves.
+- Two pictures of the same moment have to be equal to the pixel. So nothing that a tool can capture takes the time from another clock, or draws by chance while `Clock.IsHeld` is set.
+- Move the camera for a tool without a glide, with `SaveCameraForTransition(0)`, because a glide stands still while the time is held.
 
 ### Eval
 

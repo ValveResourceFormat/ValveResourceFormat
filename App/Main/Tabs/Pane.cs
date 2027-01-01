@@ -20,6 +20,9 @@ internal sealed class Pane
     /// <summary>All tabs from left to right, also those of the panes inside.</summary>
     public IEnumerable<Tab> AllTabs => AllLists.SelectMany(static list => list.Tabs);
 
+    /// <summary><see cref="AllTabs"/> and the quick previews inside.</summary>
+    public IEnumerable<Tab> AllTabsAndPreviews => AllTabs.Concat(AllTabs.SelectMany(static tab => tab.View?.Previews ?? []));
+
     /// <summary>Returns the bar that contains a tab, or null for a closed tab.</summary>
     public TabList? FindList(Tab tab) => AllLists.FirstOrDefault(list => list.Tabs.Contains(tab));
 

@@ -81,7 +81,7 @@ namespace Tests.Viewer
             Platform.ChooseFiles = () => Task.FromResult<IReadOnlyList<string>>([path]);
             Input.Click(Find(button, Role.Button));
             TestApp.RunFrame();
-            TestApp.RunUntil(() => Platform.FileDialogCount > dialogs && TestApp.App.ActiveTab!.Jobs.IsIdle);
+            TestApp.RunUntil(() => Platform.FileDialogCount > dialogs && TestApp.App.ActiveTab.Jobs.IsIdle);
         }
 
         [Test]

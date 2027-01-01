@@ -47,7 +47,7 @@ internal sealed class SettingsView(Tab tab) : View(tab)
     public override void Build(Ui ui)
     {
         using (ui.Scroll("Settings page"))
-        using (ui.Column(hasSpacing: true))
+        using (ui.Column(hasLargeSpacing: true))
         {
             BuildSearchPaths(ui);
             BuildVideo(ui);
@@ -106,7 +106,7 @@ internal sealed class SettingsView(Tab tab) : View(tab)
 
     private async Task AddFileAsync(Job job)
     {
-        if (await AppFileDialogs.OpenFile(Tab.App, job, SearchPathTypes) is not { } file)
+        if (await AppFileDialogs.OpenFile(Tab.App, job, title: null, SearchPathTypes) is not { } file)
         {
             return;
         }
@@ -122,7 +122,7 @@ internal sealed class SettingsView(Tab tab) : View(tab)
 
     private async Task AddFolderAsync(Job job)
     {
-        if (await AppFileDialogs.PickFolder(Tab.App, job) is { } folder && Settings.AddSearchPath(folder))
+        if (await AppFileDialogs.PickFolder(Tab.App, job, title: null) is { } folder && Settings.AddSearchPath(folder))
         {
             Settings.Change(config => config with { OpenDirectory = folder });
         }
@@ -271,6 +271,17 @@ internal sealed class SettingsView(Tab tab) : View(tab)
             }
 
             ui.Checkbox("Open explorer on start", Settings.OpensExplorerOnStart);
+
+            if (Tab.App.Installation is { } installation)
+            {
+                using (ui.Disable(installation.IsInstalling))
+                {
+                    if (ui.Button(installation.ButtonText))
+                    {
+                        installation.Start();
+                    }
+                }
+            }
         }
     }
 

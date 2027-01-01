@@ -31,7 +31,7 @@ namespace Tests.Viewer
 
             // Waits for the load
             await TestApp.Eval("return 1;");
-            return (ColorViewer)await App.UiQueue.Run(() => TabFinder.GetViewer(App.ActiveTab!)!);
+            return (ColorViewer)await App.UiQueue.Run(() => TabFinder.GetViewer(App.ActiveTab)!);
         }
 
         /// <summary>Minimizes the window, so that the viewer draws only for the tools.</summary>
@@ -86,7 +86,7 @@ namespace Tests.Viewer
                     break;
 
                 case "close":
-                    App.UiQueue.Post(() => App.ActiveTabs.Close(App.ActiveTab!));
+                    App.UiQueue.Post(() => App.ActiveTabs.Close(App.ActiveTab));
                     break;
 
                 default:

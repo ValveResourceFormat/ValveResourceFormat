@@ -33,8 +33,13 @@ internal sealed class Tool
             }
 
             // Optional arguments are left out rather than passed as null
-            if (schema is JsonObject)
+            if (schema is JsonObject properties)
             {
+                if (properties.TryGetPropertyValue("default", out var defaultValue) && defaultValue == null)
+                {
+                    properties.Remove("default");
+                }
+
                 if (schema["type"] is JsonArray types)
                 {
                     schema["type"] = types.First(static type => (string?)type != "null")!.DeepClone();
@@ -109,7 +114,7 @@ internal sealed class Tool
                     throw new InvalidOperationException($"{Method.Name}({parameter.Name}) needs double bounds.");
                 }
 
-                schema["minimum"] = JsonValue.Create(Convert.ToDouble(range.Minimum, CultureInfo.InvariantCulture));
+                schema[range.MinimumIsExclusive ? "exclusiveMinimum" : "minimum"] = JsonValue.Create(Convert.ToDouble(range.Minimum, CultureInfo.InvariantCulture));
 
                 if (HasMaximum(range))
                 {
@@ -119,9 +124,13 @@ internal sealed class Tool
 
             properties[name] = schema;
 
-            if (!parameter.HasDefaultValue)
+            if (IsRequired(parameter))
             {
                 required.Add(name);
+            }
+
+            if (!parameter.HasDefaultValue)
+            {
                 continue;
             }
 
@@ -158,6 +167,8 @@ internal sealed class Tool
     }
 
     private static string NameOf(ParameterInfo parameter) => JsonNamingPolicy.SnakeCaseLower.ConvertName(parameter.Name!);
+
+    private static bool IsRequired(ParameterInfo parameter) => !parameter.HasDefaultValue && parameter.ParameterType.GetNullableUnderlyingType() == null;
 
     /// <summary>Whether a default tells a caller nothing: no value, false, zero or blank text.</summary>
     private static bool IsTrivialDefault(object? value) => value is null or false or 0 or 0L or 0f or "";
@@ -213,7 +224,7 @@ internal sealed class Tool
             {
                 values[i] = parameter.DefaultValue;
             }
-            else
+            else if (IsRequired(parameter))
             {
                 throw new ArgumentException($"Missing '{name}'.");
             }
@@ -222,8 +233,9 @@ internal sealed class Tool
 
             if (range != null && !IsInRange(range, values[i]))
             {
+                var lower = range.MinimumIsExclusive ? "more than" : "at least";
                 var upper = HasMaximum(range) ? string.Create(CultureInfo.InvariantCulture, $" and at most {range.Maximum}") : string.Empty;
-                throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"'{name}' must be at least {range.Minimum}{upper}, got {node?.ToJsonString()}."));
+                throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"'{name}' must be {lower} {range.Minimum}{upper}, got {node?.ToJsonString()}."));
             }
         }
 

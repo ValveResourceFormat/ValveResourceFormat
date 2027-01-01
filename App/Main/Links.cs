@@ -10,6 +10,7 @@ internal static class Links
     public const string GitHubUrl = "https://github.com/ValveResourceFormat/ValveResourceFormat";
     public const string IssuesUrl = "https://github.com/ValveResourceFormat/ValveResourceFormat/issues";
     public const string ReleaseNotesUrl = "https://s2v.app/release/";
+    public const string ReportingGuideUrl = "https://s2v.app/ValveResourceFormat/guides/reporting-issues";
     public const string WebsiteUrl = "https://s2v.app/";
 
     /// <summary>Form to report a bug. Further parameters fill in the fields with the same ids.</summary>

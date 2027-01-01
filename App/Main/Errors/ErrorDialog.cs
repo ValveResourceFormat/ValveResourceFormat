@@ -19,6 +19,10 @@ internal sealed class ErrorDialog(Application app, string heading, string text, 
     private const int IconSize = 32;
     private const int FootnoteIconSize = 16;
 
+    // An update check that ends later must not change the open dialog
+    private readonly UpdateStatus Status = UpdateChecker.Status;
+    private readonly string Advice = ErrorReport.GetAdvice();
+
     private readonly string Version = $"S2V {AppInfo.DisplayVersion}";
 
     private bool ShowsReport;
@@ -36,6 +40,11 @@ internal sealed class ErrorDialog(Application app, string heading, string text, 
             {
                 ui.Label(heading, TextSize.Large, wraps: true);
                 ui.Label(text, wraps: true);
+
+                if (Advice.Length > 0)
+                {
+                    ui.Label(Advice, wraps: true);
+                }
             }
         }
 
@@ -61,6 +70,7 @@ internal sealed class ErrorDialog(Application app, string heading, string text, 
         }
 
         ui.Space();
+        BuildUpdateButton(ui);
 
         if (ui.Button("Copy to clipboard"))
         {
@@ -71,6 +81,41 @@ internal sealed class ErrorDialog(Application app, string heading, string text, 
         {
             Close(true);
         }
+    }
+
+    /// <summary>Builds the button that reports the error, or the one that leads to a newer build first.</summary>
+    private void BuildUpdateButton(Ui ui)
+    {
+        switch (Status)
+        {
+            case UpdateStatus.LocalBuild:
+                break;
+
+            case UpdateStatus.UpToDate:
+                if (ui.Button("Report"))
+                {
+                    Jobs!.Start("Report", ReportAsync);
+                }
+
+                break;
+
+            default:
+                if (ui.Button("Check for updates"))
+                {
+                    Close(true);
+                    app.OpenAbout?.Invoke();
+                }
+
+                break;
+        }
+    }
+
+    /// <summary>Copies the report, opens the guide for reports, and closes the dialog.</summary>
+    private async Task ReportAsync(Job job)
+    {
+        await job.Wait(app.Platform.SetClipboardText(report));
+        Links.OpenUrl(app, Links.ReportingGuideUrl);
+        Close(true);
     }
 
     /// <summary>Copies the report, and closes the dialog once the text is on the clipboard.</summary>

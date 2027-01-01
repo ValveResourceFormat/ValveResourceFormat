@@ -1,7 +1,10 @@
 using System.Drawing;
+using System.Linq;
 using System.Threading.Tasks;
 using SDL;
+using ValveResourceFormat.App.Configuration;
 using ValveResourceFormat.UI.Controls;
+using ValveResourceFormat.UI.Text;
 
 namespace Tests.Viewer
 {
@@ -36,8 +39,25 @@ namespace Tests.Viewer
         }
 
         [Test]
+        public async Task TitleRowHasNoLogoNameAndButtonsBelowATitleBarOfTheSystem()
+        {
+            using var app = new TestApp(new TestPlatform { DrawsTitleBar = false }, new Size(765, 464));
+            app.ShowMainPage();
+
+            var names = app.Content.Describe().Select(static entry => entry.Name).ToArray();
+
+            await Assert.That(names.Intersect(["System menu", AppInfo.Name, "Minimize", "Maximize", "Close"]).Any()).IsFalse();
+            await Assert.That(names.Intersect(["File", "Discord", "Tabs"]).Count()).IsEqualTo(3);
+        }
+
+        [Test]
         public void RepeatedFrameAllocatesNothing()
         {
+            // The console would show lines that parallel tests log
+            var document = new TextDocument(new TextBlock("Text".AsMemory()));
+            TestApp.OpenTab("Text", ui => ui.TextViewer("Text", document, fontSize: 10, followsEnd: true));
+            TestApp.RunUntilIconsShow();
+
             var content = TestApp.Content;
             var wide = new Size(765, 464);
             var narrow = new Size(390, 464);

@@ -1,12 +1,14 @@
 using System.Threading.Tasks;
+using ValveResourceFormat.App.Configuration;
 using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Controls;
 using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Drawing;
 
 namespace ValveResourceFormat.App.Main;
 
 /// <summary>
-/// View that loads once and in the background, for a <see cref="Tab"/> or a tab of an <see cref="InnerTabsView"/>.
+/// View that loads once and in the background, for a <see cref="Tab"/>, an inner tab or a part of another view.
 /// The loading panel covers the view until it is ready, and an error replaces the page. UI thread only.
 /// </summary>
 internal sealed class TabContent : IInnerTabItem
@@ -25,14 +27,17 @@ internal sealed class TabContent : IInnerTabItem
     /// <summary>View that <see cref="Open"/> has returned, which closes with the tab even when the rest of the load fails.</summary>
     private View? OpenedView;
 
-    /// <summary>Whether to show no loading panel, because the view was ready once or the <see cref="Tab"/> shows the panel.</summary>
+    /// <summary>Error that <see cref="Page"/> shows, or null.</summary>
+    private Exception? ShownError;
+
+    /// <summary>Whether to show no loading panel: the view was ready once, <see cref="LoadInside"/> loads the view, or this is a preview.</summary>
     private bool HidesPanel;
 
     public string Title
     {
         get
         {
-            if (Error != null && IsViewer)
+            if (Error != null && IsMain)
             {
                 return "Viewer Error";
             }
@@ -41,7 +46,10 @@ internal sealed class TabContent : IInnerTabItem
         }
     }
 
-    /// <summary>Whether an inner tab shows the viewer of the file, and not a part of the file.</summary>
+    /// <summary>Whether an inner tab stands for the whole file, and not for a part of the file. Then "Viewer Error" replaces the title after an error.</summary>
+    public bool IsMain { get; init; }
+
+    /// <summary>Whether an inner tab has the picture of a viewer.</summary>
     public bool IsViewer { get; init; }
 
     /// <summary>Controls of the view, which keep the state while the tab is hidden. An error replaces the page.</summary>
@@ -50,8 +58,14 @@ internal sealed class TabContent : IInnerTabItem
     /// <summary>Loaded view, or null before the load has ended.</summary>
     public View? View { get; private set; }
 
-    /// <summary>Error that the tab shows, or null.</summary>
-    public Exception? Error { get; private set; }
+    /// <summary>Error of the load or of the view, or null. That of a hidden view is there at once, and shows with the tab.</summary>
+    public Exception? Error => ShownError ?? View?.Error;
+
+    /// <summary>Label of the view for the title, or null for the one of the tab and after an error.</summary>
+    public TabLabel? TitleLabel => Error == null ? View?.TitleLabel : null;
+
+    /// <inheritdoc cref="View.ShownView"/>
+    public View? ShownView => Error == null ? View?.ShownView : null;
 
     /// <summary>Key hints of the view, or the general ones without a view or after an error.</summary>
     public KeyHint[] KeyHints => Error == null && View != null ? View.KeyHints : AppKeyHints.All;
@@ -80,8 +94,8 @@ internal sealed class TabContent : IInnerTabItem
         return Loading.Ended;
     }
 
-    /// <summary>Loads the content of an inner tab as a part of the load of the <see cref="Tab"/>.</summary>
-    /// <param name="job">Job that loads the tab.</param>
+    /// <summary>Loads the content as a part of another job, such as the load of the <see cref="Tab"/>. Shows no loading panel.</summary>
+    /// <param name="job">Job that loads the content. The caller shows the progress.</param>
     public Task LoadInside(Job job)
     {
         HidesPanel = true;
@@ -108,12 +122,14 @@ internal sealed class TabContent : IInnerTabItem
     private void Build(Ui ui)
     {
         Load();
-        HidesPanel |= IsReady;
+        HidesPanel |= IsReady || (InnerTitle == null && Tab.PreviewedIn != null);
+        var cover = InnerTitle == null ? Tab.Cover : null;
 
         using (ui.Stack())
         {
             if (View != null)
             {
+                using (ui.Block(!HidesPanel || cover != null))
                 using (ui.Area())
                 {
                     View.Build(ui);
@@ -122,21 +138,38 @@ internal sealed class TabContent : IInnerTabItem
 
             if (!HidesPanel)
             {
-                ui.LoadingPanel(Tab.Icon, Tab.Context?.FileName ?? Tab.Title, Loading!.Status, Loading.Elapsed);
+                BuildLoadingPanel(ui);
             }
+
+            cover?.Build(ui);
         }
+    }
+
+    private void BuildLoadingPanel(Ui ui)
+    {
+        Icon? icon = null;
+        var name = "Loading file, please wait…";
+
+        // An inner tab is below the name of the file already
+        if (InnerTitle == null)
+        {
+            icon = Tab.Icon;
+            name = Tab.Context?.FileName ?? Tab.Path;
+        }
+
+        ui.LoadingPanel(icon, name, Loading!.Status, Loading.Elapsed);
     }
 
     /// <summary>Shows an error in place of the content.</summary>
     private void Fail(Exception error)
     {
         // The old page can fail again when a control loses the focus
-        if (Error != null)
+        if (ShownError != null)
         {
             return;
         }
 
-        var path = Tab.Context?.DisplayPath;
+        var path = Tab.ReportedPath;
         var name = $"\"{path ?? Tab.Title}\"";
 
         if (InnerTitle != null)
@@ -144,9 +177,10 @@ internal sealed class TabContent : IInnerTabItem
             name = $"{InnerTitle} of {name}";
         }
 
-        Error = error;
+        ShownError = error;
         Page = Page.Replace(new ErrorPage(Tab.App, Tab.Jobs, error, path).Build);
         Log.Error(nameof(Tab), $"Failed to open {name}: {error}");
+        UpdateChecker.OnErrorShown();
     }
 
     /// <summary>Closes the view, also after a failed load. Call after the end of all jobs of the tab.</summary>

@@ -11,7 +11,8 @@ namespace ValveResourceFormat.App.Main;
 /// <param name="jobs">Owner of the background work of the tab.</param>
 /// <param name="error">Error of the tab.</param>
 /// <param name="path">Path of the file, or null for a tab without one.</param>
-internal sealed class ErrorPage(Application app, JobOwner jobs, Exception error, string? path)
+/// <param name="context">Text to show and copy in place of the path, such as a row and the path, or null.</param>
+internal sealed class ErrorPage(Application app, JobOwner jobs, Exception error, string? path, string? context = null)
 {
     /// <summary>Largest width of the page, in pixels at 100% scale.</summary>
     public const int LargestWidth = 900;
@@ -20,10 +21,11 @@ internal sealed class ErrorPage(Application app, JobOwner jobs, Exception error,
     private const int IconSize = 32;
 
     private readonly string Heading = ErrorReport.GetHeading(error);
+    private readonly string Advice = ErrorReport.GetAdvice();
     private readonly string Message = ErrorReport.GetMessage(error);
     private readonly string Details = ErrorReport.GetDetails(error);
 
-    private readonly CopyButton CopyReport = new(app, jobs, "Copy to clipboard", null, () => ErrorReport.CreateReport(error, path));
+    private readonly CopyButton CopyReport = new(app, jobs, "Copy to clipboard", null, () => ErrorReport.CreateReport(error, context ?? path));
 
     public void Build(Ui ui)
     {
@@ -48,13 +50,18 @@ internal sealed class ErrorPage(Application app, JobOwner jobs, Exception error,
             ui.Label(Heading, TextSize.Heading, wraps: true, isBold: true);
         }
 
+        if (Advice.Length > 0)
+        {
+            ui.Label(Advice, wraps: true);
+        }
+
         using (ui.Column())
         {
             ui.Label(Message, wraps: true);
 
-            if (path != null)
+            if ((context ?? path) is { } source)
             {
-                ui.Label(path, wraps: true, isSoft: true);
+                ui.Label(source, wraps: true, isSoft: true);
             }
         }
     }

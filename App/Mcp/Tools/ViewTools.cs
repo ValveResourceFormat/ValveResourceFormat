@@ -46,12 +46,12 @@ internal sealed class ViewTools(Application app, TabFinder tabFinder, ViewerFind
         return McpJson.Merge(description, new { Camera = camera });
     }
 
-    // TODO: Add 'transparent' with the first viewer of a single object
     [Tool("Capture what a tab renders: a 3D view as the window shows it without the overlay text, or a whole texture, image or graph. Returns a downscaled JPEG. 'path' also writes the full resolution PNG, or with a .raw path the BGRA pixels, top row first, and then no JPEG.")]
     private async Task<object> Screenshot(
         [Description("Tab id. Defaults to the active tab.")] int? tab = null,
         [Description("Absolute path of a .png or .raw file for the full resolution capture.")] string? path = null,
         [Description("Extra frames to render first, so auto exposure can settle.")][Range(0, 300)] int settleFrames = 2,
+        [Description("On a model, mesh or material tab, draw only the object on a transparent background, as image export does. The inline JPEG shows transparency as black.")] bool transparent = false,
         [Description("Crop to [x, y, width, height] in render pixels from the top left.")] int[]? region = null,
         [Description("Shrink factor applied after 'region', to the PNG and the JPEG.")][Range(0.01d, 1d)] float scale = 1f,
         [Description("On a 3D tab, skip post processing as CS2 does with r_csgo_postprocess_enable 0: the output is sRGB(saturate(linear color * exposure)), with the exposure of get_render_stats and no exposure bias, bloom, tonemapping, color correction, gamma or dither. Depth of field stays.")] bool raw = false,
@@ -66,14 +66,9 @@ internal sealed class ViewTools(Application app, TabFinder tabFinder, ViewerFind
             throw new ArgumentException("'raw' needs a 3D tab, which has post processing.");
         }
 
-        var size = await viewerFinder.Show(found, viewer, cancellationToken).ConfigureAwait(false);
+        var size = await viewerFinder.ShowPicture(found, viewer, cancellationToken).ConfigureAwait(false);
 
-        if (size.IsEmpty)
-        {
-            throw new ToolException("The viewer has nothing to capture yet.");
-        }
-
-        using var captured = await viewerFinder.RunFrames(found, viewer, token => Capture(viewer, 1 + settleFrames, size, raw, token), cancellationToken).ConfigureAwait(false);
+        using var captured = await viewerFinder.RunFrames(found, viewer, token => Capture(viewer, 1 + settleFrames, size, transparent, raw, token), cancellationToken).ConfigureAwait(false);
 
         // The window would otherwise keep showing the raw frame when nothing else draws the view
         if (raw)
@@ -95,14 +90,14 @@ internal sealed class ViewTools(Application app, TabFinder tabFinder, ViewerFind
     }
 
     /// <summary>Draws frames and reads the last one. Viewer thread only.</summary>
-    private static async Task<SKBitmap> Capture(GLBaseControl viewer, int count, Size size, bool raw, CancellationToken cancellationToken)
+    private static async Task<SKBitmap> Capture(GLBaseControl viewer, int count, Size size, bool transparent, bool raw, CancellationToken cancellationToken)
     {
         var postprocess = (viewer as GLSceneViewer)?.Renderer.Postprocess;
 
         try
         {
             postprocess?.RawOutput = raw;
-            return await viewer.CaptureFrame(count, size, cancellationToken);
+            return await viewer.CaptureFrame(count, size, isCopy: transparent, cancellationToken);
         }
         finally
         {
@@ -123,6 +118,9 @@ internal sealed class ViewTools(Application app, TabFinder tabFinder, ViewerFind
     {
         var (found, viewer) = await viewerFinder.Find<GLSceneViewer>(tab, cancellationToken).ConfigureAwait(false);
 
+        // The tab gets selected also when the arguments are wrong together
+        var size = await viewerFinder.Show(found, viewer, cancellationToken).ConfigureAwait(false);
+
         if (angles != null && lookAt != null)
         {
             throw new ArgumentException("Pass 'angles' or 'look_at', not both.");
@@ -130,26 +128,25 @@ internal sealed class ViewTools(Application app, TabFinder tabFinder, ViewerFind
 
         SavedCamera? restored = restore == null ? null : FindSavedCamera(restore);
         var moves = restore != null || position != null || angles != null || lookAt != null;
-        var size = await viewerFinder.Show(found, viewer, cancellationToken).ConfigureAwait(false);
 
         var (moved, described) = await viewerFinder.Run(found, viewer, () =>
         {
             var camera = viewer.Input.Camera;
 
-            if (moves)
-            {
-                // Ends a glide, which would show another place
-                viewer.Input.SaveCameraForTransition(transitionDuration: 0f);
-            }
-
             if (restored is { } saved)
             {
-                MoveCamera(viewer, saved.Location, saved.FieldOfView);
+                MoveCamera(viewer, saved.Location, angles: null, lookAt: null, saved.FieldOfView);
                 camera.SetFromQAngle(saved.Angles);
             }
 
-            MoveCamera(viewer, position, fov);
-            TurnCamera(viewer, angles, lookAt);
+            MoveCamera(viewer, position, angles, lookAt, fov);
+
+            // An orbiting camera is placed from its point and distance in every frame
+            if (moves && viewer.Input.OrbitTarget is { } orbitTarget)
+            {
+                camera.RecalculateDirectionVectors();
+                viewer.Input.OrbitTarget = lookAt ?? camera.Location + camera.Forward * Vector3.Distance(camera.Location, orbitTarget);
+            }
 
             return (new SavedCamera(camera.Location, camera.GetQAngle(), camera.FieldOfView), DescribeCamera(viewer, size));
         }, cancellationToken).ConfigureAwait(false);
@@ -168,6 +165,55 @@ internal sealed class ViewTools(Application app, TabFinder tabFinder, ViewerFind
         return described;
     }
 
+    [Tool("Render a tab at an exact pixel size, capped to the window, so screenshots of two builds compare. Pass no size to follow the window again.")]
+    private async Task<object> SetViewport(
+        [Description("Tab id. Defaults to the active tab.")] int? tab = null,
+        [Description("Render width in pixels.")][Range(1, int.MaxValue)] int? width = null,
+        [Description("Render height in pixels.")][Range(1, int.MaxValue)] int? height = null,
+        CancellationToken cancellationToken = default)
+    {
+        var (found, viewer) = await viewerFinder.Find<GLBaseControl>(tab, cancellationToken).ConfigureAwait(false);
+
+        // The tab gets selected also when the arguments are wrong together
+        await viewerFinder.Show(found, viewer, cancellationToken).ConfigureAwait(false);
+
+        if (width == null != (height == null))
+        {
+            throw new ArgumentException("Pass both 'width' and 'height', or neither to follow the window.");
+        }
+
+        Size? wanted = null;
+
+        if (width != null && height != null)
+        {
+            wanted = new Size(width.Value, height.Value);
+
+            var isFullscreen = await app.OnUi(() => app.Windows[0].FullscreenView != null, cancellationToken).ConfigureAwait(false);
+
+            // In fullscreen the display caps the size, also while the window is minimized
+            if (!isFullscreen)
+            {
+                await viewerFinder.RestoreWindow(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        await app.OnUi(() =>
+        {
+            TabFinder.GetView(found)?.FixedSize = wanted;
+            return true;
+        }, cancellationToken).ConfigureAwait(false);
+
+        var size = await viewerFinder.Show(found, viewer, cancellationToken).ConfigureAwait(false);
+
+        if (size.IsEmpty)
+        {
+            throw new ToolException("The viewer has no render area yet.");
+        }
+
+        await viewerFinder.Redraw(found, viewer, size, cancellationToken).ConfigureAwait(false);
+        return new { size.Width, size.Height };
+    }
+
     private SavedCamera FindSavedCamera(string name)
     {
         if (SavedCameras.TryGetValue(name, out var saved))
@@ -179,22 +225,26 @@ internal sealed class ViewTools(Application app, TabFinder tabFinder, ViewerFind
         throw new ToolException($"No camera is saved as '{name}'. {names}.");
     }
 
-    private static void MoveCamera(GLSceneViewer viewer, Vector3? position, float? fov)
+    /// <summary>Moves the camera at once. Viewer thread only.</summary>
+    public static void MoveCamera(GLSceneViewer viewer, Vector3? position, Vector3? angles, Vector3? lookAt, float? fov)
     {
+        var camera = viewer.Input.Camera;
+
+        if (position != null || angles != null || lookAt != null)
+        {
+            // Ends walking, and a glide, which would show another place
+            viewer.Input.SaveCameraForTransition(transitionDuration: 0f);
+        }
+
         if (position is { } location)
         {
-            viewer.Input.Camera.SetLocation(location);
+            camera.SetLocation(location);
         }
 
         if (fov is { } fieldOfView)
         {
             viewer.SetFieldOfView(fieldOfView);
         }
-    }
-
-    private static void TurnCamera(GLSceneViewer viewer, Vector3? angles, Vector3? lookAt)
-    {
-        var camera = viewer.Input.Camera;
 
         if (lookAt is { } target)
         {

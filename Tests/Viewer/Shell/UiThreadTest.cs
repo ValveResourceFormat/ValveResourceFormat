@@ -21,7 +21,7 @@ namespace Tests.Viewer
 
         public UiThreadTest()
         {
-            TestApp = new TestApp(Platform, new Size(765, 464));
+            TestApp = new TestApp(Platform, new Size(765, 464), isActive: false);
         }
 
         public void Dispose() => TestApp.Dispose();

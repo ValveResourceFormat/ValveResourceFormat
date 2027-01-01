@@ -85,7 +85,7 @@ internal sealed unsafe class MessageWindow : IDisposable
         try
         {
             var bytes = new ReadOnlySpan<byte>(data->lpData, checked((int)data->cbData));
-            var files = Encoding.UTF8.GetString(bytes).Split('\0', StringSplitOptions.RemoveEmptyEntries);
+            var files = StartArguments.Split(Encoding.UTF8.GetString(bytes));
             return files.Length == 0 || OpenFiles(files);
         }
         catch (Exception e)
@@ -105,11 +105,8 @@ internal sealed unsafe class MessageWindow : IDisposable
         PInvoke.SetWindowText(Handle, title);
     }
 
-    public void StopTakingFiles()
-    {
-        OpenFiles = null;
-        PInvoke.SetWindowText(Handle, string.Empty);
-    }
+    /// <summary>Refuses the files of a second start. The title stays, because an uninstall has to find the app until the process ends.</summary>
+    public static void StopTakingFiles() => OpenFiles = null;
 
     public void Dispose()
     {

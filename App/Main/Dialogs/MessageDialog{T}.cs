@@ -17,13 +17,19 @@ internal abstract class MessageDialog<T>(MessageIcon icon, string title, string 
 
     private readonly Icon Icon = AppIcons.Icons[$"Dialog{icon}"];
 
-    public override string Message => message;
+    /// <summary>Text of the dialog, which can change while it is open.</summary>
+    public string Text { get; set; } = message;
+
+    /// <summary>Large first line above <see cref="Text"/>, or null for none.</summary>
+    protected virtual string? Heading => null;
+
+    public override string Message => Heading == null ? Text : $"{Heading}{Environment.NewLine}{Text}";
 
     public override void Build(Ui ui)
     {
         if (ui.Shortcut(new(Key.C, Ctrl: true)))
         {
-            ui.Copy($"{Title}{Environment.NewLine}{message}");
+            ui.Copy($"{Title}{Environment.NewLine}{Message}");
         }
 
         // Without spacing, which would center the icon beside a long text
@@ -33,7 +39,12 @@ internal abstract class MessageDialog<T>(MessageIcon icon, string title, string 
 
             using (ui.Column(hasSpacing: true))
             {
-                ui.Label(message, wraps: true);
+                if (Heading != null)
+                {
+                    ui.Label(Heading, TextSize.Large, wraps: true);
+                }
+
+                ui.Label(Text, wraps: true);
             }
         }
     }

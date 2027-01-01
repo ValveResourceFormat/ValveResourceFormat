@@ -1,4 +1,5 @@
 using System.Threading.Tasks;
+using ValveResourceFormat.App.Configuration;
 using ValveResourceFormat.App.Files;
 using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Core;
@@ -14,10 +15,10 @@ internal sealed class AppTask
     /// <summary>Time in which "Close" does nothing after the end. A click there can be meant for "Cancel".</summary>
     private static readonly TimeSpan CloseDelay = TimeSpan.FromMilliseconds(500);
 
-    private readonly Application App;
+    /// <summary>Component of the line in the log about the end of a task with a <see cref="Path"/>, which is an export.</summary>
+    private const string ExportComponent = "PackageExporter";
 
-    /// <summary>File that the work reads, for the report of an error, or null.</summary>
-    private readonly string? SourcePath;
+    private readonly Application App;
 
     /// <summary>End of <see cref="EndAsync"/>.</summary>
     private readonly Task Ended;
@@ -28,10 +29,16 @@ internal sealed class AppTask
     /// <summary>Whether the work has thrown an error. Those of <see cref="AddError"/> don't count.</summary>
     private bool HasFailed;
 
+    /// <summary>Number of calls of <see cref="AddError"/>. One file can add several <see cref="Errors"/>.</summary>
+    private int FailedFileCount;
+
     public string Title { get; }
 
     /// <summary>File or folder that the task writes, or null for none. The app asks before it closes while a task with a path runs.</summary>
     public string? Path { get; }
+
+    /// <summary>File or package that the work reads, or null for none. The entry shows this without a <see cref="Path"/>.</summary>
+    public string? SourcePath { get; }
 
     public bool CanCancel { get; }
 
@@ -46,11 +53,14 @@ internal sealed class AppTask
     /// <summary>Whether the work has stopped and <see cref="Context"/> is released.</summary>
     public bool HasEnded => Ended.IsCompleted;
 
-    /// <summary>Time until a cancel and number of failed files. Empty without either, and after a failure.</summary>
-    public string Result { get; private set; } = string.Empty;
+    /// <summary>Text about the end, which shows once the work has stopped. Work without a <see cref="Path"/> can set its own. Replaced after a cancel.</summary>
+    public string Result { get; set; } = string.Empty;
 
     /// <summary>Errors in the order of arrival. A task that goes on after an error can have several.</summary>
     public List<AppTaskError> Errors { get; } = [];
+
+    /// <summary>Rows for <see cref="Errors"/>, for an entry that shows them as a table.</summary>
+    public AppTaskErrorRows ErrorRows { get; }
 
     /// <inheritdoc cref="Application.StartTask"/>
     public AppTask(Application app, string title, string? path, VrfGuiContext? context, Func<AppTask, Job, Task> work, bool canCancel)
@@ -62,21 +72,31 @@ internal sealed class AppTask
         SourcePath = context?.DisplayPath;
         Context = context == null ? null : new VrfGuiContext(context.FileName, context);
         Progress = new WorkProgress(title);
+        ErrorRows = new AppTaskErrorRows(app, Errors);
         Job = app.TaskJobs.Start(title, job => RunAsync(job, work));
         Ended = EndAsync();
     }
 
-    /// <summary>Adds the error of a file after which the work goes on, such as one of many in an export. Any thread.</summary>
-    /// <param name="error">Error to show in the entry.</param>
-    /// <param name="file">Path of the file that failed.</param>
+    /// <summary>Adds the error of a file after which the work goes on, such as one of many in an export. The caller logs the error. Any thread.</summary>
+    /// <param name="error">Error to show in the entry. One that contains several shows as those.</param>
+    /// <param name="file">Path of the file that failed, or null for none.</param>
     /// <param name="reportedFile">Path for the report, such as a <c>vpk:</c> link, or null for the same.</param>
-    public void AddError(Exception error, string file, string? reportedFile = null)
-        => App.UiQueue.Post(() => Add(error, file, reportedFile ?? file));
-
-    private void Add(Exception error, string? file, string? reportedFile)
+    public void AddError(Exception error, string? file, string? reportedFile = null)
     {
-        ErrorReport.LogError(error, file ?? Title);
-        Errors.Add(new AppTaskError(App, error, file, reportedFile));
+        Exception[] errors = error is AggregateException several ? [.. several.Flatten().InnerExceptions] : [error];
+        var added = new List<AppTaskError>(errors.Length);
+
+        foreach (var inner in errors)
+        {
+            added.Add(new AppTaskError(App, inner, file, reportedFile ?? file));
+        }
+
+        App.UiQueue.Post(() =>
+        {
+            FailedFileCount++;
+            Errors.AddRange(added);
+        });
+        UpdateChecker.OnErrorShown();
     }
 
     private async Task RunAsync(Job job, Func<AppTask, Job, Task> work)
@@ -88,17 +108,8 @@ internal sealed class AppTask
         catch (Exception e) when (!job.IsCancelled)
         {
             HasFailed = true;
-
-            if (e is not AggregateException several)
-            {
-                Add(e, SourcePath, SourcePath);
-                return;
-            }
-
-            foreach (var error in several.Flatten().InnerExceptions)
-            {
-                Add(error, SourcePath, SourcePath);
-            }
+            ErrorReport.LogError(e, SourcePath ?? Title);
+            AddError(e, SourcePath);
         }
     }
 
@@ -108,7 +119,7 @@ internal sealed class AppTask
         await Job.Ended;
         var elapsed = Progress.Elapsed;
 
-        // The last errors of AddError can still be in the queue
+        // The last errors can still be in the queue
         await Task.Yield();
 
         // The entry stays, and would keep everything that the context has read
@@ -123,23 +134,29 @@ internal sealed class AppTask
         }
 
         var time = WorkProgress.FormatTime(elapsed);
-        var end = AppendFailedFiles($"Export completed in {time}");
 
         if (Job.IsCancelled)
         {
             Progress.Stop();
-            end = Path == null ? $"Cancelled after {time}" : AppendFailedFiles($"Export cancelled after {time}");
-            Result = end;
+            Result = Path == null ? $"Cancelled after {time}" : AppendFailedFiles($"Export cancelled after {time}");
         }
         else
         {
             Progress.Complete(elapsed);
-            Result = DescribeFailedFiles();
+
+            if (Path != null)
+            {
+                Result = AppendFailedFiles($"Export completed in {time}");
+            }
+            else if (Result.Length == 0)
+            {
+                Result = DescribeFailedFiles();
+            }
         }
 
         if (Path != null)
         {
-            Log.Info(nameof(AppTask), end);
+            Log.Info(ExportComponent, Result);
         }
     }
 
@@ -149,11 +166,11 @@ internal sealed class AppTask
         return failedFiles.Length > 0 ? $"{end}, {failedFiles}" : end;
     }
 
-    private string DescribeFailedFiles() => Errors.Count switch
+    private string DescribeFailedFiles() => FailedFileCount switch
     {
         0 => string.Empty,
         1 => "1 file failed",
-        _ => $"{Errors.Count} files failed",
+        _ => $"{FailedFileCount} files failed",
     };
 
     /// <summary>Whether the entry shows. A task that runs waits for a moment, so that quick work doesn't flash. Call in each build.</summary>

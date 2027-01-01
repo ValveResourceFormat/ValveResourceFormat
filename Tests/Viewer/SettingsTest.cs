@@ -1,7 +1,9 @@
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Runtime.Versioning;
 using System.Threading.Tasks;
+using TUnit.Core.Enums;
 using ValveResourceFormat.App.Configuration;
 using ValveResourceFormat.UI.Base;
 
@@ -102,23 +104,25 @@ namespace Tests.Viewer
         [NotInParallel([nameof(Settings), nameof(Log), nameof(Automation)])]
         public async Task NextSaveTriesFailedChangesAgain()
         {
-            WriteSettings("\"ValveResourceFormat\" { \"TextViewerFontSize\" \"12\" }");
+            const string Content = "\"ValveResourceFormat\" { \"TextViewerFontSize\" \"12\" }";
+            WriteSettings(Content);
             Settings.Load();
             using var app = CreateSavingApp();
 
-            File.SetAttributes(SettingsPath, FileAttributes.ReadOnly);
+            // The new file can't replace a folder
+            File.Delete(SettingsPath);
+            Directory.CreateDirectory(SettingsPath);
             Settings.Change(static config => config with { Theme = AppTheme.Light });
             Save(app);
-            File.SetAttributes(SettingsPath, FileAttributes.Normal);
-            var afterError = ReadSettings();
             var files = Directory.GetFileSystemEntries(Folder);
+            Directory.Delete(SettingsPath);
+            WriteSettings(Content);
 
             Settings.Change(static config => config with { Volume = 0.25f });
             Save(app);
             var saved = ReadSettings();
 
             await Assert.That(files.Single()).IsEqualTo(SettingsPath);
-            await Assert.That(afterError.Theme).IsEqualTo(AppTheme.System);
             await Assert.That(saved.Theme).IsEqualTo(AppTheme.Light);
             await Assert.That(saved.Volume).IsEqualTo(0.25f);
             await Assert.That(saved.TextViewerFontSize).IsEqualTo(12);
@@ -151,8 +155,7 @@ namespace Tests.Viewer
             Settings.AddSearchPath("c");
             Settings.AddSearchPath("d");
             Settings.RemoveBookmark("a");
-            Settings.AddBookmark("c");
-            Settings.AddBookmark("d");
+            Settings.AddBookmarks("c", "d");
             Settings.RemoveRecentFile("x");
 
             if (clearsRecentFiles)
@@ -166,6 +169,35 @@ namespace Tests.Viewer
             await Assert.That(string.Join(' ', saved.GameSearchPaths)).IsEqualTo("b c other d");
             await Assert.That(string.Join(' ', saved.BookmarkedFiles)).IsEqualTo("b c other d");
             await Assert.That(string.Join(' ', saved.RecentFiles)).IsEqualTo(expectedRecentFiles);
+        }
+
+        [Test]
+        [NotInParallel([nameof(Settings), nameof(Log), nameof(Automation)])]
+        public async Task SavedCamerasAreMergedWithThoseOfAnotherApp()
+        {
+            WriteSettings("""
+                "ValveResourceFormat" { "SavedCameras" {
+                    "a" { "0" "1" "1" "2" "2" "3" "3" "0" "4" "0" }
+                    "Camera at 1 -2 3" { "0" "1" "1" "-2" "2" "3" "3" "0" "4" "0" }
+                } }
+                """);
+            Settings.Load();
+            using var app = CreateSavingApp();
+
+            Settings.Save(SettingsPath, Settings.Config, [static config => config with
+            {
+                SavedCameras = new Dictionary<string, IReadOnlyList<float>>(config.SavedCameras) { ["other"] = [0, 0, 0, 0, 0] },
+            }]);
+            Settings.RemoveCamera("a");
+            Settings.AddCamera([1.2f, -2.4f, 2.6f, 0, 0]);
+            Settings.AddCamera([1.3f, -2.3f, 2.7f, 0.5f, -1.5f]);
+            var shown = string.Join('|', Settings.Config.SavedCameras.Keys);
+            Save(app);
+
+            var saved = ReadSettings().SavedCameras;
+            await Assert.That(shown).IsEqualTo("Camera at 1 -2 3|Camera at 1 -2 3 (#1)|Camera at 1 -2 3 (#2)");
+            await Assert.That(string.Join('|', saved.Keys)).IsEqualTo("Camera at 1 -2 3|other|Camera at 1 -2 3 (#1)|Camera at 1 -2 3 (#2)");
+            await Assert.That(saved["Camera at 1 -2 3 (#2)"].SequenceEqual([1.3f, -2.3f, 2.7f, 0.5f, -1.5f])).IsTrue();
         }
 
         [Test]
@@ -288,6 +320,16 @@ namespace Tests.Viewer
             Settings.TrackRecentFile("c:/a");
 
             await Assert.That(string.Join(' ', Settings.Config.RecentFiles)).IsEqualTo("3 4 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 5 C:/A c:/a");
+        }
+
+        [Test]
+        [RunOn(OS.Windows)]
+        [SupportedOSPlatform("windows10.0.19041")]
+        [NotInParallel([nameof(Settings), nameof(Log)])]
+        public async Task SettingsFolderKeepsTheAppFromInstalling()
+        {
+            await Assert.That(AppInstaller.TryCreateForUser("test the install")).IsNull();
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(Folder, "skipped.log"))).IsEqualTo($"test the install{Environment.NewLine}");
         }
 
         private static TestApp CreateSavingApp() => new(new TestPlatform(), new Size(765, 464), writeSettings: Settings.SaveAsync);

@@ -24,7 +24,7 @@ internal sealed class Explorer : TreeRows<ExplorerItem>
     private readonly List<ExplorerGame> Games = [];
 
 #if DEBUG
-    private readonly ExplorerFolder AllIcons = ExplorerIcons.CreateFolder();
+    private readonly ExplorerFolder EmbeddedFiles = EmbeddedResources.CreateFolder();
 #endif
 
     /// <summary>Place of the tree on the welcome page, which scrolls apart from the one in the tab of the explorer.</summary>
@@ -183,7 +183,7 @@ internal sealed class Explorer : TreeRows<ExplorerItem>
     /// <summary>Adds a bookmark, and opens the list of them.</summary>
     public void AddBookmark(string path)
     {
-        Settings.AddBookmark(path);
+        Settings.AddBookmarks(path);
         Open(Bookmarks);
     }
 
@@ -209,7 +209,7 @@ internal sealed class Explorer : TreeRows<ExplorerItem>
 #if DEBUG
         else
         {
-            items.Add(AllIcons);
+            items.Add(EmbeddedFiles);
         }
 #endif
 

@@ -17,6 +17,9 @@ internal sealed class ViewerFinder(Application app, TabFinder tabFinder, Control
     /// <summary>Longest wait for all frames of one request.</summary>
     private static readonly TimeSpan FrameTimeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>Largest number of frames for one request, so that they fit into <see cref="FrameTimeout"/> and <c>pause</c> ends a step soon.</summary>
+    public const int LargestFrameGroup = 64;
+
     /// <summary>Finds a tab and its first viewer, and waits for both to load. Doesn't select the tab.</summary>
     /// <param name="id">Id of the tab, or null for the active one.</param>
     /// <param name="cancellationToken">Token of the tool.</param>
@@ -46,7 +49,12 @@ internal sealed class ViewerFinder(Application app, TabFinder tabFinder, Control
 
     private ToolException CreateMissingError(Tab tab, Type type, bool isActive)
     {
-        var needs = type == typeof(GLSceneViewer) ? "has no 3D scene" : "has no rendered view";
+        var needs = type.Name switch
+        {
+            nameof(GLWorldViewer) => "has no map",
+            nameof(GLSceneViewer) => "has no 3D scene",
+            _ => "has no rendered view",
+        };
         var errors = TabFinder.GetErrors(tab);
         var failure = errors.Count > 0 ? $" Opening it failed: {string.Join(" | ", errors)}" : string.Empty;
         var implicitTab = isActive ? " No 'tab' was given, so the tool used the active tab." : string.Empty;
@@ -69,7 +77,7 @@ internal sealed class ViewerFinder(Application app, TabFinder tabFinder, Control
         await UiCalls.LimitWait(token => controlFinder.WaitFor(() =>
         {
             tabFinder.RequireOpen(tab);
-            size = app.Windows[0].Content.DrawList.FindPlace(viewer.Pictures)?.Size ?? Size.Empty;
+            size = GetShownSize(viewer);
             return tab;
         }, token), cancellationToken).ConfigureAwait(false);
 
@@ -77,6 +85,25 @@ internal sealed class ViewerFinder(Application app, TabFinder tabFinder, Control
         ThrowIfFailed(viewer);
         return size;
     }
+
+    /// <summary>Selects a tab as <see cref="Show"/>, for a tool that needs the picture.</summary>
+    /// <exception cref="ToolException">There is nothing to draw.</exception>
+    public async Task<Size> ShowPicture(Tab tab, GLBaseControl viewer, CancellationToken cancellationToken)
+    {
+        var size = await Show(tab, viewer, cancellationToken).ConfigureAwait(false);
+        return size.IsEmpty ? throw new ToolException("The viewer has nothing to capture yet.") : size;
+    }
+
+    /// <summary>Restores a minimized window behind the others, and waits until its views show.</summary>
+    public async Task RestoreWindow(CancellationToken cancellationToken)
+    {
+        app.RestoreWindow();
+        var window = app.Windows[0].PlatformWindow;
+        await UiCalls.LimitWait(token => controlFinder.WaitFor(() => window.IsMinimized ? null : window, token), cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Gets the size of the shown picture in pixels, or empty when the view is hidden. Call on the UI thread.</summary>
+    public Size GetShownSize(GLBaseControl viewer) => app.Windows[0].Content.DrawList.FindPlace(viewer.Pictures)?.Size ?? Size.Empty;
 
     private void Select(Tab tab)
     {
@@ -136,12 +163,20 @@ internal sealed class ViewerFinder(Application app, TabFinder tabFinder, Control
         {
             ThrowIfFailed(viewer);
 
-            // Otherwise only a closed tab ends a viewer
+            // Otherwise only a closed tab or quick preview ends a viewer
+            var isOpen = await app.OnUi(() => app.Pane.FindList(tab) != null, cancellationToken).ConfigureAwait(false);
+
+            if (isOpen)
+            {
+                throw new ToolException("The quick preview with the viewer has closed during the call.");
+            }
+
             throw tabFinder.CreateNotOpenError(tab);
         }
     }
 
-    private static void ThrowIfFailed(GLBaseControl viewer)
+    /// <summary>Throws the error that has ended a viewer, if there is one. Any thread can call this.</summary>
+    public static void ThrowIfFailed(GLBaseControl viewer)
     {
         if (viewer.Error is { } error)
         {
@@ -163,7 +198,7 @@ internal sealed class ViewerFinder(Application app, TabFinder tabFinder, Control
 
         try
         {
-            await RunFrames(tab, viewer, token => viewer.DrawFrames(1, size, static () => true, token), cancellationToken).ConfigureAwait(false);
+            await RunFrames(tab, viewer, token => viewer.DrawFrames(1, size, token), cancellationToken).ConfigureAwait(false);
         }
         catch (ToolException)
         {

@@ -1,7 +1,9 @@
 using System.Drawing;
 using System.Linq;
 using System.Threading.Tasks;
+using SDL;
 using ValveResourceFormat.App.Configuration;
+using ValveResourceFormat.App.Main;
 using ValveResourceFormat.App.Welcome;
 using ValveResourceFormat.UI.Controls;
 using ValveResourceFormat.UI.Core;
@@ -85,6 +87,27 @@ namespace Tests.Viewer
             Show(["a", "a"], []);
             Show(["a", "a", "b"], []);
             await Assert.That(GetRows()).IsEqualTo("Bookmarks b a a Recent files");
+        }
+
+        [Test]
+        [NotInParallel([nameof(Settings), nameof(Automation)])]
+        public async Task ClosingAFileGoesBackToTheExplorer()
+        {
+            TestApp.ShowMainPage();
+            var explorer = new Explorer(TestApp.App);
+            var tab = TestApp.CreateTab("Explorer", (tab, _) => Task.FromResult<View>(new ExplorerView(tab, explorer)));
+            TestApp.Post(() => TestApp.App.ActiveTabs.Add(tab));
+            TestApp.OpenTab("Right");
+            TestApp.Run(() => TestApp.App.ActiveTabs.Select(tab));
+
+            Show([TestFixtures.Path("phonemes.txt")], []);
+            TestApp.Run(() => TestApp.Content.Act(Entry, ControlAction.Open, row: 1));
+            TestApp.RunUntil(() => TestApp.App.ActiveTab is { Title: "phonemes.txt", IsLoading: false });
+            var opened = TestApp.Titles;
+            TestApp.Type(SDL_Keycode.SDLK_W, SDL_Keymod.SDL_KMOD_LCTRL);
+
+            await Assert.That(opened).IsEqualTo("Explorer [phonemes.txt] Right");
+            await Assert.That(TestApp.Titles).IsEqualTo("[Explorer] Right");
         }
     }
 }

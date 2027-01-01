@@ -1,5 +1,4 @@
 #if DEBUG
-using System.Linq;
 using System.Threading.Tasks;
 using ValveResourceFormat.App.Drawing;
 using ValveResourceFormat.App.Files;
@@ -15,15 +14,14 @@ namespace ValveResourceFormat.App.Shell;
 /// <param name="viewer">Viewer that draws the picture, not started yet.</param>
 internal sealed class GalleryViewerView(Tab tab, ColorViewer viewer) : ViewerView<ColorViewer>(tab, viewer)
 {
-    private static readonly string[] LayerNames = [.. Enumerable.Range(1, 30).Select(static number => $"Layer {number}")];
-
     private static readonly string[] Animations = ["idle", "a_name_that_is_too_long_for_the_width_of_the_sidebar", "models/props/a folder with a long name/crate.vmdl_c"];
 
     /// <summary>Items of a dropdown that is a command and always shows the first one.</summary>
     private static readonly string[] HueNames = ["Set hue to...", "Red", "Green", "Blue"];
 
-    /// <summary>Whether each of the <see cref="LayerNames"/> is checked.</summary>
-    private readonly bool[] CheckedLayers = new bool[LayerNames.Length];
+    private readonly GallerySidebarRows Rows = new(tab);
+
+    private readonly GalleryChecks Checks = new(viewer.CheckedRows, viewer.Check);
 
     private bool ShowsAttachments;
 
@@ -39,8 +37,6 @@ internal sealed class GalleryViewerView(Tab tab, ColorViewer viewer) : ViewerVie
 
     protected override void BuildSidebar(Ui ui)
     {
-        ui.Button("Reload shaders");
-
         using (ui.Group("Color"))
         {
             ui.Checkbox("Pause", Viewer.IsPaused);
@@ -68,10 +64,6 @@ internal sealed class GalleryViewerView(Tab tab, ColorViewer viewer) : ViewerVie
             ui.Slider("Delay", Viewer.Delay, 0, 1000);
         }
 
-        using (ui.Group("Group without controls"))
-        {
-        }
-
         using (ui.Group("Model"))
         {
             using (ui.Column("Animation with a name that is too long:"))
@@ -93,24 +85,28 @@ internal sealed class GalleryViewerView(Tab tab, ColorViewer viewer) : ViewerVie
 
             if (ShowsAttachments)
             {
-                using (ui.Group("Attachments"))
-                {
-                    ui.Checkbox("A name that is too long for the width of the sidebar", ref CheckedLayers[0]);
-                    ui.Label("A text that wraps when the sidebar is narrow", wraps: true);
-                }
+                Checks.BuildAttachments(ui);
             }
         }
 
-        using (ui.Group("World layers"))
+        using (ui.Group("Rows of the viewer"))
+        using (ui.PropertyRows())
         {
-            for (var i = 0; i < LayerNames.Length; i++)
+            using (ui.PropertyRow("Hue in a row"))
             {
-                using (ui.Item(LayerNames[i]))
-                {
-                    ui.Checkbox(LayerNames[i], ref CheckedLayers[i]);
-                }
+                // The viewer limits a typed hue
+                ui.SliderWithField("", Viewer.Hue, 0, 360);
+            }
+
+            using (ui.PropertyRow("Pause in a row"))
+            {
+                ui.Checkbox("", Viewer.IsPaused, fillsRow: true);
             }
         }
+
+        Rows.BuildGroups(ui);
+
+        Checks.Build(ui, hasCollision: ShowsTools);
     }
 
     protected override void BuildLeftButtons(Ui ui) => ui.ToggleButton("Show Tools", ref ShowsTools);
@@ -139,6 +135,6 @@ internal sealed class GalleryViewerView(Tab tab, ColorViewer viewer) : ViewerVie
 
     protected override void BuildRightButtons(Ui ui) => ui.Dropdown("Render mode", Viewer.Mode, ColorViewer.Modes, ColorViewer.ModeHeaders);
 
-    protected override void BuildStatus(Ui ui) => ui.Label($"Hue: {Viewer.Hue.Value:0} degrees (drag to change)", wraps: true);
+    protected override void BuildStatus(Ui ui) => ui.Label($"Hue: {Viewer.Hue.Value:0} degrees (drag to change)", wraps: true, lineLimit: 2);
 }
 #endif

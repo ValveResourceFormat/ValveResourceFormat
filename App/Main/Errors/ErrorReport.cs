@@ -41,11 +41,13 @@ static partial class ErrorReport
             return;
         }
 
+        UpdateChecker.OnErrorShown();
+
         var heading = GetHeading(exception);
         var text = GetText(exception, context);
         var report = CreateReport(exception, context);
 
-        (owner ?? app.Jobs).Start("Show error", async job =>
+        var showing = (owner ?? app.Jobs).Start("Show error", async job =>
         {
             if (!app.ShownErrors.Add(report))
             {
@@ -66,6 +68,9 @@ static partial class ErrorReport
                 app.ShownErrors.Remove(report);
             }
         });
+
+        // The job begins later, and Tab.AskingJob has to find it before the failed job ends
+        showing.IsAsking = true;
     }
 
     private const string NewerFormatHeading = "This file may use a format that this version of S2V does not support";
@@ -88,8 +93,18 @@ static partial class ErrorReport
             return;
         }
 
+        UpdateChecker.OnErrorShown();
+
         var paragraph = Environment.NewLine + Environment.NewLine;
-        var body = $"{GetHeading(exception)}{paragraph}{GetText(exception, context)}{paragraph}S2V {AppInfo.DisplayVersion}";
+        var body = $"{GetHeading(exception)}{paragraph}{GetText(exception, context)}{paragraph}";
+        var advice = GetAdvice();
+
+        if (advice.Length > 0)
+        {
+            body += advice + paragraph;
+        }
+
+        body += $"S2V {AppInfo.DisplayVersion}";
 
         const int CopyButton = 0;
         var button = platform.ShowErrorBox(AppInfo.Name, body, goesOn, "Copy to clipboard", "Close");
@@ -139,9 +154,21 @@ static partial class ErrorReport
         var fileName = Path.GetFileName(innerPath);
 
         // The folder of an addon has a name from the user
-        var isPublic = GameFolderLocator.IsSteamAppPath(pathOnDisk) && !pathOnDisk.Contains("_addons/", StringComparison.OrdinalIgnoreCase);
+        var isInAddon = pathOnDisk.Replace('\\', '/').Contains("_addons/", StringComparison.OrdinalIgnoreCase);
+        var isPublic = GameFolderLocator.IsSteamAppPath(pathOnDisk) && !isInAddon;
         var shownFile = isPublic ? file : fileName;
-        var logs = DiskPath().Replace(exception.ToString().ReplaceLineEndings("\n"), path => HideFolders(path, fileName));
+        var logs = exception.ToString().ReplaceLineEndings("\n");
+
+        var hasFolder = Path.GetFileName(pathOnDisk) != pathOnDisk;
+
+        if (!isPublic && hasFolder)
+        {
+            // DiskPath doesn't find a path that is relative or begins with steam:
+            var shownPath = packagePaths.Count > 0 ? "<path>" : fileName;
+            logs = logs.Replace(pathOnDisk, shownPath, StringComparison.OrdinalIgnoreCase);
+        }
+
+        logs = DiskPath().Replace(logs, path => HideFolders(path, fileName));
 
         var url = new StringBuilder(Links.NewIssueUrl, LargestUrlLength);
         url.Append("&version=");
@@ -175,10 +202,10 @@ static partial class ErrorReport
     }
 
     /// <summary>
-    /// Path from a drive or a network share, but no web address.
+    /// Path from a drive, a network share or the root folder of Linux and macOS. No web address or relative path.
     /// The name reaches until a quote, or a character that no file name has. An apostrophe before a letter or digit is no quote.
     /// </summary>
-    [GeneratedRegex("""(?:(?<![A-Za-z])[A-Za-z]:[\\/]|(?:\\\\|(?<!https?:)//)(?:\?[\\/]UNC[\\/])?)(?:[^\\/:*?"<>|\n]*[\\/])*(?<name>(?:[^\\/:*?"<>|\n']|'(?=\w))*)""", RegexOptions.ExplicitCapture)]
+    [GeneratedRegex("""(?:(?<![A-Za-z])[A-Za-z]:[\\/]|(?:\\\\|(?<!https?:)//)(?:\?[\\/]UNC[\\/])?|(?<![\w.)/])/(?=[\w.]))(?:[^\\/:*?"<>|\n]*[\\/])*(?<name>(?:[^\\/:*?"<>|\n']|'(?=\w))*)""", RegexOptions.ExplicitCapture)]
     private static partial Regex DiskPath();
 
     /// <summary>Shortens a path to the name for the failed file and for source files. Any other name can be a folder.</summary>
@@ -283,5 +310,33 @@ static partial class ErrorReport
         var mayBeNewerFormat = exception is UnexpectedMagicException or NotImplementedException or NotSupportedException;
 
         return mayBeNewerFormat ? NewerFormatHeading : GenericHeading;
+    }
+
+    /// <summary>Gets a sentence about the next step, which depends on the last update check. Empty for a local build. Any thread.</summary>
+    public static string GetAdvice()
+    {
+        if (UpdateChecker.NewerBuild is not { } newerBuild)
+        {
+            return UpdateChecker.Status switch
+            {
+                UpdateStatus.UpToDate => "You are on the latest build. Report this error with your exact steps.",
+                UpdateStatus.Unknown => "Check for updates in the About tab and try the latest dev build before reporting this error.",
+                _ => string.Empty,
+            };
+        }
+
+        var buildText = newerBuild.Text;
+        var where = "in the About tab";
+
+        if (newerBuild.Channel == UpdateChannel.Stable)
+        {
+            buildText = $"version {buildText}";
+        }
+        else if (Settings.Config.Update.Channel == UpdateChannel.Stable)
+        {
+            where = "by switching to the Dev update channel in the About tab";
+        }
+
+        return $"A newer build ({buildText}) is available {where}. Try it before reporting this error.";
     }
 }

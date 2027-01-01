@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ValveResourceFormat.App.Drawing;
 using ValveResourceFormat.App.Main;
+using ValveResourceFormat.App.PackageBrowser;
 using ValveResourceFormat.App.Shell;
 using ValveResourceFormat.App.Viewers;
 
@@ -24,7 +25,7 @@ internal sealed class TabFinder(Application app, ControlFinder controlFinder)
     {
         if (id == null)
         {
-            return app.ActiveTab ?? throw new ToolException("No tab is open.");
+            return app.ActiveTab;
         }
 
         return app.Pane.AllTabs.FirstOrDefault(tab => IdOf(tab) == id) ?? throw CreateNotOpenError(id.Value);
@@ -76,42 +77,59 @@ internal sealed class TabFinder(Application app, ControlFinder controlFinder)
         }
     }
 
-    /// <summary>Gets the first viewer of a tab, or null without one or after an error. Call on the UI thread.</summary>
+    /// <summary>Gets the quick preview that the tab of a package shows, or the tab itself. Call on the UI thread.</summary>
+    public static Tab GetShown(Tab tab) => (tab.View as PackageView)?.ShownPreview ?? tab;
+
+    /// <summary>Gets the first viewer of a tab or of its quick preview, or null without one or after an error. Call on the UI thread.</summary>
     public static GLBaseControl? GetViewer(Tab tab)
     {
+        tab = GetShown(tab);
+
         if (tab.Error != null || tab.ViewerError != null)
         {
             return null;
         }
 
+        return GetView(tab)?.GLViewer;
+    }
+
+    /// <summary>Gets the view with the first viewer of a tab or quick preview, also after an error, or null. Call on the UI thread.</summary>
+    public static ViewerView? GetView(Tab tab)
+    {
+        tab = GetShown(tab);
         var view = tab.View is InnerTabsView { ViewerTab: { } viewerTab } ? viewerTab.View : tab.View;
-        return (view as ViewerView)?.GLViewer;
+        return view as ViewerView;
     }
 
     /// <summary>Describes a tab for a reply. Call on the UI thread.</summary>
     public object Describe(Tab tab)
     {
-        var path = tab.Context?.DisplayPath;
+        var path = tab.File?.DisplayPath;
 
         // The path of a file ends with the title of its tab
         var title = path != null && path.EndsWith(tab.Title, StringComparison.Ordinal) ? null : tab.Title;
-        var viewer = GetViewer(tab)?.GetType() ?? tab.Viewer?.GetType();
+        var viewer = GetViewer(tab);
+        var type = viewer?.GetType() ?? tab.Viewer?.GetType();
+        var simulation = (viewer as GLWorldViewer)?.Simulation?.State;
 
         return new
         {
             Tab = IdOf(tab),
             Title = title,
             Path = path,
-            Viewer = tab.IsLoading ? null : viewer?.Name,
+            Viewer = tab.IsLoading ? null : type?.Name,
             Active = McpJson.Flag(tab == app.ActiveTab),
             Loading = McpJson.Flag(tab.IsLoading),
+            Simulation = simulation == SimulationState.Stopped ? null : simulation,
             Errors = GetErrors(tab),
         };
     }
 
-    /// <summary>Formats the error of a tab, or those of the inner tabs that have failed so far. Call on the UI thread.</summary>
+    /// <summary>Formats the error of a tab or quick preview, or the errors of the failed inner tabs. Call on the UI thread.</summary>
     public static List<string> GetErrors(Tab tab)
     {
+        tab = GetShown(tab);
+
         if (tab.Error != null)
         {
             return [FormatError(tab.Error)];

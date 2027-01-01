@@ -48,7 +48,7 @@ namespace Tests.Viewer
             TestApp.Click(tab, SDLButton.SDL_BUTTON_RIGHT);
             TestApp.Type(letter);
 
-            string? focused = expected.Length > 0 ? "Button" : null;
+            var focused = expected.Length > 0 ? "Button" : "Text";
             await Assert.That(TestApp.Titles).IsEqualTo(expected);
             await Assert.That(OpenItems).IsEmpty();
             await Assert.That(TestApp.FocusedName).IsEqualTo(focused);
@@ -63,7 +63,7 @@ namespace Tests.Viewer
             var place = GetMenuPlace();
 
             // The new tab goes before b, and a and c close
-            TestApp.Run(() => Tabs.Select(Tabs.Tabs[0]));
+            TestApp.Run(() => Tabs.Select(TestApp.OpenedTabs[0]));
             TestApp.OpenTab("new");
             TestApp.Run(() => Tabs.Close(Tabs.Tabs.Single(static tab => tab.Title == "a")));
             TestApp.Run(() => Tabs.Close(Tabs.Tabs.Single(static tab => tab.Title == "c")));
@@ -82,11 +82,32 @@ namespace Tests.Viewer
             TestApp.OpenTabs(3);
             TestApp.Click("b", SDLButton.SDL_BUTTON_RIGHT);
             var items = OpenItems;
-            TestApp.Run(() => Tabs.Close(Tabs.Tabs[1]));
+            TestApp.Run(() => Tabs.Close(TestApp.OpenedTabs[1]));
             TestApp.RunFrame();
 
             await Assert.That(items).IsNotEmpty();
             await Assert.That(OpenItems).IsEmpty();
+        }
+
+        [Test]
+        public async Task NothingClosesTheConsole()
+        {
+            TestApp.OpenTabs(2);
+            TestApp.Click("Console", SDLButton.SDL_BUTTON_RIGHT);
+            var items = OpenItems;
+            TestApp.Type(SDLK_ESCAPE);
+
+            TestApp.Click("Console");
+            TestApp.Click("Console", SDLButton.SDL_BUTTON_MIDDLE);
+            TestApp.Type(SDLK_W, SDL_Keymod.SDL_KMOD_LCTRL);
+            var canAct = TestApp.Content.Act(TestApp.FindEntry("Console", Role.Tab), ControlAction.Close);
+            TestApp.Run(() => Tabs.Close(Tabs.Tabs[0]));
+
+            await Assert.That(items).IsEqualTo("Close all tabs, Close all tabs to right, Clear console");
+            await Assert.That(canAct).IsFalse();
+            await Assert.That(Tabs.Tabs[0]).IsSameReferenceAs(TestApp.App.ActiveTab);
+            await Assert.That(Tabs.Selected.Title).IsEqualTo("Console");
+            await Assert.That(TestApp.Titles).IsEqualTo("a b");
         }
 
         [Test]

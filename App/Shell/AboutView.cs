@@ -19,10 +19,28 @@ internal sealed class AboutView(Tab tab) : View(tab)
     /// <summary>Width and height of the logo, in pixels at 100% scale.</summary>
     private const int LogoSize = 96;
 
+    /// <summary>Largest width of the dropdown with the channels, in pixels at 100% scale.</summary>
+    private const int ChannelWidth = 200;
+
+    private const string Checking = "Checking for updates…";
+    private const string NotAvailable = "Not available";
+
+    /// <summary>Text that sets the width of the download button. The end of a check must not move the button beside it.</summary>
+    private const string WidestDownloadText = "Switch to dev build 00000";
+
+    /// <summary>Names in the order of <see cref="UpdateChannel"/>.</summary>
+    private static readonly string[] ChannelNames = Enum.GetNames<UpdateChannel>();
+
     private readonly CopyButton CopyVersion = new(tab.App, tab.Jobs, "Copy version", 'V', static () => ErrorReport.DescribeSystem(AppInfo.DisplayVersion));
 
-    public static Tab CreateTab(Application app)
-        => new(app, "About", AppIcons.Icons["About"], static (tab, _) => Task.FromResult<View>(new AboutView(tab)));
+    public static Tab CreateTab(Application app) => new(app, "About", AppIcons.Icons["About"], OpenAsync);
+
+    /// <summary>Asks for updates once for each opened tab. The check goes on when the tab closes.</summary>
+    private static Task<View> OpenAsync(Tab tab, Job job)
+    {
+        UpdateChecker.Check(asksAgain: true);
+        return Task.FromResult<View>(new AboutView(tab));
+    }
 
     public override void Build(Ui ui)
     {
@@ -30,7 +48,7 @@ internal sealed class AboutView(Tab tab) : View(tab)
         {
             ui.NextMaxWidth(PageWidth);
 
-            using (ui.Column(hasSpacing: true))
+            using (ui.Column(hasLargeSpacing: true))
             {
                 BuildProject(ui);
                 BuildVersion(ui);
@@ -94,17 +112,126 @@ internal sealed class AboutView(Tab tab) : View(tab)
     {
         using (ui.Group("Version"))
         {
-            using (ui.Row(wraps: true, hasSpacing: true))
+            using (ui.Form())
             {
-                ui.Label("Current version:");
-                ui.Label(AppInfo.DisplayVersion);
-                ui.Space();
-                CopyVersion.Build(ui);
+                using (ui.Row("Current version:"))
+                {
+                    ui.Label(AppInfo.DisplayVersion);
+                    ui.Space();
+                    CopyVersion.Build(ui);
+                }
+
+                using (ui.Row("New version:"))
+                {
+                    ui.Label(DescribeNewVersion());
+                }
             }
 
-            if (ui.Button("View release notes"))
+            using (ui.Row(wraps: true, hasSpacing: true))
             {
-                Links.OpenUrl(Tab.App, Links.ReleaseNotesUrl);
+                BuildDownload(ui);
+
+                if (ui.Button(UpdateChecker.State.ReleaseNotesText))
+                {
+                    Links.OpenUrl(Tab.App, UpdateChecker.State.ReleaseNotesUrl ?? Links.ReleaseNotesUrl);
+                }
+            }
+
+            using (ui.Row(wraps: true, hasSpacing: true))
+            {
+                ui.Checkbox("Automatically check for updates daily", Settings.ChecksForUpdates);
+                ui.Space();
+                BuildChannel(ui);
+            }
+        }
+    }
+
+    /// <summary>Describes the latest build of the selected channel, or why there is none. An earlier result stays during a check.</summary>
+    private static string DescribeNewVersion()
+    {
+        var state = UpdateChecker.State;
+
+        if (UpdateChecker.Status == UpdateStatus.LocalBuild)
+        {
+            return ":)";
+        }
+
+        if (state.InstalledText != null)
+        {
+            return state.InstalledText;
+        }
+
+        if (state.ErrorText != null)
+        {
+            return state.ErrorText;
+        }
+
+        if (UpdateChecker.Offer is { } offer)
+        {
+            return offer.Build?.Text ?? NotAvailable;
+        }
+
+        return UpdateChecker.IsChecking ? Checking : NotAvailable;
+    }
+
+    private void BuildDownload(Ui ui)
+    {
+        var state = UpdateChecker.State;
+
+        if (state.InstalledText != null)
+        {
+            if (ui.Button("Restart to update", widestText: WidestDownloadText))
+            {
+                Tab.App.Closing.RequestRestart(Environment.ProcessPath!);
+            }
+
+            return;
+        }
+
+        var offer = UpdateChecker.Offer;
+        var text = NotAvailable;
+        var canInstall = false;
+
+        if (UpdateChecker.Status == UpdateStatus.LocalBuild)
+        {
+            text = "Up to date";
+        }
+        else if (UpdateChecker.IsChecking)
+        {
+            text = Checking;
+        }
+        else if (state.Error == null && offer != null)
+        {
+            text = offer.ButtonText;
+            canInstall = offer.CanInstall;
+        }
+
+        using (ui.Disable(!canInstall || state.IsInstalling))
+        {
+            if (ui.Button(text, widestText: WidestDownloadText))
+            {
+                UpdateJobs.StartDownload(Tab, offer!);
+            }
+        }
+    }
+
+    private static void BuildChannel(Ui ui)
+    {
+        // Another channel would not change an update that is on the way
+        var state = UpdateChecker.State;
+
+        using (ui.Row("Update channel:"))
+        using (ui.Disable(state.IsInstalling || state.InstalledText != null))
+        {
+            var channel = (int)Settings.UpdateChannel.Value;
+            ui.NextMaxWidth(ChannelWidth);
+
+            if (ui.Dropdown("", ref channel, ChannelNames))
+            {
+                Settings.UpdateChannel.Set((UpdateChannel)channel);
+
+                // Sends a request only when the last one has failed
+                UpdateChecker.Check();
             }
         }
     }

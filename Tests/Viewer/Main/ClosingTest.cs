@@ -62,13 +62,13 @@ namespace Tests.Viewer
         {
             foreach (var view in views.Split(' '))
             {
-                var title = ((char)('a' + Tabs.Tabs.Count)).ToString();
+                var title = ((char)('a' + TestApp.OpenedTabs.Length)).ToString();
                 var tab = TestApp.CreateTab(title, (tab, _) => Task.FromResult<View>(new TestView(tab, ui => ui.Button($"Button {title}"))
                 {
                     Confirming = job => ConfirmAsync(title, view, job),
                 }));
 
-                Tabs.Add(tab);
+                TestApp.Post(() => Tabs.Add(tab));
                 TestApp.Load(tab);
             }
         }
@@ -104,17 +104,21 @@ namespace Tests.Viewer
                         App.Closing.RequestClose();
                         break;
 
+                    case "restart":
+                        App.Closing.RequestRestart("app.exe");
+                        break;
+
                     case "all":
                         Tabs.CloseAll();
                         break;
 
                     case "others":
-                        Tabs.CloseOthers(Tabs.Tabs[0]);
+                        Tabs.CloseOthers(TestApp.OpenedTabs[0]);
                         break;
 
                     case "right":
-                        Tabs.Tabs[2].OpenedFrom = Tabs.Tabs[0];
-                        Tabs.CloseToRight(Tabs.Tabs[1]);
+                        TestApp.OpenedTabs[2].OpenedFrom = TestApp.OpenedTabs[0];
+                        Tabs.CloseToRight(TestApp.OpenedTabs[1]);
                         break;
 
                     default:
@@ -153,7 +157,7 @@ namespace Tests.Viewer
         {
             OpenTabs(views);
             Request(way);
-            var selected = Tabs.Selected?.Title;
+            var selected = Tabs.Selected.Title;
 
             if (answer.Length > 0)
             {
@@ -179,6 +183,31 @@ namespace Tests.Viewer
         }
 
         [Test]
+        [Arguments("Cancel app Agree", null)]
+        [Arguments("Cancel restart Agree", "app.exe")]
+        [Arguments("Agree", "app.exe")]
+        public async Task RestartBelongsToOneRequest(string steps, string? restartPath)
+        {
+            OpenTabs("asks");
+            Request("restart");
+
+            foreach (var step in steps.Split(' '))
+            {
+                if (step is "Cancel" or "Agree")
+                {
+                    Answer(step);
+                }
+                else
+                {
+                    Request(step);
+                }
+            }
+
+            await Assert.That(App.Closing.IsClosed).IsTrue();
+            await Assert.That(App.Closing.RestartPath).IsEqualTo(restartPath);
+        }
+
+        [Test]
         [Arguments("app")]
         [Arguments("a")]
         public async Task RequestMeanwhileWaitsForTheSameAnswer(string way)
@@ -188,14 +217,14 @@ namespace Tests.Viewer
             Request(way);
             var askedMeanwhile = Asked;
             Answer("Cancel");
-            var isClosedAfterCancel = App.Closing.IsClosed || Tabs.Selected == null;
+            var isClosedAfterCancel = App.Closing.IsClosed || Tabs.Selected.IsPinned;
             Request(way);
             Answer("Agree");
 
             await Assert.That(askedMeanwhile).IsEqualTo("a");
             await Assert.That(isClosedAfterCancel).IsFalse();
             await Assert.That(Asked).IsEqualTo("aa");
-            await Assert.That(App.Closing.IsClosed || Tabs.Selected == null).IsTrue();
+            await Assert.That(App.Closing.IsClosed || Tabs.Selected.IsPinned).IsTrue();
         }
 
         [Test]
@@ -213,7 +242,7 @@ namespace Tests.Viewer
                     return job.Wait(saving.Task);
                 },
             }));
-            Tabs.Add(tab);
+            TestApp.Post(() => Tabs.Add(tab));
             TestApp.Load(tab);
             TestApp.Input.Compose("か");
             TestApp.RunFrame();
@@ -252,7 +281,7 @@ namespace Tests.Viewer
                     return Task.FromResult(true);
                 },
             }));
-            Tabs.Add(tab);
+            TestApp.Post(() => Tabs.Add(tab));
             TestApp.Load(tab);
             TestApp.Input.TypeText("x");
 
@@ -279,7 +308,6 @@ namespace Tests.Viewer
             TestApp.Post(() =>
             {
                 Tabs.Add(loading);
-                loading.Load();
                 work = App.Jobs.Start("Export", job => job.Wait(never.Task));
             });
             TestApp.RunFrames();

@@ -49,7 +49,7 @@ namespace Tests.Viewer
             var drawn = Content.DrawList.Size;
             var finder = new ControlFinder(TestApp.App, TestApp.UiThread);
 
-            var used = finder.Use("Tab", ControlAction.Close);
+            var used = finder.Use(static control => control, "Tab", ControlAction.Close);
             TestApp.RunUntilEnded(used);
             await Assert.That(async () => await used).Throws<ArgumentException>();
 

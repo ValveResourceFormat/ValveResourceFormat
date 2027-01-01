@@ -93,7 +93,7 @@ namespace Tests.Viewer
             {
                 for (var i = 0; i < 3; i++)
                 {
-                    jobs.Add(TestApp.App.Jobs.Start("Open", job => AppFileDialogs.OpenFiles(TestApp.App, job, Types)));
+                    jobs.Add(TestApp.App.Jobs.Start("Open", job => AppFileDialogs.OpenFiles(TestApp.App, job, title: null, Types)));
                 }
             });
             TestApp.RunFrames();

@@ -30,6 +30,9 @@ internal static unsafe class MainWindowProcedure
     /// <summary>Distance between the commands of two items, because Windows uses the lowest four bits.</summary>
     private const int MenuItemStep = 0x10;
 
+    /// <summary>Styles of the frame, which keep a window in fullscreen below the taskbar.</summary>
+    public const WINDOW_STYLE FrameStyles = WINDOW_STYLE.WS_CAPTION | WINDOW_STYLE.WS_THICKFRAME | WINDOW_STYLE.WS_MAXIMIZEBOX | WINDOW_STYLE.WS_MAXIMIZE;
+
     // Windows calls a static method, and there is only one main window per process
     private static PlatformWindow? Window;
 
@@ -45,18 +48,23 @@ internal static unsafe class MainWindowProcedure
     /// <summary>Callback that closes the app when the session ends, and returns once everything is closed.</summary>
     private static Action? EndSession;
 
+    /// <summary>Callback before the user moves or resizes the window, or uses the system menu.</summary>
+    private static Action? ModalLoopBegins;
+
     /// <summary>Takes over the frame of the main window, starting with the next size change.</summary>
     /// <param name="window">Main window.</param>
     /// <param name="hwnd">Handle of the main window.</param>
     /// <param name="smallestHeight">Value of <see cref="SmallestHeight"/>.</param>
     /// <param name="confirmSessionEnd">Value of <see cref="ConfirmSessionEnd"/>.</param>
     /// <param name="endSession">Value of <see cref="EndSession"/>.</param>
-    public static void Attach(PlatformWindow window, HWND hwnd, int smallestHeight, Func<bool> confirmSessionEnd, Action endSession)
+    /// <param name="modalLoopBegins">Value of <see cref="ModalLoopBegins"/>.</param>
+    public static void Attach(PlatformWindow window, HWND hwnd, int smallestHeight, Func<bool> confirmSessionEnd, Action endSession, Action modalLoopBegins)
     {
         Window = window;
         SmallestHeight = smallestHeight;
         ConfirmSessionEnd = confirmSessionEnd;
         EndSession = endSession;
+        ModalLoopBegins = modalLoopBegins;
         window.IsFrame = point => HitTest(hwnd, point) != null;
 
         if (!PInvoke.SetWindowSubclass(hwnd, &WndProc, 0, 0))
@@ -99,6 +107,15 @@ internal static unsafe class MainWindowProcedure
                 RemoveFrame(hwnd, ref ((NCCALCSIZE_PARAMS*)lParam.Value)->rgrc._0);
                 return default;
 
+            case PInvoke.WM_WINDOWPOSCHANGING when Window!.WantsFullscreen && !PInvoke.IsIconic(hwnd):
+                CoverMonitor(hwnd, ref *(WINDOWPOS*)lParam.Value);
+                break;
+
+            // SDL sets the styles of the frame again when a window in fullscreen was maximized or minimized before
+            case PInvoke.WM_STYLECHANGING when Window!.WantsFullscreen && (int)wParam.Value == (int)WINDOW_LONG_PTR_INDEX.GWL_STYLE:
+                ((STYLESTRUCT*)lParam.Value)->styleNew &= ~(uint)FrameStyles;
+                break;
+
             case PInvoke.WM_NCHITTEST:
                 var point = ToPoint(lParam);
                 PInvoke.ScreenToClient(hwnd, ref point);
@@ -119,6 +136,9 @@ internal static unsafe class MainWindowProcedure
                 Window!.HasAltGr = PInvoke.GetKeyState((int)VIRTUAL_KEY.VK_LCONTROL) < 0;
                 break;
 
+            case PInvoke.WM_SYSCOMMAND when (wParam & 0xFFF0) == PInvoke.SC_KEYMENU && Window!.KeepsSystemKeys:
+                return default;
+
             // SDL ignores Alt+Space, which opens the system menu
             case PInvoke.WM_SYSCOMMAND when (wParam & 0xFFF0) == PInvoke.SC_KEYMENU && lParam == ' ':
                 TitleBarMouse.CloseMenus(Window!);
@@ -128,6 +148,11 @@ internal static unsafe class MainWindowProcedure
 
             case PInvoke.WM_SYSCOMMAND when TryChooseSystemMenuItem(wParam):
                 return default;
+
+            // The window keeps the focus, but gets no key release until the loop ends
+            case PInvoke.WM_ENTERSIZEMOVE or PInvoke.WM_ENTERMENULOOP:
+                ModalLoopBegins!();
+                break;
 
             // SDL ignores Alt+F4 when an open menu took the press of Alt
             case PInvoke.WM_SYSKEYDOWN when wParam == (nuint)VIRTUAL_KEY.VK_F4:
@@ -172,6 +197,13 @@ internal static unsafe class MainWindowProcedure
             // SDL already knows the new display mode, but RunLoop gets the SDL event only after a drag
             case PInvoke.WM_DISPLAYCHANGE:
                 SdlPlatform.UpdateRefreshInterval(Window!);
+
+                if (Window!.WantsFullscreen)
+                {
+                    PInvoke.GetWindowRect(hwnd, out var covered);
+                    MoveWithNewFrame(hwnd, covered);
+                }
+
                 break;
 
             // SDL gives the frame the theme of Windows again
@@ -183,6 +215,11 @@ internal static unsafe class MainWindowProcedure
                 SdlPlatform.UpdateRefreshInterval(Window!);
                 OnWindowPosChanged(hwnd, ((WINDOWPOS*)lParam.Value)->flags);
                 TitleBarMouse.OnWindowChanged(hwnd, Window!);
+                break;
+
+            // A window that keeps its bounds, such as in fullscreen, gets no WM_WINDOWPOSCHANGED
+            case PInvoke.WM_DPICHANGED:
+                OnWindowPosChanged(hwnd, default);
                 break;
         }
 
@@ -229,11 +266,38 @@ internal static unsafe class MainWindowProcedure
         }
     }
 
-    /// <summary>Shrinks the window bounds to the content, which starts at the top edge.</summary>
+    /// <summary>Moves a window whose frame has changed. In fullscreen, <see cref="CoverMonitor"/> replaces the bounds.</summary>
+    public static void MoveWithNewFrame(HWND hwnd, RECT bounds)
+        => PInvoke.SetWindowPos(hwnd, HWND.Null, bounds.X, bounds.Y, bounds.Width, bounds.Height,
+            SET_WINDOW_POS_FLAGS.SWP_FRAMECHANGED | SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
+
+    /// <summary>Replaces the new bounds of a window in fullscreen. Windows can move the window to a monitor with another size or scale.</summary>
+    private static void CoverMonitor(HWND hwnd, ref WINDOWPOS position)
+    {
+        var monitor = PInvoke.MonitorFromWindow(hwnd, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONEAREST);
+
+        if (!position.flags.HasFlag(SET_WINDOW_POS_FLAGS.SWP_NOMOVE))
+        {
+            var bounds = new RECT(new Rectangle(position.x, position.y, position.cx, position.cy));
+            monitor = PInvoke.MonitorFromRect(bounds, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONEAREST);
+        }
+
+        var area = WindowsPlatform.GetMonitorInfo(monitor).rcMonitor;
+
+        (position.x, position.y, position.cx, position.cy) = (area.X, area.Y, area.Width, area.Height);
+        position.flags &= ~(SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE);
+    }
+
+    /// <summary>Shrinks the window bounds to the content, which starts at the top edge. In fullscreen, both are the same.</summary>
     /// <param name="hwnd">Handle of the window, which already has the new state and scale.</param>
     /// <param name="area">Window bounds on the screen, replaced by the content bounds.</param>
     private static void RemoveFrame(HWND hwnd, ref RECT area)
     {
+        if (Window!.WantsFullscreen)
+        {
+            return;
+        }
+
         var dpi = PInvoke.GetDpiForWindow(hwnd);
         var frameX = PInvoke.GetSystemMetricsForDpi(SYSTEM_METRICS_INDEX.SM_CXFRAME, dpi);
         var frameY = PInvoke.GetSystemMetricsForDpi(SYSTEM_METRICS_INDEX.SM_CYFRAME, dpi);
@@ -443,7 +507,7 @@ internal static unsafe class MainWindowProcedure
         PInvoke.EnableMenuItem(menu, command, state);
     }
 
-    /// <summary>Blocks until the screen shows a new frame, after the window was resized, shown or restored.</summary>
+    /// <summary>Blocks until the screen shows a new frame, after the window was resized, scaled, shown or restored.</summary>
     private static void OnWindowPosChanged(HWND hwnd, SET_WINDOW_POS_FLAGS flags)
     {
         var window = Window!;
@@ -467,7 +531,10 @@ internal static unsafe class MainWindowProcedure
         var isMaximized = PInvoke.IsZoomed(hwnd);
         var isShown = wasMinimized || flags.HasFlag(SET_WINDOW_POS_FLAGS.SWP_SHOWWINDOW);
 
-        if (size == window.Size && scale == window.Scale && isMaximized == window.IsMaximized && !isShown)
+        // The window can have had the size of fullscreen before
+        var hasNewState = isMaximized != window.IsMaximized || window.WantsFullscreen != window.HasFullscreenSize;
+
+        if (size == window.Size && scale == window.Scale && !hasNewState && !isShown)
         {
             return;
         }

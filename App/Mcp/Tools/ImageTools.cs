@@ -115,7 +115,7 @@ internal sealed class ImageTools
             Height = height,
             ResizedFrom = sameSize ? null : new[] { loadedSecond.Width, loadedSecond.Height },
             DifferingPixels = differing,
-            DifferingPercent = Math.Round(differing * 100 / pixels, 3),
+            DifferingPercent = Math.Round(differing * 100L / pixels, 3),
             MaxDelta = maxDelta,
             MeanDelta = Math.Round(deltaSum / pixels, 3),
             DifferingRegion = differing > 0 ? new[] { minX, minY, maxX - minX + 1, maxY - minY + 1 } : null,
@@ -223,7 +223,7 @@ internal sealed class ImageTools
     }
 
     /// <summary>The box of an [x, y, width, height] argument, which must lie inside an image of the given size.</summary>
-    private static SKRectI RegionBounds(int[] region, int width, int height, string argument)
+    public static SKRectI RegionBounds(int[] region, int width, int height, string argument)
     {
         if (region.Length != 4 || region[2] <= 0 || region[3] <= 0)
         {

@@ -28,27 +28,52 @@ internal sealed class AppClosing(Application app)
     /// <summary>Whether <see cref="Confirming"/> closes the app when all views agree.</summary>
     private bool ClosesWhenConfirmed;
 
+    /// <summary>Value of <see cref="RestartPath"/> when <see cref="Confirming"/> closes the app.</summary>
+    private string? RestartPathWhenConfirmed;
+
+    /// <summary>Whether <see cref="Confirming"/> waits for saves, whose errors show in dialogs.</summary>
+    private bool WaitsForSaves;
+
+    /// <summary>Whether <see cref="PrepareCloseAsync"/> runs.</summary>
+    private bool IsConfirming => Confirming is { Ended.IsCompleted: false };
+
+    /// <summary>Whether the closing asks the views or the user, who has not answered yet.</summary>
+    public bool IsAsking => IsConfirming && !WaitsForSaves;
+
+    /// <summary>Whether the app is about to close, also while the user has not agreed yet.</summary>
+    public bool IsClosing => IsClosed || IsConfirming;
+
     /// <summary>Token that is cancelled when the app closes, for work outside of the UI thread.</summary>
     public CancellationToken Stopping => StoppingSource.Token;
 
     /// <summary>Whether the windows are hidden for good. The UI thread draws no more frames and ends.</summary>
     public bool IsClosed { get; private set; }
 
+    /// <summary>Executable to start after the UI thread has ended, or null for none.</summary>
+    public string? RestartPath { get; private set; }
+
     /// <summary>Shows the error of a failed save over an open dialog, because the closing app waits for the error.</summary>
     public void ShowSaveError(Exception error)
     {
         ErrorReport.ShowError(app, error, app.ClosingJobs);
 
-        if (Confirming is { Ended.IsCompleted: false })
+        if (IsConfirming)
         {
             app.RestoreWindow();
         }
     }
 
-    /// <summary>Cancels the load of a removed tab, and closes the file after the frame. The last build of the frame can still return a change to the view.</summary>
+    /// <summary>Ends the sound and the load of a removed tab, and closes the file after the frame. The last build of the frame can still return a change to the view.</summary>
     public void CloseAfterFrame(Tab tab)
     {
+        tab.View?.Stop();
         tab.Loads.CloseAsync();
+
+        foreach (var preview in tab.View?.Previews ?? [])
+        {
+            preview.Loads.CloseAsync();
+        }
+
         ClosedTabs.Add(tab);
     }
 
@@ -83,6 +108,14 @@ internal sealed class AppClosing(Application app)
         ClosesWhenConfirmed = true;
     }
 
+    /// <summary>Closes the app as <see cref="RequestClose"/>, and starts an executable. An answer that keeps the app open drops the restart too.</summary>
+    /// <param name="exePath">Executable to start after the app has closed.</param>
+    public void RequestRestart(string exePath)
+    {
+        RequestClose();
+        RestartPathWhenConfirmed = exePath;
+    }
+
     /// <summary>
     /// Asks the views of all tabs whether the session of the system may end, and saves when all agree.
     /// The background work goes on, because another program can still refuse.
@@ -106,6 +139,8 @@ internal sealed class AppClosing(Application app)
 
         HasConfirmed = false;
         ClosesWhenConfirmed = false;
+        RestartPathWhenConfirmed = null;
+        WaitsForSaves = false;
         Confirming = app.ClosingJobs.Start("Close app", PrepareCloseAsync);
         return Confirming;
     }
@@ -149,7 +184,9 @@ internal sealed class AppClosing(Application app)
             }
 
             app.SaveSettings();
+            WaitsForSaves = true;
             await WaitForSavesAsync(job, earlierJobs);
+            WaitsForSaves = false;
 
             // The user can close the app during the saves for the end of the session
             if (ClosesWhenConfirmed && !await ConfirmStopTasksAsync(job))
@@ -166,6 +203,7 @@ internal sealed class AppClosing(Application app)
 
         if (ClosesWhenConfirmed)
         {
+            RestartPath = RestartPathWhenConfirmed;
             Close();
         }
     }
@@ -214,7 +252,7 @@ internal sealed class AppClosing(Application app)
         app.Jobs.Cancel();
         app.TaskJobs.Cancel();
 
-        foreach (var tab in app.Pane.AllTabs)
+        foreach (var tab in app.Pane.AllTabsAndPreviews)
         {
             tab.Jobs.Cancel();
         }
@@ -249,13 +287,13 @@ internal sealed class AppClosing(Application app)
     /// <returns>Task that ends when everything is closed, also what was closed earlier.</returns>
     public async Task CloseViewsAsync()
     {
-        // Also closes the tabs of a frame that the closing of the app has interrupted
-        OnFrameEnded();
-
         foreach (var tab in app.Pane.AllTabs)
         {
-            StartClosing(tab);
+            CloseAfterFrame(tab);
         }
+
+        // Also closes the tabs of a frame that the closing of the app has interrupted
+        OnFrameEnded();
 
         foreach (var viewer in app.Viewers)
         {
@@ -264,5 +302,11 @@ internal sealed class AppClosing(Application app)
 
         var saves = app.SavingJobs.GetRunningJobs().Select(static job => job.Ended);
         await Task.WhenAll([app.Jobs.CloseAsync(), app.TaskJobs.CloseAsync(), app.ClosingJobs.CloseAsync(), .. saves, .. ClosingTasks]);
+
+        // Last, because the other work can wait for a texture
+        if (app.TextureDecoder != null)
+        {
+            await app.TextureDecoder.CloseAsync();
+        }
     }
 }

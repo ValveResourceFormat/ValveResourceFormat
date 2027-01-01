@@ -58,7 +58,7 @@ namespace Tests.Viewer
             var tab = (int)opened["tab"]!;
             await Assert.That((string?)opened["viewer"]).IsEqualTo(nameof(ByteViewer));
 
-            var innerPackage = (await TestApp.App.UiQueue.Run(() => TestApp.App.ActiveTab!.Context!.ParentGuiContext))!;
+            var innerPackage = (await TestApp.App.UiQueue.Run(() => TestApp.App.ActiveTab.Context!.ParentGuiContext))!;
             var outerPackage = innerPackage.ParentGuiContext!;
 
             // The only tab closes right after its replacement has opened, which needs the same packages
@@ -83,7 +83,7 @@ namespace Tests.Viewer
             await WaitForTab();
             await TestApp.App.UiQueue.Run(() =>
             {
-                TestApp.App.ActiveTabs.Close(TestApp.App.ActiveTab!);
+                TestApp.App.ActiveTabs.Close(TestApp.App.ActiveTab);
                 return true;
             });
             await Assert.That(await closed.WaitAsync(Timeout)).Contains("No tab with id");
@@ -97,7 +97,7 @@ namespace Tests.Viewer
             var listing = TestApp.Call("list_package", []);
             held.SetResult();
             await Assert.That(await listing.WaitAsync(Timeout)).Contains("maps/inner.vpk");
-            await Assert.That(await TestApp.App.UiQueue.Run(() => TestApp.App.Pane.AllTabs.Single())).IsSameReferenceAs(tab);
+            await Assert.That(await TestApp.App.UiQueue.Run(() => TestApp.App.Pane.AllTabs.Last())).IsSameReferenceAs(tab);
         }
 
         [Test]
@@ -130,7 +130,7 @@ namespace Tests.Viewer
             {
                 limit.Token.ThrowIfCancellationRequested();
 
-                if (await TestApp.App.UiQueue.Run(() => TestApp.App.ActiveTab) is { } tab)
+                if (await TestApp.App.UiQueue.Run(() => TestApp.App.ActiveTab) is { IsPinned: false } tab)
                 {
                     return tab;
                 }

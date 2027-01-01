@@ -2,10 +2,14 @@ using System.Threading.Tasks;
 
 namespace ValveResourceFormat.App.Platform;
 
-/// <summary>Text waiting to be copied to the clipboard. Main thread only.</summary>
-internal sealed class ClipboardCopy(string text)
+/// <summary>Text or picture waiting to be copied to the clipboard. Main thread only.</summary>
+/// <param name="number">Number of the copy, higher than those of older copies.</param>
+/// <param name="tryCopy">Callback that tries the copy once, and returns an error message or null.</param>
+internal sealed class ClipboardCopy(int number, Func<string?> tryCopy)
 {
-    public string Text { get; } = text;
+    public int Number { get; } = number;
+
+    public Func<string?> TryCopy { get; } = tryCopy;
 
     public int Attempts { get; set; }
 

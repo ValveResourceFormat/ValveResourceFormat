@@ -7,7 +7,6 @@ using ValveResourceFormat.App.Configuration;
 using ValveResourceFormat.App.Drawing;
 using ValveResourceFormat.App.Files;
 using ValveResourceFormat.App.Platform;
-using ValveResourceFormat.IO;
 using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Drawing;
 using ValveResourceFormat.UI.Text;
@@ -28,7 +27,7 @@ internal sealed class Application
     /// <summary>Task that ends with the last job of <see cref="SaveSettings"/>.</summary>
     private Task SettingsSaved = Task.CompletedTask;
 
-    /// <summary>Tabs and paths that <see cref="OpenOnceAsync"/> opens at the moment, or whose missing file a dialog tells about.</summary>
+    /// <summary>Keys of <see cref="OpenOnceAsync"/> that open at the moment, or whose missing file a dialog tells about.</summary>
     private readonly HashSet<object> Opening = [];
 
     public IPlatform Platform { get; }
@@ -67,14 +66,30 @@ internal sealed class Application
     /// <summary>Viewers that have not ended yet, including those of closed views.</summary>
     public List<GLThread> Viewers { get; } = [];
 
+    /// <summary>Decoder that exports and icons use, or null to decode all textures in software. Starts after the first frame.</summary>
+    public GLTextureDecoder? TextureDecoder { get; init; }
+
+#if DEBUG
+    public ShaderWatcher ShaderWatcher { get; }
+
+    /// <summary>Clock of the scenes in all viewers.</summary>
+    public AutomationClock Clock { get; } = new();
+#endif
+
     /// <summary>All tabs of the main window.</summary>
     public Pane Pane { get; set; }
 
     /// <summary>Tabs of the pane where a tab was selected last, which get new tabs and the shortcuts for tabs.</summary>
     public TabList ActiveTabs { get; set; }
 
-    /// <summary>Selected tab of <see cref="ActiveTabs"/>, or null without tabs.</summary>
-    public Tab? ActiveTab => ActiveTabs.Selected;
+    /// <summary>Selected tab of <see cref="ActiveTabs"/>.</summary>
+    public Tab ActiveTab => ActiveTabs.Selected;
+
+    /// <summary>Callback that opens the tab "About" or selects the open one, or null without a main page.</summary>
+    public Action? OpenAbout { get; set; }
+
+    /// <summary>State of the install buttons, or null where the app can't be installed and for the installed copy.</summary>
+    public AppInstallation? Installation { get; set; }
 
     /// <summary>Width of the tree in the next package that opens, in pixels at 100% scale.</summary>
     public float PackageTreeWidth { get; set; } = 320;
@@ -85,7 +100,8 @@ internal sealed class Application
     /// <param name="platform">Platform of the app.</param>
     /// <param name="loadViewer">Method that loads a file, called on a separate thread.</param>
     /// <param name="writeSettings">Method that writes the changed settings to disk.</param>
-    public Application(IPlatform platform, Func<VrfGuiContext, CancellationToken, Task<IViewer>> loadViewer, Func<Job, Task> writeSettings)
+    /// <param name="createPinnedTab">Method that creates the first tab, which can't be closed.</param>
+    public Application(IPlatform platform, Func<VrfGuiContext, CancellationToken, Task<IViewer>> loadViewer, Func<Job, Task> writeSettings, Func<Application, Tab> createPinnedTab)
     {
         Platform = platform;
         LoadViewer = loadViewer;
@@ -94,8 +110,16 @@ internal sealed class Application
         ClosingJobs = CreateJobOwner();
         Closing = new AppClosing(this);
         SavingJobs = new JobOwner((_, error) => Closing.ShowSaveError(error));
-        ActiveTabs = new TabList(this);
+
+        var pinned = createPinnedTab(this);
+        ActiveTabs = new TabList(this, pinned);
         Pane = new Pane(ActiveTabs);
+#if DEBUG
+        ShaderWatcher = new ShaderWatcher(UiQueue, Jobs);
+#endif
+
+        // Loaded for automation also when another tab shows first
+        UiQueue.Post(() => pinned.Load());
     }
 
     /// <summary>Creates an owner whose failed jobs open the error dialog, over the dialog of the job if there is one.</summary>
@@ -138,6 +162,14 @@ internal sealed class Application
         {
             Platform.UpdateFrameTheme(window.PlatformWindow);
         }
+
+        foreach (var viewer in Viewers)
+        {
+            if (viewer is GLBaseControl control)
+            {
+                control.SetTheme(Theme.Current);
+            }
+        }
     }
 
     /// <summary>Saves the settings once all earlier saves have ended. An error opens the error dialog.</summary>
@@ -156,7 +188,7 @@ internal sealed class Application
     /// <param name="title">Description of the work, such as "Extracting files".</param>
     /// <param name="path">File or folder that the work writes, or null for none.</param>
     /// <param name="context">Context that the work reads from, or null for none. The work uses <see cref="AppTask.Context"/>, which keeps the package open.</param>
-    /// <param name="work">Method that awaits everything through the job, and uses nothing that a tab owns.</param>
+    /// <param name="work">Method that awaits everything through the job. A view that the work uses has to cancel the job when it closes.</param>
     /// <param name="canCancel">Whether the user can cancel the work.</param>
     /// <exception cref="ObjectDisposedException">The context has closed already.</exception>
     public AppTask StartTask(string title, string? path, VrfGuiContext? context, Func<AppTask, Job, Task> work, bool canCancel = true)
@@ -177,16 +209,17 @@ internal sealed class Application
 
     /// <summary>Opens a path on disk, a <c>steam:</c> path or a <c>vpk:</c> link in a new tab.</summary>
     /// <param name="path">Path or link.</param>
+    /// <param name="openedFrom">Tab that gets selected again when the new one closes, or null.</param>
     /// <param name="job">Job that searches for the file. The tab loads without the job.</param>
     /// <exception cref="FileNotFoundException">The file doesn't exist, or a link leads to the network. No tab has opened.</exception>
-    public async Task<Tab> OpenPathAsync(string path, Job job)
+    public async Task<Tab> OpenPathAsync(string path, Tab? openedFrom, Job job)
     {
         var context = await LinkedFile.FindAsync(path, job);
-        return Open(context, openedFrom: null, isFound: true);
+        return Open(context, openedFrom, isFound: true);
     }
 
-    /// <summary>Opens a file, unless an earlier call for the same tab or path still runs. A dialog tells when the file is gone.</summary>
-    /// <param name="key">Tab or path that opens.</param>
+    /// <summary>Opens a file, unless an earlier call with the same key still runs. A dialog tells when the file is gone.</summary>
+    /// <param name="key">Tab that opens again, or path, with the context around a relative one.</param>
     /// <param name="job">Job that searches for the file, and shows the dialog.</param>
     /// <param name="open">Method that opens the file through the job.</param>
     public async Task OpenOnceAsync(object key, Job job, Func<Task> open)
@@ -239,7 +272,7 @@ internal sealed class Application
             return;
         }
 
-        foreach (var tab in Pane.AllTabs)
+        foreach (var tab in Pane.AllTabsAndPreviews)
         {
             tab.UpdateFile();
         }
@@ -248,18 +281,18 @@ internal sealed class Application
     /// <summary>Selects a tab, and replaces it by a new tab with the same file. The old tab closes without asking.</summary>
     /// <param name="tab">Tab to replace.</param>
     /// <param name="job">Job that searches for the file. The new tab loads without the job.</param>
-    /// <returns>New tab, or null when the old one is closed or has no file.</returns>
+    /// <returns>New tab, or null when the old one is closed, has no file or is an editor.</returns>
     /// <exception cref="FileNotFoundException">The loaded file is gone. The old tab stays with the content.</exception>
     public async Task<Tab?> ReopenAsync(Tab tab, Job job)
     {
         Pane.FindList(tab)?.Select(tab);
 
-        if (tab.Context == null)
+        if (tab.File is not { } file)
         {
             return null;
         }
 
-        var isMissing = tab.Context.Entry == null && tab.View != null && !await job.RunLong(() => File.Exists(tab.Context.FileName));
+        var isMissing = file.Entry == null && tab.View != null && !await job.RunLong(() => File.Exists(file.FileName));
 
         if (Pane.FindList(tab) is not { } tabs)
         {
@@ -268,33 +301,85 @@ internal sealed class Application
 
         if (isMissing)
         {
-            throw LinkedFile.CreateMissingError(tab.Context.FileName);
+            throw LinkedFile.CreateMissingError(file.FileName);
         }
 
         // Another tab can be selected by now
         tabs.Select(tab);
 
-        var reopened = Open(tab.Context.CreateCopy(), tab.OpenedFrom, isRecentFile: false);
+        var reopened = Open(file.CreateCopy(), tab.OpenedFrom, isRecentFile: false);
         tabs.Close(tab);
         return reopened;
     }
 
     /// <summary>Opens a file in a new tab to the right of the selected one. The file loads at once, also when another tab gets selected.</summary>
     /// <param name="context">Context of the file, or of a path or link that <see cref="LinkedFile.FindAsync"/> takes. The tab closes the context.</param>
-    /// <param name="openedFrom">Tab that gets selected again when the new one closes, or null.</param>
+    /// <param name="openedFrom">Tab that gets selected again when the new one closes, or null. For a quick preview, the tab of the package.</param>
     /// <param name="isRecentFile">Whether a file on disk is logged, and moves to the end of the recent files. False for a tab that opens again.</param>
     /// <param name="isFound">Whether the context is a result of <see cref="LinkedFile.FindAsync"/>, which the load then doesn't call again.</param>
-    public Tab Open(VrfGuiContext context, Tab? openedFrom, bool isRecentFile = true, bool isFound = false)
+    /// <param name="isWithoutViewer">Value of <see cref="Tab.IsWithoutViewer"/>. The tab has the viewer again after <see cref="ReopenAsync"/>.</param>
+    /// <param name="viewerStart">Value of <see cref="Tab.ViewerStart"/>.</param>
+    public Tab Open(VrfGuiContext context, Tab? openedFrom, bool isRecentFile = true, bool isFound = false, bool isWithoutViewer = false, ViewerStart? viewerStart = null)
     {
         var tab = new Tab(this, TabLabel.ForFile(context), (tab, job) => LoadFileAsync(tab, job, isRecentFile, isFound))
         {
             Context = context,
-            OpenedFrom = openedFrom,
+            OpenedFrom = openedFrom?.PreviewedIn ?? openedFrom,
+            IsWithoutViewer = isWithoutViewer,
+            ViewerStart = viewerStart,
         };
 
         ActiveTabs.Add(tab);
-        tab.Load();
         return tab;
+    }
+
+    /// <summary>Creates a tab that shows inside of the tab of a package, and doesn't load yet.</summary>
+    /// <param name="context">Context of a file in the package. The tab closes the context.</param>
+    /// <param name="previewedIn">Value of <see cref="Tab.PreviewedIn"/>.</param>
+    public Tab CreatePreview(VrfGuiContext context, Tab previewedIn)
+        => new(this, TabLabel.ForFile(context), (tab, job) => LoadFileAsync(tab, job, isRecentFile: false, isFound: true))
+        {
+            Context = context,
+            PreviewedIn = previewedIn,
+        };
+
+    /// <summary>Opens a file that the content of another file names, in a new tab. Nothing happens for a missing one, apart from the log.</summary>
+    /// <param name="path">Path of the file, tried with <c>_c</c> at the end first, and then as it is.</param>
+    /// <param name="context">Context to search the file in, such as the one of the file with the name.</param>
+    /// <param name="openedFrom">Tab that gets selected again when the new one closes.</param>
+    /// <param name="job">Job of that tab, which searches for the file. The new tab loads without the job.</param>
+    /// <param name="viewerStart">Value of <see cref="Tab.ViewerStart"/>.</param>
+    /// <returns>Whether the file was found.</returns>
+    public async Task<bool> OpenNamedFileAsync(string path, VrfGuiContext context, Tab openedFrom, Job job, ViewerStart? viewerStart = null)
+    {
+        var found = await job.RunLong(() => context.FindFileWithContext(path));
+
+        if (found == null)
+        {
+            return false;
+        }
+
+        Open(VrfGuiContext.Create(found), openedFrom, isRecentFile: false, isFound: true, viewerStart: viewerStart);
+        return true;
+    }
+
+    /// <summary>Opens a file as <see cref="OpenNamedFileAsync"/> does. A dialog tells when the file is missing or on the network.</summary>
+    /// <param name="path">Path of the file, which the dialog shows as it is.</param>
+    /// <param name="context">Context to search the file in.</param>
+    /// <param name="openedFrom">Tab that gets selected again when the new one closes.</param>
+    /// <param name="job">Job of that tab.</param>
+    public Task OpenReferenceAsync(string path, VrfGuiContext context, Tab openedFrom, Job job)
+    {
+        Log.Debug(nameof(Application), $"Opening {path} from external refs");
+
+        // Another package can have a file with the same path
+        return OpenOnceAsync((path, context), job, async () =>
+        {
+            if (!await OpenNamedFileAsync(path, context, openedFrom, job))
+            {
+                throw LinkedFile.CreateMissingError(path);
+            }
+        });
     }
 
     /// <summary>Opens a page of the app that shows only once, such as the settings. Selects the tab with the same title instead if there is one.</summary>
@@ -351,6 +436,7 @@ internal sealed class Application
     public void OnFirstFrame()
     {
         Platform.ShowWindow(Windows[0].PlatformWindow);
+        TextureDecoder?.Start();
         FirstFrameDone.SetResult();
     }
 }

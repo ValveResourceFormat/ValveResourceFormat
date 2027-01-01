@@ -15,7 +15,7 @@ namespace ValveResourceFormat.App.Shell;
 internal sealed class ControlFinder(Application app, UiThread uiThread)
 {
     /// <summary>Name for <c>group</c> that finds the controls outside of all groups.</summary>
-    private const string NoGroup = "none";
+    public const string NoGroup = "none";
 
     /// <summary>Content of the main window. UI thread only.</summary>
     private UiWindow Window => app.Windows[0].Content;
@@ -67,31 +67,28 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
         }
     }
 
-    /// <summary>Lists the controls in reading order after the next frame.</summary>
+    /// <summary>Describes the controls that fit in reading order after the next frame.</summary>
+    /// <param name="describe">Callback that describes a control and its rows. A control of an earlier frame can be gone, and has no rows then.</param>
     /// <param name="name">Whole name, or null for any.</param>
     /// <param name="group">Title of the group, <see cref="NoGroup"/>, or null for any.</param>
     /// <param name="role">Kind of the control, or null for any.</param>
     /// <param name="cancellationToken">Token that ends the wait.</param>
-    public Task<List<ControlEntry>> Find(string? name = null, string? group = null, Role? role = null, CancellationToken cancellationToken = default)
-        => WaitFor(() => GetMatches(name, group, role), cancellationToken);
+    public Task<List<T>> Find<T>(Converter<ControlEntry, T> describe, string? name, string? group, Role? role, CancellationToken cancellationToken = default)
+        => WaitFor(() => FindAll(Window.Describe(), name, group, role).ConvertAll(describe), cancellationToken);
 
-    /// <summary>Waits until at least one control fits, and lists the controls that fit.</summary>
+    /// <summary>Waits until at least one control fits, and describes the controls that fit.</summary>
     /// <inheritdoc cref="Find"/>
-    public Task<List<ControlEntry>> WaitForAny(string? name = null, string? group = null, Role? role = null, CancellationToken cancellationToken = default)
+    public Task<List<T>> WaitForAny<T>(Converter<ControlEntry, T> describe, string? name, string? group, Role? role, CancellationToken cancellationToken = default)
     {
         return WaitFor(() =>
         {
-            var matches = GetMatches(name, group, role);
-            return matches.Count > 0 ? matches : null;
+            var matches = FindAll(Window.Describe(), name, group, role);
+            return matches.Count > 0 ? matches.ConvertAll(describe) : null;
         }, cancellationToken);
     }
 
-    /// <summary>Describes rows of a list after the next frame, also those out of view.</summary>
-    /// <inheritdoc cref="ControlEntry.GetRows"/>
-    public Task<List<RowEntry>> GetRows(ControlEntry control, int offset, int limit, CancellationToken cancellationToken = default)
-        => WaitFor(() => control.GetRows(offset, limit), cancellationToken);
-
-    /// <summary>Performs an action on a control, and waits for the frame with the result.</summary>
+    /// <summary>Performs an action on a control, and describes the control in the frame with the result.</summary>
+    /// <param name="describe">Callback that describes the new state of the control and its rows.</param>
     /// <param name="name">Whole name of the control.</param>
     /// <param name="action">Action to perform.</param>
     /// <param name="value">New value for <see cref="ControlAction.Set"/>, or null.</param>
@@ -100,20 +97,19 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
     /// <param name="index">Index in the list from <see cref="Find"/>, or null when only one control fits.</param>
     /// <param name="item">Index of the row in a list that the action is for, or null for the control.</param>
     /// <param name="cancellationToken">Token that ends the wait.</param>
-    /// <returns>New state of the control, or null when the action removed the control. The task fails with the error of a tab or its viewer that failed meanwhile.</returns>
+    /// <returns>Result of <paramref name="describe"/>, or null when the action removed the control. The task fails with the error of a tab or its viewer that failed meanwhile.</returns>
     /// <exception cref="ArgumentException">No single control fits, a user could not reach the control, or the control does not support the action.</exception>
-    public async Task<ControlEntry?> Use(string name, ControlAction action, string? value = null, string? group = null, Role? role = null, int? index = null, int? item = null, CancellationToken cancellationToken = default)
+    public async Task<T?> Use<T>(Converter<ControlEntry, T> describe, string name, ControlAction action, string? value = null, string? group = null, Role? role = null, int? index = null, int? item = null, CancellationToken cancellationToken = default) where T : class
     {
         Tab? tab = null;
         Exception? earlierError = null;
-        Dialog? dialog = null;
-        List<Job> started = [];
+        StartedWork? work = null;
+        T? description = null;
 
         var used = await WaitFor(() =>
         {
-            dialog = Window.TopDialog;
-            var running = GetRunningJobs();
             tab = app.ActiveTab;
+            work = new StartedWork(app, tab);
             earlierError = GetError(tab);
 
             var control = FindReachable(name, action, group, role, index);
@@ -133,7 +129,7 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
                     throw new ArgumentException($"'{name}' has no item '{value}'.");
                 }
 
-                if (action == ControlAction.Set && GetExpectedValue(control) is { } expected)
+                if (action == ControlAction.Set && GetExpectedValue(control, item) is { } expected)
                 {
                     throw new ArgumentException($"'value' must be {expected} for '{name}'.");
                 }
@@ -141,15 +137,23 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
                 throw new ArgumentException($"'{name}' has no action '{JsonNamingPolicy.SnakeCaseLower.ConvertName(action.ToString())}'.");
             }
 
-            started = GetRunningJobs().FindAll(job => !running.Contains(job));
+            work.Collect();
             return control;
         }, cancellationToken);
 
-        // A job that asks waits for the next action
-        var controls = await WaitFor(() =>
+        await WaitFor(() =>
         {
-            var hasEnded = started.TrueForAll(static job => job.Ended.IsCompleted) || Window.TopDialog != dialog || Window.HasNativeDialog;
-            return hasEnded ? Window.Describe() : null;
+            if (!work!.HasEnded)
+            {
+                return null;
+            }
+
+            if (Window.Describe().Find(used.IsSameControl) is { } control)
+            {
+                description = describe(control);
+            }
+
+            return work;
         }, cancellationToken);
 
         var error = GetError(tab);
@@ -159,7 +163,7 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
             ExceptionDispatchInfo.Throw(error);
         }
 
-        return controls.Find(control => control.IsSameControl(used));
+        return description;
 
         static Exception? GetError(Tab? tab) => tab?.Error ?? tab?.ViewerError;
     }
@@ -207,27 +211,8 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
     public Task<LayoutFindings> CheckLayout(CancellationToken cancellationToken = default) => WaitFor(Window.CheckLayout, cancellationToken);
 #endif
 
-    /// <summary>Lists the running jobs of the app, all tabs and the open dialog.</summary>
-    private List<Job> GetRunningJobs()
-    {
-        List<Job> jobs = [.. app.Jobs.GetRunningJobs()];
-
-        foreach (var tab in app.Pane.AllTabs)
-        {
-            jobs.AddRange(tab.Jobs.GetRunningJobs());
-            jobs.AddRange(tab.Loads.GetRunningJobs());
-        }
-
-        if (Window.TopDialog?.Jobs is { } jobsOfDialog)
-        {
-            jobs.AddRange(jobsOfDialog.GetRunningJobs());
-        }
-
-        return jobs;
-    }
-
-    private List<ControlEntry> GetMatches(string? name, string? group, Role? role)
-        => Window.Describe().FindAll(control => Fits(control, name, group, role));
+    private static List<ControlEntry> FindAll(List<ControlEntry> controls, string? name, string? group, Role? role)
+        => controls.FindAll(control => Fits(control, name, group, role));
 
     private static bool Fits(ControlEntry control, string? name, string? group, Role? role)
     {
@@ -236,32 +221,51 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
         return fitsName && fitsGroup && (role == null || control.Role == role);
     }
 
-    private ControlEntry FindSingle(string name, string? group, Role? role, int? index)
+    /// <summary>Lists the controls that fit, which are at least one.</summary>
+    /// <param name="controls">Controls to choose from.</param>
+    /// <param name="name">Whole name of the control.</param>
+    /// <param name="group">Title of the group, <see cref="NoGroup"/>, or null for any.</param>
+    /// <param name="role">Kind of the control, or null for any.</param>
+    /// <exception cref="ArgumentException">No control fits.</exception>
+    public static List<ControlEntry> GetMatches(List<ControlEntry> controls, string name, string? group, Role? role = null)
     {
-        var matches = GetMatches(name, group, role);
+        var matches = FindAll(controls, name, group, role);
 
         if (matches.Count == 0)
         {
             var ofRole = role == null ? null : " of that kind";
             var inGroup = group == null ? null : $" in group '{group}'";
-            var changeable = Window.Describe().Where(static control => control.Role != Role.Label).Select(static control => control.Name).Distinct();
+            var changeable = controls.Where(static control => control.Role != Role.Label).Select(static control => control.Name).Distinct();
             throw new ArgumentException($"No control{ofRole} named '{name}'{inGroup}. This tab has: {string.Join(", ", changeable)}.");
         }
 
-        return Select(matches, name, index);
+        return matches;
     }
+
+    /// <summary>Throws for a control that is hidden or disabled.</summary>
+    /// <param name="control">Control to check.</param>
+    /// <param name="name">Name from the caller.</param>
+    /// <exception cref="ArgumentException">A user could not change the control.</exception>
+    public static void ThrowIfUnusable(ControlEntry control, string name)
+    {
+        if (control.IsHidden || !control.IsEnabled)
+        {
+            var state = control.IsHidden ? "hidden" : "disabled";
+            throw new ArgumentException($"'{name}' is {state}, so a user cannot change it.");
+        }
+    }
+
+    private ControlEntry FindSingle(string name, string? group, Role? role, int? index)
+        => Select(GetMatches(Window.Describe(), name, group, role), name, index);
 
     /// <summary>Finds the control that fits, and checks that a user could do the action. Scrolling also reaches a disabled control.</summary>
     private ControlEntry FindReachable(string name, ControlAction action, string? group, Role? role, int? index)
     {
         var control = FindSingle(name, group, role, index);
 
-        var isDisabled = !control.IsEnabled && action != ControlAction.ScrollIntoView;
-
-        if (control.IsHidden || isDisabled)
+        if (control.IsHidden || action != ControlAction.ScrollIntoView)
         {
-            var state = control.IsHidden ? "hidden" : "disabled";
-            throw new ArgumentException($"'{name}' is {state}, so a user cannot change it.");
+            ThrowIfUnusable(control, name);
         }
 
         if (control.IsCovered)
@@ -311,11 +315,15 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
     }
 
     /// <summary>Describes the value that <see cref="ControlAction.Set"/> takes, or returns null for a control without a value.</summary>
-    private static string? GetExpectedValue(ControlEntry control) => control.Role switch
+    /// <param name="control">Control that did not take the value.</param>
+    /// <param name="item">Index of the row that the value was for, or null for the control.</param>
+    private static string? GetExpectedValue(ControlEntry control, int? item) => control.Role switch
     {
+        Role.Tree or Role.ListBox when item is { } row && control.GetRows(row, 1) is [{ IsChecked: not null }] => "true or false",
         Role.TextField when control.Value != null => "a string",
         Role.NumberField when control.Number is { IsWhole: true } => "an integer",
         Role.NumberField => "a number",
+        Role.Vector => "a number for each field, with spaces between them",
         Role.Slider or Role.Separator when control.Number != null => "a number from 0 to 1",
         Role.Checkbox => "true or false",
         Role.Dropdown => "the text of an item",
@@ -347,7 +355,7 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
     {
         if (item == null)
         {
-            if (control.HasRows && action is ControlAction.Select or ControlAction.Open or ControlAction.Expand or ControlAction.Collapse or ControlAction.Menu)
+            if (control.HasRows && action is ControlAction.Select or ControlAction.Toggle or ControlAction.Open or ControlAction.Expand or ControlAction.Collapse or ControlAction.Menu)
             {
                 throw new ArgumentException($"Pass the index of a row of '{name}' as 'item'.");
             }

@@ -59,20 +59,41 @@ internal sealed class WelcomeView(Tab tab, Explorer explorer) : View(tab)
             {
                 BuildHeader(ui);
 
-                using (ui.Card("Explorer"))
+                using (ui.Section("Explorer"))
                 {
                     ui.Label("Your installed Steam games, recent files and bookmarks are in the Explorer on the right. Right-click a file to bookmark it.", wraps: true);
                 }
 
-                using (ui.Card("Updates"))
+                using (ui.Section("Updates"))
                 {
                     ui.Label("Updates are checked daily. Change this on the About page.", wraps: true);
                 }
 
-                using (ui.Card("Having issues?"))
+                if (Tab.App.Installation is { } installation)
+                {
+                    BuildInstall(ui, installation);
+                }
+
+                using (ui.Section("Having issues?"))
                 {
                     ui.Label("Ask the community or report a bug.", wraps: true);
                     BuildLinks(ui);
+                }
+            }
+        }
+    }
+
+    private static void BuildInstall(Ui ui, AppInstallation installation)
+    {
+        using (ui.Section("Install"))
+        {
+            ui.Label("Adds a Start menu shortcut and opens .vpk files and vpk: links in Source 2 Viewer.", wraps: true);
+
+            using (ui.Disable(installation.IsInstalling))
+            {
+                if (ui.Button(installation.ButtonText, wraps: true, isAccented: true))
+                {
+                    installation.Start();
                 }
             }
         }
@@ -96,12 +117,12 @@ internal sealed class WelcomeView(Tab tab, Explorer explorer) : View(tab)
     {
         using (ui.Row(wraps: true, hasSpacing: true))
         {
-            if (ui.Button("Join Discord", wraps: true))
+            if (ui.Link("Join Discord"))
             {
                 Links.OpenUrl(Tab.App, Links.DiscordUrl);
             }
 
-            if (ui.Button("Report on GitHub", wraps: true))
+            if (ui.Link("Report on GitHub"))
             {
                 Links.OpenUrl(Tab.App, Links.IssuesUrl);
             }

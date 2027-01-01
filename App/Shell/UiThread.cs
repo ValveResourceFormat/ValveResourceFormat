@@ -18,7 +18,7 @@ internal sealed class UiThread
     /// <summary>Part of a refresh after which a frame begins. The compositor takes a picture at the start of each refresh, and a present close to that can miss it.</summary>
     private const double FrameStart = 0.25;
 
-    /// <summary>Longest wait for the tabs and viewers when the app closes, because a slow load may not stop.</summary>
+    /// <summary>Longest wait for the tabs and viewers of a closing app after the last save. A slow load may not stop.</summary>
     private static readonly TimeSpan ClosingTimeout = TimeSpan.FromSeconds(2);
 
     private readonly Application App;
@@ -92,8 +92,16 @@ internal sealed class UiThread
     /// <returns>False when something did not close in time.</returns>
     private bool CloseViews()
     {
-        var started = Now;
         var closing = App.Closing.CloseViewsAsync();
+
+        // The end of the session closes the app without waiting for saves, which must not stop halfway
+        while (App.SavingJobs.GetRunningJobs().Length > 0)
+        {
+            App.UiQueue.Sleep();
+            App.RunPosted();
+        }
+
+        var started = Now;
 
         while (!closing.IsCompleted)
         {
@@ -124,6 +132,11 @@ internal sealed class UiThread
     public SKBitmap ReadWindowPixels()
     {
         var window = App.Windows[0];
+
+        foreach (var pictures in window.Pictures)
+        {
+            pictures.TakeNewest();
+        }
 
         // Use the time of the current frame, which builds the window again afterwards
         window.Build(LastFrame);

@@ -40,6 +40,25 @@ namespace Tests.Viewer
                 return new Measurement(50, 20);
             }
 
+            public override void BeforeBuild() => FailIn("next build");
+
+            public override int ScrollContent(int contentHeight)
+            {
+                FailIn("scrolling");
+                return 0;
+            }
+
+            public override Rectangle PlaceToShow
+            {
+                get
+                {
+                    FailIn("scrolling into view");
+                    return Place;
+                }
+            }
+
+            public override void Animate(Ui ui) => FailIn("animation");
+
             public override void Draw(Painter painter) => FailIn("painting");
 
             public override bool OnInput(Ui ui, in InputEvent input)
@@ -110,14 +129,18 @@ namespace Tests.Viewer
         private void OpenFiles(int count, params string[] args)
         {
             TestApp.Post(() => App.OpenFiles(args));
-            TestApp.RunUntil(() => Tabs.Tabs.Count == count && Tabs.Tabs.All(static tab => tab.View != null || tab.Error != null));
+            TestApp.RunUntil(() => TestApp.OpenedTabs.Length == count && TestApp.OpenedTabs.All(static tab => tab.View != null || tab.Error != null));
             TestApp.RunFrame();
         }
 
         [Test]
         [Arguments("build")]
         [Arguments("inner page")]
+        [Arguments("next build")]
         [Arguments("layout")]
+        [Arguments("scrolling")]
+        [Arguments("scrolling into view")]
+        [Arguments("animation")]
         [Arguments("painting")]
         [Arguments("input")]
         public async Task ErrorOfAViewStaysInItsTab(string place)
@@ -140,7 +163,9 @@ namespace Tests.Viewer
                     throw new TimeZoneNotFoundException("Failed in build");
                 }
 
-                ui.Add<FailingControl>(Role.Button, "Failing", "", 1).FailsIn = place;
+                var control = ui.Add<FailingControl>(Role.Button, "Failing", "", 1, new LayoutStyle { ScrollsY = true });
+                control.FailsIn = place;
+                ui.ScrollIntoView(control, isSmooth: false);
             });
 
             if (place == "input")
@@ -172,7 +197,7 @@ namespace Tests.Viewer
             TestApp.Post(() => App.OpenFiles([path]));
             TestApp.RunUntil(() => context != null);
 
-            var tab = Tabs.Selected!;
+            var tab = Tabs.Selected;
             TestApp.Post(() =>
             {
                 loading = tab.Load();
@@ -187,7 +212,7 @@ namespace Tests.Viewer
             }
 
             // The tab is gone at once, and the file stays open until the read has ended
-            await Assert.That(Tabs.Tabs.Count).IsEqualTo(0);
+            await Assert.That(TestApp.OpenedTabs.Length).IsEqualTo(0);
             await Assert.That(loading!.IsCompleted).IsFalse();
             await Assert.That(context!.DisposalCompleted.IsCompleted).IsFalse();
 
@@ -198,6 +223,65 @@ namespace Tests.Viewer
             await Assert.That(file.IsDisposed).IsTrue();
             await Assert.That(tab.Error).IsNull();
             await Assert.That(FindLines(path).Exists(static line => line.Category == Log.Category.ERROR)).IsFalse();
+        }
+
+        [Test]
+        public async Task PageLoadsBehindAnotherTab()
+        {
+            var page = TestApp.CreateTab("Page", static (tab, _) => Task.FromResult<View>(new TestView(tab)));
+
+            TestApp.Post(() =>
+            {
+                Tabs.Add(page);
+                App.OpenFiles([CreateFile("a.txt")]);
+            });
+            TestApp.RunUntil(() => Tabs.Selected is { IsPinned: false, IsLoading: false });
+
+            await Assert.That(TestApp.Titles).IsEqualTo("Page [a.txt]");
+            await Assert.That(page.IsLoading).IsFalse();
+        }
+
+        [Test]
+        public async Task UnfinishedViewTakesNoInput()
+        {
+            var clicks = 0;
+            TestView? view = null;
+
+            var tab = TestApp.CreateTab("a", (tab, _) => Task.FromResult<View>(view = new TestView(tab, ui =>
+            {
+                using (ui.Toolbar())
+                using (ui.ToolbarPanel(ToolbarSide.Left))
+                {
+                    ui.NextIsMain();
+
+                    if (ui.Button("Walk"))
+                    {
+                        clicks++;
+                    }
+                }
+            })
+            {
+                IsCovered = true,
+            }));
+            TestApp.Post(() => Tabs.Add(tab));
+            TestApp.Load(tab);
+
+            TestApp.Click("Walk");
+            var clicksMeanwhile = clicks;
+
+            // From the end of the window, the button would come after the one in the bottom panel
+            TestApp.Type(SDL_Keycode.SDLK_TAB, SDL_Keymod.SDL_KMOD_LSHIFT);
+            TestApp.Type(SDL_Keycode.SDLK_TAB, SDL_Keymod.SDL_KMOD_LSHIFT);
+            var focused = TestApp.FocusedName;
+            var isCovered = TestApp.FindEntry("Walk", Role.Button).IsCovered;
+
+            TestApp.Run(() => view!.IsCovered = false);
+            TestApp.Click("Walk");
+
+            await Assert.That(clicksMeanwhile).IsEqualTo(0);
+            await Assert.That(focused).IsNotNull().And.IsNotEqualTo("Walk");
+            await Assert.That(isCovered).IsTrue();
+            await Assert.That(clicks).IsEqualTo(1);
         }
 
         [Test]
@@ -278,7 +362,7 @@ namespace Tests.Viewer
 
             await Assert.That(text).IsEqualTo("typed");
             await Assert.That(wasDisposed).IsFalse();
-            await Assert.That(Tabs.Tabs.Count).IsEqualTo(0);
+            await Assert.That(TestApp.OpenedTabs.Length).IsEqualTo(0);
         }
 
         /// <summary>The tab contains a page that outlives it, and closes while the user does something else.</summary>
@@ -351,22 +435,22 @@ namespace Tests.Viewer
             OpenFiles(4, file, $"vpk:{package}:maps/ui/nametag.vmap", RefusedLink, gone);
             File.Delete(gone);
             var titles = TestApp.Titles;
-            Tab[] before = [.. Tabs.Tabs];
+            var before = TestApp.OpenedTabs;
 
             for (var i = 0; i < before.Length; i++)
             {
-                TestApp.Run(() => Tabs.SelectAt(i));
+                TestApp.Run(() => Tabs.Select(before[i]));
                 TestApp.Type(SDL_Keycode.SDLK_F5);
-                TestApp.RunUntil(() => (App.Jobs.IsIdle || TestApp.Content.TopDialog != null) && !Tabs.Selected!.IsLoading);
+                TestApp.RunUntil(() => (App.Jobs.IsIdle || TestApp.Content.TopDialog != null) && !Tabs.Selected.IsLoading);
             }
 
             // The tab of the file that is gone keeps the old content, and a dialog tells about the file
             await Assert.That(TestApp.Content.TopDialog?.Message).Contains(gone);
             await Assert.That(TestApp.Titles).IsEqualTo(titles);
-            await Assert.That(Tabs.Tabs.Except(before).Count()).IsEqualTo(3);
-            await Assert.That(Tabs.Tabs[3]).IsSameReferenceAs(before[3]);
-            await Assert.That(Tabs.Tabs[1].Context!.Entry).IsNotNull().And.IsSameReferenceAs(before[1].Context!.Entry);
-            await Assert.That(Tabs.Tabs[2].Error!.Message).StartsWith("Network and device paths");
+            await Assert.That(TestApp.OpenedTabs.Except(before).Count()).IsEqualTo(3);
+            await Assert.That(TestApp.OpenedTabs[3]).IsSameReferenceAs(before[3]);
+            await Assert.That(TestApp.OpenedTabs[1].Context!.Entry).IsNotNull().And.IsSameReferenceAs(before[1].Context!.Entry);
+            await Assert.That(TestApp.OpenedTabs[2].Error!.Message).StartsWith("Network and device paths");
         }
 
         [Test]
@@ -374,16 +458,16 @@ namespace Tests.Viewer
         {
             var child = CreateFile("child.txt");
             OpenFiles(1, CreateFile("parent.txt"));
-            var parent = App.ActiveTab!;
+            var parent = App.ActiveTab;
 
             TestApp.Post(() => App.Open(new VrfGuiContext(child, parent.Context), openedFrom: parent));
             TestApp.RunUntil(() => App.ActiveTab is { View: not null } tab && tab != parent);
-            var before = App.ActiveTab!;
+            var before = App.ActiveTab;
 
             TestApp.Type(SDL_Keycode.SDLK_F5);
             TestApp.RunUntil(() => App.ActiveTab is { View: not null } tab && tab != before);
 
-            await Assert.That(App.ActiveTab!.Context!.FileName).IsEqualTo(child);
+            await Assert.That(App.ActiveTab.Context!.FileName).IsEqualTo(child);
             await Assert.That(App.ActiveTab.Context.ParentGuiContext).IsSameReferenceAs(parent.Context);
         }
 
@@ -410,10 +494,10 @@ namespace Tests.Viewer
             TestApp.RunUntil(() => App.SavingJobs.GetRunningJobs().Length == 0);
 
             await Assert.That(TestApp.Titles).IsEqualTo("first.txt missing.txt second.vmdl_c [third]");
-            await Assert.That(Tabs.Tabs[0].Error!.Message).IsEqualTo("broken");
-            await Assert.That(Tabs.Tabs[1].Error!.Message).Contains(missing);
-            await Assert.That(Tabs.Tabs[2].Context!.FileName).IsEqualTo(second);
-            await Assert.That(Tabs.Tabs[2].Icon).IsSameReferenceAs(AppIcons.ForExtension("mdl"));
+            await Assert.That(TestApp.OpenedTabs[0].Error!.Message).IsEqualTo("broken");
+            await Assert.That(TestApp.OpenedTabs[1].Error!.Message).Contains(missing);
+            await Assert.That(TestApp.OpenedTabs[2].Context!.FileName).IsEqualTo(second);
+            await Assert.That(TestApp.OpenedTabs[2].Icon).IsSameReferenceAs(AppIcons.ForExtension("mdl"));
             await Assert.That(Platform.WindowTitle).EndsWith(third);
             await Assert.That(FindLines(second)).IsNotEmpty();
 

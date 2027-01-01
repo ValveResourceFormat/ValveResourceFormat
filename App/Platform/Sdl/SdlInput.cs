@@ -8,6 +8,9 @@ namespace ValveResourceFormat.App.Platform;
 /// <summary>Converts SDL events to the input of a window. Main thread only, because SDL frees the text of an event with the next event.</summary>
 internal static class SdlInput
 {
+    private const SDL_MouseButtonFlags DraggingButtons =
+        SDL_MouseButtonFlags.SDL_BUTTON_LMASK | SDL_MouseButtonFlags.SDL_BUTTON_MMASK | SDL_MouseButtonFlags.SDL_BUTTON_RMASK;
+
     /// <summary>Queues the input of an event in the window. A key that pastes gets the text of the clipboard.</summary>
     /// <param name="e">Event for the window.</param>
     /// <param name="held">Modifier keys that are held, for the mouse.</param>
@@ -21,9 +24,15 @@ internal static class SdlInput
             return;
         }
 
-        if (Convert(e, held, window.HasAltGr) is not { } input)
+        if (Convert(e, held, window) is not { } input)
         {
             return;
+        }
+
+        // SDL reports a position that nobody sees while the pointer is hidden
+        if (window.HeldPointer is { } place && input.Kind is InputKind.PointerMoved or InputKind.ButtonPressed or InputKind.ButtonReleased)
+        {
+            input = input with { Position = place };
         }
 
         // SDL reports a position on the title bar when the window is activated, also on the edge over a button
@@ -64,34 +73,38 @@ internal static class SdlInput
         return window.IsFrame?.Invoke(input.Position) ?? window.FindInTitleBar(input.Position) is not (TitleBarPart.None or TitleBarPart.Control);
     }
 
-    /// <summary>Whether an event is a move with a held button.</summary>
-    private static bool IsDrag(in SDL_Event e) => e.Type == SDL_EventType.SDL_EVENT_MOUSE_MOTION && e.motion.state != 0;
+    /// <summary>Whether an event is a move with a held button. The buttons at the side of a mouse drag nothing.</summary>
+    private static bool IsDrag(in SDL_Event e) => e.Type == SDL_EventType.SDL_EVENT_MOUSE_MOTION && (e.motion.state & DraggingButtons) != 0;
 
     private static bool IsPaste(in InputEvent input) => input is
     { Kind: InputKind.KeyPressed, Key: Key.V, Modifiers: KeyModifiers.Ctrl }
     or { Kind: InputKind.KeyPressed, Key: Key.Insert, Modifiers: KeyModifiers.Shift };
 
     /// <summary>Converts an event, or returns null for an event that no window handles.</summary>
-    private static InputEvent? Convert(in SDL_Event e, SDL_Keymod held, bool hasAltGr)
+    private static InputEvent? Convert(in SDL_Event e, SDL_Keymod held, PlatformWindow window)
     {
+        var hasAltGr = window.HasAltGr;
+        var density = window.PixelDensity;
+
         switch (e.Type)
         {
             case SDL_EventType.SDL_EVENT_MOUSE_MOTION:
                 return new InputEvent
                 {
                     Kind = InputKind.PointerMoved,
-                    Position = ToPoint(e.motion.x, e.motion.y),
+                    Position = ToPoint(e.motion.x, e.motion.y, density),
                     Distance = new Vector2(e.motion.xrel, e.motion.yrel),
+                    IsTouch = e.motion.which is SDL3.SDL_TOUCH_MOUSEID or SDL3.SDL_PEN_MOUSEID,
                 };
 
             case SDL_EventType.SDL_EVENT_WINDOW_MOUSE_LEAVE:
                 return new InputEvent { Kind = InputKind.PointerLeft };
 
             case SDL_EventType.SDL_EVENT_MOUSE_BUTTON_DOWN:
-                return ConvertButton(e.button, InputKind.ButtonPressed, ToModifiers(held, hasAltGr));
+                return ConvertButton(e.button, InputKind.ButtonPressed, ToModifiers(held, hasAltGr), density);
 
             case SDL_EventType.SDL_EVENT_MOUSE_BUTTON_UP:
-                return ConvertButton(e.button, InputKind.ButtonReleased, ToModifiers(held, hasAltGr));
+                return ConvertButton(e.button, InputKind.ButtonReleased, ToModifiers(held, hasAltGr), density);
 
             case SDL_EventType.SDL_EVENT_MOUSE_WHEEL:
                 return new InputEvent
@@ -126,13 +139,15 @@ internal static class SdlInput
         }
     }
 
-    private static InputEvent? ConvertButton(SDL_MouseButtonEvent e, InputKind kind, KeyModifiers modifiers)
+    private static InputEvent? ConvertButton(SDL_MouseButtonEvent e, InputKind kind, KeyModifiers modifiers, float density)
     {
         MouseButton? button = e.Button switch
         {
             SDLButton.SDL_BUTTON_LEFT => MouseButton.Left,
             SDLButton.SDL_BUTTON_MIDDLE => MouseButton.Middle,
             SDLButton.SDL_BUTTON_RIGHT => MouseButton.Right,
+            SDLButton.SDL_BUTTON_X1 => MouseButton.Back,
+            SDLButton.SDL_BUTTON_X2 => MouseButton.Forward,
             _ => null,
         };
 
@@ -141,7 +156,7 @@ internal static class SdlInput
             return null;
         }
 
-        return new InputEvent { Kind = kind, Position = ToPoint(e.x, e.y), Button = button.Value, Modifiers = modifiers };
+        return new InputEvent { Kind = kind, Position = ToPoint(e.x, e.y, density), Button = button.Value, Modifiers = modifiers };
     }
 
     private static InputEvent ConvertKey(SDL_KeyboardEvent e, InputKind kind, KeyModifiers modifiers) => new()
@@ -171,6 +186,8 @@ internal static class SdlInput
         SDL_Keycode.SDLK_PAGEUP => Key.PageUp,
         SDL_Keycode.SDLK_PAGEDOWN => Key.PageDown,
         SDL_Keycode.SDLK_APPLICATION => Key.Menu,
+        SDL_Keycode.SDLK_AC_BACK => Key.Back,
+        SDL_Keycode.SDLK_AC_FORWARD => Key.Forward,
         SDL_Keycode.SDLK_LSHIFT or SDL_Keycode.SDLK_RSHIFT => Key.Shift,
         SDL_Keycode.SDLK_LCTRL or SDL_Keycode.SDLK_RCTRL => Key.Ctrl,
         SDL_Keycode.SDLK_LALT or SDL_Keycode.SDLK_RALT => Key.Alt,
@@ -237,6 +254,6 @@ internal static class SdlInput
         return length;
     }
 
-    /// <summary>Gets the pixel that contains a position, which is negative beside the window during a drag.</summary>
-    private static Point ToPoint(float x, float y) => new((int)MathF.Floor(x), (int)MathF.Floor(y));
+    /// <summary>Gets the pixel that contains a position in units of SDL, which is negative beside the window during a drag.</summary>
+    private static Point ToPoint(float x, float y, float density) => new((int)MathF.Floor(x * density), (int)MathF.Floor(y * density));
 }

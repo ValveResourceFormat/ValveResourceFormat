@@ -16,14 +16,11 @@ namespace ValveResourceFormat.App.Mcp;
 /// <summary>Tools for the application and its log.</summary>
 internal sealed class AppTools(Application app, TabFinder tabFinder)
 {
-    /// <summary>Number of the newest log lines that <see cref="GetLog"/> can return.</summary>
-    private const int LogCapacity = 20_000;
-
     private static readonly TimeSpan StatusTimeout = TimeSpan.FromSeconds(2);
 
     private readonly long StartedAt = Stopwatch.GetTimestamp();
 
-    [Tool("Return the viewer status and the open tabs. 'last_error' would have shown a dialog. Answers while another call runs. 'ui_busy' replaces the tabs when the UI thread is busy.", Concurrent = true)]
+    [Tool("Return the viewer status and the open tabs. 'vsync' is the swap interval (0 is off) and the only frame cap. 'last_error' would have shown a dialog. A map tab has 'simulation' unless it is stopped. Answers while another call runs. 'ui_busy' replaces the tabs when the UI thread is busy.", Concurrent = true)]
     private async Task<object> GetStatus(CancellationToken cancellationToken = default)
     {
         string? busy = null;
@@ -43,6 +40,10 @@ internal sealed class AppTools(Application app, TabFinder tabFinder)
             Pid = Environment.ProcessId,
             Version = AppInfo.ProductVersion,
             UptimeSeconds = (int)Stopwatch.GetElapsedTime(StartedAt).TotalSeconds,
+            Settings.Config.Vsync,
+            Msaa = Settings.Config.AntiAliasingSamples,
+            Paused = McpJson.Flag(app.Clock.IsHeld),
+            Stepping = McpJson.Flag(app.Clock.RemainingFrames > 0),
             Errors = McpJson.Positive(ReportedErrors.Count),
             LastError = ReportedErrors.Latest,
             UiBusy = busy,
@@ -74,7 +75,7 @@ internal sealed class AppTools(Application app, TabFinder tabFinder)
 
         var cursor = Log.Count;
         var firstNew = (int)Math.Clamp(since, 0, cursor);
-        var firstKept = Math.Max(firstNew, cursor - LogCapacity);
+        var firstKept = Math.Max(firstNew, cursor - Log.KeptLines);
         var dropped = firstKept - firstNew;
         var matching = new List<Log.Line>();
 

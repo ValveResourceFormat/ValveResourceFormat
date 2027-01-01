@@ -49,6 +49,9 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
     /// <summary>Callback for when the session ends, called on the main thread. The system may end the process at once.</summary>
     public Action? SessionEnded { get; set; }
 
+    /// <summary>Callback for when the desktop ends fullscreen without a request of the app, called on the main thread. Windows never does that.</summary>
+    public Action? FullscreenEnded { get; set; }
+
     /// <summary>Callback for when a frame with another title bar was presented, called on the UI thread.</summary>
     public Action? TitleBarChanged { get; set; }
 
@@ -58,7 +61,7 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
     /// </summary>
     public Func<Point, bool>? IsFrame { get; set; }
 
-    /// <summary>Finds <see cref="InputEvent.ScreenEdge"/> for a point in pixels of the content, called on the main thread. Null for a window without a display.</summary>
+    /// <summary>Finds <see cref="InputEvent.ScreenEdge"/> for a point in pixels of the content, called on the main thread. Null for a window without a known place on a display.</summary>
     public Func<Point, Point>? FindScreenEdge { get; init; }
 
     /// <summary>Event that <see cref="RequestFrame"/> resets until a frame of the current size was presented.</summary>
@@ -69,6 +72,19 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
 
     /// <summary>Size of the content in pixels.</summary>
     public Size Size
+    {
+        get
+        {
+            lock (StateLock)
+            {
+                return field;
+            }
+        }
+        private set;
+    }
+
+    /// <summary>Value of <see cref="WantsFullscreen"/> at the last <see cref="RequestFrame"/>. On Linux, <see cref="Size"/> can still be the one of fullscreen when this becomes false.</summary>
+    public bool HasFullscreenSize
     {
         get
         {
@@ -92,6 +108,9 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
         }
         private set;
     } = 1;
+
+    /// <summary>Pixels for each unit of SDL, which can be more than one on Wayland. Main thread only.</summary>
+    public float PixelDensity { get; set; } = 1;
 
     /// <inheritdoc cref="TitleBar.IsMenuOpen"/>
     public bool IsMenuOpen
@@ -136,6 +155,7 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
         set => Volatile.Write(ref RefreshTicks, value.Ticks);
     }
 
+    /// <summary>Whether the window is minimized, or completely covered where the system tells that.</summary>
     public bool IsMinimized
     {
         get => Volatile.Read(ref field);
@@ -149,8 +169,21 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
         set => Volatile.Write(ref field, value);
     }
 
+    /// <summary>Whether the app has asked for fullscreen, also before the window has changed. Main thread only.</summary>
+    public bool WantsFullscreen { get; set; }
+
     /// <summary>Whether the pointer is on a button or free part of the title bar. Moves from SDL are ignored meanwhile. Main thread only.</summary>
     public bool IsPointerOnTitleBar { get; set; }
+
+    /// <summary>Place where the pointer shows again, in pixels of the content, while the window hides and holds the pointer. Null otherwise. Main thread only.</summary>
+    public Point? HeldPointer { get; set; }
+
+    /// <summary>Whether Alt+Space goes to the content instead of opening the system menu.</summary>
+    public bool KeepsSystemKeys
+    {
+        get => Volatile.Read(ref field);
+        set => Volatile.Write(ref field, value);
+    }
 
     /// <summary>Whether the right Alt key of the keyboard layout is AltGr, known since the last press. Main thread only.</summary>
     public bool HasAltGr { get; set; }
@@ -164,13 +197,14 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
         }
     }
 
-    /// <summary>Sets the size and scale, and requests a new frame.</summary>
+    /// <summary>Sets the size and scale, and requests a new frame. Main thread only.</summary>
     public void RequestFrame(Size newSize, float newScale)
     {
         lock (StateLock)
         {
             Size = newSize;
             Scale = newScale;
+            HasFullscreenSize = WantsFullscreen;
             FramePresented.Reset();
         }
 

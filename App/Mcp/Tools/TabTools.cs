@@ -15,7 +15,7 @@ internal sealed class TabTools(Application app, TabFinder tabFinder)
         [Description("Absolute path, or vpk:<package path>:<inner path> for a file in a package, as list_package gives.")] string path,
         CancellationToken cancellationToken = default)
     {
-        var tab = await app.RunJob($"Open {path}", job => app.OpenPathAsync(path, job), cancellationToken).ConfigureAwait(false);
+        var tab = await app.RunJob($"Open {path}", job => app.OpenPathAsync(path, openedFrom: null, job), cancellationToken).ConfigureAwait(false);
 
         return await WaitForOpened(tab, $"'{path}'", cancellationToken).ConfigureAwait(false);
     }
@@ -77,6 +77,12 @@ internal sealed class TabTools(Application app, TabFinder tabFinder)
     {
         // TODO: Refuse to close a package editor with unsaved changes without 'discard'
         var closed = tabFinder.Find(tab);
+
+        if (closed.IsPinned)
+        {
+            throw new ToolException($"Tab {tabFinder.IdOf(closed)} cannot be closed.");
+        }
+
         app.Pane.FindList(closed)!.Close(closed);
 
         return new { Closed = tabFinder.IdOf(closed) };

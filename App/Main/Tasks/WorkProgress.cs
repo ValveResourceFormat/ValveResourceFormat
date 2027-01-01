@@ -11,7 +11,7 @@ namespace ValveResourceFormat.App.Main;
 /// Everything else is for the UI thread only.
 /// </summary>
 /// <param name="title">Description of the work, such as "Extracting files".</param>
-internal sealed class WorkProgress(string title) : IProgress<string>
+internal sealed class WorkProgress(string title) : IProgress<string>, IProgress<int>
 {
     private static readonly TimeSpan UpdateInterval = TimeSpan.FromMilliseconds(500);
 
@@ -45,7 +45,7 @@ internal sealed class WorkProgress(string title) : IProgress<string>
     public void Report(string value) => Volatile.Write(ref LastStep, value);
 
     /// <summary>Reports how many steps are done. Any thread.</summary>
-    public void SetValue(int value) => Volatile.Write(ref LastValue, value);
+    public void Report(int value) => Volatile.Write(ref LastValue, value);
 
     /// <summary>Reports the number of all steps. Ignored for a single step, which has no progress. Any thread.</summary>
     public void SetTotal(int total)

@@ -13,6 +13,9 @@ internal static class UiCalls
     /// <summary>Longest wait for the UI thread, a viewer or a job.</summary>
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(60);
 
+    /// <summary>Message after <see cref="CallTimeout"/> for an action whose work goes on after the call.</summary>
+    public static readonly string UnendedWorkError = string.Create(CultureInfo.InvariantCulture, $"The work of the action did not end within {CallTimeout.TotalSeconds:F0}s and goes on.");
+
     /// <summary>
     /// Runs <paramref name="callback"/> on the UI thread.
     /// A cancel or timeout drops a callback that has not started yet.

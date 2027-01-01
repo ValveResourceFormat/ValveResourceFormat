@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Threading;
 using System.Threading.Tasks;
+using SkiaSharp;
 using ValveResourceFormat.UI.Core;
 using ValveResourceFormat.UI.Drawing;
 
@@ -18,6 +19,9 @@ internal interface IPlatform
     /// <summary>Whether the system prefers dark apps, which can change at any time.</summary>
     bool IsSystemDark { get; }
 
+    /// <summary>Whether the app draws the logo, name and buttons of the window, and not the system.</summary>
+    bool DrawsTitleBar { get; }
+
     /// <summary>Applies the colors of <see cref="Theme.Current"/> to the window frame that the system draws.</summary>
     void UpdateFrameTheme(PlatformWindow window);
 
@@ -31,6 +35,9 @@ internal interface IPlatform
     /// <summary>Restores the window when it is minimized, and brings the window to the front if the system allows that.</summary>
     void RaiseWindow(PlatformWindow window);
 
+    /// <summary>Makes the window cover its display, or brings the window back to the place and state before.</summary>
+    void SetFullscreen(PlatformWindow window, bool isFullscreen);
+
     /// <summary>Takes the files that later starts of the app hand over, or stops with null. A later start then opens its own window.</summary>
     /// <param name="open">Callback with the arguments of a later start, called on any thread while that start waits. Null to stop.</param>
     void TakeFiles(Action<string[]>? open);
@@ -40,7 +47,7 @@ internal interface IPlatform
     /// <param name="badge">Badge to show, or null for none.</param>
     void SetTaskbarBadge(PlatformWindow window, TaskbarBadge? badge);
 
-    /// <summary>Gets the place and state of the window, or null when the system can't tell.</summary>
+    /// <summary>Gets the place and state of the window, in fullscreen those from before, or null when the system can't tell.</summary>
     WindowPlacement? GetPlacement(PlatformWindow window);
 
     /// <summary>Changes the title of the window and the taskbar button.</summary>
@@ -80,6 +87,14 @@ internal interface IPlatform
     /// <summary>Changes the shape of the pointer over the content of all windows.</summary>
     void SetPointerShape(PointerShape shape);
 
+    /// <summary>
+    /// Hides the pointer, and holds it in the window so that moves never reach the edge of the screen.
+    /// Also ends when the window loses the focus.
+    /// </summary>
+    /// <param name="window">Window that gets the moves.</param>
+    /// <param name="place">Place in pixels of the window where the pointer shows again at the end, or null to end.</param>
+    void HoldPointer(PlatformWindow window, Point? place);
+
     /// <summary>Whether <see cref="PickColor"/> can read the screen.</summary>
     bool CanPickColor { get; }
 
@@ -108,6 +123,18 @@ internal interface IPlatform
     /// <returns>Task that ends after the copy, already completed on the main thread. Fails when no attempt succeeds, which is also logged.</returns>
     Task SetClipboardText(string text);
 
+    /// <summary>
+    /// Copies a picture to the clipboard. Retries for about a second. Call in the background, because the picture is encoded first.
+    /// A newer copy of a text or picture wins, also when that one is ready first.
+    /// </summary>
+    /// <param name="readPicture">Callback that reads the picture, which the method disposes.</param>
+    /// <returns>Task that ends after the copy. Fails when no attempt succeeds, which is also logged.</returns>
+    Task SetClipboardPicture(Func<Task<SKBitmap>> readPicture);
+
+    /// <summary>Reads the text of the clipboard. Retries for about a second. Call on any thread except the main thread.</summary>
+    /// <returns>Task that ends with the text, or with an empty one when the clipboard has none. Fails when no attempt succeeds.</returns>
+    Task<string> GetClipboardText();
+
     /// <summary>Whether the clipboard has a text.</summary>
     bool HasClipboardText { get; }
 
@@ -121,18 +148,23 @@ internal interface IPlatform
     /// The window goes on drawing, but takes no input until the dialog closes.
     /// </summary>
     /// <param name="window">Window that owns the dialog.</param>
+    /// <param name="title">Text in the title of the dialog, or null for the one of the system.</param>
     /// <param name="types">Types to choose from, of which the first one is selected.</param>
     /// <param name="folder">Folder that shows first. The system chooses one when the folder is empty or doesn't exist.</param>
     /// <param name="allowsMany">Whether the user can choose several files.</param>
     /// <returns>Task that ends with the full paths, or without any after a cancel. Fails when no dialog can show.</returns>
-    Task<IReadOnlyList<string>> OpenFiles(PlatformWindow window, IReadOnlyList<FileType> types, string folder, bool allowsMany);
+    Task<IReadOnlyList<string>> OpenFiles(PlatformWindow window, string? title, IReadOnlyList<FileType> types, string folder, bool allowsMany);
 
     /// <summary>
-    /// Shows the native dialog to choose one folder that exists.
+    /// Shows the native dialog to choose folders that exist.
     /// The window goes on drawing, but takes no input until the dialog closes.
     /// </summary>
-    /// <inheritdoc cref="OpenFiles"/>
-    Task<IReadOnlyList<string>> OpenFolder(PlatformWindow window, string folder);
+    /// <param name="window">Window that owns the dialog.</param>
+    /// <param name="title">Text in the title of the dialog, or null for the one of the system.</param>
+    /// <param name="folder">Folder that shows first. The system chooses one when the folder is empty or doesn't exist.</param>
+    /// <param name="allowsMany">Whether the user can choose several folders.</param>
+    /// <returns>Task that ends with the full paths, or without any after a cancel. Fails when no dialog can show.</returns>
+    Task<IReadOnlyList<string>> OpenFolder(PlatformWindow window, string? title, string folder, bool allowsMany);
 
     /// <summary>
     /// Shows the native dialog to save a file, and adds the path to the recent files of the system.
@@ -155,6 +187,10 @@ internal interface IPlatform
     /// <summary>Opens an address in the default browser. Blocks the calling thread until the system has handled the request.</summary>
     /// <exception cref="System.ComponentModel.Win32Exception">The system can't open the address, such as without a browser.</exception>
     void OpenUrl(string url);
+
+    /// <summary>Opens a file in the default app for its type. An executable file runs. Blocks the calling thread until the system has handled the request.</summary>
+    /// <exception cref="System.ComponentModel.Win32Exception">The system can't open the file, such as without an app for the type. Linux only logs that one.</exception>
+    void OpenWithDefaultApp(string path);
 
     /// <summary>
     /// Shows a file selected in its folder, or opens a folder, in the file manager of the system. Does nothing for a path that is gone.

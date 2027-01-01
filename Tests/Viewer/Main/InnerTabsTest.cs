@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using SDL;
 using ValveResourceFormat.App.Main;
@@ -12,12 +13,14 @@ namespace Tests.Viewer
     /// <summary>Tests of the tabs inside of a file.</summary>
     public sealed class InnerTabsTest : IDisposable
     {
-        private readonly TestApp TestApp = new(new TestPlatform(), new Size(400, 600));
+        private readonly TestPlatform Platform = new();
+        private readonly TestApp TestApp;
 
         private Application App => TestApp.App;
 
         public InnerTabsTest()
         {
+            TestApp = new TestApp(Platform, new Size(400, 600));
             TestApp.ShowMainPage();
         }
 
@@ -66,6 +69,68 @@ namespace Tests.Viewer
         }
 
         [Test]
+        public async Task FullscreenShowsOnlyTheViewUntilAnotherOneShows()
+        {
+            var view = OpenFile("A", "B");
+            TestApp.Run(() => App.Windows[0].FullscreenView = view.Selected!.View);
+
+            await Assert.That(Platform.IsFullscreen).IsTrue();
+            await Assert.That(TestApp.FocusedName).IsEqualTo("A main");
+            await Assert.That(TestApp.Content.Describe().Where(static entry => entry.Role is Role.Tab or Role.Button)).IsEmpty();
+
+            TestApp.Run(() => view.Select(view.Tabs[1]));
+            await Assert.That((Platform.IsFullscreen, App.Windows[0].FullscreenView)).IsEqualTo((false, null));
+        }
+
+        /// <summary>A build of everything in the size of the display would cut the scroll positions.</summary>
+        [Test]
+        public async Task BarsComeBackTogetherWithTheSizeOfTheWindow()
+        {
+            var view = OpenFile("A", "B");
+            TestApp.Run(() => App.Windows[0].FullscreenView = view.Selected!.View);
+            TestApp.Window.WantsFullscreen = true;
+            TestApp.Window.RequestFrame(new Size(2000, 1000), 1);
+            TestApp.RunFrame();
+
+            TestApp.Run(() => App.Windows[0].FullscreenView = null);
+            TestApp.Window.WantsFullscreen = false;
+            TestApp.RunFrame();
+            await Assert.That(Platform.IsFullscreen).IsFalse();
+            await Assert.That(ShowsTabs()).IsFalse();
+
+            TestApp.Window.RequestFrame(new Size(400, 600), 1);
+            TestApp.RunFrame();
+            await Assert.That(ShowsTabs()).IsTrue();
+            await Assert.That(TestApp.FocusedName).IsEqualTo("A main");
+
+            bool ShowsTabs() => TestApp.Content.Describe().Exists(static entry => entry.Role == Role.Tab);
+        }
+
+        [Test]
+        public async Task ClosedTabStopsTheSoundAtOnce()
+        {
+            var isStopped = false;
+            var wasStoppedByClose = false;
+
+            var tab = TestApp.CreateTab("File", (tab, _) =>
+            {
+                var view = new InnerTabsView(tab);
+                view.Add("Sound", _ => Task.FromResult<View>(new TestView(tab) { Stopping = () => isStopped = true }));
+                return Task.FromResult<View>(view);
+            });
+
+            TestApp.Post(() => App.ActiveTabs.Add(tab));
+            TestApp.Load(tab);
+            TestApp.Run(() =>
+            {
+                App.ActiveTabs.Close(tab);
+                wasStoppedByClose = isStopped;
+            });
+
+            await Assert.That(wasStoppedByClose).IsTrue();
+        }
+
+        [Test]
         public async Task EachTabRemembersTheFocus()
         {
             OpenFile("A", "B");
@@ -80,7 +145,7 @@ namespace Tests.Viewer
 
             // Another main tab and back
             TestApp.OpenTabs(1);
-            TestApp.Input.Type(SDLK_TAB, SDL_Keymod.SDL_KMOD_LCTRL);
+            TestApp.Input.Type(SDLK_TAB, SDL_Keymod.SDL_KMOD_LCTRL | SDL_Keymod.SDL_KMOD_LSHIFT);
             TestApp.RunFrames();
 
             await Assert.That(first).IsEqualTo("A main");

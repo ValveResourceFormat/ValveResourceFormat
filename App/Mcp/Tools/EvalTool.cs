@@ -39,7 +39,7 @@ internal sealed class EvalTool(Application app, TabFinder tabFinder, ViewerFinde
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
     };
 
-    [Tool("Compile and run C# statements in the viewer process, with access to private members. The script is a method body, with type declarations allowed after the statements: `return` a value to get it back as JSON with snake_case names, and `await` does not work. Parameters of the script: App, Tab, FileViewer (the tab's IViewer, typed) and GuiContext (all null when there is nothing), Viewer (the tab's GL viewer, typed, may be null), Renderer and Scene (null unless a 3D viewer), TabById(int) (another tab, whose GL viewer TabFinder.GetViewer(tab) returns), and State, a Dictionary<string, object> that lasts between calls. State keeps a closed tab in memory, so put ids or a WeakReference there. Runs on the viewer thread with the OpenGL context, between two frames, or on the UI thread when there is no viewer or 'ui' is true. Waits for a loading tab, unless 'ui' is true. Prefer the other tools for what they cover.")]
+    [Tool("Compile and run C# statements in the viewer process, with access to private members. The script is a method body, with type declarations allowed after the statements: `return` a value to get it back as JSON with snake_case names, and `await` does not work. Parameters of the script: App, Tab, FileViewer (the tab's IViewer, typed, with the Resource of a compiled file in its 'File' field) and GuiContext (all null when there is nothing), Viewer (the tab's GL viewer, typed, may be null), Renderer and Scene (null unless a 3D viewer), TabById(int) (another tab, whose GL viewer TabFinder.GetViewer(tab) returns), and State, a Dictionary<string, object> that lasts between calls. State keeps a closed tab in memory, so put ids or a WeakReference there. Runs on the viewer thread with the OpenGL context, between two frames, or on the UI thread when there is no viewer or 'ui' is true. Waits for a loading tab, unless 'ui' is true. Prefer the other tools for what they cover.")]
     private async Task<object> Eval(
         [Description("C# statements, optionally led by using directives.")] string? code = null,
         [Description("Absolute path of a file with the statements, instead of 'code'.")] string? path = null,
@@ -61,22 +61,15 @@ internal sealed class EvalTool(Application app, TabFinder tabFinder, ViewerFinde
             fileName = Path.GetFileName(path);
         }
 
-        // Wait for the UI thread also without a tab, because its start loads the assemblies that scripts import
-        var target = await app.OnUi(() => tab == null ? app.ActiveTab : tabFinder.Find(tab), cancellationToken).ConfigureAwait(false);
-        GLBaseControl? viewer = null;
-        IViewer? fileViewer = null;
-        VrfGuiContext? guiContext = null;
+        // Wait for the UI thread, because its start loads the assemblies that scripts import
+        var target = await app.OnUi(() => tabFinder.Find(tab), cancellationToken).ConfigureAwait(false);
 
-        if (target != null)
+        if (!ui)
         {
-            if (!ui)
-            {
-                await viewerFinder.WaitForLoad(target, cancellationToken).ConfigureAwait(false);
-            }
-
-            (viewer, fileViewer, guiContext) = await app.OnUi(() => (TabFinder.GetViewer(target), target.Viewer, target.Context), cancellationToken).ConfigureAwait(false);
+            await viewerFinder.WaitForLoad(target, cancellationToken).ConfigureAwait(false);
         }
 
+        var (viewer, fileViewer, guiContext) = await app.OnUi(() => (TabFinder.GetViewer(target), target.Viewer, target.Context), cancellationToken).ConfigureAwait(false);
         var renderer = (viewer as GLSceneViewer)?.Renderer;
         Func<int, Tab?> tabById = tabFinder.FindForScript;
         object?[] arguments = [app, target, viewer, fileViewer, guiContext, renderer, renderer?.Scene, tabById, EvalState];
@@ -93,7 +86,7 @@ internal sealed class EvalTool(Application app, TabFinder tabFinder, ViewerFinde
                 return await UiCalls.LimitWait(token => app.UiQueue.Run(() => ExecuteScript(method, arguments, timeout, token), token), cancellationToken, wait).ConfigureAwait(false);
             }
 
-            return await UiCalls.LimitWait(token => viewerFinder.Run(target!, viewer, () => ExecuteScript(method, arguments, timeout, token), token), cancellationToken, wait,
+            return await UiCalls.LimitWait(token => viewerFinder.Run(target, viewer, () => ExecuteScript(method, arguments, timeout, token), token), cancellationToken, wait,
                 "The script could not be aborted, probably a loop in a catch or finally block. Kill the viewer process and start it again, because quit cannot close it.").ConfigureAwait(false);
         }
         finally

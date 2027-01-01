@@ -24,15 +24,16 @@ internal sealed class FileDialog
 
     /// <summary>Opens the dialog for files. Main thread only.</summary>
     /// <inheritdoc cref="IPlatform.OpenFiles" path="/param"/>
-    public void OpenFiles(PlatformWindow window, IReadOnlyList<FileType> types, string folder, bool allowsMany)
+    public void OpenFiles(PlatformWindow window, string? title, IReadOnlyList<FileType> types, string folder, bool allowsMany)
     {
         SetFilters(types);
-        Show(SDL_FileDialogType.SDL_FILEDIALOG_OPENFILE, window, GetLocation(folder), allowsMany);
+        Show(SDL_FileDialogType.SDL_FILEDIALOG_OPENFILE, window, GetLocation(folder), allowsMany, title);
     }
 
-    /// <summary>Opens the dialog for one folder. Main thread only.</summary>
+    /// <summary>Opens the dialog for folders. Main thread only.</summary>
     /// <inheritdoc cref="IPlatform.OpenFolder" path="/param"/>
-    public void OpenFolder(PlatformWindow window, string folder) => Show(SDL_FileDialogType.SDL_FILEDIALOG_OPENFOLDER, window, GetLocation(folder), allowsMany: false);
+    public void OpenFolder(PlatformWindow window, string? title, string folder, bool allowsMany)
+        => Show(SDL_FileDialogType.SDL_FILEDIALOG_OPENFOLDER, window, GetLocation(folder), allowsMany, title);
 
     /// <summary>Opens the dialog to save a file. Main thread only.</summary>
     /// <inheritdoc cref="IPlatform.SaveFile" path="/param"/>
@@ -87,10 +88,10 @@ internal sealed class FileDialog
             return null;
         }
 
-        var location = folder.Replace('/', '\\');
+        var location = folder.Replace('/', Path.DirectorySeparatorChar);
 
         // Windows refuses a second separator, and the root of a drive ends with one already
-        return Path.EndsInDirectorySeparator(location) ? location : location + '\\';
+        return Path.EndsInDirectorySeparator(location) ? location : location + Path.DirectorySeparatorChar;
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

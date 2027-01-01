@@ -3,10 +3,12 @@ using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SDL;
+using SkiaSharp;
 using ValveResourceFormat.Renderer;
 using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Core;
@@ -58,9 +60,16 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     /// <summary>Whether an error box is open that may end the app.</summary>
     protected bool IsErrorShown => ErrorShown.Task.IsCompleted;
 
-    private bool IsQuitting;
+    /// <summary>Whether <see cref="Quit"/> ends the event loop. Main thread only.</summary>
+    protected bool IsQuitting { get; private set; }
+
+    /// <summary>Whether the window has held the pointer before, which is logged once.</summary>
+    private bool HasHeldPointer;
 
     private readonly AppClipboard Clipboard;
+
+    /// <summary>Handle of this object for <see cref="OnFilter"/>.</summary>
+    private GCHandle Handle;
 
     /// <summary>Whether an error box is open on the main thread. The loop of the box also runs the queue and window procedures.</summary>
     public static bool IsBoxOnMainThread { get; private set; }
@@ -79,6 +88,11 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         private set => Volatile.Write(ref field, value);
     }
 
+    public abstract bool DrawsTitleBar { get; }
+
+    /// <summary>Whether SDL uses Wayland, where no window knows its place on the screen. Main thread only.</summary>
+    protected static bool IsWayland => SDL_GetCurrentVideoDriver() == "wayland";
+
     public abstract void UpdateFrameTheme(PlatformWindow window);
 
     /// <summary>Creates a platform that can already show and copy errors, such as a failure of <see cref="StartVideo"/>.</summary>
@@ -88,7 +102,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         SkipOutsideChange = skipOutsideChange;
         ReadClipboard = ReadClipboardText;
         Queue = new ThreadQueue(WakeMain);
-        Clipboard = new AppClipboard(Queue, TryCopyText);
+        Clipboard = new AppClipboard(Queue, TryCopyText, TryReadText);
         SynchronizationContext.SetSynchronizationContext(Queue);
     }
 
@@ -110,6 +124,9 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "composition"u8);
 
         ThrowOnError(SDL_Init(SDL_InitFlags.SDL_INIT_VIDEO));
+
+        Handle = GCHandle.Alloc(this);
+        SDL_SetEventFilter(&OnFilter, GCHandle.ToIntPtr(Handle));
 
         // By default, the pointer promises to copy dropped files and text
         SDL_SetEventEnabled((uint)SDL_EventType.SDL_EVENT_DROP_FILE, false);
@@ -139,6 +156,21 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         // Without a driver, SDL sets an error but still returns the OpenGL 1.1 context of Windows
         error = SDL_GL_GetProcAddress("glSpecializeShader"u8) == 0 ? SDL_GetError() : null;
         return error == null;
+    }
+
+    /// <summary>Creates the hidden main window.</summary>
+    /// <param name="title">Title of the window and the taskbar button.</param>
+    /// <param name="size">Initial size of the window at 100% scale, with the frame on Windows.</param>
+    /// <param name="smallestHeight">Smallest height of the window at 100% scale, with the frame on Windows. The smallest width is that of the title bar.</param>
+    /// <param name="isAutomated">Whether an agent drives the app. The window then opens without the focus, and not at the saved place.</param>
+    /// <param name="placement">Saved place and state of the window, or null to use <paramref name="size"/>.</param>
+    public abstract PlatformWindow CreateMainWindow(string title, Size size, int smallestHeight, bool isAutomated, WindowPlacement? placement);
+
+    /// <summary>Adds items at the end of the system menu of the main window, where the system allows that. Main thread only.</summary>
+    /// <param name="window">Main window.</param>
+    /// <param name="items">Texts of the items, and callbacks that run on the main thread.</param>
+    public virtual void AddSystemMenuItems(PlatformWindow window, params (string Text, Action Choose)[] items)
+    {
     }
 
     /// <summary>Makes the main thread run the queue, also inside a modal loop of the system.</summary>
@@ -174,6 +206,9 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         SDL_SetBooleanProperty(properties, SDL_PROP_WINDOW_CREATE_OPENGL_BOOLEAN, true);
         SDL_SetBooleanProperty(properties, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
 
+        // By default, Wayland stretches the window on a scaled display
+        SDL_SetBooleanProperty(properties, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
+
         if (SharedWindow != null)
         {
             // Reuse the pixel format, or SDL searches for one again
@@ -206,7 +241,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         var window = new PlatformWindow((nint)handle, (nint)context)
         {
             SystemHandle = SDL_GetPointerProperty(SDL_GetWindowProperties(handle), SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0),
-            FindScreenEdge = point => FindScreenEdge(handle, point),
+            FindScreenEdge = IsWayland ? null : point => FindScreenEdge(handle, point),
         };
         Windows.Add(window.Handle, window);
         UpdateRefreshInterval(window);
@@ -244,7 +279,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     }
 
     /// <summary>Whether any display shows a pixel.</summary>
-    private static bool IsOnDisplay(int x, int y)
+    protected static bool IsOnDisplay(int x, int y)
     {
         var point = new SDL_Point { x = x, y = y };
         SDL_Rect bounds;
@@ -276,7 +311,59 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         Clipboard.Finish();
     }
 
-    private void OnEvent(SDL_Event e)
+    /// <summary>Called by SDL for each new event, on the thread that adds the event to the queue.</summary>
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static SDLBool OnFilter(nint handle, SDL_Event* e)
+    {
+        var platform = (SdlPlatform)GCHandle.FromIntPtr(handle).Target!;
+        return !platform.TryHandleFocus(*e);
+    }
+
+    /// <summary>
+    /// Handles a change of the focus at once, because <see cref="RunLoop"/> gets no event during a modal loop of the system.
+    /// Handles the waiting events of mouse and keyboard first. Otherwise a key pressed before the change would stay held.
+    /// </summary>
+    /// <returns>Whether the event is handled, and must not reach the queue.</returns>
+    private bool TryHandleFocus(SDL_Event e)
+    {
+        var isFocusChange = e.Type is SDL_EventType.SDL_EVENT_WINDOW_FOCUS_GAINED or SDL_EventType.SDL_EVENT_WINDOW_FOCUS_LOST;
+
+        if (!isFocusChange || !IsMainThread)
+        {
+            return false;
+        }
+
+        HandleWaitingInput();
+
+        if (e.Type == SDL_EventType.SDL_EVENT_WINDOW_FOCUS_LOST && FindWindow(e) is { } window)
+        {
+            // SDL would show the pointer somewhere else, and hide it again when the focus comes back
+            EndHold(window);
+        }
+
+        OnEvent(e);
+        return true;
+    }
+
+    /// <summary>Tells a window that a modal loop of the system begins. A key pressed before the loop would stay held.</summary>
+    protected void OnModalLoop(PlatformWindow window)
+    {
+        HandleWaitingInput();
+        window.AddInput(new InputEvent { Kind = InputKind.ReleasesLost });
+    }
+
+    /// <summary>Handles the events of mouse and keyboard that wait in the queue of SDL.</summary>
+    private void HandleWaitingInput()
+    {
+        SDL_Event waiting;
+
+        while (SDL_PeepEvents(&waiting, 1, SDL_EventAction.SDL_GETEVENT, (uint)SDL_EventType.SDL_EVENT_KEY_DOWN, (uint)SDL_EventType.SDL_EVENT_MOUSE_WHEEL) > 0)
+        {
+            OnEvent(waiting);
+        }
+    }
+
+    protected virtual void OnEvent(SDL_Event e)
     {
         switch (e.Type)
         {
@@ -350,7 +437,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     }
 
     /// <summary>Finds the window of an event, or returns null for a destroyed window.</summary>
-    private PlatformWindow? FindWindow(SDL_Event e) => Windows.GetValueOrDefault((nint)SDL_GetWindowFromEvent(&e));
+    protected PlatformWindow? FindWindow(SDL_Event e) => Windows.GetValueOrDefault((nint)SDL_GetWindowFromEvent(&e));
 
     /// <summary>Reads the refresh rate of the display that the window is on. Main thread only.</summary>
     internal static void UpdateRefreshInterval(PlatformWindow window)
@@ -370,14 +457,18 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
 
     public void HideWindow(PlatformWindow window) => Queue.Post(() => ThrowOnError(SDL_HideWindow((SDL_Window*)window.Handle)));
 
-    public void RestoreWindow(PlatformWindow window) => Queue.Post(() =>
+    public virtual void RestoreWindow(PlatformWindow window) => Queue.Post(() =>
     {
-        // SDL would also restore a maximized window to the usual size
-        if (window.IsMinimized)
+        var handle = (SDL_Window*)window.Handle;
+
+        // SDL would also restore a maximized window to the usual size. IsMinimized can stand for a covered one.
+        if ((SDL_GetWindowFlags(handle) & SDL_WindowFlags.SDL_WINDOW_MINIMIZED) != 0)
         {
-            ThrowOnError(SDL_RestoreWindow((SDL_Window*)window.Handle));
+            ThrowOnError(SDL_RestoreWindow(handle));
         }
     });
+
+    public abstract void SetFullscreen(PlatformWindow window, bool isFullscreen);
 
     public abstract void RaiseWindow(PlatformWindow window);
 
@@ -420,7 +511,9 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     public void MakeCurrent(PlatformWindow window)
     {
         ThrowOnError(SDL_GL_MakeCurrent((SDL_Window*)window.Handle, (SDL_GLContextState*)window.Context));
-        ThrowOnError(SDL_GL_SetSwapInterval(0));
+
+        // Fails on X11 when the driver can't change the interval
+        SDL_GL_SetSwapInterval(0);
     }
 
     public void ReleaseContext() => ThrowOnError(SDL_GL_MakeCurrent(null, null));
@@ -428,7 +521,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     public nint GetGLFunction(string name) => SDL_GL_GetProcAddress(name);
 
     /// <summary>Gets the size of the content in pixels, which can be newer than <see cref="PlatformWindow.Size"/>. Any thread.</summary>
-    private static Size GetContentSize(PlatformWindow window)
+    protected static Size GetContentSize(PlatformWindow window)
     {
         int width, height;
         ThrowOnError(SDL_GetWindowSizeInPixels((SDL_Window*)window.Handle, &width, &height));
@@ -484,6 +577,7 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
             PointerShape.Text => SDL_SystemCursor.SDL_SYSTEM_CURSOR_TEXT,
             PointerShape.Cross => SDL_SystemCursor.SDL_SYSTEM_CURSOR_CROSSHAIR,
             PointerShape.ResizeHorizontal => SDL_SystemCursor.SDL_SYSTEM_CURSOR_EW_RESIZE,
+            PointerShape.ResizeVertical => SDL_SystemCursor.SDL_SYSTEM_CURSOR_NS_RESIZE,
             PointerShape.Wait => SDL_SystemCursor.SDL_SYSTEM_CURSOR_WAIT,
             _ => SDL_SystemCursor.SDL_SYSTEM_CURSOR_DEFAULT,
         };
@@ -492,6 +586,83 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         ThrowOnError(cursor != null);
         Cursors.Add(shape, (nint)cursor);
         return cursor;
+    }
+
+    public void HoldPointer(PlatformWindow window, Point? place) => Queue.Post(() =>
+    {
+        // SDL drops the moves that wait when the mode changes
+        HandleWaitingInput();
+
+        if (place is { } start)
+        {
+            BeginHold(window, start);
+        }
+        else
+        {
+            EndHold(window);
+        }
+    });
+
+    /// <summary>Hides and holds the pointer, unless the window has lost the focus since the call was posted.</summary>
+    private void BeginHold(PlatformWindow window, Point place)
+    {
+        var handle = (SDL_Window*)window.Handle;
+
+        if (SDL_GetKeyboardFocus() != handle || SkipOutsideChange("hide and hold the pointer"))
+        {
+            return;
+        }
+
+        ThrowOnError(SDL_SetWindowRelativeMouseMode(handle, true));
+        window.HeldPointer = place;
+        SendMissedReleases(handle);
+
+        if (!HasHeldPointer)
+        {
+            HasHeldPointer = true;
+            Log.Debug(nameof(SdlPlatform), "Raw mouse input enabled");
+        }
+    }
+
+    /// <summary>Sends the releases that SDL missed while the mode changed.</summary>
+    private void SendMissedReleases(SDL_Window* handle)
+    {
+        var missed = SDL_GetMouseState(null, null) & ~SDL_GetGlobalMouseState(null, null);
+
+        if ((missed & SDL_MouseButtonFlags.SDL_BUTTON_LMASK) != 0)
+        {
+            SendRelease(handle, SDLButton.SDL_BUTTON_LEFT);
+        }
+
+        if ((missed & SDL_MouseButtonFlags.SDL_BUTTON_RMASK) != 0)
+        {
+            SendRelease(handle, SDLButton.SDL_BUTTON_RIGHT);
+        }
+    }
+
+    private void SendRelease(SDL_Window* handle, SDLButton button)
+    {
+        var e = new SDL_Event { type = (uint)SDL_EventType.SDL_EVENT_MOUSE_BUTTON_UP };
+        e.common.timestamp = SDL_GetTicksNS();
+        e.button.windowID = SDL_GetWindowID(handle);
+        e.button.button = (byte)button;
+        OnEvent(e);
+    }
+
+    /// <summary>Shows the pointer again at <see cref="PlatformWindow.HeldPointer"/>, or does nothing when the window doesn't hold the pointer.</summary>
+    private static void EndHold(PlatformWindow window)
+    {
+        if (window.HeldPointer is not { } place)
+        {
+            return;
+        }
+
+        var handle = (SDL_Window*)window.Handle;
+        window.HeldPointer = null;
+
+        // Only noted while the pointer is hidden. SDL moves the pointer there when the mode ends.
+        SDL_WarpMouseInWindow(handle, place.X / window.PixelDensity, place.Y / window.PixelDensity);
+        ThrowOnError(SDL_SetWindowRelativeMouseMode(handle, false));
     }
 
     public abstract bool CanPickColor { get; }
@@ -520,7 +691,14 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
             return;
         }
 
-        var area = new SDL_Rect { x = place.X, y = place.Y, w = place.Width, h = place.Height };
+        var density = window.PixelDensity;
+        var area = new SDL_Rect
+        {
+            x = (int)(place.X / density),
+            y = (int)(place.Y / density),
+            w = (int)(place.Width / density),
+            h = (int)(place.Height / density),
+        };
         ThrowOnError(SDL_SetTextInputArea(handle, &area, 0));
 
         if (!SDL_TextInputActive(handle))
@@ -557,12 +735,36 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         return TrySetClipboardText(text);
     }
 
-    /// <summary>Reads the text of the clipboard, or <see cref="SkippedText"/> when <see cref="SkipOutsideChange"/> skips that.</summary>
-    private string ReadClipboardText()
+    public Task SetClipboardPicture(Func<Task<SKBitmap>> readPicture) => Clipboard.SetPicture(readPicture, PreparePicture);
+
+    /// <summary>Encodes a picture as <see cref="PrepareClipboardPicture"/>, for a copy that <see cref="SkipOutsideChange"/> can skip.</summary>
+    private Func<string?> PreparePicture(SKBitmap picture)
     {
-        var text = SkipOutsideChange("read the text of the clipboard") ? SkippedText : SDL_GetClipboardText();
-        return text ?? string.Empty;
+        var tryCopy = PrepareClipboardPicture(picture);
+        var size = string.Create(CultureInfo.InvariantCulture, $"{picture.Width}x{picture.Height}");
+
+        return () =>
+        {
+            if (SkipOutsideChange($"copy an image of {size}"))
+            {
+                // The clipboard has no text then
+                SkippedText = null;
+                return null;
+            }
+
+            return tryCopy();
+        };
     }
+
+    /// <summary>Reads the text of the clipboard once, which is empty after an error.</summary>
+    private string ReadClipboardText() => TryReadText().Text;
+
+    public Task<string> GetClipboardText() => Clipboard.GetText();
+
+    /// <summary>Reads the text of the clipboard once, or <see cref="SkippedText"/> when <see cref="SkipOutsideChange"/> skips that.</summary>
+    /// <returns>Text, which is empty without one, and the reason why reading failed, or null.</returns>
+    private (string Text, string? Error) TryReadText()
+        => SkipOutsideChange("read the text of the clipboard") ? (SkippedText ?? string.Empty, null) : TryGetClipboardText();
 
     public bool HasClipboardText => SkipsOutsideChanges ? SkippedText != null : HasSystemClipboardText;
 
@@ -576,17 +778,33 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     /// <returns>Reason why the copy failed, or null.</returns>
     protected abstract string? TrySetClipboardText(string text);
 
-    public Task<IReadOnlyList<string>> OpenFiles(PlatformWindow window, IReadOnlyList<FileType> types, string folder, bool allowsMany)
+    /// <summary>Encodes a picture for other programs on the calling thread.</summary>
+    /// <returns>Callback for the main thread that tries the copy to the system clipboard once. Returns the reason why that failed, or null.</returns>
+    protected abstract Func<string?> PrepareClipboardPicture(SKBitmap picture);
+
+    /// <summary>Encodes a picture as a PNG with little compression, because the user waits for the copy.</summary>
+    protected static byte[] EncodePng(SKBitmap picture)
+    {
+        using var pixels = picture.PeekPixels();
+        using var png = pixels.Encode(new SKPngEncoderOptions(SKPngEncoderFilterFlags.Sub, zLibLevel: 1));
+        return png?.ToArray() ?? throw new InvalidOperationException("Failed to encode the picture");
+    }
+
+    /// <summary>Reads the text of the system clipboard.</summary>
+    /// <returns>Text, which is empty without one, and the reason why reading failed, or null.</returns>
+    protected abstract (string Text, string? Error) TryGetClipboardText();
+
+    public Task<IReadOnlyList<string>> OpenFiles(PlatformWindow window, string? title, IReadOnlyList<FileType> types, string folder, bool allowsMany)
     {
         var dialog = new FileDialog();
-        Queue.Post(() => dialog.OpenFiles(window, types, folder, allowsMany));
+        Queue.Post(() => dialog.OpenFiles(window, title, types, folder, allowsMany));
         return dialog.Paths;
     }
 
-    public Task<IReadOnlyList<string>> OpenFolder(PlatformWindow window, string folder)
+    public Task<IReadOnlyList<string>> OpenFolder(PlatformWindow window, string? title, string folder, bool allowsMany)
     {
         var dialog = new FileDialog();
-        Queue.Post(() => dialog.OpenFolder(window, folder));
+        Queue.Post(() => dialog.OpenFolder(window, title, folder, allowsMany));
         return dialog.Paths;
     }
 
@@ -606,15 +824,36 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
             return;
         }
 
-        Process.Start(new ProcessStartInfo(url)
-        {
-            UseShellExecute = true,
-        });
+        OpenAddress(url);
     }
+
+    /// <summary>Opens an address in the default browser. Any thread except the main thread.</summary>
+    /// <exception cref="System.ComponentModel.Win32Exception">The system can't open the address.</exception>
+    protected virtual void OpenAddress(string url) => OpenInShell(url);
+
+    public void OpenWithDefaultApp(string path)
+    {
+        if (SkipOutsideChange($"open {path} with the default app"))
+        {
+            return;
+        }
+
+        OpenInShell(path);
+    }
+
+    /// <summary>Opens a file, folder or address in the default app of the system.</summary>
+    /// <param name="target">Path or address.</param>
+    /// <param name="verb">Action of Windows, or empty for the default one.</param>
+    /// <returns>Started process, or null when a running app opens the target.</returns>
+    protected virtual Process? OpenInShell(string target, string verb = "") => Process.Start(new ProcessStartInfo(target)
+    {
+        UseShellExecute = true,
+        Verb = verb,
+    });
 
     public void RevealFile(string path)
     {
-        // The file manager takes no forward slashes
+        // File Explorer takes no forward slashes, and a file:// address needs the full path
         path = Path.GetFullPath(path);
 
         if (!Path.Exists(path) || SkipOutsideChange($"reveal {path} in File Explorer"))
@@ -624,16 +863,18 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
 
         if (File.Exists(path))
         {
-            // With the full path, or Windows first searches the folder of the app and the current one
-            var explorer = Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-            Process.StartAndForget(new ProcessStartInfo(explorer, $"/select, \"{path}\""));
+            SelectInFileManager(path);
             return;
         }
 
         // The separator at the end keeps Windows from running a program with the name of the folder
         var folder = Path.TrimEndingDirectorySeparator(path) + Path.DirectorySeparatorChar;
-        Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true, Verb = "open" });
+        OpenInShell(folder, verb: "open");
     }
+
+    /// <summary>Opens the folder of a file with the file selected.</summary>
+    /// <param name="path">Full path of a file that exists.</param>
+    protected abstract void SelectInFileManager(string path);
 
     public int ShowErrorBox(string title, string text, bool goesOn, params ReadOnlySpan<string> buttons)
     {
@@ -737,6 +978,14 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
     public virtual void Dispose()
     {
         Queue.Close();
+
+        // Without StartVideo, only an error box was shown
+        if (!Handle.IsAllocated)
+        {
+            return;
+        }
+
+        SDL_SetEventFilter(null, 0);
         ReleaseContext();
 
         foreach (var window in Windows.Values)
@@ -745,5 +994,6 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         }
 
         SDL_Quit();
+        Handle.Free();
     }
 }

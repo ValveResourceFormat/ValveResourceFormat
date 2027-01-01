@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
+using SkiaSharp;
 using ValveResourceFormat.UI.Core;
 using ValveResourceFormat.UI.Drawing;
 using Windows.Win32;
@@ -29,8 +31,22 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
 
     private readonly MessageWindow MessageWindow;
 
+    /// <summary>Whether an agent drives the app, whose window never takes the focus by itself. Set before the window shows.</summary>
+    private bool StaysBehindOthers;
+
     /// <summary>Title of the hidden window by which <see cref="SecondStart"/> finds the running app.</summary>
     public required string FileWindowTitle { get; init; }
+
+    private readonly Lock PlacementLock = new();
+
+    /// <summary>Placement of the main window before fullscreen, or null outside of it. Guarded by <see cref="PlacementLock"/>.</summary>
+    private WINDOWPLACEMENT? PlacementBefore;
+
+    /// <summary>Style of the main window before fullscreen. Main thread only.</summary>
+    private WINDOW_STYLE StyleBefore;
+
+    /// <summary>Bounds on the screen before fullscreen, also of a snapped window. Main thread only.</summary>
+    private RECT BoundsBefore;
 
     public override InputSettings InputSettings
     {
@@ -91,23 +107,26 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
 
     protected override void WakeMain() => MessageWindow.Wake();
 
-    /// <summary>Creates the hidden main window, at the saved place or centered on the monitor with the pointer.</summary>
-    /// <param name="title">Title of the window and the taskbar button.</param>
-    /// <param name="size">Initial size of the window at 100% scale, frame included.</param>
-    /// <param name="smallestHeight">Smallest height of the window at 100% scale, frame included. The smallest width is that of the title bar.</param>
-    /// <param name="isAutomated">Whether an agent drives the app. The window then fills the primary monitor behind all others, without the focus and with a colored border.</param>
-    /// <param name="placement">Saved place and state of the window, or null to use <paramref name="size"/>.</param>
-    public PlatformWindow CreateMainWindow(string title, Size size, int smallestHeight, bool isAutomated, WindowPlacement? placement)
+    public override bool DrawsTitleBar => true;
+
+    /// <summary>
+    /// Creates the hidden main window, at the saved place or centered on the monitor with the pointer.
+    /// An automated window fills the primary monitor behind all others, with a colored border.
+    /// </summary>
+    /// <inheritdoc/>
+    public override PlatformWindow CreateMainWindow(string title, Size size, int smallestHeight, bool isAutomated, WindowPlacement? placement)
     {
         var window = CreateHiddenWindow(title);
         var hwnd = (HWND)window.SystemHandle;
 
-        MainWindowProcedure.Attach(window, hwnd, smallestHeight, () => ConfirmSessionEnd(window), () => EndSession(window));
+        MainWindowProcedure.Attach(window, hwnd, smallestHeight, () => ConfirmSessionEnd(window), () => EndSession(window), () => OnModalLoop(window));
 
         // The first frame of a new size can come after WaitForFrame has given up
         window.TitleBarChanged = () => Queue.Post(() => MainWindowProcedure.OnTitleBarChanged(hwnd));
 
         SetFrameTheme(hwnd);
+
+        StaysBehindOthers = isAutomated;
 
         if (isAutomated)
         {
@@ -140,11 +159,33 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
         base.ShowWindow(window);
     }
 
+    public override void RestoreWindow(PlatformWindow window)
+    {
+        if (!StaysBehindOthers)
+        {
+            base.RestoreWindow(window);
+            return;
+        }
+
+        Queue.Post(() =>
+        {
+            if (window.IsMinimized)
+            {
+                PInvoke.ShowWindow((HWND)window.SystemHandle, SHOW_WINDOW_CMD.SW_SHOWNOACTIVATE);
+            }
+        });
+    }
+
     public override WindowPlacement? GetPlacement(PlatformWindow window)
     {
-        var placement = new WINDOWPLACEMENT { length = (uint)sizeof(WINDOWPLACEMENT) };
+        WINDOWPLACEMENT? before;
 
-        if (!PInvoke.GetWindowPlacement((HWND)window.SystemHandle, ref placement))
+        lock (PlacementLock)
+        {
+            before = PlacementBefore;
+        }
+
+        if ((before ?? ReadPlacement((HWND)window.SystemHandle)) is not { } placement)
         {
             return null;
         }
@@ -153,6 +194,75 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
         var isMaximized = placement.showCmd == SHOW_WINDOW_CMD.SW_SHOWMAXIMIZED || minimizedFromMaximized;
 
         return new WindowPlacement(placement.rcNormalPosition, isMaximized);
+    }
+
+    public override void SetFullscreen(PlatformWindow window, bool isFullscreen) => Queue.Post(() =>
+    {
+        // Don't use SDL, which adds the height of the missing title bar, and shows other sizes meanwhile
+        if (isFullscreen)
+        {
+            EnterFullscreen(window);
+        }
+        else
+        {
+            LeaveFullscreen(window);
+        }
+    });
+
+    private void EnterFullscreen(PlatformWindow window)
+    {
+        var hwnd = (HWND)window.SystemHandle;
+
+        lock (PlacementLock)
+        {
+            PlacementBefore = ReadPlacement(hwnd);
+        }
+
+        PInvoke.GetWindowRect(hwnd, out BoundsBefore);
+        StyleBefore = (WINDOW_STYLE)PInvoke.GetWindowLong(hwnd, WINDOW_LONG_PTR_INDEX.GWL_STYLE);
+
+        // MainWindowProcedure takes the frame out of each style that is set in fullscreen
+        window.WantsFullscreen = true;
+        SetStyle(hwnd, StyleBefore);
+        MainWindowProcedure.MoveWithNewFrame(hwnd, BoundsBefore);
+    }
+
+    private void LeaveFullscreen(PlatformWindow window)
+    {
+        var hwnd = (HWND)window.SystemHandle;
+
+        window.WantsFullscreen = false;
+
+        // Keep the other styles, because a native dialog can have disabled the window meanwhile
+        var style = (WINDOW_STYLE)PInvoke.GetWindowLong(hwnd, WINDOW_LONG_PTR_INDEX.GWL_STYLE);
+        var frameBefore = StyleBefore & MainWindowProcedure.FrameStyles;
+        SetStyle(hwnd, (style & ~MainWindowProcedure.FrameStyles) | frameBefore);
+        MainWindowProcedure.MoveWithNewFrame(hwnd, BoundsBefore);
+
+        // Set the size again, because a monitor with another scale has resized the window
+        MainWindowProcedure.MoveWithNewFrame(hwnd, BoundsBefore);
+
+        var isOffScreen = PInvoke.MonitorFromRect(BoundsBefore, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONULL).IsNull;
+
+        // Gives a maximized window its usual bounds again, and moves one back into view whose monitor is gone
+        if (PlacementBefore is { } placement && (isOffScreen || placement.showCmd == SHOW_WINDOW_CMD.SW_SHOWMAXIMIZED))
+        {
+            PInvoke.SetWindowPlacement(hwnd, placement);
+        }
+
+        lock (PlacementLock)
+        {
+            PlacementBefore = null;
+        }
+    }
+
+    private static void SetStyle(HWND hwnd, WINDOW_STYLE style) => PInvoke.SetWindowLong(hwnd, WINDOW_LONG_PTR_INDEX.GWL_STYLE, (int)style);
+
+    /// <summary>Reads the current place and state of a window, or returns null after an error.</summary>
+    private static WINDOWPLACEMENT? ReadPlacement(HWND hwnd)
+    {
+        var placement = new WINDOWPLACEMENT { length = (uint)sizeof(WINDOWPLACEMENT) };
+        return PInvoke.GetWindowPlacement(hwnd, ref placement) ? placement : null;
     }
 
     /// <summary>Moves the hidden window to a place from <see cref="GetPlacement"/>. Windows moves one that would be off all screens back into view.</summary>
@@ -311,11 +421,15 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
         });
     }
 
-    /// <summary>Adds items at the end of the system menu of the main window. Main thread only.</summary>
-    /// <param name="window">Main window.</param>
-    /// <param name="items">Texts of the items, and callbacks that run on the main thread.</param>
-    public static void AddSystemMenuItems(PlatformWindow window, params (string Text, Action Choose)[] items)
+    public override void AddSystemMenuItems(PlatformWindow window, params (string Text, Action Choose)[] items)
         => MainWindowProcedure.AddSystemMenuItems((HWND)window.SystemHandle, items);
+
+    protected override void SelectInFileManager(string path)
+    {
+        // With the full path, or Windows first searches the folder of the app and the current one
+        var explorer = Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        Process.StartAndForget(new ProcessStartInfo(explorer, $"/select, \"{path}\""));
+    }
 
     public override bool CanPickColor => true;
 
@@ -327,6 +441,26 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
     protected override string? TrySetClipboardText(string text)
     {
         // Don't use SDL, which can't copy an error when SDL itself failed to start
+        var terminated = text + '\0';
+        var data = MemoryMarshal.AsBytes(terminated.AsSpan()).ToArray();
+        return TrySetClipboard(CLIPBOARD_FORMAT.CF_UNICODETEXT, data);
+    }
+
+    protected override Func<string?> PrepareClipboardPicture(SKBitmap picture)
+    {
+        var bitmap = DeviceIndependentBitmap.Encode(picture);
+        var png = EncodePng(picture);
+
+        return () => TrySetClipboard(CLIPBOARD_FORMAT.CF_DIB, bitmap, png);
+    }
+
+    /// <summary>Replaces the content of the clipboard.</summary>
+    /// <param name="format">Format of the data.</param>
+    /// <param name="data">Content for every program.</param>
+    /// <param name="png">The same content as a PNG file, or null for a text.</param>
+    /// <returns>Reason why the copy failed, or null.</returns>
+    private string? TrySetClipboard(CLIPBOARD_FORMAT format, byte[] data, byte[]? png = null)
+    {
         if (!PInvoke.OpenClipboard(MessageWindow.Handle))
         {
             return Marshal.GetLastPInvokeErrorMessage();
@@ -336,20 +470,81 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
         {
             PInvoke.EmptyClipboard();
 
-            var terminated = text + '\0';
-            var memory = PInvoke.GlobalAlloc(GLOBAL_ALLOC_FLAGS.GMEM_MOVEABLE, (nuint)(terminated.Length * sizeof(char)));
-            terminated.CopyTo(new Span<char>(PInvoke.GlobalLock(memory), terminated.Length));
-            PInvoke.GlobalUnlock(memory);
+            var error = TrySetClipboardData((uint)format, data);
 
-            // Windows owns the memory once SetClipboardData succeeds
-            if (PInvoke.SetClipboardData((uint)CLIPBOARD_FORMAT.CF_UNICODETEXT, (HANDLE)memory.Value).IsNull)
+            if (error == null && png != null)
             {
-                var error = Marshal.GetLastPInvokeErrorMessage();
-                PInvoke.GlobalFree(memory);
-                return error;
+                // Keeps the transparency, which the bitmap loses
+                error = TrySetClipboardData(PInvoke.RegisterClipboardFormat("PNG"), png);
             }
 
-            return null;
+            return error;
+        }
+        finally
+        {
+            PInvoke.CloseClipboard();
+        }
+    }
+
+    /// <summary>Adds one format to the open clipboard.</summary>
+    /// <returns>Reason why that failed, or null.</returns>
+    private static string? TrySetClipboardData(uint format, byte[] data)
+    {
+        var memory = PInvoke.GlobalAlloc(GLOBAL_ALLOC_FLAGS.GMEM_MOVEABLE, (nuint)data.Length);
+
+        if (memory.IsNull)
+        {
+            return Marshal.GetLastPInvokeErrorMessage();
+        }
+
+        data.CopyTo(new Span<byte>(PInvoke.GlobalLock(memory), data.Length));
+        PInvoke.GlobalUnlock(memory);
+
+        // Windows owns the memory once SetClipboardData succeeds
+        if (PInvoke.SetClipboardData(format, (HANDLE)memory.Value).IsNull)
+        {
+            var error = Marshal.GetLastPInvokeErrorMessage();
+            PInvoke.GlobalFree(memory);
+            return error;
+        }
+
+        return null;
+    }
+
+    protected override (string Text, string? Error) TryGetClipboardText()
+    {
+        // Don't use SDL, which gives an empty text while another program holds the clipboard
+        if (!PInvoke.OpenClipboard(MessageWindow.Handle))
+        {
+            return (string.Empty, Marshal.GetLastPInvokeErrorMessage());
+        }
+
+        try
+        {
+            if (!HasSystemClipboardText)
+            {
+                return (string.Empty, null);
+            }
+
+            // Windows owns the memory
+            var memory = (HGLOBAL)PInvoke.GetClipboardData((uint)CLIPBOARD_FORMAT.CF_UNICODETEXT).Value;
+
+            if (memory.IsNull)
+            {
+                return (string.Empty, Marshal.GetLastPInvokeErrorMessage());
+            }
+
+            var characters = new ReadOnlySpan<char>(PInvoke.GlobalLock(memory), (int)(PInvoke.GlobalSize(memory) / sizeof(char)));
+            var end = characters.IndexOf('\0');
+
+            if (end >= 0)
+            {
+                characters = characters[..end];
+            }
+
+            var text = characters.ToString();
+            PInvoke.GlobalUnlock(memory);
+            return (text, null);
         }
         finally
         {

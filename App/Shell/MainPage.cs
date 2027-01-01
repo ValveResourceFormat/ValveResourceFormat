@@ -5,6 +5,7 @@ using ValveResourceFormat.App.Configuration;
 using ValveResourceFormat.App.Export;
 using ValveResourceFormat.App.Files;
 using ValveResourceFormat.App.Main;
+using ValveResourceFormat.App.PackageBrowser;
 using ValveResourceFormat.App.Platform;
 using ValveResourceFormat.App.Welcome;
 using ValveResourceFormat.IO;
@@ -25,11 +26,8 @@ internal sealed class MainPage(Application app, AppWindow window)
     /// <summary>Smallest height of the window at 100% scale, frame included. The title bar decides the smallest width.</summary>
     public const int SmallestWindowHeight = 380;
 
-    /// <summary>Title of the window without tabs.</summary>
-    private readonly string EmptyTitle = AppWindow.FormatTitle(null);
-
-    /// <summary>Title in the bottom panel without tabs.</summary>
-    private readonly string EmptyPanelTitle = AppWindow.FormatPanelTitle(null);
+    /// <summary>Height at 100% scale that the list of tasks leaves to a tab. Enough for the search bar and some rows of a package.</summary>
+    private const int SmallestPageHeight = 190;
 
     /// <summary>Rows and filter of the explorer, which stay when the tab closes.</summary>
     private readonly Explorer Explorer = new(app);
@@ -52,6 +50,9 @@ internal sealed class MainPage(Application app, AppWindow window)
     /// <summary>Value of <see cref="ShowsSettings"/> in the frame before.</summary>
     private bool HasShownSettings;
 
+    /// <summary>Whether the last build contains the tab "About".</summary>
+    private bool ShowsAbout;
+
     /// <summary>Items of the app in the system menu of the window.</summary>
     public (string Text, Action Choose)[] SystemMenuItems => [
         ("Website", () => Choose(() => Links.OpenUrl(app, Links.WebsiteUrl))),
@@ -62,13 +63,31 @@ internal sealed class MainPage(Application app, AppWindow window)
     public void Build(Ui ui)
     {
         ShowsSettings = false;
-        HandleTabShortcuts(ui);
-        BuildTitleBar(ui);
-        BuildPages(ui, app.Pane);
-        TaskStrip.Build(ui);
-        BuildBottomPanel(ui);
+        ShowsAbout = false;
 
-        window.Title = app.ActiveTab?.WindowTitle ?? EmptyTitle;
+        // Another tab or an error ends fullscreen
+        if (window.FullscreenView != app.ActiveTab.ShownView)
+        {
+            window.FullscreenView = null;
+        }
+
+        var isFullscreen = window.IsFullscreen;
+
+        if (!isFullscreen)
+        {
+            HandleTabShortcuts(ui);
+            BuildTitleBar(ui);
+        }
+
+        BuildPages(ui, app.Pane);
+
+        if (!isFullscreen)
+        {
+            TaskStrip.Build(ui);
+            BuildBottomPanel(ui);
+        }
+
+        window.Title = app.ActiveTab.WindowTitle;
         window.Badge = GetBadge();
     }
 
@@ -80,14 +99,21 @@ internal sealed class MainPage(Application app, AppWindow window)
             return new TaskbarBadge(AppIcons.Icons["McpBadge"], "MCP");
         }
 
-        // The load of a file on disk finds the game. A file in a package has the game of the package.
-        if (app.ActiveTab is { Context.GameInfo: { SteamAppId: not 0 } game } && AppIcons.ForGame(game.SteamAppId) is { } icon)
+        return app.ActiveTab switch
         {
-            return new TaskbarBadge(icon, game.Name);
-        }
+            // The load of a file on disk finds the game. A file in a package has the game of the package.
+            { File.GameInfo: { SteamAppId: not 0 } game } => CreateBadge(game.SteamAppId, game.Name),
 
-        return null;
+            // A text looks for no game while it loads
+            { Game: { } installed } => CreateBadge(installed.AppID, installed.AppName),
+
+            _ => null,
+        };
     }
+
+    /// <summary>Creates the badge of a game, or returns null while the icon loads and for a game without one.</summary>
+    private static TaskbarBadge? CreateBadge(int appID, string? name)
+        => AppIcons.ForGame(appID) is { } icon ? new TaskbarBadge(icon, name) : null;
 
     private void BuildTitleBar(Ui ui)
     {
@@ -102,12 +128,11 @@ internal sealed class MainPage(Application app, AppWindow window)
     {
         using (ui.TitleRow())
         {
-            if (ui.TitleBarLogo(AppIcons.Icons["Logo"], "System menu") is { } position)
+            if (app.Platform.DrawsTitleBar)
             {
-                app.Platform.OpenSystemMenu(window.PlatformWindow, position);
+                BuildLogo(ui);
             }
 
-            ui.TitleBarName(AppInfo.Name);
             BuildMenuBar(ui);
             ui.Space();
 
@@ -116,8 +141,22 @@ internal sealed class MainPage(Application app, AppWindow window)
                 Links.OpenUrl(app, Links.DiscordUrl);
             }
 
-            ui.WindowButtons(window.IsMaximized);
+            if (app.Platform.DrawsTitleBar)
+            {
+                ui.WindowButtons(window.IsMaximized);
+            }
         }
+    }
+
+    /// <summary>Builds the logo, which opens the system menu, and the name of the app.</summary>
+    private void BuildLogo(Ui ui)
+    {
+        if (ui.TitleBarLogo(AppIcons.Icons["Logo"], "System menu") is { } position)
+        {
+            app.Platform.OpenSystemMenu(window.PlatformWindow, position);
+        }
+
+        ui.TitleBarName(AppInfo.Name);
     }
 
     private void BuildMenuBar(Ui ui)
@@ -131,10 +170,47 @@ internal sealed class MainPage(Application app, AppWindow window)
                     app.Jobs.Start("Open files", OpenFilesAsync);
                 }
 
+                ui.MenuSeparator();
+
+                if (app.Installation is { } installation)
+                {
+                    using (ui.Disable(installation.IsInstalling))
+                    {
+                        if (ui.MenuItem(installation.ButtonText, AppIcons.Icons["VPKLink"]))
+                        {
+                            installation.Start();
+                        }
+                    }
+                }
+
+                if (ui.MenuItem("Create VPK", AppIcons.Icons["VPKCreate"]))
+                {
+                    PackageEditor.OpenNew(app);
+                }
+
+                if (ui.MenuItem("Create VPK from folder", AppIcons.Icons["VPKCreateFromFolder"]))
+                {
+                    app.Jobs.Start("Create VPK from folder", job => PackageEditor.CreateFromChosenFolderAsync(app, job));
+                }
+
+                if (ui.MenuItem("Edit VPK", AppIcons.Icons["VPKEdit"]))
+                {
+                    app.Jobs.Start("Edit VPK", job => PackageEditor.OpenChosenAsync(app, job));
+                }
+
+                ui.MenuSeparator();
+
                 if (ui.MenuItem("Open welcome screen", AppIcons.Icons["WelcomeScreen"]))
                 {
                     OpenWelcomePage();
                 }
+
+#if DEBUG
+                if (ui.MenuItem("Validate shaders", AppIcons.Icons["ValidateShaders"]))
+                {
+                    ShaderValidation.Start(app);
+                }
+#endif
             }
 
             if (ui.MenuItem("Explorer", AppIcons.Icons["Explorer"]))
@@ -160,8 +236,8 @@ internal sealed class MainPage(Application app, AppWindow window)
     /// <param name="files">Files of the command line.</param>
     public void OpenFirstTabs(IReadOnlyList<string> files)
     {
-        // The gallery can be open already
-        var isEmpty = app.ActiveTab == null;
+        // The gallery can be open already, beside the console
+        var isEmpty = app.ActiveTab.IsPinned;
         var showsWelcome = isEmpty && Settings.IsFirstStart;
         var showsExplorer = isEmpty && !Settings.IsFirstStart && files.Count == 0 && Settings.OpensExplorerOnStart.Value;
 
@@ -193,11 +269,11 @@ internal sealed class MainPage(Application app, AppWindow window)
     /// <param name="tabs">Tabs that get a new one.</param>
     private void OpenExplorer(TabList tabs) => app.OpenPage(ExplorerView.CreateTab(app, Explorer), tabs, tabs.Tabs.Count);
 
-    /// <summary>Selects the tab with the settings, or opens the first tab with them.</summary>
-    private void OpenSettings() => app.OpenPage(SettingsView.CreateTab(app), app.ActiveTabs, 0);
+    /// <summary>Selects the tab with the settings, or opens it right behind the console.</summary>
+    private void OpenSettings() => app.OpenPage(SettingsView.CreateTab(app), app.ActiveTabs, 1);
 
-    /// <summary>Selects the tab "About", or opens it as the first tab.</summary>
-    private void OpenAbout() => app.OpenPage(AboutView.CreateTab(app), app.ActiveTabs, 0);
+    /// <summary>Selects the tab "About", or opens it right behind the console.</summary>
+    public void OpenAbout() => app.OpenPage(AboutView.CreateTab(app), app.ActiveTabs, 1);
 
     /// <summary>Runs an item of the system menu on the UI thread, unless a dialog is open.</summary>
     private void Choose(Action open) => app.UiQueue.Post(() =>
@@ -208,7 +284,10 @@ internal sealed class MainPage(Application app, AppWindow window)
         }
     });
 
-    /// <summary>Saves the settings once they no longer show. A field has returned the last typed number by then.</summary>
+    /// <summary>
+    /// Saves the settings once they no longer show. A field has returned the last typed number by then.
+    /// Clears <see cref="UpdateChecker.HasNewError"/> while "About" shows.
+    /// </summary>
     public void OnFrameEnded()
     {
         if (HasShownSettings && !ShowsSettings)
@@ -217,12 +296,17 @@ internal sealed class MainPage(Application app, AppWindow window)
         }
 
         HasShownSettings = ShowsSettings;
+
+        if (ShowsAbout)
+        {
+            UpdateChecker.HasNewError = false;
+        }
     }
 
     /// <summary>Opens the files that the user chooses in a dialog, each in a tab.</summary>
     private async Task OpenFilesAsync(Job job)
     {
-        app.OpenFiles(await AppFileDialogs.OpenFiles(app, job, OpenFileTypes));
+        app.OpenFiles(await AppFileDialogs.OpenFiles(app, job, title: null, OpenFileTypes));
     }
 
     /// <summary>Lists the extensions of all files that the app can open. The dialog has no pattern for all compiled resources.</summary>
@@ -245,7 +329,7 @@ internal sealed class MainPage(Application app, AppWindow window)
         var closes = ui.Shortcut(CloseTab);
         closes |= ui.Shortcut(new(Key.F4, Ctrl: true));
 
-        if (closes && tabs.Selected != null)
+        if (closes)
         {
             tabs.RequestClose(tabs.Selected);
         }
@@ -255,7 +339,7 @@ internal sealed class MainPage(Application app, AppWindow window)
             tabs.CloseAll();
         }
 
-        if (ui.Shortcut(CloseTabsToRight) && tabs.Selected != null)
+        if (ui.Shortcut(CloseTabsToRight))
         {
             tabs.CloseToRight(tabs.Selected);
         }
@@ -263,7 +347,7 @@ internal sealed class MainPage(Application app, AppWindow window)
         var reloads = ui.Shortcut(new(Key.F5));
         reloads |= ui.Shortcut(new(Key.R, Ctrl: true));
 
-        if (reloads && tabs.Selected != null)
+        if (reloads)
         {
             Reload(tabs.Selected);
         }
@@ -352,12 +436,12 @@ internal sealed class MainPage(Application app, AppWindow window)
     {
         using (ui.ContextMenu())
         {
-            if (ui.MenuItem("Close tab", AppIcons.Icons["CloseTab"], CloseTab, accessKey: 'T'))
+            if (!menu.Tab.IsPinned && ui.MenuItem("Close tab", AppIcons.Icons["CloseTab"], CloseTab, accessKey: 'T'))
             {
                 tabs.RequestClose(menu.Tab);
             }
 
-            if (menu.Total > 1 && ui.MenuItem("Close all other tabs", AppIcons.Icons["CloseOtherTabs"], accessKey: 'O'))
+            if (!menu.Tab.IsPinned && (menu.HasLeft || menu.HasRight) && ui.MenuItem("Close all other tabs", AppIcons.Icons["CloseOtherTabs"], accessKey: 'O'))
             {
                 tabs.CloseOthers(menu.Tab);
             }
@@ -367,20 +451,50 @@ internal sealed class MainPage(Application app, AppWindow window)
                 tabs.CloseAll();
             }
 
-            if (menu.Position < menu.Total && ui.MenuItem("Close all tabs to right", AppIcons.Icons["CloseAllTabsRight"], CloseTabsToRight, accessKey: 'R'))
+            if (menu.HasRight && ui.MenuItem("Close all tabs to right", AppIcons.Icons["CloseAllTabsRight"], CloseTabsToRight, accessKey: 'R'))
             {
                 tabs.CloseToRight(menu.Tab);
             }
 
-            if (menu.Position > 1 && ui.MenuItem("Close all tabs to left", AppIcons.Icons["CloseAllTabsLeft"], accessKey: 'L'))
+            if (menu.HasLeft && ui.MenuItem("Close all tabs to left", AppIcons.Icons["CloseAllTabsLeft"], accessKey: 'L'))
             {
                 tabs.CloseToLeft(menu.Tab);
             }
 
-            if (menu.Tab.Context != null && ExportMenu.BuildItems(ui) is { } decompile)
+            if (menu.Tab.View?.IsMuted is { } isMuted)
             {
-                ExportFile.StartTab(menu.Tab, decompile);
+                BuildMuteItem(ui, isMuted);
             }
+
+            ui.MenuSeparator();
+
+            if (menu.Tab.File is { } file)
+            {
+                if (ui.MenuItem("Copy URL", AppIcons.Icons["CopyURL"]))
+                {
+                    ui.Copy(file.DisplayPath);
+                }
+
+                if (ExportMenu.BuildItems(ui) is { } decompile)
+                {
+                    ExportFile.StartTab(menu.Tab, decompile);
+                }
+            }
+
+            if (menu.Tab.View is ConsoleView console && ui.MenuItem("Clear console", AppIcons.Icons["ClearLog"]))
+            {
+                console.Clear();
+            }
+        }
+    }
+
+    private static void BuildMuteItem(Ui ui, IValue<bool> isMuted)
+    {
+        var text = isMuted.Value ? "Unmute tab" : "Mute tab";
+
+        if (ui.MenuItem(text, AppIcons.Icons["AudioVolume"], accessKey: text[0]))
+        {
+            isMuted.Set(!isMuted.Value);
         }
     }
 
@@ -398,17 +512,11 @@ internal sealed class MainPage(Application app, AppWindow window)
             return;
         }
 
-        // Also without tabs, or the other pane would get the whole width
-        using (ui.Area())
+        using (ui.Area(SmallestPageHeight))
         {
             var tab = pane.Tabs.Selected;
-
-            if (tab == null)
-            {
-                return;
-            }
-
             ShowsSettings |= tab.View is SettingsView;
+            ShowsAbout |= tab.View is AboutView;
             ui.BuildPage(tab.Page);
         }
     }
@@ -419,13 +527,42 @@ internal sealed class MainPage(Application app, AppWindow window)
 
         using (ui.BottomPanel())
         {
-            ui.PanelTitle(tab?.PanelTitle ?? EmptyPanelTitle);
-            ui.KeyHints(tab?.KeyHints ?? AppKeyHints.All);
+            ui.PanelTitle(tab.PanelTitle);
+            ui.KeyHints(tab.KeyHints);
+            BuildUpdateButton(ui);
 
             if (ui.PanelVersion(AppInfo.PanelVersion))
             {
                 OpenAbout();
             }
+        }
+    }
+
+    /// <summary>Builds the button for an installed update, or for a newer build of the selected channel. After an error, also for a newer dev build that the channel doesn't offer.</summary>
+    private void BuildUpdateButton(Ui ui)
+    {
+        string text;
+
+        if (UpdateChecker.State.InstalledText != null)
+        {
+            text = "Restart to update";
+        }
+        else if (Settings.Config.Update.CheckAutomatically && UpdateChecker.IsUpdateAvailable)
+        {
+            text = "Update Available";
+        }
+        else if (UpdateChecker.HasNewError && !ShowsAbout && UpdateChecker.Status == UpdateStatus.NewerDev)
+        {
+            text = "Newer dev build available";
+        }
+        else
+        {
+            return;
+        }
+
+        if (ui.PanelUpdate(text, AppIcons.Icons["UpdateAvailable"], AppIcons.Icons["UpdateAvailableBlack"]))
+        {
+            OpenAbout();
         }
     }
 }

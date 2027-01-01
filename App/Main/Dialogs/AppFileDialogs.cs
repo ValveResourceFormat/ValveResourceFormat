@@ -7,35 +7,66 @@ using ValveResourceFormat.UI.Base;
 
 namespace ValveResourceFormat.App.Main;
 
-/// <summary>Native file dialogs over the main window. Those to open start in <see cref="AppConfig.OpenDirectory"/>, and the one to save in <see cref="AppConfig.SaveDirectory"/>.</summary>
+/// <summary>Native file dialogs over the main window. Dialogs to open start in <see cref="AppConfig.OpenDirectory"/>, and dialogs to save in <see cref="AppConfig.SaveDirectory"/>.</summary>
 internal static class AppFileDialogs
 {
     /// <summary>Lets the user choose a folder. The caller remembers the folder.</summary>
+    /// <param name="app">App with the main window.</param>
+    /// <param name="job">Job that waits for the dialog.</param>
+    /// <param name="title">Text in the title of the dialog, or null for the one of the system.</param>
     /// <returns>Full path, or null after a cancel.</returns>
-    /// <inheritdoc cref="OpenFiles"/>
-    public static async Task<string?> PickFolder(Application app, Job job)
+    public static async Task<string?> PickFolder(Application app, Job job, string? title)
     {
-        var folders = await Show(app, job, window => app.Platform.OpenFolder(window, Settings.Config.OpenDirectory));
+        var folders = await Show(app, job, window => app.Platform.OpenFolder(window, title, Settings.Config.OpenDirectory, allowsMany: false));
         return folders.Count > 0 ? folders[0] : null;
     }
 
-    /// <summary>Lets the user choose one file. The caller remembers the folder.</summary>
+    /// <summary>Lets the user choose one or more folders. The caller remembers the first one.</summary>
+    /// <returns>Full paths in the order of the dialog, or none after a cancel.</returns>
+    /// <inheritdoc cref="PickFolder" path="/param"/>
+    public static Task<IReadOnlyList<string>> PickFolders(Application app, Job job, string title)
+        => Show(app, job, window => app.Platform.OpenFolder(window, title, Settings.Config.OpenDirectory, allowsMany: true));
+
+    /// <summary>Lets the user choose a folder to save files in, and remembers the folder.</summary>
+    /// <param name="app">App with the main window.</param>
+    /// <param name="job">Job that waits for the dialog.</param>
+    /// <param name="title">Text in the title of the dialog.</param>
     /// <returns>Full path, or null after a cancel.</returns>
-    /// <inheritdoc cref="OpenFiles"/>
-    public static async Task<string?> OpenFile(Application app, Job job, IReadOnlyList<FileType> types)
+    public static async Task<string?> PickOutputFolder(Application app, Job job, string title)
     {
-        var files = await Show(app, job, window => app.Platform.OpenFiles(window, types, Settings.Config.OpenDirectory, allowsMany: false));
+        var folders = await Show(app, job, window => app.Platform.OpenFolder(window, title, Settings.Config.SaveDirectory, allowsMany: false));
+
+        if (folders.Count == 0)
+        {
+            return null;
+        }
+
+        var folder = folders[0];
+        Settings.Change(config => config with { SaveDirectory = folder });
+        return folder;
+    }
+
+    /// <summary>Lets the user choose one file. The caller remembers the folder.</summary>
+    /// <param name="app">App with the main window.</param>
+    /// <param name="job">Job that waits for the dialog.</param>
+    /// <param name="title">Text in the title of the dialog, or null for the one of the system.</param>
+    /// <param name="types">Types to choose from, of which the first one is selected.</param>
+    /// <returns>Full path, or null after a cancel.</returns>
+    public static async Task<string?> OpenFile(Application app, Job job, string? title, IReadOnlyList<FileType> types)
+    {
+        var files = await Show(app, job, window => app.Platform.OpenFiles(window, title, types, Settings.Config.OpenDirectory, allowsMany: false));
         return files.Count > 0 ? files[0] : null;
     }
 
     /// <summary>Lets the user choose files to open, and remembers their folder. The window takes no input meanwhile.</summary>
     /// <param name="app">App with the main window.</param>
     /// <param name="job">Job that waits for the dialog.</param>
-    /// <param name="types">Types to choose from, of which the first one is selected.</param>
+    /// <param name="title">Text in the title of the dialog, or null for the one of the system.</param>
+    /// <param name="types">Types to choose from, of which the first one is selected. Without any, all files show.</param>
     /// <returns>Full paths in the order of the dialog, or none after a cancel.</returns>
-    public static async Task<IReadOnlyList<string>> OpenFiles(Application app, Job job, IReadOnlyList<FileType> types)
+    public static async Task<IReadOnlyList<string>> OpenFiles(Application app, Job job, string? title, IReadOnlyList<FileType> types)
     {
-        var files = await Show(app, job, window => app.Platform.OpenFiles(window, types, Settings.Config.OpenDirectory, allowsMany: true));
+        var files = await Show(app, job, window => app.Platform.OpenFiles(window, title, types, Settings.Config.OpenDirectory, allowsMany: true));
 
         if (files.Count > 0)
         {
@@ -128,6 +159,7 @@ internal static class AppFileDialogs
     private static async Task<T> Show<T>(Application app, Job job, Func<PlatformWindow, Task<T>> open)
     {
         var window = app.Windows[0];
+        job.IsAsking = true;
 
         // Without job.Wait, which throws after a cancel also when it got the slot
         await app.FileDialogSlot.WaitAsync(job.Token);
@@ -140,6 +172,7 @@ internal static class AppFileDialogs
         }
         finally
         {
+            job.IsAsking = false;
             window.Content.HasNativeDialog = false;
             app.FileDialogSlot.Release();
         }

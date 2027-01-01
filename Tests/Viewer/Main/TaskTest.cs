@@ -87,9 +87,8 @@ namespace Tests.Viewer
         {
             var path = Path.Combine(Folder, "test.vpk");
             await File.WriteAllBytesAsync(path, TestPackage.Create("a.txt", "Text"u8.ToArray()));
-            TestApp.Post(() => App.OpenFiles([path]));
-            TestApp.RunUntil(() => App.ActiveTab is { IsLoading: false });
-            var tab = App.ActiveTab!;
+            TestApp.OpenFile(path);
+            var tab = App.ActiveTab;
             var task = StartHeldTask(tab: tab);
 
             TestApp.Post(() => App.ActiveTabs.Close(tab));
@@ -122,7 +121,7 @@ namespace Tests.Viewer
             var first = StartTask("a.vmap", static async (task, job) =>
             {
                 await job.Run(() => task.AddError(new InvalidDataException("From the pool"), "a.txt"));
-                task.AddError(new InvalidDataException("From the UI thread"), "b.txt");
+                task.AddError(new AggregateException(new InvalidDataException("From the UI thread"), new InvalidDataException("From the same file")), "b.txt");
             });
             TestApp.RunUntil(() => first.HasEnded);
             Wait();
@@ -131,8 +130,8 @@ namespace Tests.Viewer
             StartTask("b.vmap", static (_, _) => throw new OperationCanceledException("Nobody cancelled"));
             var texts = Content.Describe().Select(static entry => entry.Name).ToArray();
 
-            await Assert.That(step).IsEqualTo("2 files failed");
-            await Assert.That(texts).Contains("From the pool").And.Contains("From the UI thread").And.Contains("Nobody cancelled");
+            await Assert.That(step).StartsWith("Export completed in ").And.EndsWith(", 2 files failed");
+            await Assert.That(texts).Contains("From the pool").And.Contains("From the UI thread").And.Contains("From the same file").And.Contains("Nobody cancelled");
             await Assert.That(Content.TopDialog).IsNull();
         }
 

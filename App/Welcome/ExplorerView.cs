@@ -18,6 +18,9 @@ internal sealed class ExplorerView(Tab tab, Explorer explorer, ListPlace? place 
     /// <summary>Title of the tab.</summary>
     public const string Title = "Explorer";
 
+    /// <summary>Text of the menu item that shows a file in the file manager of the system.</summary>
+    private static readonly string RevealText = OperatingSystem.IsLinux() ? "Show in File Manager" : "Reveal in File Explorer";
+
     public static Tab CreateTab(Application app, Explorer explorer) => new(app, Title, AppIcons.Icons["Explorer"], (tab, _) =>
     {
         explorer.StartScan();
@@ -58,7 +61,17 @@ internal sealed class ExplorerView(Tab tab, Explorer explorer, ListPlace? place 
     }
 
     // Separate from Build, which would allocate the captured variable in each call
-    private void Open(string path) => Tab.Jobs.Start("Open a file of the explorer", job => Tab.App.OpenOnceAsync(path, job, () => Tab.App.OpenPathAsync(path, job)));
+    private void Open(string path)
+    {
+#if DEBUG
+        if (EmbeddedResources.TryOpen(Tab, path))
+        {
+            return;
+        }
+#endif
+
+        Tab.Jobs.Start("Open a file of the explorer", job => Tab.App.OpenOnceAsync(path, job, () => Tab.App.OpenPathAsync(path, Tab, job)));
+    }
 
     private void BuildMenu(Ui ui, ExplorerItem item)
     {
@@ -78,10 +91,10 @@ internal sealed class ExplorerView(Tab tab, Explorer explorer, ListPlace? place 
 
     private void BuildFileMenu(Ui ui, string path, bool isGame)
     {
-        if (ui.MenuItem("Reveal in File Explorer", AppIcons.Icons["OpenInExplorer"], accessKey: 'E'))
+        if (ui.MenuItem(RevealText, AppIcons.Icons["OpenInExplorer"], accessKey: 'E'))
         {
             var (pathOnDisk, _) = LinkedFile.Split(path);
-            Tab.Jobs.Start("Reveal in File Explorer", job => job.Run(() => Tab.App.Platform.RevealFile(pathOnDisk)));
+            Tab.Jobs.Start(RevealText, job => job.Run(() => Tab.App.Platform.RevealFile(pathOnDisk)));
         }
 
         if (isGame)

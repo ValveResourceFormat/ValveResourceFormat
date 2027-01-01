@@ -22,6 +22,9 @@ internal static class AppInfo
     /// <summary>Whole version, with "+" and the hash of the git commit at the end.</summary>
     public static string ProductVersion { get; } = typeof(AppInfo).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
 
+    /// <summary>Version without the commit. The third number is the build number of the CI, and 0 in a local build.</summary>
+    public static Version Version { get; } = new(ProductVersion.Split('+')[0]);
+
     /// <summary>Whole version for reports, with a space before the hash.</summary>
     public static string ReportVersion { get; } = ProductVersion.Replace('+', ' ');
 

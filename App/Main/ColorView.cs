@@ -17,7 +17,10 @@ internal sealed class ColorView
 
     private ColorView(Application app, AppWindow window, float firstHue)
     {
-        Viewer = new ColorViewer(app.Platform, app.UiQueue, firstHue);
+        Viewer = new ColorViewer(app.Platform, app.UiQueue, firstHue)
+        {
+            FailedWork = new Progress<Exception>(error => ErrorReport.ShowError(app, error)),
+        };
         Ended = ShowAsync(window);
     }
 

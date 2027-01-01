@@ -23,19 +23,32 @@ internal sealed class InnerTabsView(Tab tab) : View(tab)
 
     public override bool IsReady => Selected?.IsReady ?? true;
 
+    public override View? ShownView => Selected?.ShownView;
+
     /// <summary>Tab with the first viewer, or null. Any other viewer shows only a part of the file, such as a graph.</summary>
     public TabContent? ViewerTab => Items.Find(static item => item.IsViewer);
 
+    /// <summary>Tab that stands for the whole file, or null.</summary>
+    public TabContent? MainTab => Items.Find(static item => item.IsMain);
+
     public override KeyHint[] KeyHints => Selected?.KeyHints ?? base.KeyHints;
 
-    /// <summary>Adds a tab with a view of its own as the last one.</summary>
+    public override TabLabel? TitleLabel => Selected?.TitleLabel;
+
+    public override IValue<bool>? IsMuted => ViewerTab?.View?.IsMuted;
+
+    /// <summary>Adds a tab with a view of its own.</summary>
     /// <param name="title">Text of the tab.</param>
     /// <param name="open">Method that loads the content through the job, and creates the view.</param>
-    public TabContent Add(string title, Func<Job, Task<View>> open) => Add(new TabContent(Tab, title, open));
+    /// <param name="after">Tab to the left of the new one, or null to add the new one at the end.</param>
+    /// <param name="isMain">Value of <see cref="TabContent.IsMain"/>.</param>
+    public TabContent Add(string title, Func<Job, Task<View>> open, TabContent? after = null, bool isMain = false)
+        => Add(new TabContent(Tab, title, open) { IsMain = isMain }, after);
 
-    private TabContent Add(TabContent item)
+    private TabContent Add(TabContent item, TabContent? after = null)
     {
-        Items.Add(item);
+        var index = after == null ? Items.Count : Items.IndexOf(after) + 1;
+        Items.Insert(index, item);
         Selected ??= item;
         return item;
     }
@@ -44,19 +57,14 @@ internal sealed class InnerTabsView(Tab tab) : View(tab)
     /// <param name="title">Text of the tab.</param>
     /// <param name="create">Function that creates the viewer and the view.</param>
     public TabContent AddViewer(string title, Func<View> create)
-        => Add(new TabContent(Tab, title, _ => Task.FromResult(create())) { IsViewer = true });
+        => Add(new TabContent(Tab, title, _ => Task.FromResult(create())) { IsMain = true, IsViewer = true });
 
-    /// <summary>Adds a tab with prepared content, such as a text, as the last one.</summary>
+    /// <summary>Adds a tab with prepared content, such as a text.</summary>
     /// <param name="title">Text of the tab.</param>
     /// <param name="getContent">Function that prepares the content on a separate thread.</param>
-    public TabContent AddContent(string title, Func<CancellationToken, ViewerContent> getContent)
-    {
-        return Add(title, async job =>
-        {
-            var content = await job.RunLong(() => getContent(job.Token));
-            return content.CreateView(Tab);
-        });
-    }
+    /// <param name="after">Tab to the left of the new one, or null to add the new one at the end.</param>
+    public TabContent AddContent(string title, Func<CancellationToken, ViewerContent> getContent, TabContent? after = null)
+        => Add(title, job => ViewerContent.OpenAsync(Tab, job, getContent), after);
 
     /// <summary>Selects a tab.</summary>
     /// <param name="item">Tab to select.</param>
@@ -78,15 +86,30 @@ internal sealed class InnerTabsView(Tab tab) : View(tab)
             return;
         }
 
-        var result = ui.InnerTabBar("Inner tabs", Items, Selected);
+        // A failed main tab shows the bar, for the other tabs
+        var isMainAlone = Tab.PreviewedIn != null && MainTab is { Error: null };
 
-        if (result.Selected != null)
+        if (!IsFullscreen && !isMainAlone)
         {
-            Select(result.Selected, movesFocus: !result.IsByKey);
+            var result = ui.InnerTabBar("Inner tabs", Items, Selected);
+
+            if (result.Selected != null)
+            {
+                Select(result.Selected, movesFocus: !result.IsByKey);
+            }
         }
 
         ui.NextIsMain();
         ui.BuildPage(Selected.Page);
+    }
+
+    public override void Stop()
+    {
+        // A sound goes on while another inner tab shows
+        foreach (var item in Items)
+        {
+            item.View?.Stop();
+        }
     }
 
     public override async ValueTask DisposeAsync()

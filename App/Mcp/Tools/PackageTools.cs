@@ -32,7 +32,7 @@ internal sealed class PackageTools(Application app, TabFinder tabFinder)
 
         if (package != null)
         {
-            using var onDisk = OpenOnDisk(package);
+            using var onDisk = Package.Open(package);
             return List(onDisk, VpkLink.Create([Path.GetFullPath(package)]));
         }
 
@@ -59,19 +59,6 @@ internal sealed class PackageTools(Application app, TabFinder tabFinder)
         }
     }
 
-    /// <exception cref="ToolException">The file is no package, or a damaged one.</exception>
-    private static Package OpenOnDisk(string path)
-    {
-        try
-        {
-            return Package.Open(path);
-        }
-        catch (Exception e) when (e is InvalidDataException or FormatException or NotSupportedException)
-        {
-            throw new ToolException($"'{path}' can't be read as a package: {e.Message}");
-        }
-    }
-
     /// <summary>Gets the context of the package that a loaded tab shows, or that contains the file of the tab.</summary>
     private VrfGuiContext FindPackage(Tab tab)
     {
@@ -85,6 +72,16 @@ internal sealed class PackageTools(Application app, TabFinder tabFinder)
         return context;
     }
 
+    private static IEnumerable<PackageEntry> GetFiles(Package package)
+    {
+        if (package is EditedPackage edited)
+        {
+            return edited.ListFiles();
+        }
+
+        return package.Entries?.Values.SelectMany(static entries => entries) ?? [];
+    }
+
     private static object ListEntries(Package package, string link, string folder, bool recursive, string? pattern, int offset, int limit)
     {
         var trimmed = folder.Replace('\\', '/').Trim('/');
@@ -92,49 +89,42 @@ internal sealed class PackageTools(Application app, TabFinder tabFinder)
         var matches = new List<(string Path, PackageEntry Entry)>();
         var folders = new SortedDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var (_, entries) in package.Entries ?? [])
+        foreach (var entry in GetFiles(package))
         {
-            foreach (var entry in entries)
+            var below = DirectoryBelow(entry, trimmed);
+
+            if (below == null)
             {
-                var below = DirectoryBelow(entry, trimmed);
-
-                if (below == null)
-                {
-                    continue;
-                }
-
-                if (!recursive && below.Length > 0)
-                {
-                    var slash = below.IndexOf('/', StringComparison.Ordinal);
-                    var subfolder = slash < 0 ? below : below[..slash];
-                    folders[subfolder] = folders.GetValueOrDefault(subfolder) + 1;
-                    continue;
-                }
-
-                var path = entry.GetFullPath();
-
-                if (pattern != null)
-                {
-                    var name = matchesPath ? path : entry.GetFileName();
-
-                    if (!FileSystemName.MatchesSimpleExpression(pattern, name))
-                    {
-                        continue;
-                    }
-                }
-
-                matches.Add((path, entry));
+                continue;
             }
+
+            if (!recursive && below.Length > 0)
+            {
+                var slash = below.IndexOf('/', StringComparison.Ordinal);
+                var subfolder = slash < 0 ? below : below[..slash];
+                folders[subfolder] = folders.GetValueOrDefault(subfolder) + 1;
+                continue;
+            }
+
+            var path = entry.GetFullPath();
+
+            if (pattern != null)
+            {
+                var name = matchesPath ? path : entry.GetFileName();
+
+                if (!FileSystemName.MatchesSimpleExpression(pattern, name))
+                {
+                    continue;
+                }
+            }
+
+            matches.Add((path, entry));
         }
 
         matches.Sort(static (a, b) => string.Compare(a.Path, b.Path, StringComparison.OrdinalIgnoreCase));
 
         // Null unless escaping changes the path, because otherwise it is the package link followed by the path
-        string? OpenPath(string path)
-        {
-            var escaped = VpkLink.EscapePath(path);
-            return escaped == path ? null : $"{link}:{escaped}";
-        }
+        string? OpenPath(string path) => VpkLink.EscapePath(path) == path ? null : VpkLink.Append(link, path);
 
         return new
         {

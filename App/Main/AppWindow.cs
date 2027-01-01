@@ -25,8 +25,14 @@ internal sealed class AppWindow
     /// <summary>Last badge passed to <see cref="IPlatform.SetTaskbarBadge"/>.</summary>
     private TaskbarBadge? SentBadge;
 
+    /// <summary>Last state passed to <see cref="IPlatform.SetFullscreen"/>.</summary>
+    private bool SentFullscreen;
+
     /// <summary>Last shape passed to <see cref="IPlatform.SetPointerShape"/>.</summary>
     private PointerShape PointerShape;
+
+    /// <summary>Last place passed to <see cref="IPlatform.HoldPointer"/>.</summary>
+    private Point? HeldPointer;
 
     /// <summary>Last place passed to <see cref="IPlatform.SetTextInput"/>.</summary>
     private Rectangle? CaretPlace;
@@ -47,6 +53,18 @@ internal sealed class AppWindow
     /// <summary>Whether the window is maximized, as of the last <see cref="Update"/>.</summary>
     public bool IsMaximized { get; private set; }
 
+    /// <summary>View that fills the window and the display, or null outside of fullscreen.</summary>
+    public View? FullscreenView { get; set; }
+
+    /// <summary>Value of <see cref="PlatformWindow.HasFullscreenSize"/> as of the last <see cref="Update"/>. False while minimized, when the window can't change its size.</summary>
+    private bool HasFullscreenSize;
+
+    /// <summary>
+    /// Whether the window builds only the selected view, until the window has its usual size again.
+    /// A build of everything in the size of the display would cut the scroll positions.
+    /// </summary>
+    public bool IsFullscreen => FullscreenView != null || HasFullscreenSize;
+
     /// <summary>Pictures of all viewers in this window, also of hidden ones.</summary>
     public List<ViewerPictures> Pictures { get; } = [];
 
@@ -58,7 +76,13 @@ internal sealed class AppWindow
         Title = FormatTitle(null);
         SentTitle = Title;
         PlatformWindow = window;
-        Content = new UiWindow(app.Fonts, ui => BuildContent?.Invoke(ui)) { UrgentJobs = app.ClosingJobs };
+        Content = new UiWindow(app.Fonts, ui => BuildContent?.Invoke(ui))
+        {
+            UrgentJobs = app.ClosingJobs,
+
+            // No input tells about a window that opens behind others
+            IsActive = false,
+        };
         window.FrameNeeded = app.UiQueue.Wake;
         window.CloseRequested = () =>
         {
@@ -78,6 +102,7 @@ internal sealed class AppWindow
             return answer.Task.Unwrap();
         };
         window.SessionEnded = () => app.UiQueue.Post(app.Closing.Close);
+        window.FullscreenEnded = () => app.UiQueue.Post(() => FullscreenView = null);
     }
 
     /// <summary>Queues a request of the main thread to close the app, behind the input that the user has made before.</summary>
@@ -88,10 +113,13 @@ internal sealed class AppWindow
         PlatformWindow.AddInput(new InputEvent { Kind = InputKind.CloseRequested });
     }
 
-    /// <summary>Cancels the open dialog, or closes the app without one. A dialog that waits for the closing of the app doesn't count.</summary>
+    /// <summary>
+    /// Cancels the open dialog, or closes the app without one. A dialog that waits for the closing of the app doesn't count.
+    /// A question of the closing stays, or a double click on the button would open and cancel it.
+    /// </summary>
     private void Close()
     {
-        if (Content.TopDialog is { IsBlocked: false } dialog)
+        if (Content.TopDialog is { IsBlocked: false } dialog && !App.Closing.IsAsking)
         {
             dialog.Cancel();
         }
@@ -124,19 +152,20 @@ internal sealed class AppWindow
     {
         foreach (var pictures in Pictures)
         {
-            if (isMinimized)
-            {
-                pictures.Hide();
-            }
-            else
+            pictures.HasVerticalSync = Settings.Vsync.Value;
+
+            if (!isMinimized)
             {
                 pictures.TakeNewest();
             }
         }
 
-        if (hasRunCode || IsMaximized != PlatformWindow.IsMaximized)
+        var hasFullscreenSize = PlatformWindow.HasFullscreenSize && !isMinimized;
+
+        if (hasRunCode || IsMaximized != PlatformWindow.IsMaximized || HasFullscreenSize != hasFullscreenSize)
         {
             IsMaximized = PlatformWindow.IsMaximized;
+            HasFullscreenSize = hasFullscreenSize;
             Content.SetOutdated();
         }
 
@@ -156,6 +185,12 @@ internal sealed class AppWindow
         Content.CanPaste = App.Platform.HasClipboardText;
         PlatformWindow.TakeInputs(Inputs);
 
+        if (Content.NextRepeat <= time)
+        {
+            // Last, because the button can be released in the same frame
+            Inputs.Add(new InputEvent { Kind = InputKind.ButtonRepeated, Time = time });
+        }
+
         foreach (var input in Inputs)
         {
             bool isHandled;
@@ -173,6 +208,13 @@ internal sealed class AppWindow
                 isHandled = HandleInput(input, time);
             }
             while (!isHandled);
+
+            if (input.Kind == InputKind.WindowDeactivated && HeldPointer != null)
+            {
+                // The platform has let go of the pointer, and a later input of the frame can hold it again
+                HeldPointer = null;
+                App.Platform.HoldPointer(PlatformWindow, null);
+            }
 
             if (input.Kind == InputKind.CloseRequested && CloseRequests.TryDequeue(out var request))
             {
@@ -199,10 +241,15 @@ internal sealed class AppWindow
 
         foreach (var pictures in Pictures)
         {
-            if (Content.DrawList.FindPlace(pictures) == null)
+            var isShown = !isMinimized && Content.DrawList.FindPlace(pictures) != null;
+
+            if (!isShown)
             {
                 pictures.Hide();
             }
+
+            var isRunning = isShown && Content.IsActive;
+            pictures.SetRunning(isRunning, isHeard: isRunning && Content.HasFocusAround(pictures));
         }
     }
 
@@ -230,7 +277,7 @@ internal sealed class AppWindow
         }
     }
 
-    /// <summary>Sends a changed title, badge, pointer and caret to the platform, and then copies and pastes text.</summary>
+    /// <summary>Sends a changed title, badge, pointer, caret and fullscreen to the platform, and then copies and pastes text.</summary>
     private void UpdatePlatform()
     {
         if (Title != SentTitle)
@@ -251,6 +298,23 @@ internal sealed class AppWindow
             App.Platform.SetPointerShape(PointerShape);
         }
 
+        if (Content.HeldPointer != HeldPointer)
+        {
+            HeldPointer = Content.HeldPointer;
+            App.Platform.HoldPointer(PlatformWindow, HeldPointer);
+        }
+
+        var isFullscreen = FullscreenView != null;
+
+        // After HoldPointer, whose place belongs to the old window. A minimized window changes once it is restored.
+        if (isFullscreen != SentFullscreen && !PlatformWindow.IsMinimized)
+        {
+            SentFullscreen = isFullscreen;
+            App.Platform.SetFullscreen(PlatformWindow, isFullscreen);
+        }
+
+        PlatformWindow.KeepsSystemKeys = Content.KeepsSystemKeys || isFullscreen;
+
         if (Content.TakeEndedComposition())
         {
             App.Platform.ClearComposition(PlatformWindow);
@@ -266,7 +330,10 @@ internal sealed class AppWindow
         {
             // Before the job begins, because a paste of the same frame needs the text
             var copying = App.Platform.SetClipboardText(text);
-            App.Jobs.Start("Copy text", job => job.Wait(copying));
+
+            // The error of another job would wait behind the dialog
+            var jobs = Content.TopDialog?.Jobs ?? App.Jobs;
+            jobs.Start("Copy text", job => job.Wait(copying));
         }
 
         while (Content.TakeRequestedPaste() is { } paste)
@@ -281,6 +348,9 @@ internal sealed class AppWindow
     {
         App.Viewers.Add(viewer);
         Pictures.Add(viewer.Pictures);
+#if DEBUG
+        viewer.Clock = App.Clock;
+#endif
         viewer.Start();
 
         await viewer.Ended;

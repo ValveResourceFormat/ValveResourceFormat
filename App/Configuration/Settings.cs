@@ -25,8 +25,11 @@ internal static class Settings
     /// </summary>
     public static readonly string? FolderOverride = Environment.GetEnvironmentVariable("S2V_SETTINGS_FOLDER");
 
+    // Create makes the folder of a new user on Linux, whose path is empty otherwise
+    private static string LocalData => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.Create);
+
     /// <summary>Folder of the settings file and other persistent application data.</summary>
-    public static string SettingsFolder { get; } = FolderOverride ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Source2Viewer");
+    public static string SettingsFolder { get; } = FolderOverride ?? Path.Combine(LocalData, "Source2Viewer");
 
     private static readonly string SettingsFilePath = Path.Combine(SettingsFolder, "settings.vdf");
 
@@ -83,6 +86,13 @@ internal static class Settings
     public static Setting<int> TextViewerFontSize { get; } = new(static config => config.TextViewerFontSize, static (config, value) => config with { TextViewerFontSize = value });
 
     public static Setting<bool> OpensExplorerOnStart { get; } = new(static config => config.OpenExplorerOnStart != 0, static (config, value) => config with { OpenExplorerOnStart = value ? 1 : 0 });
+
+    /// <summary>Whether the app checks for updates by itself. After each change, the next check is due at once.</summary>
+    public static Setting<bool> ChecksForUpdates { get; } = new(
+        static config => config.Update.CheckAutomatically,
+        static (config, value) => config with { Update = config.Update with { CheckAutomatically = value, NextCheck = string.Empty } });
+
+    public static Setting<UpdateChannel> UpdateChannel { get; } = new(static config => config.Update.Channel, static (config, value) => config with { Update = config.Update with { Channel = value } });
 
     private static bool HasFlag(AppConfig config, QuickPreviewFlags flag) => ((QuickPreviewFlags)config.QuickFilePreview & flag) != 0;
 
@@ -248,11 +258,14 @@ internal static class Settings
     /// <summary>Empties <see cref="AppConfig.RecentFiles"/>, also of the files that another app has added.</summary>
     public static void ClearRecentFiles() => Change(static config => config with { RecentFiles = [] });
 
-    /// <summary>Appends a path on disk or a <c>vpk:</c> link to <see cref="AppConfig.BookmarkedFiles"/>.</summary>
-    public static void AddBookmark(string path) => Change(config => config with { BookmarkedFiles = AddOnce(config.BookmarkedFiles, path) });
+    /// <summary>Appends the paths on disk or <c>vpk:</c> links that <see cref="AppConfig.BookmarkedFiles"/> doesn't have yet.</summary>
+    public static void AddBookmarks(params string[] paths) => Change(config => config with
+    {
+        BookmarkedFiles = AddMissing(config.BookmarkedFiles, paths),
+    });
 
-    /// <summary>Appends a path, unless the same text is in the list, which another app can have saved.</summary>
-    private static IReadOnlyList<string> AddOnce(IReadOnlyList<string> paths, string path) => paths.Contains(path) ? paths : [.. paths, path];
+    /// <summary>Appends the paths that the list doesn't have yet. Another app can have saved the same ones.</summary>
+    private static IReadOnlyList<string> AddMissing(IReadOnlyList<string> paths, params string[] added) => [.. paths, .. added.Except(paths)];
 
     /// <summary>Removes a path or link from <see cref="AppConfig.BookmarkedFiles"/>.</summary>
     public static void RemoveBookmark(string path) => Change(config => config with
@@ -269,7 +282,7 @@ internal static class Settings
             return false;
         }
 
-        Change(config => config with { GameSearchPaths = AddOnce(config.GameSearchPaths, path) });
+        Change(config => config with { GameSearchPaths = AddMissing(config.GameSearchPaths, path) });
         return true;
     }
 
@@ -279,6 +292,28 @@ internal static class Settings
         List<string> paths = [.. config.GameSearchPaths];
         paths.Remove(path);
         return config with { GameSearchPaths = paths };
+    });
+
+    /// <summary>Adds a camera at the end of <see cref="AppConfig.SavedCameras"/>, with a new name made from the location.</summary>
+    /// <param name="values">X, Y, Z, pitch and yaw. The angles are in radians, and the pitch is positive upwards.</param>
+    public static void AddCamera(IReadOnlyList<float> values)
+    {
+        var location = string.Create(CultureInfo.InvariantCulture, $"Camera at {values[0]:F0} {values[1]:F0} {values[2]:F0}");
+        var name = location;
+
+        for (var number = 1; Config.SavedCameras.ContainsKey(name); number++)
+        {
+            name = string.Create(CultureInfo.InvariantCulture, $"{location} (#{number})");
+        }
+
+        // Replaces a camera that another app has saved with the same name
+        Change(config => config with { SavedCameras = new Dictionary<string, IReadOnlyList<float>>(config.SavedCameras) { [name] = values } });
+    }
+
+    /// <summary>Removes a camera from <see cref="AppConfig.SavedCameras"/>.</summary>
+    public static void RemoveCamera(string name) => Change(config => config with
+    {
+        SavedCameras = config.SavedCameras.Where(camera => camera.Key != name).ToDictionary(),
     });
 
     /// <summary>Gets the place that the main window had when the app was closed, or null without one.</summary>
@@ -352,7 +387,9 @@ internal static class Settings
     /// <summary>Runs work while no other running app uses the settings file.</summary>
     private static void RunLocked(Action work)
     {
-        using var mutex = new Mutex(initiallyOwned: false, "Source 2 Viewer settings", new NamedWaitHandleOptions());
+        // On Linux, each terminal has a session of its own. On Windows, two users would share a name of all sessions.
+        var options = new NamedWaitHandleOptions { CurrentSessionOnly = !OperatingSystem.IsLinux() };
+        using var mutex = new Mutex(initiallyOwned: false, "Source 2 Viewer settings", options);
 
         try
         {

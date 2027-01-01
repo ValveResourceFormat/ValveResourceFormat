@@ -12,6 +12,9 @@ internal sealed class TaskStrip(Application app)
     /// <summary>Width and height of the icon beside an error, in pixels at 100% scale.</summary>
     private const int ErrorIconSize = 16;
 
+    /// <summary>Number of errors that show with their whole texts. More show as a table, of which only the visible rows are built.</summary>
+    private const int LargestErrorCount = 3;
+
     public void Build(Ui ui)
     {
         if (!HasShownTask(ui))
@@ -58,7 +61,7 @@ internal sealed class TaskStrip(Application app)
         if (app.Tasks.Count == 0)
         {
             // The focus was in the strip, which goes away
-            app.ActiveTab?.Page.FocusLast();
+            app.ActiveTab.Page.FocusLast();
         }
     }
 
@@ -67,19 +70,23 @@ internal sealed class TaskStrip(Application app)
     private static bool BuildTask(Ui ui, AppTask task)
     {
         var isClosed = false;
+        var path = task.Path ?? task.SourcePath;
 
         if (!task.HasEnded)
         {
             task.Progress.Update(ui);
         }
 
+        // The table stays as high with more errors
+        var errorCount = Math.Min(task.Errors.Count, LargestErrorCount + 1);
+
         using (ui.Item(task))
-        using (ui.TaskEntry(task.Path ?? task.Title))
+        using (ui.TaskEntry(task.Path ?? task.Title, errorCount))
         {
             using (ui.Row(hasSpacing: true))
             {
                 var step = task.HasEnded ? task.Result : task.Progress.Step;
-                ui.TaskStatus(task.Progress.Heading, task.Path, task.Progress.Part, step);
+                ui.TaskStatus(task.Progress.Heading, path, task.Progress.Part, step);
 
                 if (task.HasEnded)
                 {
@@ -91,13 +98,38 @@ internal sealed class TaskStrip(Application app)
                 }
             }
 
-            foreach (var error in task.Errors)
+            if (task.Errors.Count > LargestErrorCount)
             {
-                BuildError(ui, error);
+                BuildErrorTable(ui, task);
+            }
+            else
+            {
+                foreach (var error in task.Errors)
+                {
+                    BuildError(ui, error, path);
+                }
             }
         }
 
         return isClosed;
+    }
+
+    private static void BuildErrorTable(Ui ui, AppTask task)
+    {
+        task.ErrorRows.Update(ui);
+
+        using (ui.Row(hasSpacing: true))
+        {
+            ui.Table("Errors", task.ErrorRows);
+
+            var selected = task.ErrorRows.SelectedItem;
+            var copied = selected ?? task.Errors[0];
+
+            using (ui.Disable(selected == null))
+            {
+                copied.CopyReport.Build(ui);
+            }
+        }
     }
 
     private static bool BuildCloseButton(Ui ui, AppTask task)
@@ -121,7 +153,11 @@ internal sealed class TaskStrip(Application app)
         }
     }
 
-    private static void BuildError(Ui ui, AppTaskError error)
+    /// <summary>Builds an error with the file, unless the entry shows the same path already.</summary>
+    /// <param name="ui">Builder of the content.</param>
+    /// <param name="error">Error of the task.</param>
+    /// <param name="shownPath">Path beside the title of the entry, or null for none.</param>
+    private static void BuildError(Ui ui, AppTaskError error, string? shownPath)
     {
         using (ui.Item(error))
         using (ui.Row(hasSpacing: true))
@@ -132,7 +168,7 @@ internal sealed class TaskStrip(Application app)
             {
                 ui.Label(error.Message, wraps: true);
 
-                if (error.File != null)
+                if (error.File != null && error.File != shownPath)
                 {
                     ui.Label(error.File, TextSize.Small, wraps: true, isSoft: true);
                 }

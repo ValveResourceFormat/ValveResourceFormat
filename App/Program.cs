@@ -1,16 +1,22 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Runtime.Versioning;
 using System.Threading.Tasks;
+using SkiaSharp;
 using ValveResourceFormat.App.Configuration;
+using ValveResourceFormat.App.Drawing;
 using ValveResourceFormat.App.Files;
 using ValveResourceFormat.App.FileTypes;
 using ValveResourceFormat.App.Main;
 using ValveResourceFormat.App.Platform;
 using ValveResourceFormat.App.Shell;
+using ValveResourceFormat.Graphs;
 using ValveResourceFormat.Renderer;
+using ValveResourceFormat.TextureDecoders;
 using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Drawing;
 
@@ -18,18 +24,45 @@ namespace ValveResourceFormat.App;
 
 internal static class Program
 {
+    /// <summary>Title by which <see cref="SecondStart"/> finds the running app. Tests and agents with a settings folder never reach the app of the user.</summary>
+    private static string FileWindowTitle => "Source2Viewer_IPC" + Settings.FolderOverride;
+
+    // TODO: Install and uninstall the app on Linux once it is packaged there
+    [SupportedOSPlatformGuard("windows10.0.19041")]
+    private static bool CanInstall => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041);
+
     [STAThread]
     internal static void Main(string[] args)
     {
-        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
         {
-            throw new PlatformNotSupportedException();
+            WindowsPlatform.LimitDllFolders();
         }
 
-        WindowsPlatform.LimitDllFolders();
+        // Before anything that needs the settings or a window
+        if (args.Length == 3 && args[0] == UpdateInstaller.ElevatedInstallArgument)
+        {
+            Environment.ExitCode = OperatingSystem.IsWindows() ? UpdateInstaller.InstallElevated(args[1], args[2]) : 1;
+            return;
+        }
 
-        // Tests and agents with a settings folder never reach the app of the user
-        var fileWindowTitle = "Source2Viewer_IPC" + Settings.FolderOverride;
+        if (args.Length > 0 && args[0] == AppInstaller.InstallArgument)
+        {
+            Environment.ExitCode = Install();
+            return;
+        }
+
+        if (args.Length > 0 && args[0] == AppInstaller.UninstallArgument)
+        {
+            Environment.ExitCode = Uninstall();
+            return;
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            // File managers pass addresses
+            args = Array.ConvertAll(args, FileUri.ToPath);
+        }
 
         Automation.TakeSwitch(ref args);
 
@@ -40,16 +73,12 @@ internal static class Program
 
         var canHandOver = args.Length > 0 && !Automation.IsEnabled && !showsGallery;
 
-        if (canHandOver && SecondStart.TryHandOver(fileWindowTitle, args))
+        if (canHandOver && TryHandOver(args))
         {
             return;
         }
 
-        using var platform = new WindowsPlatform(Settings.SkipOutsideChange)
-        {
-            SkipsOutsideChanges = Settings.SkipsOutsideChanges,
-            FileWindowTitle = fileWindowTitle,
-        };
+        using var platform = CreatePlatform();
         HandleErrors(platform);
 
         // Set invariant culture so we have consistent localization (e.g. dots do not get encoded as commas)
@@ -70,43 +99,202 @@ internal static class Program
 
         var platformWindow = platform.CreateMainWindow(AppWindow.FormatTitle(null), MainPage.FirstWindowSize, MainPage.SmallestWindowHeight, Automation.IsEnabled, Settings.GetWindowPlacement());
 
-        var app = new Application(platform, ViewerFactory.CreateAndLoadAsync, Settings.SaveAsync);
+        var app = new Application(platform, ViewerFactory.CreateAndLoadAsync, Settings.SaveAsync, ConsoleView.CreateTab)
+        {
+            TextureDecoder = new GLTextureDecoder(platform),
+        };
+        HardwareAcceleratedTextureDecoder.Decoder = app.TextureDecoder;
+        GraphMetrics.SetTypeface(app.Fonts.RegularTypeface, SKFontManager.Default.MatchCharacter);
+
         var window = new AppWindow(app, platformWindow);
         var mainPage = new MainPage(app, window);
         window.BuildContent = mainPage.Build;
         app.Windows.Add(window);
+        app.OpenAbout = mainPage.OpenAbout;
 
-        WindowsPlatform.AddSystemMenuItems(platformWindow, mainPage.SystemMenuItems);
+        platform.AddSystemMenuItems(platformWindow, mainPage.SystemMenuItems);
 
         var uiThread = new UiThread(app);
         uiThread.FrameEnded += mainPage.OnFrameEnded;
+
+        // Before anything that can show an error, which may start a check too
+        app.UiQueue.Post(() => UpdateChecker.Start(app.UiQueue, app.Jobs, app.SaveSettings));
 #if DEBUG
         if (showsGallery)
         {
             app.UiQueue.Post(() => GalleryView.Open(app));
         }
 
+        app.ShaderWatcher.Start();
         StartAutomationServer(app, uiThread);
 #endif
-        app.UiQueue.Post(() => mainPage.OpenFirstTabs(args));
+        var onlyValidatesShaders = false;
+#if DEBUG
+        if (args is [ShaderValidation.Argument, ..])
+        {
+            onlyValidatesShaders = true;
+            app.UiQueue.Post(() => ShaderValidation.StartAndClose(app));
+        }
+#endif
+        if (!onlyValidatesShaders)
+        {
+            app.UiQueue.Post(() => mainPage.OpenFirstTabs(args));
+        }
+
         app.UiQueue.Post(app.UpdateTabsWithGames);
 
-        if (!Automation.IsEnabled)
+        // Without updates, as on Linux, only the user can have made files with these names
+        if (OperatingSystem.IsWindows())
+        {
+            app.UiQueue.Post(() => UpdateJobs.StartCleanup(app));
+        }
+
+        app.UiQueue.Post(() => StartInstallation(app));
+
+        // An app that closes by itself takes no files
+        if (!Automation.IsEnabled && !onlyValidatesShaders)
         {
             app.UiQueue.Post(app.TakeFiles);
         }
 
+        // Last, because Automation.Fail needs the error output of the process
+        Log.TakeConsoleOutput();
+
         uiThread.Start();
         platform.RunLoop();
 
-        if (!uiThread.Join())
+        var haveViewsClosed = uiThread.Join();
+
+        if (app.Closing.RestartPath is { } restartPath)
+        {
+            Restart(platform, restartPath);
+        }
+
+        if (!haveViewsClosed)
         {
             // Exit before the platform is disposed, because a stuck viewer still uses a window and OpenGL context
             Environment.Exit(0);
         }
     }
 
-    private static void HandleErrors(WindowsPlatform platform)
+    /// <summary>Installs the app without a window or message, as winget does.</summary>
+    /// <returns>Exit code of the process, zero on success and the HRESULT of the error otherwise.</returns>
+    private static int Install()
+    {
+        if (!CanInstall)
+        {
+            return 1;
+        }
+
+        try
+        {
+            AppInstaller.InstallForUser();
+            return 0;
+        }
+        catch (Exception e)
+        {
+            return e.HResult;
+        }
+    }
+
+    /// <summary>Uninstalls the app without a question. Only an error shows a box.</summary>
+    /// <returns>Exit code of the process, zero on success and one otherwise.</returns>
+    private static int Uninstall()
+    {
+        if (!CanInstall)
+        {
+            return 1;
+        }
+
+        string error;
+
+        try
+        {
+            if (AppInstaller.UninstallForUser(SecondStart.IsAppRunning(FileWindowTitle)))
+            {
+                return 0;
+            }
+
+            error = $"Close all {AppInfo.Name} windows and try again.";
+        }
+        catch (Exception e)
+        {
+            error = e.Message;
+        }
+
+        using var platform = CreatePlatform();
+        platform.ShowErrorBox($"Uninstall {AppInfo.Name}", error, goesOn: false, "OK");
+        return 1;
+    }
+
+    /// <summary>Offers to install the running executable. The installed copy updates the uninstall entry instead. UI thread only.</summary>
+    private static void StartInstallation(Application app)
+    {
+        if (!CanInstall)
+        {
+            return;
+        }
+
+        if (AppInstaller.IsInstalledCopyOfUser)
+        {
+            UpdateJobs.StartEntryRefresh(app);
+            return;
+        }
+
+        app.Installation = new AppInstallation(app, AppInstaller.InstallForUser, AppInstaller.ReadReplacedVersion);
+        app.Installation.UpdateButtonText();
+    }
+
+    /// <summary>Hands the arguments over to a running app.</summary>
+    /// <returns>False when no app takes them.</returns>
+    private static bool TryHandOver(string[] args)
+    {
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+        {
+            return SecondStart.TryHandOver(FileWindowTitle, args);
+        }
+
+        return LinuxSecondStart.TryHandOver(Settings.SettingsFolder, args);
+    }
+
+    private static SdlPlatform CreatePlatform()
+    {
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+        {
+            return new WindowsPlatform(Settings.SkipOutsideChange)
+            {
+                SkipsOutsideChanges = Settings.SkipsOutsideChanges,
+                FileWindowTitle = FileWindowTitle,
+            };
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            return new LinuxPlatform(Settings.SkipOutsideChange)
+            {
+                SkipsOutsideChanges = Settings.SkipsOutsideChanges,
+                SocketFolder = Settings.SettingsFolder,
+                Icon = AppIcons.Icons["Logo"],
+            };
+        }
+
+        throw new PlatformNotSupportedException();
+    }
+
+    /// <summary>Starts an executable without arguments.</summary>
+    private static void Restart(SdlPlatform platform, string exePath)
+    {
+        try
+        {
+            platform.OpenWithDefaultApp(exePath);
+        }
+        catch (Win32Exception e)
+        {
+            Log.Error(nameof(Program), $"Failed to restart: {e.Message}");
+        }
+    }
+
+    private static void HandleErrors(SdlPlatform platform)
     {
         AppDomain.CurrentDomain.UnhandledException += (_, e) => ErrorReport.ShowErrorBox(platform, (Exception)e.ExceptionObject);
         TaskScheduler.UnobservedTaskException += (_, e) => Log.Error(nameof(TaskScheduler), e.Exception.ToString());
@@ -123,7 +311,7 @@ internal static class Program
 
     /// <summary>Shows the error and ends the process, because the UI needs OpenGL too.</summary>
     [DoesNotReturn]
-    private static void FailWithoutOpenGL(WindowsPlatform platform, string error)
+    private static void FailWithoutOpenGL(SdlPlatform platform, string error)
     {
         var text = $"{AppInfo.Name} requires OpenGL {GLEnvironment.RequiredVersion}.{Environment.NewLine}{error}";
         Log.Error(nameof(Program), text);
@@ -133,7 +321,13 @@ internal static class Program
             Automation.Fail(text);
         }
 
-        platform.ShowErrorBox(AppInfo.Name, text, goesOn: false, "OK");
+        if (platform.ShowErrorBox(AppInfo.Name, text, goesOn: false, "OK") < 0)
+        {
+#pragma warning disable RS0030 // Nobody sees the log of an app without a window
+            Console.Error.WriteLine(text);
+#pragma warning restore RS0030
+        }
+
         Environment.Exit(1);
     }
 

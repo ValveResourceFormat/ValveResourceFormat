@@ -37,7 +37,12 @@ internal sealed class McpTools
         AddTools(new ImageTools());
         AddTools(new LayoutTools(finder));
         AddTools(new PackageTools(app, tabFinder));
+        AddTools(new ShaderTools(app, viewerFinder));
+        AddTools(new SidebarTools(app, tabFinder, viewerFinder, finder));
+        AddTools(new StatsTools(viewerFinder));
         AddTools(new TabTools(app, tabFinder));
+        AddTools(new TimeTools(app, viewerFinder));
+        AddTools(new VideoTools(app, uiThread, viewerFinder));
         AddTools(new ViewTools(app, tabFinder, viewerFinder));
         AddTools(new WindowTools(app, uiThread));
     }
