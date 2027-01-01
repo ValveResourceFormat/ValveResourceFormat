@@ -8,14 +8,20 @@ namespace Tests.Viewer
     /// <summary>Window with only a table of numbers, which is sorted by the first column.</summary>
     internal sealed class TestTable : IDisposable
     {
+        private readonly TableColumn<int>[] Columns;
+
+        private readonly bool IsForReading;
+
+        private readonly bool SelectsSeveral;
+
         /// <summary>Time of the last frame.</summary>
-        private TimeSpan Time = TimeSpan.FromSeconds(100);
+        public TimeSpan Time { get; private set; } = TimeSpan.FromSeconds(100);
 
         public TestPlatform Platform { get; } = new();
 
         public TestApp App { get; }
 
-        public TableRows<int> Rows { get; }
+        public TableRows<int> Rows { get; private set; }
 
         /// <summary>Number of results with <see cref="RowAction.Selected"/>.</summary>
         public int SelectedResults { get; private set; }
@@ -24,10 +30,15 @@ namespace Tests.Viewer
 
         /// <param name="size">Size of the window in pixels.</param>
         /// <param name="columns">Columns from left to right.</param>
-        public TestTable(Size size, TableColumn<int>[] columns)
+        /// <param name="isForReading">Whether the table is for reading, with the focus on one cell.</param>
+        /// <param name="selectsSeveral">Whether several rows can be selected.</param>
+        public TestTable(Size size, TableColumn<int>[] columns, bool isForReading = false, bool selectsSeveral = true)
         {
+            Columns = columns;
+            IsForReading = isForReading;
+            SelectsSeveral = selectsSeveral;
             App = new TestApp(Platform, size);
-            Rows = new TableRows<int>(App.App.Jobs, columns, sortedBy: columns[0]);
+            Rows = CreateRows();
 
             App.App.Windows[0].BuildContent = ui =>
             {
@@ -41,6 +52,19 @@ namespace Tests.Viewer
         }
 
         public void Dispose() => App.Dispose();
+
+        private TableRows<int> CreateRows() => new(App.App.Jobs, Columns, sortedBy: Columns[0], IsForReading, SelectsSeveral);
+
+        /// <summary>Replaces <see cref="Rows"/> with new ones once they are sorted, as a view with several tables does.</summary>
+        public void ShowNewRows(int[] items)
+        {
+            var rows = CreateRows();
+            App.Post(() => rows.Show(items));
+            RunFrame();
+            App.RunUntil(() => rows.Sorted.IsCompleted);
+            App.Post(() => Rows = rows);
+            RunFrame();
+        }
 
         /// <summary>Shows other rows, and waits for them.</summary>
         public void Show(int[] items)

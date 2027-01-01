@@ -48,8 +48,17 @@ public sealed class UiWindow
     /// <summary>Time of the next build when nothing else happens until then, or null.</summary>
     public TimeSpan? WakeTime => Ui.WakeTime;
 
+    /// <summary>Time of the next <see cref="InputKind.ButtonRepeated"/> for <see cref="HandleInput"/>, or null while no button repeats.</summary>
+    public TimeSpan? NextRepeat => Input.NextRepeat;
+
     /// <summary>Shape of the pointer over the content of the last call of <see cref="Build"/>.</summary>
-    public PointerShape PointerShape => Input.PointerShape;
+    public PointerShape PointerShape { get; private set; }
+
+    /// <inheritdoc cref="InputRouter.HeldPointer"/>
+    public Point? HeldPointer => Input.HeldPointer;
+
+    /// <summary>Whether the focused control uses Alt+Space, which opens the system menu otherwise.</summary>
+    public bool KeepsSystemKeys => Focus.Control is { ViewportInput.IsMoving: true };
 
     /// <summary>Place of the caret in the last call of <see cref="Build"/>. Null when the focused control takes no text, or while a menu is open.</summary>
     public Rectangle? CaretPlace => Input.TakesText ? Focus.Control?.CaretPlace : null;
@@ -59,6 +68,13 @@ public sealed class UiWindow
     {
         get => Ui.InputSettings;
         set => Ui.InputSettings = value;
+    }
+
+    /// <summary>Whether the window is in front and has the keyboard, as of the last input. False behind a file dialog of the system.</summary>
+    public bool IsActive
+    {
+        get => Ui.IsWindowActive;
+        init => Ui.IsWindowActive = value;
     }
 
     /// <summary>Whether the clipboard has a text to paste.</summary>
@@ -156,6 +172,7 @@ public sealed class UiWindow
         var menu = Ui.Layers.Menu;
         var focused = Focus.Control;
         var (control, isRepeated) = Input.Handle(received);
+        Input.UpdatePointerHolder();
 
         if (Ui.PressedShortcut != null && Focus.TakeChange() is { } changed)
         {
@@ -219,14 +236,14 @@ public sealed class UiWindow
         return hasEnded;
     }
 
-    /// <summary>Describes all controls of the last call of <see cref="Build"/> in reading order, hidden ones included.</summary>
+    /// <summary>Describes all controls of the last call of <see cref="Build"/> in reading order, hidden ones included. Leaves out those in <see cref="Ui.Behind"/>.</summary>
     public List<ControlEntry> Describe()
     {
         var entries = new List<ControlEntry>();
 
         foreach (var node in Ui.Nodes)
         {
-            if (node is not Control { IsPictureOnly: false } control)
+            if (node is not Control { IsPictureOnly: false, IsBehind: false } control)
             {
                 continue;
             }
@@ -241,6 +258,18 @@ public sealed class UiWindow
         }
 
         return entries;
+    }
+
+    /// <summary>
+    /// Builds the content without layout and painting, and describes it as <see cref="Describe"/> does, without places.
+    /// <see cref="Act"/> works after that. For a window that nobody sees.
+    /// </summary>
+    /// <param name="scale">Scale of the window, 1 for 100%.</param>
+    public List<ControlEntry> DescribeUnpainted(float scale)
+    {
+        Ui.Scale = new Scale(scale);
+        BuildUnpainted();
+        return Describe();
     }
 
     /// <summary>Gets the place of a control after the areas around have scrolled to their targets.</summary>
@@ -277,8 +306,9 @@ public sealed class UiWindow
     /// <param name="action">Action to perform.</param>
     /// <param name="value">New value for <see cref="ControlAction.Set"/>, or null.</param>
     /// <param name="row">Index of the row in a list that the action is for, or null for the control.</param>
+    /// <param name="path">Path from <see cref="ControlEntry.ItemStates"/> of the item to <see cref="ControlAction.Set"/>, or null for the control.</param>
     /// <returns>False when the control does not support the action, or was removed, disabled or hidden since the last frame.</returns>
-    public bool Act(ControlEntry entry, ControlAction action, string? value = null, int? row = null)
+    public bool Act(ControlEntry entry, ControlAction action, string? value = null, int? row = null, string? path = null)
     {
         var control = entry.Control;
 
@@ -288,13 +318,25 @@ public sealed class UiWindow
             BuildUnpainted();
         }
 
+        if (action == ControlAction.Press && !control.IsInPopup && Focus.TakeChange() is { } changed)
+        {
+            // As after a press of the mouse, the command has to see what the user has typed
+            ReturnResult(changed);
+            BuildUnpainted();
+        }
+
         var canTakeInput = Ui.CanTakeInput(control);
 
         bool isDone;
 
         if (row is { } index)
         {
-            isDone = canTakeInput && index < control.Total && control.OnRowAction(Ui, action, index);
+            canTakeInput &= index < control.Total;
+            isDone = canTakeInput && (action == ControlAction.Set ? control.SetRow(Ui, index, value) : control.OnRowAction(Ui, action, index));
+        }
+        else if (path != null)
+        {
+            isDone = canTakeInput && control.SetItem(path, value);
         }
         else
         {
@@ -362,6 +404,26 @@ public sealed class UiWindow
         Ui.ScrollIntoView(control, isSmooth: true);
         return true;
     }
+
+    /// <summary>
+    /// Whether the focus is on a viewport or elsewhere in the same page, such as in the sidebar.
+    /// While a menu or dialog is open, the place counts that gets the focus back.
+    /// </summary>
+    public bool HasFocusAround(IViewport viewport)
+    {
+        foreach (var node in Ui.Nodes)
+        {
+            if (node is ViewportControl.State control && control.Viewport == viewport)
+            {
+                return Focus.IsInPage(control.Page!);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether the focus is in a page, or in a page inside. While a menu or dialog is open, the place counts that gets the focus back.</summary>
+    public bool HasFocusIn(Page page) => Focus.IsInPage(page);
 
     /// <summary>
     /// Whether <see cref="DrawList"/> is outdated.
@@ -441,6 +503,8 @@ public sealed class UiWindow
             {
                 Paint(size);
             }
+
+            PointerShape = Input.GetPointerShape();
         }
         while (HasFailedPage());
 
@@ -484,7 +548,8 @@ public sealed class UiWindow
 
         foreach (var control in Input.Shown)
         {
-            titleBar.Add(Rectangle.Intersect(control.PointerPlace, control.Clip), control.TitleBarPart);
+            var place = control.Call(static (control, _) => control.PointerPlace, Ui, otherwise: Rectangle.Empty);
+            titleBar.Add(Rectangle.Intersect(place, control.Clip), control.TitleBarPart);
         }
     }
 
@@ -590,10 +655,10 @@ public sealed class UiWindow
         finally
         {
             // Automation continues after an error in the view. The next build must not return the result again.
-            control.ClearResult();
+            control.Call(static (control, _) => control.ClearResult(), Ui);
 
             // The item can have changed the text of the field that has opened the menu
-            Ui.ChosenMenu?.Opener.ClearResult();
+            Ui.ChosenMenu?.Opener.Call(static (control, _) => control.ClearResult(), Ui);
             Ui.ChosenMenu = null;
             IsOutdated = true;
         }
@@ -634,7 +699,7 @@ public sealed class UiWindow
         {
             if (node is Control control && (!control.IsHidden || control.IsPictureOnly))
             {
-                control.Animate(Ui);
+                control.Call(static (control, ui) => control.Animate(ui), Ui);
             }
         }
 
@@ -649,7 +714,7 @@ public sealed class UiWindow
         if (Ui.Layers.Opener is { } opener)
         {
             PaintMenu();
-            opener.DrawAboveMenu(Painter);
+            opener.Call(static (control, painter) => control.DrawAboveMenu(painter), Painter);
         }
 
         if (hasMoved)
@@ -704,9 +769,19 @@ public sealed class UiWindow
     {
         foreach (var node in Ui.Nodes)
         {
-            if (node is Control control && control.Dialog == dialog && control.IsInPopup == isPopup && control.IsRaised == isRaised)
+            if (node is not Control control || control.Dialog != dialog || control.IsInPopup != isPopup || control.IsRaised != isRaised)
+            {
+                continue;
+            }
+
+            if (!control.IsBehind)
             {
                 Painter.Draw(control);
+            }
+            else if (control is ViewportControl.State { Viewport: { } viewport, IsHidden: false })
+            {
+                // Only tells the viewer the size of the picture
+                DrawList.AddViewport(viewport, control.PointerPlace);
             }
         }
     }

@@ -55,16 +55,7 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
         }
 
         Drawn = control;
-
-        try
-        {
-            control.Draw(this);
-        }
-        catch (Exception e) when (control.Page!.TryHandle(e))
-        {
-            // The window is built again without the control
-        }
-
+        control.Call(static (control, painter) => control.Draw(painter), this);
         Drawn = null;
     }
 
@@ -159,6 +150,17 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
         Shadow(place, radius);
         Box(place, fill, radius);
         Border(place, line, radius: radius);
+    }
+
+    /// <summary>Draws the thin line between two tabs, half as high as their row.</summary>
+    /// <param name="row">Place with the top and height of the tabs.</param>
+    /// <param name="left">Right edge of the left tab.</param>
+    /// <param name="right">Left edge of the right tab.</param>
+    public void TabSeparator(Rectangle row, int left, int right)
+    {
+        var middle = left + (right - left - LineWidth) / 2;
+
+        Box(new Rectangle(middle, row.Y + row.Height / 4, LineWidth, row.Height / 2), Theme.Current.Border);
     }
 
     /// <summary>Fills the shape of a selected tab, whose lower corners curve outwards beside the place.</summary>
@@ -292,8 +294,9 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
 
     /// <summary>Draws the frame of a button, with the fill for the state.</summary>
     /// <param name="isOn">Whether a toggle is on or the list of a dropdown is open. Looks the same under the pointer.</param>
+    /// <param name="isAccented">Whether the fill is <see cref="Theme.Accent"/>, and <see cref="Theme.HoverAccent"/> under the pointer and while pressed.</param>
     /// <inheritdoc cref="Frame"/>
-    public void ButtonFrame(Rectangle place, ControlLook look, bool isDefault = false, bool isOn = false)
+    public void ButtonFrame(Rectangle place, ControlLook look, bool isDefault = false, bool isOn = false, bool isAccented = false)
     {
         var theme = Theme.Current;
 
@@ -304,15 +307,18 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
 
         var fill = look.State switch
         {
+            ControlState.Hovered or ControlState.Pressed when isAccented => theme.HoverAccent,
+
             // Weaker than a button that is on
             ControlState.Hovered => Theme.Mix(theme.Border, theme.HoverAccent, 0.5f),
             ControlState.Pressed => theme.Accent,
             ControlState.Disabled => theme.DisabledButton,
             _ when isOn => theme.HoverAccent,
+            _ when isAccented => theme.Accent,
             _ => theme.Border,
         };
 
-        var standsOut = isDefault || isOn;
+        var standsOut = isDefault || isOn || isAccented;
         Frame(place, fill, look, standsOut);
     }
 
@@ -349,9 +355,17 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     {
         var width = Scale.ToPixels(Theme.FocusOutlineWidth);
         var largestRadius = Math.Min(place.Width, place.Height) / 2f;
+        var clip = Clip;
+
+        // A frame at the edge of a scroll area gets a whole outline, and a cut frame a cut one
+        if (clip.Contains(place))
+        {
+            clip.Inflate(width, width);
+        }
 
         Overlays.Add(CreateRect(Rectangle.Inflate(place, width, width), Theme.Current.FocusOutline) with
         {
+            Clip = ToEdges(clip),
             Radii = new Vector4(Math.Min(Scale.ToPixels(radius), largestRadius) + width),
             LineWidth = width,
         });
@@ -382,15 +396,18 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     /// <param name="color">Color of all glyphs but emoji.</param>
     /// <param name="wraps">Whether the lines wrap at the width of the place.</param>
     /// <param name="isCentered">Whether each line that fits is centered in the width of the place.</param>
-    public void Text(Rectangle place, ShapedText text, int fontSize, Color color, bool wraps = false, bool isCentered = false)
+    /// <param name="lineLimit">Largest number of lines of a text that wraps. The last one is cut with "...".</param>
+    public void Text(Rectangle place, ShapedText text, int fontSize, Color color, bool wraps = false, bool isCentered = false, int lineLimit = int.MaxValue)
     {
         var wrapWidth = wraps ? place.Width : int.MaxValue;
         var baseline = place.Y + text.Font.GetBaseline(fontSize);
         var line = default(TextLine);
 
-        while (line.EndPiece < text.PieceCount)
+        for (var i = 0; i < lineLimit && line.EndPiece < text.PieceCount; i++)
         {
-            line = text.GetNextLine(line, fontSize, wrapWidth);
+            // The last line gets the rest of the text, and is cut when too wide
+            var width = i == lineLimit - 1 ? int.MaxValue : wrapWidth;
+            line = text.GetNextLine(line, fontSize, width);
 
             if (line.Width <= place.Width)
             {
@@ -399,16 +416,17 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
             }
             else
             {
-                DrawCutLine(text, line, place, baseline, fontSize, color, keepsEnd: false);
+                DrawCutLine(text, line, place, baseline, fontSize, color, TextCut.End);
             }
 
             baseline += text.Font.GetLineHeight(fontSize);
         }
     }
 
-    /// <summary>Draws a text of one line. A text that is too wide gets "..." in the middle, and keeps both ends.</summary>
+    /// <summary>Draws a text of one line.</summary>
+    /// <param name="cut">Place of the "..." when the text is too wide.</param>
     /// <inheritdoc cref="Text"/>
-    public void MiddleCutText(Rectangle place, ShapedText text, int fontSize, Color color)
+    public void CutText(Rectangle place, ShapedText text, int fontSize, Color color, TextCut cut)
     {
         var line = text.GetNextLine(default, fontSize, int.MaxValue);
 
@@ -418,12 +436,12 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
             return;
         }
 
-        DrawCutLine(text, line, place, place.Y + text.Font.GetBaseline(fontSize), fontSize, color, keepsEnd: true);
+        DrawCutLine(text, line, place, place.Y + text.Font.GetBaseline(fontSize), fontSize, color, cut);
     }
 
     /// <summary>Shapes a text for <see cref="UncutText"/>. Creates no objects after the first call.</summary>
     /// <inheritdoc cref="Fonts.ShapeChanging"/>
-    public ShapedText Shape(ReadOnlySpan<char> text, ShapedText? last) => fonts.ShapeChanging(text, last);
+    public ShapedText Shape(ReadOnlySpan<char> text, ShapedText? last, TextFont font = TextFont.Regular) => fonts.ShapeChanging(text, last, font);
 
     /// <summary>Draws a text of one line that only the clip cuts.</summary>
     /// <param name="position">Upper left corner of the text in the window.</param>
@@ -464,9 +482,8 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
         }
     }
 
-    /// <summary>Draws a line that is wider than the place, with "..." at the end or in the middle.</summary>
-    /// <param name="keepsEnd">Whether the end of the line stays, behind the dots and in up to half of the width.</param>
-    private void DrawCutLine(ShapedText text, TextLine line, Rectangle place, int baseline, int fontSize, Color color, bool keepsEnd)
+    /// <summary>Draws a line that is wider than the place, with "..." where the text is cut.</summary>
+    private void DrawCutLine(ShapedText text, TextLine line, Rectangle place, int baseline, int fontSize, Color color, TextCut cut)
     {
         var dots = fonts.ShapeDots(text.Font);
         var dotsLine = dots.GetNextLine(default, fontSize, int.MaxValue);
@@ -475,14 +492,15 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
         Drawn?.OnTextCut();
 
         var width = Math.Max(place.Width - dotsLine.Width, 0);
-        var tail = line with { FirstGlyph = line.EndGlyph, Width = 0 };
 
-        if (keepsEnd)
+        var tail = cut switch
         {
-            tail = text.GetFittingTail(line, fontSize, width / 2);
-        }
+            TextCut.Middle => text.GetFittingTail(line, fontSize, width / 2),
+            TextCut.Start => text.GetFittingTail(line, fontSize, width),
+            _ => line with { FirstGlyph = line.EndGlyph, Width = 0 },
+        };
 
-        var end = text.GetFittingEnd(line, fontSize, width - tail.Width);
+        var end = cut == TextCut.Start ? line.FirstGlyph : text.GetFittingEnd(line, fontSize, width - tail.Width);
         var dotsEnd = dots.GetFittingEnd(dotsLine, fontSize, place.Width);
 
         var right = DrawGlyphs(text, line, end, place.X, baseline, fontSize, color);

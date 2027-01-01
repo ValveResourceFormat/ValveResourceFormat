@@ -39,7 +39,8 @@ namespace Tests.Viewer
             protected override Icon GetItemIcon(int item) => AppIcons.Icons["File"];
         }
 
-        private readonly TestApp TestApp = new(new TestPlatform(), new Size(300, 200));
+        private readonly TestPlatform Platform = new();
+        private readonly TestApp TestApp;
         private readonly NumberTree Tree = new();
 
         /// <summary>Results that the view got.</summary>
@@ -55,6 +56,7 @@ namespace Tests.Viewer
 
         public TreeTest()
         {
+            TestApp = new TestApp(Platform, new Size(300, 200));
             TestApp.App.Windows[0].BuildContent = ui =>
             {
                 ui.NextIsMain();
@@ -249,6 +251,60 @@ namespace Tests.Viewer
             Click();
             Wait();
             await Assert.That(Selected).IsEqualTo("Row 11");
+        }
+
+        [Test]
+        public async Task OpeningARowAtTheLowerEdgeLeavesTheListInPlace()
+        {
+            TestApp.Content.Act(Entry, ControlAction.ScrollIntoView, row: 20);
+            Wait();
+            var position = Entry.ScrollPosition;
+            MoveToArrow(20);
+            Click();
+            Wait();
+
+            await Assert.That(GetRow(20).IsExpanded).IsTrue();
+            await Assert.That(Entry.ScrollPosition).IsEqualTo(position);
+        }
+
+        /// <summary>Turns on transitions, and runs a frame soon after the start of one that opens or closes a row.</summary>
+        private void StartFolding(int row, ControlAction action)
+        {
+            Platform.InputSettings = Platform.InputSettings with { RunsTransitions = true };
+            TestApp.Content.Act(Entry, action, row: row);
+            RunFrame();
+            Time += Transition.Length / 10;
+            RunFrame();
+        }
+
+        [Test]
+        public async Task RowsChangeAtOnceAndAClickTakesTheRowThatShows()
+        {
+            TestApp.Content.Act(Entry, ControlAction.ScrollIntoView, row: 14);
+            Wait();
+            var tree = Entry.Bounds;
+            StartFolding(10, ControlAction.Expand);
+            await Assert.That(Entry.Total).IsEqualTo(RowCount + 11);
+
+            // The row below the new ones still shows above its final place
+            var top = Tree.MainPlace.ShownRows.Find(static shown => shown.Row == 21).Top;
+            await Assert.That(GetRow(21).Bounds).IsNull();
+            Input.MoveTo(new Point(tree.X + 100, tree.Y + top + 2));
+            Click();
+            RunFrame();
+            await Assert.That(Selected).IsEqualTo("Row 11");
+        }
+
+        [Test]
+        public async Task SelectionAndScrollRangeChangeAtOnceWhenARowCloses()
+        {
+            PressKey(SDL_Keycode.SDLK_TAB);
+            PressKey(SDL_Keycode.SDLK_END);
+            StartFolding(0, ControlAction.Collapse);
+
+            await Assert.That(Entry.Total).IsEqualTo(1);
+            await Assert.That(Entry.ScrollRange).IsEqualTo(0);
+            await Assert.That(Selected).IsEqualTo("Row 0");
         }
     }
 }

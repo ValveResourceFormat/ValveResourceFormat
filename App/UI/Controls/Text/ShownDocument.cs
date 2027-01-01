@@ -29,6 +29,9 @@ internal sealed class ShownDocument
 
     public FirstVisibleRow FirstRow { get; }
 
+    /// <summary>End of the text, for a viewer that follows new lines.</summary>
+    public FollowedEnd End { get; }
+
     /// <summary>Whether the left button is held since a press on the text or a line number.</summary>
     public bool IsSelecting { get; set; }
 
@@ -53,6 +56,7 @@ internal sealed class ShownDocument
         Rows = new DocumentRows(document);
         Selection = new TextSelection(Rows);
         FirstRow = new FirstVisibleRow(Rows, Scrollbars.Vertical);
+        End = new FollowedEnd(Rows, Selection, Scrollbars.Vertical);
 
         var states = document.GetIncompleteStates();
 
@@ -70,9 +74,7 @@ internal sealed class ShownDocument
     {
         Coloring?.Cancel();
         Brackets.Clear();
-
-        // Without wrapping, the rows stop their job
-        Rows.Wrap(columns: null, jobs: null);
+        Rows.StopCounting();
     }
 
     /// <summary>Reads in pieces, because each frame between them shows the colors that are found.</summary>

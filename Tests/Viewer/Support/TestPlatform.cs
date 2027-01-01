@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Drawing;
 using System.Threading;
 using System.Threading.Tasks;
+using SkiaSharp;
 using ValveResourceFormat.App.Platform;
 using ValveResourceFormat.UI.Core;
 
@@ -32,6 +33,8 @@ namespace Tests.Viewer
 
         public bool IsSystemDark => false;
 
+        public bool DrawsTitleBar { get; init; } = true;
+
         public void UpdateFrameTheme(PlatformWindow window) => Calls.Enqueue(nameof(UpdateFrameTheme));
 
         /// <summary>Place of the caret, or null while the window takes no text.</summary>
@@ -44,6 +47,11 @@ namespace Tests.Viewer
         public void HideWindow(PlatformWindow window) => Calls.Enqueue(nameof(HideWindow));
 
         public void RestoreWindow(PlatformWindow window) => Calls.Enqueue(nameof(RestoreWindow));
+
+        /// <summary>Last state passed to <see cref="SetFullscreen"/>.</summary>
+        public bool IsFullscreen { get; private set; }
+
+        public void SetFullscreen(PlatformWindow window, bool isFullscreen) => IsFullscreen = isFullscreen;
 
         public void RaiseWindow(PlatformWindow window) => Calls.Enqueue(nameof(RaiseWindow));
 
@@ -106,6 +114,11 @@ namespace Tests.Viewer
 
         public void SetPointerShape(PointerShape shape) => PointerShape = shape;
 
+        /// <summary>Place where the hidden pointer shows again, or null while the pointer shows.</summary>
+        public Point? HeldPointer { get; private set; }
+
+        public void HoldPointer(PlatformWindow window, Point? place) => HeldPointer = place;
+
         public void SetTextInput(PlatformWindow window, Rectangle? caret) => CaretPlace = caret;
 
         public void ClearComposition(PlatformWindow window) => ClearedCompositions++;
@@ -116,10 +129,14 @@ namespace Tests.Viewer
             return Task.CompletedTask;
         }
 
-        /// <summary>Text of the clipboard for <see cref="PasteText"/>, or null for none.</summary>
+        public Task SetClipboardPicture(Func<Task<SKBitmap>> readPicture) => Task.CompletedTask;
+
+        /// <summary>Text of the clipboard for <see cref="PasteText"/> and <see cref="GetClipboardText"/>, or null for none.</summary>
         public string? ClipboardText { get; set; }
 
         public bool HasClipboardText => ClipboardText != null;
+
+        public Task<string> GetClipboardText() => Task.FromResult(ClipboardText ?? string.Empty);
 
         public void PasteText(PlatformWindow window, InputEvent paste) => window.AddInput(paste with { Text = ClipboardText });
 
@@ -127,6 +144,8 @@ namespace Tests.Viewer
         public ConcurrentQueue<string> OpenedUrls { get; } = [];
 
         public void OpenUrl(string url) => OpenedUrls.Enqueue(url);
+
+        public void OpenWithDefaultApp(string path) => Calls.Enqueue($"{nameof(OpenWithDefaultApp)} {path}");
 
         public void RevealFile(string path) => Calls.Enqueue($"{nameof(RevealFile)} {path}");
 
@@ -136,13 +155,13 @@ namespace Tests.Viewer
         /// <summary>Callback that returns the paths of a file dialog, which are none after a cancel.</summary>
         public Func<Task<IReadOnlyList<string>>> ChooseFiles { get; set; } = static () => Task.FromResult<IReadOnlyList<string>>([]);
 
-        public Task<IReadOnlyList<string>> OpenFiles(PlatformWindow window, IReadOnlyList<FileType> types, string folder, bool allowsMany)
+        public Task<IReadOnlyList<string>> OpenFiles(PlatformWindow window, string? title, IReadOnlyList<FileType> types, string folder, bool allowsMany)
         {
             FileDialogCount++;
             return ChooseFiles();
         }
 
-        public Task<IReadOnlyList<string>> OpenFolder(PlatformWindow window, string folder)
+        public Task<IReadOnlyList<string>> OpenFolder(PlatformWindow window, string? title, string folder, bool allowsMany)
         {
             FileDialogCount++;
             return ChooseFiles();

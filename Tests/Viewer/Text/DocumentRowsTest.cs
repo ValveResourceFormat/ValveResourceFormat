@@ -67,7 +67,7 @@ namespace Tests.Viewer
             return rows;
         }
 
-        /// <summary>Folds and opens random blocks at random widths. The rows always contain all lines that show, once and in order.</summary>
+        /// <summary>Adds lines, and folds and opens random blocks at random widths. The rows always contain all lines that show, once and in order.</summary>
         [Test]
         public async Task EveryRowIsFoundFromBothSides()
         {
@@ -81,13 +81,16 @@ namespace Tests.Viewer
             for (var i = 0; i < 4; i++)
             {
                 var document = new TextDocument(new TextBlock($"{string.Concat(random.GetItems(parts, 1000))}{longLine}".AsMemory(), SyntaxLanguage.KeyValues));
-                document.Add(new TextBlock(string.Concat(random.GetItems(parts, 50)).AsMemory(), SyntaxLanguage.KeyValues));
                 var rows = new DocumentRows(document);
 
                 for (var change = 0; change < 6; change++)
                 {
                     int? columns = change % 3 == 0 ? null : random.Next(16, 80);
                     rows.Wrap(columns, jobs: null);
+
+                    // The last line is the first one that somebody asks for
+                    document.Add(new TextBlock(string.Concat(random.GetItems(parts, 50)).AsMemory(), SyntaxLanguage.KeyValues));
+                    differences += rows.GetRow(document.End) == rows.RowCount - 1 ? 0 : 1;
 
                     if (document.GetFold(random.Next(document.LineCount)) is { } fold)
                     {

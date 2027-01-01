@@ -9,37 +9,57 @@ using ValveResourceFormat.UI.Drawing;
 namespace ValveResourceFormat.UI.Controls;
 
 /// <summary>
-/// Items as the rows of a table, with the column and direction that sort them.
+/// Items as the rows of a table, with the columns, and the column and direction that sort them.
 /// Sorts in the background, and shows the old rows until then.
 /// </summary>
 /// <typeparam name="T">Item of a row, equal only to itself. Best a small struct or a class that exists already.</typeparam>
 /// <param name="jobs">Owner of the sorting, such as the tab.</param>
-/// <param name="columns">Columns from left to right.</param>
-/// <param name="sortedBy">Column that sorts the first rows upwards, or null to show rows in the order in which they come.</param>
-public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T>? sortedBy = null) : ListRows where T : notnull
+/// <param name="columns">Columns from left to right, which <see cref="Show"/> can replace.</param>
+/// <param name="sortedBy">Column that sorts upwards at first, or null to show rows in the order in which they come. Sorts again when the chosen column goes away.</param>
+/// <param name="isForReading">
+/// Whether the table shows values to read and copy. One cell then has the focus, and the first row is selected from the start.
+/// The table also has lines between the cells, and a menu that copies rows.
+/// </param>
+/// <param name="selectsSeveral">Whether several rows can be selected. Otherwise Ctrl and Shift change nothing, except that Ctrl+Space clears the selection, and Enter does nothing.</param>
+public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T>? sortedBy = null, bool isForReading = false, bool selectsSeveral = true) : ListRows where T : notnull
 {
     /// <param name="Items">Items in the order from the view. Never changed, because a job reads the array.</param>
+    /// <param name="Columns">Columns from left to right.</param>
     /// <param name="SortedBy">Column that sorts the rows, or null for none.</param>
     /// <param name="IsDescending">Whether the column sorts downwards.</param>
-    private readonly record struct Content(T[] Items, TableColumn<T>? SortedBy, bool IsDescending);
+    private readonly record struct Content(T[] Items, TableColumn<T>[] Columns, TableColumn<T>? SortedBy, bool IsDescending);
 
-    private Content Shown = new([], sortedBy, IsDescending: false);
+    private readonly TableColumn<T>? FirstSortedBy = sortedBy;
 
-    /// <summary>Newest items and order from the view and the user, which show at the end of <see cref="SortJob"/>.</summary>
-    private Content Wanted = new([], sortedBy, IsDescending: false);
+    private Content Shown = new([], columns, sortedBy, IsDescending: false);
+
+    /// <summary>Newest items, columns and order from the view and the user, which show together at the end of <see cref="SortJob"/>.</summary>
+    private Content Wanted = new([], columns, sortedBy, IsDescending: false);
 
     /// <summary>Index in the items of <see cref="Shown"/> for each row.</summary>
     private int[] Order = [];
 
-    /// <summary>Whether <see cref="Wanted"/> has other content, which shows from the start.</summary>
-    private bool StartsOver;
+    /// <summary>Place for other content in <see cref="Wanted"/>, or null while the content stays the same.</summary>
+    private TablePlace<T>? NextPlace;
 
-    /// <summary>Item that gets the focus after <see cref="StartsOver"/>, or the default value for the first row.</summary>
+    /// <summary>Item that gets the focus instead of the one in <see cref="NextPlace"/>, or the default value.</summary>
     private T? NextFocused;
+
+    /// <summary>Where to scroll once the items of the last <see cref="Set"/> are sorted.</summary>
+    private RowScrolling Scrolling;
 
     private Job? SortJob;
 
-    internal TableColumn<T>[] Columns { get; } = columns;
+    internal TableColumn<T>[] Columns => Shown.Columns;
+
+    /// <summary>Newest items in the order from the view, which can still wait for the sort. Never change the array.</summary>
+    protected T[] Items => Wanted.Items;
+
+    /// <summary>Number of the newest items, which can still wait for the sort.</summary>
+    public int ItemCount => Wanted.Items.Length;
+
+    /// <summary>Focused item and scroll position of the newest content, to come back to with <see cref="Show"/>.</summary>
+    public TablePlace<T> Place => NextPlace ?? new TablePlace<T>(FocusedItem, MainPlace.TopRow, SortedBy, IsDescending);
 
     /// <summary>Column that sorts the rows, or null while the order is the one from the view.</summary>
     public TableColumn<T>? SortedBy => Shown.SortedBy;
@@ -50,10 +70,23 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
     /// <summary>Task that ends when the newest items show in the newest order.</summary>
     public Task Sorted => SortJob?.Ended ?? Task.CompletedTask;
 
-    internal override bool SelectsSeveral => true;
+    internal override bool SelectsSeveral => selectsSeveral;
+
+    internal override bool TogglesRows => true;
+
+    /// <summary>Whether Enter opens the focused row. A table with one selected row already shows the content beside it.</summary>
+    internal override bool OpensRows => selectsSeveral && !isForReading;
+
+    internal override bool IsForReading => isForReading;
 
     /// <summary>Item of the only selected row, or the default value for none and for several.</summary>
     public T? SelectedItem => Selected < 0 ? default : GetItem(Selected);
+
+    /// <summary>Item of the topmost selected row, or the default value for none.</summary>
+    public T? FirstSelectedItem => FirstSelected < 0 ? default : GetItem(FirstSelected);
+
+    /// <summary>Item of the topmost row, or the default value without rows.</summary>
+    public T? FirstItem => Count == 0 ? default : GetItem(0);
 
     /// <summary>Item of the row where keys start, or the default value without rows.</summary>
     internal T? FocusedItem => Focused < 0 ? default : GetItem(Focused);
@@ -88,12 +121,23 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
     /// <summary>Whether an item has a context menu, which the view builds.</summary>
     protected virtual bool HasMenu(T item) => false;
 
+    /// <summary>Gets the items for the commands of a context menu that opens now. The row of the menu is selected by then.</summary>
+    protected virtual T[] GetMenuItems() => GetSelectedItems();
+
+    /// <summary>Gets the item whose context menu opens on empty space, or the default value for no menu there.</summary>
+    protected virtual T? GetEmptySpaceItem() => default;
+
     internal override Icon? GetIcon(int row) => GetItemIcon(GetItem(row));
 
-    internal override object? GetMenuTarget(int row)
+    internal override bool HasRowMenu(int row) => isForReading || HasMenu(GetItem(row));
+
+    internal override object? GetMenuTarget(int row) => new RowMenu<T>(GetItem(row), GetMenuItems());
+
+    internal override object? GetEmptySpaceMenuTarget()
     {
-        var item = GetItem(row);
-        return HasMenu(item) ? item : null;
+        var item = GetEmptySpaceItem();
+        var isNone = EqualityComparer<T?>.Default.Equals(item, default);
+        return isNone ? null : new RowMenu<T>(item!, []);
     }
 
     internal override void AppendText(int row, int column, ref DefaultInterpolatedStringHandler text) => Columns[column].AppendCell(GetItem(row), ref text);
@@ -101,11 +145,12 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
     internal override Func<string> ReadCopiedText()
     {
         var items = GetSelectedItems();
-        return () => JoinTexts(items);
+        var columns = Columns;
+        return () => JoinTexts(items, columns);
     }
 
     /// <summary>Joins the texts of items to one line for each, with tabs between the columns.</summary>
-    private string JoinTexts(T[] items)
+    private static string JoinTexts(T[] items, TableColumn<T>[] columns)
     {
         var text = new DefaultInterpolatedStringHandler(0, 0, CultureInfo.InvariantCulture);
 
@@ -116,33 +161,55 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
                 text.AppendLiteral(Environment.NewLine);
             }
 
-            for (var column = 0; column < Columns.Length; column++)
+            for (var column = 0; column < columns.Length; column++)
             {
                 if (column > 0)
                 {
                     text.AppendLiteral("\t");
                 }
 
-                Columns[column].AppendCell(items[i], ref text);
+                columns[column].AppendCell(items[i], ref text);
             }
         }
 
         return text.ToStringAndClear();
     }
 
-    /// <summary>Shows other content, from the start and with nothing selected.</summary>
+    /// <summary>Shows other content with nothing selected, from the start or at a place from an earlier time.</summary>
     /// <param name="items">Item of each row, which nobody changes afterwards.</param>
-    /// <param name="focused">Item that gets the focus and scrolls into view, or the default value for the first row.</param>
-    public void Show(T[] items, T? focused = default)
+    /// <param name="focused">Item that gets the focus and scrolls into view. The default value, or an item without a row, for the one of the place.</param>
+    /// <param name="place">Value of <see cref="Place"/> when the content showed before. The default value for the start and the first row.</param>
+    /// <param name="columns">New columns from left to right, or null for the same ones.</param>
+    public void Show(T[] items, T? focused = default, TablePlace<T> place = default, TableColumn<T>[]? columns = null)
     {
-        StartsOver = true;
+        NextPlace = place;
         NextFocused = focused;
+        var content = Wanted with { Items = items, Columns = columns ?? Wanted.Columns };
+
+        if (content.SortedBy != null && !content.Columns.Contains(content.SortedBy))
+        {
+            content = content with { SortedBy = FirstSortedBy, IsDescending = false };
+        }
+
+        Update(content);
+    }
+
+    /// <summary>Replaces the items after a change of the same content. The selected items stay selected.</summary>
+    /// <param name="items">Item of each row, which nobody changes afterwards.</param>
+    /// <param name="scrolling">Where to scroll.</param>
+    public void Set(T[] items, RowScrolling scrolling = RowScrolling.ToFocused)
+    {
+        // A request for the start lasts until the rows are sorted
+        if (Scrolling != RowScrolling.ToStart)
+        {
+            Scrolling = scrolling;
+        }
+
         Update(Wanted with { Items = items });
     }
 
-    /// <summary>Replaces the items after a change of the same content. The selected items stay selected, and the focused one scrolls into view.</summary>
-    /// <param name="items">Item of each row, which nobody changes afterwards.</param>
-    public void Set(T[] items) => Update(Wanted with { Items = items });
+    /// <summary>Selects and focuses only the row of an item, without scrolling there. Call once the rows are <see cref="Sorted"/>.</summary>
+    public void Select(T item) => SelectRow(FindRow(Order, item));
 
     /// <summary>
     /// Sorts by a column after a click on the header, which turns the order around when the column sorts already.
@@ -150,6 +217,12 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
     /// </summary>
     internal void Sort(TableColumn<T> column)
     {
+        if (!Wanted.Columns.Contains(column))
+        {
+            // The header still shows a column that goes away with the rows
+            return;
+        }
+
         var isDescending = column == Wanted.SortedBy ? !Wanted.IsDescending : column.StartsDescending;
         Update(Wanted with { SortedBy = column, IsDescending = isDescending });
     }
@@ -169,7 +242,7 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
         var order = await job.Run(() => SortItems(content));
         int[] oldRows = [];
 
-        if (!StartsOver)
+        if (NextPlace == null)
         {
             oldRows = await job.Run(() => FindOldRows(content.Items, order, shownItems, shownOrder));
         }
@@ -258,38 +331,95 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
 
     /// <summary>Shows <see cref="Wanted"/>. Another order alone leaves the lists where they are scrolled to.</summary>
     /// <param name="order">New value of <see cref="Order"/>.</param>
-    /// <param name="oldRows">Result of <see cref="FindOldRows"/>, which nothing reads after <see cref="StartsOver"/>.</param>
+    /// <param name="oldRows">Result of <see cref="FindOldRows"/>, which nothing reads for other content.</param>
     private void Apply(int[] order, int[] oldRows)
     {
         var hasNewItems = Wanted.Items != Shown.Items;
 
-        if (StartsOver)
+        if (NextPlace is { } place)
         {
-            var hasFocused = !EqualityComparer<T?>.Default.Equals(NextFocused, default);
-            var focused = hasFocused ? Array.IndexOf(Wanted.Items, NextFocused) : -1;
-            FocusRow(Array.IndexOf(order, focused));
+            ForgetShownRows();
             ScrollToStart();
-            ShowFocusedRow();
+            FocusedColumn = 0;
+            GoToPlace(place, order);
         }
         else
         {
             Rearrange(oldRows);
 
-            if (hasNewItems && SelectedCount > 0)
+            switch (Scrolling)
             {
-                ShowFocusedRow();
+                case RowScrolling.ToStart:
+                    ScrollToStart();
+
+                    if (SelectedCount == 0)
+                    {
+                        FocusRow(-1);
+                    }
+
+                    break;
+
+                case RowScrolling.ToFocused when SelectedCount > 0:
+                    ShowFocusedRow();
+                    break;
             }
         }
 
         if (Focused < 0 && order.Length > 0)
         {
             FocusRow(0);
+
+            if (isForReading)
+            {
+                SelectRow(0);
+            }
         }
 
         Shown = Wanted;
         Order = order;
-        StartsOver = false;
+        NextPlace = null;
         NextFocused = default;
-        ForgetShownRows();
+        Scrolling = RowScrolling.None;
+        OnRowsChanged(hasNewItems);
+    }
+
+    /// <summary>Called when other rows or another order show, after a change by the view or a click on a header.</summary>
+    /// <param name="hasNewItems">Whether the items come from the view, and not only another order.</param>
+    protected virtual void OnRowsChanged(bool hasNewItems)
+    {
+    }
+
+    /// <summary>Focuses <see cref="NextFocused"/>, or else the item of a place, and scrolls there.</summary>
+    /// <param name="place">Place from an earlier time.</param>
+    /// <param name="order">New value of <see cref="Order"/>.</param>
+    private void GoToPlace(TablePlace<T> place, int[] order)
+    {
+        var isSameOrder = place.SortedBy == Wanted.SortedBy && place.IsDescending == Wanted.IsDescending;
+        FocusRow(FindRow(order, NextFocused));
+        var hasNextFocused = Focused >= 0;
+
+        if (!hasNextFocused)
+        {
+            FocusRow(FindRow(order, place.Focused));
+        }
+
+        if (isSameOrder)
+        {
+            MainPlace.TopRow = place.TopRow;
+        }
+
+        // In the same order, the focused row of the place can be scrolled out of view
+        if (hasNextFocused || !isSameOrder)
+        {
+            ShowFocusedRow();
+        }
+    }
+
+    /// <summary>Finds the new row of an item in <see cref="Wanted"/>, or returns -1, also for the default value.</summary>
+    private int FindRow(int[] order, T? item)
+    {
+        var isNone = EqualityComparer<T?>.Default.Equals(item, default);
+        var index = isNone ? -1 : Array.IndexOf(Wanted.Items, item);
+        return Array.IndexOf(order, index);
     }
 }

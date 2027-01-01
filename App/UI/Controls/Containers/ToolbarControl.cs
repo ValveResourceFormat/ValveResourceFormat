@@ -4,18 +4,17 @@ using ValveResourceFormat.UI.Drawing;
 
 namespace ValveResourceFormat.UI.Controls;
 
-/// <summary>Small panels with buttons along the upper edge of a picture, which takes the pointer between them.</summary>
+/// <summary>Groups of buttons along the upper edge of a picture. Each group takes the pointer between its buttons.</summary>
 public static class ToolbarControl
 {
+    /// <summary>Name of each panel, and group of the controls inside, for automation.</summary>
+    private const string Name = "Toolbar";
+
     private sealed class Panel : Control
     {
-        /// <summary>Corner radius in pixels at 100% scale, which runs parallel to the corners of the buttons.</summary>
-        private const int Radius = Theme.FrameRadius + Theme.SmallSpacing;
-
         public static readonly LayoutStyle Style = new()
         {
             Width = new Sizing(Grows: false, FitsContent: true),
-            Padding = new Edges(Theme.SmallSpacing),
             HidesWithoutContent = true,
         };
 
@@ -26,7 +25,7 @@ public static class ToolbarControl
             AlignY = Alignment.Center,
         };
 
-        /// <summary>Whether the panel keeps clicks beside the buttons from the picture.</summary>
+        /// <summary>Whether the panel keeps clicks between the buttons from the picture.</summary>
         public override bool IsInteractive => true;
 
         public override bool TakesFocus => false;
@@ -38,8 +37,6 @@ public static class ToolbarControl
 
         /// <summary>Whether the panel is above the picture, although Tab comes to the buttons first.</summary>
         public override bool IsRaised => true;
-
-        public override void Draw(Painter painter) => painter.Box(Place, Theme.Current.AppMiddle, Radius);
     }
 
     /// <summary>
@@ -47,13 +44,17 @@ public static class ToolbarControl
     /// Build the toolbar before the picture, so that Tab comes to the buttons first.
     /// </summary>
     public static Scope Toolbar(this Ui ui, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
-        => ui.OpenContainer(new LayoutStyle
+    {
+        ui.ToolbarHeight = 0;
+
+        return ui.OpenContainer(new LayoutStyle
         {
             Arrangement = Arrangement.Row,
             Width = Sizing.Grow,
             Padding = new Edges(Theme.Spacing),
             Gap = Theme.Spacing,
         }, file, line);
+    }
 
     /// <summary>
     /// Arranges controls from left to right in a panel of a <see cref="Toolbar"/>. A panel without controls doesn't show.
@@ -72,9 +73,17 @@ public static class ToolbarControl
         };
 
         ui.OpenContainer(sideStyle, file, line);
-        ui.Enter(ui.Add<Panel>(Role.Group, "Toolbar", file, line, Panel.Style), file, line);
+        var panel = ui.Add<Panel>(Role.Group, Name, file, line, Panel.Style);
+
+        if (!panel.IsHidden)
+        {
+            ui.ToolbarHeight = Math.Max(ui.ToolbarHeight, ui.Scale.ToPixels(Theme.Spacing) + panel.Place.Height);
+        }
+
+        ui.Enter(panel, file, line);
         var content = ui.OpenContainer(Panel.ContentStyle, file, line);
         ui.IsInToolbar = true;
+        ui.GroupName = Name;
         return content.WithOuter(2);
     }
 }

@@ -11,7 +11,7 @@ public sealed class Icon
     private readonly GlyphSource? LightPicture;
 
     /// <summary>Picture for the current theme.</summary>
-    internal GlyphSource Picture => Theme.Current == Theme.Light && LightPicture != null ? LightPicture : DarkPicture;
+    internal GlyphSource Picture => GetPicture(Theme.Current);
 
     /// <summary>Creates an icon from an SVG file.</summary>
     /// <param name="openFile">Callback that opens the file, called on any thread.</param>
@@ -30,6 +30,17 @@ public sealed class Icon
         DarkPicture = new BitmapSource(file);
     }
 
+    /// <summary>Creates an icon from a decoded picture, such as a texture. Can be called on any thread.</summary>
+    /// <param name="picture">Picture, which is copied.</param>
+    public Icon(SKBitmap picture)
+    {
+        DarkPicture = new BitmapSource(picture);
+    }
+
+    /// <summary>Gets the drawing of an SVG file, or null for a picture with pixels. Can be called on any thread.</summary>
+    /// <param name="theme">Theme that chooses between the two files.</param>
+    public SKPicture? GetDrawing(Theme theme) => (GetPicture(theme) as SvgSource)?.Parse();
+
     /// <summary>Draws the icon for the current theme into a square PNG file. Can be called from any thread.</summary>
     /// <param name="size">Width and height in pixels.</param>
     public byte[] EncodePng(int size)
@@ -42,6 +53,8 @@ public sealed class Icon
         using var file = pixels.Encode(SKEncodedImageFormat.Png, 100);
         return file.ToArray();
     }
+
+    private GlyphSource GetPicture(Theme theme) => theme == Theme.Light && LightPicture != null ? LightPicture : DarkPicture;
 
     /// <summary>Parses the SVG files ahead of the first use, on any thread.</summary>
     public void Parse()

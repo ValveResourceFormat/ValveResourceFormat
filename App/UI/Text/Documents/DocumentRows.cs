@@ -34,8 +34,31 @@ internal sealed class DocumentRows(TextDocument document)
     /// <summary>Value of <see cref="Version"/> at the last change of <see cref="Hidden"/>.</summary>
     private int HiddenVersion;
 
-    /// <summary>Rows without the folded blocks, or null while a line is a row.</summary>
-    private WrappedLines? Wrapped;
+    /// <summary>Largest number of cells in a row, or null to show each line in one row.</summary>
+    private int? Columns;
+
+    /// <summary>Owner of <see cref="Counting"/>, or null to count the rows of a long text only where they show.</summary>
+    private JobOwner? Jobs;
+
+    /// <summary>Rows without the folded blocks, or null while a line is a row. Contains the lines that <see cref="Document"/> got since the last use.</summary>
+    private WrappedLines? Wrapped
+    {
+        get
+        {
+            if (field == null && Document.WidestLine > Columns)
+            {
+                field = new WrappedLines(Columns.Value);
+            }
+
+            if (field != null && field.Update(Document))
+            {
+                CountRows(field);
+            }
+
+            return field;
+        }
+        set;
+    }
 
     /// <summary>Job that counts the rows for the last width, or null.</summary>
     private Job? Counting;
@@ -56,43 +79,46 @@ internal sealed class DocumentRows(TextDocument document)
         }
     }
 
-    /// <summary>Lets lines wrap that are wider than a row. Call after each change of the width and after new lines.</summary>
+    /// <summary>Lets lines wrap that are wider than a row, also those that the text gets later. Call after each change of the width.</summary>
     /// <param name="columns">Number of cells in a row, or null to show each line in one row.</param>
     /// <param name="jobs">Owner of the work for a long text, or null.</param>
     public void Wrap(int? columns, JobOwner? jobs)
     {
-        if (columns != null && Document.WidestLine <= columns)
-        {
-            columns = null;
-        }
+        Jobs = jobs;
 
-        if (columns != Wrapped?.Columns)
-        {
-            // Goes on from the last number, so that no version comes twice
-            ChangeCount = Version + 1;
-            Counting?.Cancel();
-            Wrapped = columns is { } width ? new WrappedLines(width) : null;
-        }
-
-        if (Wrapped == null || !Wrapped.Update(Document))
+        if (columns == Columns)
         {
             return;
         }
 
-        // A job of a shorter text would count too few rows
-        Counting?.Cancel();
-        var counts = Wrapped.CountRows(Document, firstPart: 0, CountedAtOnce, default);
-        Wrapped.SetCounts(firstPart: 0, counts);
-
-        if (jobs != null && !Wrapped.CountsAll(counts.Length))
+        if (Wrapped != null)
         {
-            Counting = StartCounting(Wrapped, Document.Copy(), counts.Length, jobs);
+            // Goes on from the last number, so that no version comes twice
+            ChangeCount = Version + 1;
+            StopCounting();
+            Wrapped = null;
         }
+
+        Columns = columns;
     }
 
-    // Apart from Wrap, where the callback would allocate in each frame
-    private static Job StartCounting(WrappedLines wrapped, TextDocument document, int firstPart, JobOwner jobs)
-        => jobs.Start("Wrap lines", job => CountRowsAsync(wrapped, document, firstPart, job));
+    /// <summary>Stops the background work before another text shows.</summary>
+    public void StopCounting() => Counting?.Cancel();
+
+    /// <summary>Counts the rows of the first lines at once, and the others in a job.</summary>
+    private void CountRows(WrappedLines wrapped)
+    {
+        // A job of a shorter text would count too few rows
+        StopCounting();
+        var counts = wrapped.CountRows(Document, firstPart: 0, CountedAtOnce, default);
+        wrapped.SetCounts(firstPart: 0, counts);
+
+        if (Jobs != null && !wrapped.CountsAll(counts.Length))
+        {
+            var document = Document.Copy();
+            Counting = Jobs.Start("Wrap lines", job => CountRowsAsync(wrapped, document, counts.Length, job));
+        }
+    }
 
     private static async Task CountRowsAsync(WrappedLines wrapped, TextDocument document, int firstPart, Job job)
     {

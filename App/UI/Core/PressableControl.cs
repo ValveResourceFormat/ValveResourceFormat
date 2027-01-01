@@ -8,6 +8,9 @@ internal abstract class PressableControl : Control
     /// <summary>Whether the user pressed the control. True only in the build with that input.</summary>
     public bool IsClicked { get; private set; }
 
+    /// <summary>Whether a click gives the focus to the main control of the page. In a toolbar, a key that presses the button does too.</summary>
+    public bool FocusesMain { get; set; }
+
     public override bool IsInteractive => true;
 
     public override bool TakesFocusAt(Point position) => !IsInToolbar && base.TakesFocusAt(position);
@@ -22,6 +25,7 @@ internal abstract class PressableControl : Control
             isOn = !isOn;
         }
 
+        Role = Role.Toggle;
         IsSelected = isOn;
         return IsClicked;
     }

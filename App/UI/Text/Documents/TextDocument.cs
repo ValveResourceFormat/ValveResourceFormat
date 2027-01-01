@@ -69,6 +69,9 @@ public sealed class TextDocument
     private TextFold? Move(TextFold? fold, int block)
         => fold is { } lines ? new TextFold(lines.Start + FirstLines[block], lines.End + FirstLines[block]) : null;
 
+    /// <summary>Whether <see cref="FindBrackets"/> can find any in a line.</summary>
+    internal bool HasBrackets(int line) => Blocks[FindBlock(line)].Language != null;
+
     /// <summary>Finds a pair of brackets that belongs to a caret, or null.</summary>
     /// <param name="caret">Place of the caret.</param>
     /// <param name="pair">Index in <see cref="SyntaxLanguage.Brackets"/>.</param>

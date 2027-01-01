@@ -7,9 +7,6 @@ namespace ValveResourceFormat.UI.Syntax;
 /// <param name="lineStarts">Index in the text of the first character of each line.</param>
 internal abstract class FoldFinder(List<int> lineStarts)
 {
-    /// <summary>Number of open brackets that a closer is compared with. A closer without an opener among them doesn't count.</summary>
-    private const int LongestSearch = 100;
-
     private const int NoBlock = -1;
 
     /// <param name="Kind">Number that the closer of the bracket has too.</param>
@@ -97,15 +94,14 @@ internal abstract class FoldFinder(List<int> lineStarts)
     {
         GoTo(line);
 
-        var lowest = Math.Max(Depth - LongestSearch, 0);
         var opener = Depth - 1;
 
-        while (opener >= lowest && Brackets[opener].Kind != kind)
+        while (opener >= 0 && Brackets[opener].Kind != kind)
         {
             opener--;
         }
 
-        if (opener < lowest)
+        if (opener < 0)
         {
             return;
         }

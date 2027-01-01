@@ -370,6 +370,34 @@ namespace Tests.Viewer
             await AssertResults("");
         }
 
+        [Test]
+        [Arguments("0.5", "held free")]
+        [Arguments("0.75", "held 0.75 free")]
+        public async Task OwnerHearsOfASliderThatAutomationSets(string value, string expected)
+        {
+            Show();
+            TestApp.Run(() => Content.Act(Find("Volume"), ControlAction.Set, value));
+            await AssertResults(expected);
+        }
+
+        [Test]
+        public async Task SliderWithoutSpaceLeavesTheInputToTheField()
+        {
+            TestApp.Window.RequestFrame(new Size(65, 200), 1);
+            TestApp.App.Windows[0].BuildContent = ui => ui.SliderWithField("Number", Volume, 0, 1);
+            TestApp.RunFrame();
+
+            var slider = TestApp.FindEntry("Number", Role.Slider).Control.Place;
+            Input.MoveTo(new Point(slider.X, slider.Y + slider.Height / 2));
+            Input.Press();
+            Input.MoveTo(new Point(slider.X + 50, slider.Y));
+            Input.Release();
+            TestApp.Type(SDLK_TAB);
+
+            await AssertResults("");
+            await Assert.That(TestApp.FindEntry("Number", Role.NumberField).IsFocused).IsTrue();
+        }
+
         /// <summary>The middle button drags the field, with and without the focus.</summary>
         [Test]
         [Arguments("Volume", false, "release")]

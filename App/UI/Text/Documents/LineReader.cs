@@ -8,9 +8,6 @@ namespace ValveResourceFormat.UI.Text;
 /// <param name="cell">Index of the first cell of that character.</param>
 internal ref struct LineReader(ReadOnlySpan<char> line, int column, long cell)
 {
-    /// <summary>Length after which a character with countless marks is split.</summary>
-    private const int LongestCharacter = 64;
-
     private readonly ReadOnlySpan<char> Line = line;
 
     /// <summary>Index of the current character in the line.</summary>
@@ -42,7 +39,7 @@ internal ref struct LineReader(ReadOnlySpan<char> line, int column, long cell)
         var rest = Line[Column..];
         var isPlain = char.IsAscii(rest[0]) && (rest.Length == 1 || char.IsAscii(rest[1]));
 
-        EndColumn += isPlain ? 1 : StringInfo.GetNextTextElementLength(rest[..Math.Min(rest.Length, LongestCharacter)]);
+        EndColumn += isPlain ? 1 : StringInfo.GetNextTextElementLength(rest);
         EndCell += CharacterCells.GetCount(Character, Cell);
         return true;
     }

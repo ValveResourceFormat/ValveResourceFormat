@@ -26,8 +26,14 @@ public sealed class Page
     /// <summary>Control of the page, or of a page inside, that had the focus last. Null for none.</summary>
     internal Control? LastFocused { get; set; }
 
-    /// <summary>Control of the page around that had the focus before a control of this page, or null.</summary>
-    internal Control? FocusedBefore { get; set; }
+    private readonly WeakReference<Control?> WeakFocusedBefore = new(null);
+
+    /// <summary>Control of the page around that had the focus before a control of this page, or null. A weak reference, because the control can belong to a closed tab.</summary>
+    internal Control? FocusedBefore
+    {
+        get => WeakFocusedBefore.TryGetTarget(out var control) ? control : null;
+        set => WeakFocusedBefore.SetTarget(value);
+    }
 
     /// <summary>Number of the last request to focus the page from <see cref="Focus.GetNextNumber"/>, or 0 without a pending request.</summary>
     internal long FocusRequest { get; set; }
@@ -98,6 +104,18 @@ public sealed class Page
         var around = Root.FindOuterPage()!;
         around.LastFocused = FocusedBefore;
         around.FocusLast();
+    }
+
+    /// <summary>
+    /// Lets the page around remember the control that had the focus before this page. Call before the page goes away.
+    /// That control then gets the focus back from the page. A focus elsewhere stays.
+    /// </summary>
+    public void LeaveFocus()
+    {
+        if (Root.FindOuterPage() is { } around && around.LastFocused?.Page == this)
+        {
+            around.LastFocused = FocusedBefore;
+        }
     }
 
     /// <summary>Requests the focus as <see cref="FocusLast"/> does, with the number of the request.</summary>

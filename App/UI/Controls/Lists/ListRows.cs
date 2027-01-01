@@ -20,8 +20,26 @@ public abstract class ListRows
     /// <summary>Whether several rows can be selected, with Ctrl, Shift or a rectangle.</summary>
     internal virtual bool SelectsSeveral => false;
 
+    /// <summary>Whether Ctrl+Space selects the focused row, or takes the row out of the selection.</summary>
+    internal virtual bool TogglesRows => false;
+
+    /// <summary>Whether no row can be selected, and keys only move the focus.</summary>
+    internal virtual bool SelectsNone => false;
+
+    /// <summary>Whether Enter selects and opens the focused row.</summary>
+    internal virtual bool OpensRows => true;
+
+    /// <summary>Whether the rows show values to read and copy, with the focus on one cell.</summary>
+    internal virtual bool IsForReading => false;
+
+    /// <summary>Index of the cell with the focus in the focused row. Counts only with <see cref="IsForReading"/>.</summary>
+    internal int FocusedColumn { get; set; }
+
     /// <summary>Index of the only selected row, or -1 for none and for several.</summary>
     internal int Selected => Selection.Only;
+
+    /// <summary>Index of the topmost selected row, or -1 for none.</summary>
+    internal int FirstSelected => Selection.First;
 
     /// <summary>Number of selected rows.</summary>
     internal int SelectedCount => Selection.Count;
@@ -58,14 +76,38 @@ public abstract class ListRows
     /// <summary>Gets the icon before the text of the first cell, or null for none.</summary>
     internal virtual Icon? GetIcon(int row) => null;
 
-    /// <summary>Gets the object that the context menu of a row is for, or null for a row without a menu.</summary>
+    /// <summary>Gets the tooltip of a row, which replaces the one for a cut text. Null for none.</summary>
+    internal virtual string? GetTooltip(int row) => null;
+
+    /// <summary>Whether a row has a context menu.</summary>
+    internal virtual bool HasRowMenu(int row) => false;
+
+    /// <summary>Gets the <see cref="RowMenu{T}"/> for the context menu of a selected row, or null when no row has a menu.</summary>
     internal virtual object? GetMenuTarget(int row) => null;
+
+    /// <summary>Gets the <see cref="RowMenu{T}"/> for the context menu of empty space, or null for none.</summary>
+    internal virtual object? GetEmptySpaceMenuTarget() => null;
 
     internal string GetText(int row, int column = 0)
     {
         var text = new DefaultInterpolatedStringHandler(0, 0, CultureInfo.InvariantCulture);
         AppendText(row, column, ref text);
         return text.ToStringAndClear();
+    }
+
+    /// <summary>Gets the text of a cell without creating a string while it stays the same.</summary>
+    /// <param name="row">Index of the row.</param>
+    /// <param name="column">Index of the cell.</param>
+    /// <param name="last">Result of the last call, which is returned again for an equal text.</param>
+    internal string GetText(int row, int column, string last)
+    {
+        var text = new DefaultInterpolatedStringHandler(0, 0, CultureInfo.InvariantCulture);
+        AppendText(row, column, ref text);
+        var result = text.Text.SequenceEqual(last) ? last : text.Text.ToString();
+
+        // Returns the rented buffer
+        text.Clear();
+        return result;
     }
 
     /// <summary>Reads the selected rows for the clipboard. At least one row must be selected.</summary>
@@ -256,7 +298,7 @@ public abstract class ListRows
     }
 
     /// <summary>
-    /// Keeps the selected and the focused rows after all rows were sorted or replaced.
+    /// Keeps the selected, focused and pressed rows after all rows were sorted or replaced.
     /// The first selected row gets the focus when the focused one is gone.
     /// </summary>
     /// <param name="oldRows">Index that each row had before, or -1 for a new one.</param>
@@ -274,6 +316,12 @@ public abstract class ListRows
         if (RangeStart < 0)
         {
             RangeStart = Focused;
+        }
+
+        foreach (var place in Places)
+        {
+            place.PressedRow = FindOldRow(oldRows, place.PressedRow);
+            place.ShownRows.Clear();
         }
     }
 

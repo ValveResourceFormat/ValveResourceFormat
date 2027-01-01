@@ -69,7 +69,8 @@ internal sealed class ShapedText(FontFace font)
 
     /// <param name="fontSize">Font size in pixels per em.</param>
     /// <param name="width">Width in pixels at which the lines wrap, or <see cref="int.MaxValue"/> without a limit.</param>
-    public Measurement Measure(int fontSize, int width)
+    /// <param name="lineLimit">Largest number of lines that count for the height.</param>
+    public Measurement Measure(int fontSize, int width, int lineLimit = int.MaxValue)
     {
         var widestLine = 0;
         var lineCount = 0;
@@ -89,7 +90,8 @@ internal sealed class ShapedText(FontFace font)
             widestPiece = Math.Max(widestPiece, GetWidth(piece.Start, piece.End, fontSize));
         }
 
-        return new Measurement(widestLine, lineCount * Font.GetLineHeight(fontSize), GetWidth(0, WidestCharacter, fontSize), widestPiece);
+        var height = Math.Min(lineCount, lineLimit) * Font.GetLineHeight(fontSize);
+        return new Measurement(widestLine, height, GetWidth(0, WidestCharacter, fontSize), widestPiece);
     }
 
     /// <summary>Measures a text on one line, which can shrink to the first letter in front of "...".</summary>

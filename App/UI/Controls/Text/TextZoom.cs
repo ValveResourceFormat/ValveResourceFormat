@@ -6,8 +6,8 @@ internal struct TextZoom
     /// <summary>Change of the font size by a step, in points.</summary>
     private const float StepSize = 1.5f;
 
-    /// <summary>Smallest font size in points.</summary>
-    private const float SmallestSize = 1;
+    /// <summary>Smallest font size in points, at which the shapes of words can still be told apart.</summary>
+    private const float SmallestSize = 4;
 
     /// <summary>Limit that the font size stays below, in points.</summary>
     private const float SizeLimit = 300;

@@ -7,7 +7,8 @@ namespace ValveResourceFormat.UI.Controls;
 /// <summary>Icon inside of another control, such as a menu item or a tab.</summary>
 internal sealed class ItemIcon : Control
 {
-    private Icon? Icon;
+    /// <summary>Picture to show, or null for none.</summary>
+    public Icon? Icon { get; set; }
 
     /// <summary>Adds an icon to the current control.</summary>
     /// <param name="ui">Builder of the content.</param>
@@ -27,7 +28,7 @@ internal sealed class ItemIcon : Control
         if (Icon != null)
         {
             // The first picture of a menu, dialog or new tab has to show all icons
-            painter.Icon(Place, Icon, isUrgent: IsInPopup || Dialog != null || Parent is TabButton);
+            painter.Icon(Place, Icon, isUrgent: IsInPopup || Dialog != null || Parent is TabButton, isDisabled: !IsEnabled);
         }
     }
 }

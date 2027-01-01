@@ -8,9 +8,6 @@ namespace ValveResourceFormat.UI.Text;
 /// <param name="Index">Index of the line in the block.</param>
 internal readonly record struct DocumentLine(TextBlock Block, int Index)
 {
-    /// <summary>Number of characters after which the search for the end of a word stops.</summary>
-    private const int LongestWord = 10_000;
-
     /// <summary>Text without the line break.</summary>
     public ReadOnlySpan<char> Text => Block.GetLine(Index);
 
@@ -75,11 +72,9 @@ internal readonly record struct DocumentLine(TextBlock Block, int Index)
     /// <summary>Gets the end of the word that touches a column at the left side of the word or inside. Without such a word, returns the column.</summary>
     public int GetWordEnd(int column)
     {
-        var rest = Text[column..];
-        rest = rest[..Math.Min(rest.Length, LongestWord)];
         var length = 0;
 
-        foreach (var character in rest.EnumerateRunes())
+        foreach (var character in Text[column..].EnumerateRunes())
         {
             var isMark = length > 0 && CharacterCells.IsMark(character);
 
@@ -100,9 +95,8 @@ internal readonly record struct DocumentLine(TextBlock Block, int Index)
         var text = Text;
         var start = column;
         var position = column;
-        var lowest = Math.Max(column - LongestWord, 0);
 
-        while (position > lowest)
+        while (position > 0)
         {
             Rune.DecodeLastFromUtf16(text[..position], out var character, out var length);
             position -= length;

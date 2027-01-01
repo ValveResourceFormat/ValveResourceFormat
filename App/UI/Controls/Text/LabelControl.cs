@@ -38,6 +38,9 @@ public static class LabelControl
 
         public bool Wraps { get; set; }
 
+        /// <summary>Largest number of lines of a text that wraps.</summary>
+        public int LineLimit { get; set; }
+
         /// <summary>Whether each line is centered.</summary>
         public bool IsCentered { get; set; }
 
@@ -48,7 +51,7 @@ public static class LabelControl
         {
             if (Wraps)
             {
-                return Text!.Measure(FontSize, width);
+                return Text!.Measure(FontSize, width, LineLimit);
             }
 
             // A line gives way first, because Painter cuts the text with "..."
@@ -58,7 +61,7 @@ public static class LabelControl
         public override void Draw(Painter painter)
         {
             var color = IsSoft || !IsEnabled ? Theme.Current.ContrastSoft : Theme.Current.Contrast;
-            painter.Text(Place, Text!, FontSize, color, Wraps, IsCentered);
+            painter.Text(Place, Text!, FontSize, color, Wraps, IsCentered, LineLimit);
         }
     }
 
@@ -82,16 +85,42 @@ public static class LabelControl
 
     /// <summary>Shows a formatted text, which can change in each frame without allocating.</summary>
     /// <param name="hasEqualDigits">Whether to use the font for code, in which a number that changes keeps the width.</param>
+    /// <param name="lineLimit">Largest number of lines of a text that wraps. The last one is cut with "...".</param>
     /// <inheritdoc cref="Label(Ui, string, TextSize, bool, bool, bool, bool, string, int)"/>
-    public static void Label(this Ui ui, ref DefaultInterpolatedStringHandler text, TextSize size = TextSize.Normal, bool wraps = false, bool hasEqualDigits = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    public static void Label(this Ui ui, ref DefaultInterpolatedStringHandler text, TextSize size = TextSize.Normal, bool wraps = false, bool hasEqualDigits = false, int lineLimit = int.MaxValue, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var label = Add(ui, size, wraps, file, line);
         var font = hasEqualDigits ? TextFont.Code : TextFont.Regular;
         label.ChangingText = ui.Fonts.ShapeChanging(text.Text, label.ChangingText, font);
         label.Text = label.ChangingText;
+        label.LineLimit = lineLimit;
 
         // Returns the rented buffer
         text.Clear();
+    }
+
+    /// <summary>Shows short texts from left to right. A text that doesn't fit beside the last one goes to the next line as a whole.</summary>
+    /// <param name="ui">Builder of the content.</param>
+    /// <param name="texts">Texts on one line each, without repeated ones.</param>
+    public static void Labels(this Ui ui, string[] texts, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    {
+        var style = new LayoutStyle
+        {
+            Arrangement = Arrangement.WrappingRow,
+            Gap = Theme.LargeSpacing,
+            LineGap = Theme.SmallSpacing,
+        };
+
+        using (ui.OpenContainer(style, file, line))
+        {
+            foreach (var text in texts)
+            {
+                using (ui.Item(text, file, line))
+                {
+                    ui.Label(text, file: file, line: line);
+                }
+            }
+        }
     }
 
     /// <summary>Arranges controls from left to right behind their visible name. In a form, all names have the same width.</summary>
@@ -100,7 +129,7 @@ public static class LabelControl
     /// <param name="wraps">Whether controls that don't fit beside the name go below. Not in a form.</param>
     public static Scope Row(this Ui ui, string name, bool wraps = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
-        var row = ui.Row(wraps, hasSpacing: true, file, line);
+        var row = ui.Row(wraps, hasSpacing: true, file: file, line: line);
         ui.RowName = name;
 
         var label = Add(ui, TextSize.Normal, wraps: false, file, line, new LayoutStyle { IsLabel = true });
@@ -111,10 +140,16 @@ public static class LabelControl
     /// <summary>Arranges controls from top to bottom below their visible name, such as a dropdown in a sidebar.</summary>
     /// <param name="ui">Builder of the content.</param>
     /// <param name="name">Name of the controls, on one line.</param>
-    public static Scope Column(this Ui ui, string name, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    /// <param name="namesControls">Whether automation puts the name in front of those of the controls. False for buttons whose texts are enough.</param>
+    public static Scope Column(this Ui ui, string name, bool namesControls = true, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var column = ui.OpenContainer(new LayoutStyle { Arrangement = Arrangement.Column, Gap = Theme.SmallSpacing }, file, line);
-        ui.RowName = name;
+
+        if (namesControls)
+        {
+            ui.RowName = name;
+        }
+
         ui.Label(name, file: file, line: line);
         return column;
     }
@@ -125,6 +160,7 @@ public static class LabelControl
         var label = ui.Add<State>(Role.Label, string.Empty, file, line, style);
         label.FontSize = ui.Scale.ToFontPixels(size);
         label.Wraps = wraps;
+        label.LineLimit = int.MaxValue;
         return label;
     }
 }

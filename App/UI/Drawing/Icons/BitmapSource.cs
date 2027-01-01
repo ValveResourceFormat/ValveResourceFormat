@@ -17,10 +17,22 @@ internal sealed class BitmapSource : GlyphSource
         Image = SKImage.FromBitmap(bitmap);
     }
 
+    /// <param name="picture">Decoded picture, which is copied.</param>
+    public BitmapSource(SKBitmap picture)
+    {
+        Image = SKImage.FromBitmap(picture);
+    }
+
     public override GlyphImage Rasterize(GlyphKey key)
     {
         var place = new SKRect(0, 0, key.Size, key.Size);
-        var sampling = new SKSamplingOptions(SKCubicResampler.Mitchell);
+
+        // The cubic filter would skip pixels of a picture that shrinks to less than half
+        var shrinksALot = Math.Max(Image.Width, Image.Height) > 2 * key.Size;
+        var sampling = shrinksALot
+            ? new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear)
+            : new SKSamplingOptions(SKCubicResampler.Mitchell);
+
         return GlyphRasterizer.Draw(place, offset: 0, SKColorType.Rgba8888, canvas => canvas.DrawImage(Image, place, sampling));
     }
 }

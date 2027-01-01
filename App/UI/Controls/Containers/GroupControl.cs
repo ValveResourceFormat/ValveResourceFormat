@@ -97,7 +97,7 @@ public static class GroupControl
         {
             Arrangement = Arrangement.Column,
             Width = Sizing.Grow,
-            Padding = new Edges(0, Theme.Spacing, 0, Theme.LargeSpacing),
+            Padding = new Edges(0, Theme.Spacing, 0, 0),
             Gap = Theme.Spacing,
             ClipsY = true,
         };

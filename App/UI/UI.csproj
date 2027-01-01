@@ -6,9 +6,11 @@
     <NoWarn>$(NoWarn);NU1901;NU1902;NU1903</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Both are built from the same repository, so update them together -->
+    <!-- All four are built from the same repository, so update them together -->
     <PackageReference Include="HarfBuzzSharp" Version="14.4.0.101" />
+    <PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" Version="14.4.0.101" />
     <PackageReference Include="SkiaSharp" Version="4.156.1" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.156.1" />
     <PackageReference Include="Svg.Skia" Version="5.2.3" />
   </ItemGroup>
   <ItemGroup>

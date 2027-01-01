@@ -15,17 +15,19 @@ public static class TextFieldControl
     /// <param name="text">Text of the field, replaced after each change by the user.</param>
     /// <param name="placeholder">Text that shows while the field is empty.</param>
     /// <param name="size">Font size.</param>
+    /// <param name="usualWidth">Width in em before the field grows into free space. A dialog has no free space.</param>
     /// <returns>Whether the user changed the text.</returns>
-    public static bool TextField(this Ui ui, string name, ref string text, string placeholder = "", TextSize size = TextSize.Normal, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    public static bool TextField(this Ui ui, string name, ref string text, string placeholder = "", TextSize size = TextSize.Normal, int usualWidth = Theme.FieldWidth, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var field = Add(ui, name, ref text, placeholder, size, file, line);
+        field.UsualWidth = usualWidth;
         field.CanSubmit = false;
         return field.IsChanged;
     }
 
     /// <summary>Shows a field for a text that Enter submits.</summary>
     /// <param name="isSubmitted">Whether the user pressed Enter, which leaves the text as it is.</param>
-    /// <inheritdoc cref="TextField(Ui, string, ref string, string, TextSize, string, int)"/>
+    /// <inheritdoc cref="TextField(Ui, string, ref string, string, TextSize, int, string, int)"/>
     public static bool TextField(this Ui ui, string name, ref string text, out bool isSubmitted, string placeholder = "", TextSize size = TextSize.Normal, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var field = Add(ui, name, ref text, placeholder, size, file, line);
@@ -52,9 +54,11 @@ public static class TextFieldControl
     }
 
     /// <summary>Adds a field with the context menu. The caller sets the text, and then calls <see cref="Controls.TextField.ScrollToPointer"/>.</summary>
-    internal static T Add<T>(Ui ui, Role role, string name, string placeholder, TextSize size, string file, int line) where T : TextField, new()
+    /// <param name="spaceBesideText">Space between the text and both ends of the frame, in pixels at 100% scale.</param>
+    internal static T Add<T>(Ui ui, Role role, string name, string placeholder, TextSize size, string file, int line, int spaceBesideText = Theme.Spacing) where T : TextField, new()
     {
-        var field = ui.Add<T>(role, name, file, line, new LayoutStyle { Width = Sizing.Grow, Padding = Theme.FramePadding });
+        var padding = Theme.FramePadding with { Left = spaceBesideText, Right = spaceBesideText };
+        var field = ui.Add<T>(role, name, file, line, new LayoutStyle { Width = Sizing.Grow, Padding = padding });
 
         field.FontSize = ui.Scale.ToFontPixels(size);
         field.Placeholder = ui.Fonts.Shape(placeholder);
@@ -101,6 +105,8 @@ public static class TextFieldControl
                     field.Delete(ui);
                 }
             }
+
+            ui.MenuSeparator();
 
             using (ui.Disable(field.IsAllSelected))
             {

@@ -34,7 +34,7 @@ namespace Tests.Viewer
         [Test]
         public async Task QuickClicksOnOneSpotCloseOneTabEach()
         {
-            TestApp.OpenTabs(10);
+            TestApp.OpenTabs(9);
             var width = GetWidth("c");
             Input.MoveTo(TestApp.Find("c Close"));
 
@@ -51,7 +51,7 @@ namespace Tests.Viewer
             Input.MoveTo(new Point(400, 400));
             TestApp.RunFrame();
 
-            await Assert.That(closed).IsEqualTo("a b g h i [j]");
+            await Assert.That(closed).IsEqualTo("a b g h [i]");
 
             // Tabs that share the width can differ by a pixel
             await Assert.That(heldWidth).IsBetween(width - 1, width + 1);
@@ -63,7 +63,7 @@ namespace Tests.Viewer
         {
             TestApp.OpenTabs(21);
             var tab = Tabs.Tabs.Single(static tab => tab.Title == "e");
-            var last = Tabs.Selected!;
+            var last = Tabs.Selected;
 
             // Only the selected tab is wide enough for the close button
             TestApp.Run(() => Tabs.Select(tab));
@@ -77,11 +77,11 @@ namespace Tests.Viewer
 
             await Assert.That(isHidden).IsTrue();
             await Assert.That(Tabs.Selected).IsSameReferenceAs(tab);
-            await Assert.That(Tabs.Tabs.Count).IsEqualTo(21);
+            await Assert.That(TestApp.OpenedTabs.Length).IsEqualTo(21);
 
             Input.Time += TimeSpan.FromSeconds(1);
             Click(closeButton);
-            await Assert.That(Tabs.Tabs.Count).IsEqualTo(20);
+            await Assert.That(TestApp.OpenedTabs.Length).IsEqualTo(20);
         }
 
         [Test]
@@ -98,7 +98,7 @@ namespace Tests.Viewer
             }
 
             await Assert.That(button.Place.Contains(closeButton)).IsTrue();
-            await Assert.That(Tabs.Tabs.Count).IsEqualTo(21);
+            await Assert.That(TestApp.OpenedTabs.Length).IsEqualTo(21);
         }
 
         [Test]
@@ -121,7 +121,7 @@ namespace Tests.Viewer
             }
 
             await Assert.That(closed).IsEqualTo("a b [c]");
-            await Assert.That(TestApp.Titles).IsEqualTo("a [b] c");
+            await Assert.That(TestApp.Titles).IsEqualTo("[a] b c");
         }
 
         [Test]
@@ -152,7 +152,7 @@ namespace Tests.Viewer
         public async Task ClosingGoesBackToTheOpenerOrToTheNeighbour()
         {
             TestApp.OpenTabs(4);
-            TestApp.Run(() => Tabs.Select(Tabs.Tabs[0]));
+            TestApp.Run(() => Tabs.Select(TestApp.OpenedTabs[0]));
             var opener = Tabs.Selected;
 
             Tab OpenFrom(string title, Tab? openedFrom)
@@ -173,10 +173,10 @@ namespace Tests.Viewer
             var afterSecond = TestApp.Titles;
 
             // The user goes elsewhere and comes back, so the neighbour is next
-            OpenFrom("z", Tabs.Tabs[3]);
+            OpenFrom("z", TestApp.OpenedTabs[3]);
+            TestApp.Type(SDL_Keycode.SDLK_3, Ctrl);
             TestApp.Type(SDL_Keycode.SDLK_2, Ctrl);
-            TestApp.Type(SDL_Keycode.SDLK_1, Ctrl);
-            TestApp.Type(SDL_Keycode.SDLK_2, Ctrl);
+            TestApp.Type(SDL_Keycode.SDLK_3, Ctrl);
             TestApp.Type(SDL_Keycode.SDLK_W, Ctrl);
             var afterMoving = TestApp.Titles;
             TestApp.Type(SDL_Keycode.SDLK_9, Ctrl);

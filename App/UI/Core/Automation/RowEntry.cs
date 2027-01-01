@@ -10,6 +10,12 @@ public sealed record RowEntry(int Index, string Text)
     /// <summary>Whole texts of the other cells in a table, from left to right. Empty in a list or tree.</summary>
     public IReadOnlyList<string> Cells { get; init; } = [];
 
+    /// <summary>Tooltip of the row that replaces the one for a cut text, or null.</summary>
+    public string? Description { get; init; }
+
+    /// <summary>Whether the row is the header of the items below in a dropdown, which can't be chosen.</summary>
+    public bool IsHeader { get; init; }
+
     public bool IsSelected { get; init; }
 
     /// <summary>Whether the keys start from the row while the list has the focus.</summary>
@@ -20,6 +26,9 @@ public sealed record RowEntry(int Index, string Text)
 
     /// <summary>Whether the rows below show in a tree, or null for a row without any.</summary>
     public bool? IsExpanded { get; init; }
+
+    /// <summary>Whether the check box of the row is checked, or null for a row without one.</summary>
+    public bool? IsChecked { get; init; }
 
     /// <summary>Visible part in pixels of the window at the end of any scrolling, or null out of view.</summary>
     public Rectangle? Bounds { get; init; }

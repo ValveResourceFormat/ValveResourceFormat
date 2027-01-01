@@ -70,6 +70,27 @@ namespace Tests.Viewer
         }
 
         [Test]
+        public async Task FocusOutlineAtTheEdgeOfAnAreaIsWhole()
+        {
+            Show(ui =>
+            {
+                using (ui.Scroll("Area"))
+                {
+                    ui.NextLooks(new ControlLook(ControlState.Normal, HasFocusRing: true));
+                    ui.Button("Button");
+                }
+            });
+
+            // The outline is the only line wider than a thin one
+            var outline = Content.DrawList.Rects.ToArray().Single(static rect => rect.LineWidth > 1);
+
+            await Assert.That(outline.Clip.X).IsLessThanOrEqualTo(outline.Place.X);
+            await Assert.That(outline.Clip.Y).IsLessThanOrEqualTo(outline.Place.Y);
+            await Assert.That(outline.Clip.Z).IsGreaterThanOrEqualTo(outline.Place.Z);
+            await Assert.That(outline.Clip.W).IsGreaterThanOrEqualTo(outline.Place.W);
+        }
+
+        [Test]
         public async Task WheelScrollsAtOnceAfterANativeDialog()
         {
             ShowBox();

@@ -146,6 +146,34 @@ namespace Tests.Viewer
         }
 
         [Test]
+        public async Task FieldTakesAPressBeforeThePictureShowsIt()
+        {
+            var text = "";
+
+            TestApp.App.Windows[0].BuildContent = ui =>
+            {
+                using (ui.Scroll("Area"))
+                {
+                    using (ui.Group("Group"))
+                    {
+                        AddMark(ui, "Inside", 2 * WindowHeight);
+                    }
+
+                    ui.TextField("Field", ref text);
+                }
+            };
+
+            Run(0);
+            Act("Group", ControlAction.Collapse);
+            Run(0);
+            TestApp.Input.Click(TestApp.Find("Field"));
+            TestApp.Input.TypeText("ab");
+            Run(0);
+
+            await Assert.That(text).IsEqualTo("ab");
+        }
+
+        [Test]
         public async Task GroupWithoutControlsIsHidden()
         {
             TestApp.App.Windows[0].BuildContent = ui =>

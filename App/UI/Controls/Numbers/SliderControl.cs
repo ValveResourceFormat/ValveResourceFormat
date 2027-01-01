@@ -156,6 +156,8 @@ public static class SliderControl
             switch (action)
             {
                 case ControlAction.Set when EditedNumber.TryParse(value, isWhole: false, out var part):
+                    // Calls SetHeld of the owner also for the same number. The next build ends the drag.
+                    Number.BeginDrag();
                     Number.Choose(GetNumber(part));
                     return true;
 

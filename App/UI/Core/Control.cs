@@ -31,6 +31,12 @@ internal class Control : Node
     /// <summary>Whether the control is inside of <see cref="Ui.Hide"/>.</summary>
     public bool IsHiddenByView { get; set; }
 
+    /// <summary>Whether the control is inside of <see cref="Ui.Block"/>, where it takes no input.</summary>
+    public bool IsBlocked { get; set; }
+
+    /// <summary>Whether the control is inside of <see cref="Ui.Behind"/>, where it has a place and is not painted.</summary>
+    public bool IsBehind { get; set; }
+
     /// <summary>Whether the last layout left out the control, by <see cref="LayoutStyle.HideOrder"/> or <see cref="IsFolded"/>.</summary>
     public bool IsHiddenByLayout { get; set; }
 
@@ -41,7 +47,7 @@ internal class Control : Node
     public bool IsInFold { get; set; }
 
     /// <summary>
-    /// Part of the height that the picture shows during a transition, from 0 to 1, or null.
+    /// Height that the picture shows during a transition, as a part of the final one, or null. Above 1 for a tree whose rows close.
     /// The picture then also shows a control that <see cref="IsFolded"/>.
     /// </summary>
     public float? PictureHeightPart { get; set; }
@@ -138,6 +144,9 @@ internal class Control : Node
     /// <summary>Whether a mouse button was pressed on the control and is still held.</summary>
     public bool IsHeld { get; set; }
 
+    /// <summary>Time of the next <see cref="InputKind.ButtonRepeated"/> while the control is held, or null for a control that doesn't repeat.</summary>
+    public virtual TimeSpan? NextRepeat => null;
+
     /// <summary>Whether the control is <see cref="Layers.Chosen"/>, which can also be a disabled item.</summary>
     public bool IsChosenItem { get; set; }
 
@@ -160,7 +169,7 @@ internal class Control : Node
     public virtual bool IsPictureOnly => Parent is Control { IsPictureOnly: true };
 
     /// <summary>Whether the control is painted above the others beside it.</summary>
-    public virtual bool IsRaised => Parent is Control { IsRaised: true };
+    public virtual bool IsRaised => Container is Control { IsRaised: true };
 
     /// <summary><see cref="Place"/> without the padding of the <see cref="LayoutStyle"/>.</summary>
     public Rectangle ContentPlace { get; private set; }
@@ -194,6 +203,15 @@ internal class Control : Node
 
     /// <summary>Whether a drag goes on outside of the control, such as the selection of a text.</summary>
     public virtual bool DragsOutside => false;
+
+    /// <summary>
+    /// Receiver of the input of a viewport, or null for any other control. With a receiver, a press goes on until the last button is released.
+    /// Escape goes to the focused control as usual meanwhile.
+    /// </summary>
+    public virtual IViewportInput? ViewportInput => null;
+
+    /// <summary>Whether the last used key ends the press of a mouse button, as when the picture under the pointer moves.</summary>
+    public virtual bool EndsPress => false;
 
     /// <summary>Place of the caret or selected row in pixels of the window. Null for a control that takes no text.</summary>
     public virtual Rectangle? CaretPlace => null;
@@ -238,7 +256,10 @@ internal class Control : Node
     /// <returns>Distance in pixels that the content moves up.</returns>
     public virtual int ScrollContent(int contentHeight) => 0;
 
-    /// <summary>Continues the transitions of the picture. Called before painting, first for the control around and then for those inside.</summary>
+    /// <summary>
+    /// Continues the transitions of the picture, and updates state that depends on the final <see cref="Place"/>.
+    /// Called before painting, first for the control around and then for those inside. Also called for a control out of view.
+    /// </summary>
     public virtual void Animate(Ui ui)
     {
     }
@@ -246,7 +267,10 @@ internal class Control : Node
     /// <summary>Sets <see cref="IsCut"/> after <see cref="Painter"/> has cut a text. A part of a control, such as the title of a tab, calls the parent instead.</summary>
     public virtual void OnTextCut() => IsCut = true;
 
-    /// <summary>Paints the control at <see cref="Place"/>, before the controls inside.</summary>
+    /// <summary>
+    /// Paints the control at <see cref="Place"/>, before the controls inside.
+    /// Not called for a control out of view, which can already get input in a transition. Set state for <see cref="OnInput"/> in <see cref="Animate"/>.
+    /// </summary>
     public virtual void Draw(Painter painter)
     {
     }
@@ -273,18 +297,43 @@ internal class Control : Node
     /// </summary>
     public bool PassesKeyOn { get; protected set; }
 
-    /// <summary>Calls <see cref="OnInput"/>. An error goes to <see cref="Page"/>, and counts as an unused input.</summary>
-    public bool Send(Ui ui, in InputEvent input)
+    /// <summary>
+    /// Calls a method that a control overrides. An error goes to <see cref="Page"/>, which then shows the error.
+    /// Builds, layout and painting have to call methods this way. Any other error there ends the app.
+    /// </summary>
+    /// <param name="method">Static callback that calls the method.</param>
+    /// <param name="argument">Argument of the method.</param>
+    public void Call<T>(Action<Control, T> method, T argument)
     {
         try
         {
-            return OnInput(ui, input);
+            method(this, argument);
         }
         catch (Exception e) when (Page!.TryHandle(e))
         {
-            return false;
+            // The window is built again without the control
         }
     }
+
+    /// <summary>Calls a method or property with a result, as <see cref="Call{T}(Action{Control, T}, T)"/> does.</summary>
+    /// <param name="method">Static callback that calls the method.</param>
+    /// <param name="argument">Argument of the method.</param>
+    /// <param name="otherwise">Result after an error.</param>
+    public TResult Call<T, TResult>(Func<Control, T, TResult> method, T argument, TResult otherwise)
+    {
+        try
+        {
+            return method(this, argument);
+        }
+        catch (Exception e) when (Page!.TryHandle(e))
+        {
+            return otherwise;
+        }
+    }
+
+    /// <summary>Calls <see cref="OnInput"/>. An error counts as an unused input.</summary>
+    public bool Send(Ui ui, in InputEvent input)
+        => Call(static (control, sent) => control.OnInput(sent.ui, sent.input), (ui, input), otherwise: false);
 
     /// <summary>Presses the control, for the mouse, Enter, Space, the keys of a menu, and automation.</summary>
     /// <param name="ui">Builder of the window.</param>
@@ -318,6 +367,22 @@ internal class Control : Node
     /// <param name="row">Index of an existing row.</param>
     /// <returns>Whether the row supports the action.</returns>
     public virtual bool OnRowAction(Ui ui, ControlAction action, int row) => false;
+
+    /// <summary>Handles <see cref="ControlAction.Set"/> on a row, such as one with a check box.</summary>
+    /// <param name="ui">Builder of the window.</param>
+    /// <param name="row">Index of an existing row.</param>
+    /// <param name="value">New value of the row, or null.</param>
+    /// <returns>Whether the row can have the value.</returns>
+    public virtual bool SetRow(Ui ui, int row, string? value) => false;
+
+    /// <summary>Path and state of each item with a check box, also in folded rows. Null for a control without such items.</summary>
+    public virtual List<(string Path, bool IsChecked)>? ItemStates => null;
+
+    /// <summary>Handles <see cref="ControlAction.Set"/> on one of the <see cref="ItemStates"/>, which also changes the items below.</summary>
+    /// <param name="path">Path of the item. A tree ignores the case.</param>
+    /// <param name="value">New value of the item, or null.</param>
+    /// <returns>Whether the item exists and can have the value.</returns>
+    public virtual bool SetItem(string path, string? value) => false;
 
     /// <summary>Resets the result of the last input, after the build that returned the result.</summary>
     public virtual void ClearResult()

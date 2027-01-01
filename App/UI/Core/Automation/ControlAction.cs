@@ -6,7 +6,7 @@ public enum ControlAction
     /// <summary>Clicks a button, or the title of a group.</summary>
     Press,
 
-    /// <summary>Changes the value.</summary>
+    /// <summary>Changes the value, or checks or unchecks a row with a check box.</summary>
     Set,
 
     /// <summary>Raises a number by a step.</summary>
@@ -20,6 +20,9 @@ public enum ControlAction
 
     /// <summary>Selects a tab, a row of a list or dropdown, or a line of a text.</summary>
     Select,
+
+    /// <summary>Adds a row of a table to the selection, or removes the row, as a click with Ctrl.</summary>
+    Toggle,
 
     /// <summary>Copies the selection of a text, or the line of the caret.</summary>
     Copy,

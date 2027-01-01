@@ -221,13 +221,14 @@ internal sealed class DropdownBox : Control
         return true;
     }
 
-    public override RowEntry DescribeRow(int row) => new(row, Rows.GetText(row)) { IsSelected = row == Selected };
+    public override RowEntry DescribeRow(int row) => new(row, Rows.GetText(row)) { IsHeader = !Rows.CanSelect(row), IsSelected = row == Selected };
 
     public override void Draw(Painter painter)
     {
         if (IsInToolbar)
         {
-            painter.ButtonFrame(Place, Look, isOn: IsOpen);
+            var look = IsOpen ? Look with { State = ControlState.Pressed } : Look;
+            painter.ButtonFrame(Place, look);
         }
         else
         {

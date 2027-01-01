@@ -8,25 +8,36 @@ namespace ValveResourceFormat.UI.Controls;
 /// <summary>List of items that open to show more items below.</summary>
 public static class TreeControl
 {
-    private sealed class State<T> : ListControl where T : notnull
+    internal class State<T> : ListControl where T : notnull
     {
         private TreeRows<T> Tree => (TreeRows<T>)Rows;
 
         protected override bool KeepsSelection => true;
 
         /// <summary>Distance in pixels that each level is further to the right.</summary>
-        private int LevelWidth => Scale.ToPixels(Theme.IconSize) + Scale.ToPixels(Theme.SmallSpacing);
+        private int LevelWidth => Scale.ToPixels(IconSize) + Scale.ToPixels(Theme.SmallSpacing);
 
         /// <summary>Whether the background is the lighter one of a list.</summary>
         public bool IsSoft { get; set; }
 
-        protected override bool CutsMiddle(int row) => Tree.IsPath(row);
+        /// <summary>Whether the row was open at the last press, or at the first press of a double click.</summary>
+        private bool WasOpen;
+
+        /// <summary>Whether the user has scrolled since the last click on a row, key or row action.</summary>
+        private bool HasScrolled;
+
+        protected override bool CutsMiddle(int row, int column) => Tree.IsPath(row);
 
         /// <summary>Gets the number of levels left of the icon of a row.</summary>
         private int GetLevel(int row) => Tree.HasTopArrows ? Tree.GetDepth(row) + 1 : Tree.GetDepth(row);
 
+        /// <inheritdoc cref="GetArrowPlace(int, Rectangle)"/>
+        private Rectangle GetArrowPlace(int row) => GetArrowPlace(row, GetRowPlace(row));
+
         /// <summary>Gets the column left of the icon, which takes the clicks for the arrow. Empty for a row without an arrow.</summary>
-        private Rectangle GetArrowPlace(int row)
+        /// <param name="row">Index of the row.</param>
+        /// <param name="place">Place of the row.</param>
+        private Rectangle GetArrowPlace(int row, Rectangle place)
         {
             var level = GetLevel(row);
 
@@ -35,61 +46,178 @@ public static class TreeControl
                 return Rectangle.Empty;
             }
 
-            var place = GetRowPlace(row);
             return place with { X = place.X + Scale.ToPixels(Theme.SmallSpacing) + (level - 1) * LevelWidth, Width = LevelWidth };
+        }
+
+        /// <summary>Whether a position in a row is on the arrow. Ignores the height, because the row can have moved since the last layout.</summary>
+        private bool IsOnArrow(int row, Point position)
+        {
+            var arrow = GetArrowPlace(row);
+            return position.X >= arrow.Left && position.X < arrow.Right;
+        }
+
+        public override bool OnInput(Ui ui, in InputEvent input)
+        {
+            // A row to show scrolls only with the layout, so this is the wheel or the scrollbar
+            var position = ScrollPosition;
+            var isUsed = base.OnInput(ui, input);
+            HasScrolled |= ScrollPosition != position;
+            return isUsed;
         }
 
         protected override void ClickRow(Ui ui, int row, in InputEvent input)
         {
-            var arrow = GetArrowPlace(row);
-            var isOnArrow = arrow.Contains(input.Position);
+            var isOnArrow = IsOnArrow(row, input.Position);
 
-            if (isOnArrow != arrow.Contains(PressedAt))
+            if (isOnArrow != IsOnArrow(row, PressedAt))
             {
                 return;
             }
 
             if (isOnArrow)
             {
-                Toggle(ui, row);
+                Toggle(ui, row, MouseButton.Left);
+                return;
+            }
+
+            HasScrolled = false;
+            ClickItem(ui, row, input);
+        }
+
+        /// <summary>Handles a click on a row beside the arrow. One on a row that has to load opens the row too.</summary>
+        protected virtual void ClickItem(Ui ui, int row, in InputEvent input)
+        {
+            if (IsDoubleClick && Tree.IsParent(row) && Tree.IsOpen(row) != WasOpen)
+            {
+                // The first click has opened the row already
                 return;
             }
 
             base.ClickRow(ui, row, input);
+            LoadByClick(ui, row);
+        }
+
+        /// <summary>Opens a row that has to load, after a left click.</summary>
+        private void LoadByClick(Ui ui, int row)
+        {
+            if (Tree.NeedsLoad(row))
+            {
+                Load(ui, row);
+            }
+        }
+
+        protected override void PressRow(in InputEvent input)
+        {
+            base.PressRow(input);
+
+            if (!input.IsDoubleClick)
+            {
+                WasOpen = RowsPlace.PressedRow >= 0 && Tree.IsOpen(RowsPlace.PressedRow);
+            }
         }
 
         protected override void OpenRow(Ui ui, int row, MouseButton? button)
         {
             if (Tree.IsParent(row))
             {
-                Toggle(ui, row);
+                Toggle(ui, row, button);
                 return;
             }
 
             base.OpenRow(ui, row, button);
         }
 
-        private void Toggle(Ui ui, int row)
+        private void Toggle(Ui ui, int row, MouseButton? button)
         {
-            if (Tree.IsOpen(row))
-            {
-                Tree.Collapse(row);
-            }
-            else
+            if (!Tree.IsOpen(row))
             {
                 Expand(ui, row);
             }
+            else if (Tree.Collapse(row, GetAnimatedPlace(row)))
+            {
+                Report(RowAction.Selected, button);
+            }
         }
 
+        /// <summary>Gets the place for the transition when a row opens or closes. Null for a row that is out of view, or that a motion scrolls out of view.</summary>
+        private ListPlace? GetAnimatedPlace(int row)
+        {
+            var isShown = RowsPlace.ShownRows.Exists(shown => shown.Row == row);
+            return isShown && row >= (int)RowsPlace.TopRow ? RowsPlace : null;
+        }
+
+        /// <summary>Opens a closed row, at once or after the load of its children.</summary>
         private void Expand(Ui ui, int row)
         {
-            var added = Tree.Expand(row);
-            ShowRows(ui, row, added + 1, isSmooth: true);
+            if (Tree.NeedsLoad(row))
+            {
+                Load(ui, row);
+                return;
+            }
+
+            Tree.Expand(row, GetAnimatedPlace(row));
+            ShowRow(ui, row, isSmooth: true);
+        }
+
+        /// <summary>Loads the children of a row unless that has begun, and then opens the row. A row without children stays closed, also after an error.</summary>
+        private void Load(Ui ui, int row)
+        {
+            // The view can show other rows meanwhile
+            var tree = Tree;
+
+            if (!tree.TryBeginLoad(row, out var item))
+            {
+                return;
+            }
+
+            Page!.Jobs!.Start("Open row", async job =>
+            {
+                if (!await tree.LoadAsync(job, item))
+                {
+                    return;
+                }
+
+                var loaded = tree.FindRow(item);
+
+                if (loaded < 0)
+                {
+                    // The user has closed a row around meanwhile
+                    tree.Open(item);
+                }
+                else if (!tree.IsOpen(loaded))
+                {
+                    if (Rows == tree)
+                    {
+                        ShowLoadedRows(ui, loaded);
+                    }
+                    else
+                    {
+                        tree.Expand(loaded);
+                    }
+                }
+            });
+        }
+
+        /// <summary>Opens a row after the load, and keeps the focused row in view unless the user has scrolled.</summary>
+        private void ShowLoadedRows(Ui ui, int row)
+        {
+            var followsFocus = !HasScrolled && Rows.Focused >= 0;
+            var isFocusBelow = followsFocus && Rows.Focused > row;
+
+            // A transition would move a focused row below down and back
+            var place = isFocusBelow ? null : GetAnimatedPlace(row);
+            Tree.Expand(row, place);
+
+            if (followsFocus)
+            {
+                ShowRow(ui, Rows.Focused, isSmooth: !isFocusBelow);
+            }
         }
 
         protected override bool PressKey(Ui ui, in InputEvent input)
         {
-            var row = Rows.Selected;
+            HasScrolled = false;
+            var row = Rows.Focused;
 
             if (input.HasCommandModifier || row < 0)
             {
@@ -98,6 +226,7 @@ public static class TreeControl
 
             var isParent = Tree.IsParent(row);
             var isOpen = isParent && Tree.IsOpen(row);
+            var canClose = isOpen && Tree.CanFold(row);
 
             switch (input.Key)
             {
@@ -115,11 +244,11 @@ public static class TreeControl
 
                     return true;
 
-                case Key.Left when isOpen:
+                case Key.Left when canClose:
                 case Key.Minus when input.IsOnNumberPad:
-                    if (isOpen)
+                    if (canClose)
                     {
-                        Tree.Collapse(row);
+                        Tree.Collapse(row, GetAnimatedPlace(row));
                     }
 
                     return true;
@@ -142,15 +271,28 @@ public static class TreeControl
 
         public override bool OnRowAction(Ui ui, ControlAction action, int row)
         {
-            var canExpand = Tree.IsParent(row) && !Tree.IsOpen(row);
-            var canCollapse = Tree.IsParent(row) && Tree.IsOpen(row);
+            HasScrolled = false;
+            var canExpand = Tree.CanFold(row) && !Tree.IsOpen(row);
+            var canCollapse = Tree.CanFold(row) && Tree.IsOpen(row);
 
             switch (action)
             {
                 case ControlAction.Expand when canExpand:
                 case ControlAction.Collapse when canCollapse:
                     RowsPlace.IsTouched = true;
-                    Toggle(ui, row);
+                    Toggle(ui, row, MouseButton.Left);
+                    return true;
+
+                case ControlAction.Select:
+                    base.OnRowAction(ui, action, row);
+                    LoadByClick(ui, row);
+                    return true;
+
+                case ControlAction.Open when Tree.IsParent(row) && !Rows.IsSelected(row):
+                    base.OnRowAction(ui, action, row);
+
+                    // The first click of a double click reports the selected row
+                    Report(RowAction.Selected, MouseButton.Left);
                     return true;
 
                 default:
@@ -161,7 +303,7 @@ public static class TreeControl
         public override RowEntry DescribeRow(int row) => base.DescribeRow(row) with
         {
             Depth = Tree.GetDepth(row),
-            IsExpanded = Tree.IsParent(row) ? Tree.IsOpen(row) : null,
+            IsExpanded = Tree.CanFold(row) ? Tree.IsOpen(row) : null,
         };
 
         public override void Draw(Painter painter)
@@ -183,7 +325,7 @@ public static class TreeControl
 
         protected override void DrawContent(Painter painter, int row, Rectangle place)
         {
-            var column = GetArrowPlace(row);
+            var column = GetArrowPlace(row, place);
 
             if (!column.IsEmpty)
             {
@@ -191,7 +333,19 @@ public static class TreeControl
             }
 
             var indent = GetLevel(row) * LevelWidth;
-            base.DrawContent(painter, row, Rectangle.FromLTRB(place.Left + indent, place.Top, place.Right, place.Bottom));
+            DrawItem(painter, row, Rectangle.FromLTRB(place.Left + indent, place.Top, place.Right, place.Bottom));
+        }
+
+        /// <summary>Draws the icon and the text of a row.</summary>
+        protected virtual void DrawItem(Painter painter, int row, Rectangle place)
+        {
+            if (Tree.GetIcon(row) == null)
+            {
+                // A text without an icon begins as far from the edge as in a table
+                place = Rectangle.FromLTRB(place.Left + Scale.ToPixels(Theme.SmallSpacing), place.Top, place.Right, place.Bottom);
+            }
+
+            DrawCell(painter, row, column: 0, place);
         }
 
         private void DrawArrow(Painter painter, int row, Rectangle column)
@@ -203,6 +357,11 @@ public static class TreeControl
             if (Look.IsHoveredOrPressed && IsPointed(column))
             {
                 color = isOpen ? theme.HoveredOpenTreeArrow : theme.OpenTreeArrow;
+            }
+
+            if (!IsEnabled)
+            {
+                color = theme.ContrastSoft;
             }
 
             var size = Scale.ToPixels(Theme.ArrowSize);
@@ -227,7 +386,7 @@ public static class TreeControl
         tree.IsSoft = isSoft;
         tree.Update(ui, rows, place);
 
-        RowMenu<T>? menu = ui.GetMenu(tree)?.Target is T item ? new RowMenu<T>(item) : null;
+        var menu = (RowMenu<T>?)ui.GetMenu(tree)?.Target;
         return new RowResult<T>(tree.Action, rows.SelectedItem, tree.Button, menu);
     }
 }

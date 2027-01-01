@@ -17,6 +17,9 @@ public static class ProgressBarControl
         /// <summary>Part of the work that is done, from 0 to 1, or null when nobody knows.</summary>
         public float? Part { get; set; }
 
+        /// <summary>Whether the bar lies over other content, which then shows beside the moving part.</summary>
+        public bool IsOverlay { get; set; }
+
         public override NumberInRange? NumberInRange
             => Part is { } part ? new NumberInRange(part, Smallest: 0, Largest: 1, IsWhole: false) : null;
 
@@ -30,7 +33,10 @@ public static class ProgressBarControl
 
         public override void Draw(Painter painter)
         {
-            painter.Box(Place, Theme.Current.AppMiddle, Height / 2);
+            if (!IsOverlay)
+            {
+                painter.Box(Place, Theme.Current.AppMiddle, Height / 2);
+            }
 
             if (Part is { } part)
             {
@@ -53,9 +59,11 @@ public static class ProgressBarControl
     /// <param name="ui">Builder of the content.</param>
     /// <param name="name">Name for automation.</param>
     /// <param name="part">Part of the work that is done, from 0 to 1. Null for work without a known end, which shows a short part that moves to the right.</param>
-    public static void ProgressBar(this Ui ui, string name, float? part, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    /// <param name="isOverlay">Whether the bar lies over other content, and draws only the part and no background.</param>
+    public static void ProgressBar(this Ui ui, string name, float? part, bool isOverlay = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var bar = ui.Add<State>(Role.ProgressBar, name, file, line, new LayoutStyle { Width = Sizing.Grow, Height = Sizing.Fixed(Height) });
         bar.Part = part;
+        bar.IsOverlay = isOverlay;
     }
 }

@@ -46,8 +46,9 @@ internal sealed class Layout
     /// <summary>Adds an element at the end of the current container.</summary>
     /// <param name="style">Sizes and arrangement of the element.</param>
     /// <param name="control">Control that gets the place of the element. Measured only without children.</param>
+    /// <param name="isBehind">Value of <see cref="LayoutElement.IsBehind"/>. An element inside of such a container has the value anyway.</param>
     /// <returns>Index of the element for <see cref="Enter"/>.</returns>
-    public int Add(in LayoutStyle style, Control? control = null)
+    public int Add(in LayoutStyle style, Control? control = null, bool isBehind = false)
     {
         var index = Elements.Count;
 
@@ -58,8 +59,10 @@ internal sealed class Layout
         Elements.Add(new LayoutElement
         {
             Control = control,
+            IsBehind = isBehind || Elements[Container].IsBehind,
             Style = style,
             Gap = Scale.ToPixels(style.Gap),
+            LineGap = Scale.ToPixels(style.LineGap ?? style.Gap),
             Parent = Container,
             Horizontal = new LayoutAxis(style.Width, style.Padding.Left, style.Padding.Right, style.AlignX, style.ClipsX, ignoresWidth, Scale),
             Vertical = new LayoutAxis(style.Height, style.Padding.Top, style.Padding.Bottom, style.AlignY, style.ClipsY || style.ScrollsY, style.IgnoresContent, Scale),
@@ -511,7 +514,7 @@ internal sealed class Layout
         while (first != 0)
         {
             var end = GetLineEnd(elements, first);
-            var space = first == row.FirstChild ? 0 : row.Gap;
+            var space = first == row.FirstChild ? 0 : row.LineGap;
 
             height += space + GetMaximum(elements, first, end, isHorizontal: false).Size;
             first = end;
@@ -592,17 +595,7 @@ internal sealed class Layout
 
     /// <summary>Measures the content of a control. Without a control or after an error, the size is empty.</summary>
     private static Measurement Measure(Control? control, int width)
-    {
-        try
-        {
-            return control?.Measure(width) ?? default;
-        }
-        // An error in one control only closes the page of its tab, and the other tabs go on
-        catch (Exception e) when (control!.Page!.TryHandle(e))
-        {
-            return default;
-        }
-    }
+        => control?.Call(static (control, width) => control.Measure(width), width, otherwise: default) ?? default;
 
     /// <summary>Gives the labels of all rows of a form the width of the widest one. Hides the labels when all are empty.</summary>
     private static void AlignLabels(Span<LayoutElement> elements, in LayoutElement form)
@@ -679,7 +672,11 @@ internal sealed class Layout
         {
             HideWithoutSliding(elements, in parent);
             HideChildren(elements, in parent);
-            SetShares(elements, in parent);
+        }
+
+        if (!isWrapping && parent.IsAlong(isHorizontal))
+        {
+            SetShares(elements, parent.FirstChild, axis.InnerSize, isHorizontal);
         }
 
         if (parent.Style.Arrangement == Arrangement.Form && isHorizontal)
@@ -709,6 +706,12 @@ internal sealed class Layout
                 else if (!axis.Clips || axis.IgnoresContent)
                 {
                     var missingSpace = Shrink(elements, first, end, -freeSpace, isHorizontal, breaksWords: false);
+
+                    if (parent.Style.ShrinksLastChildLast && isHorizontal)
+                    {
+                        missingSpace = Shrink(elements, first, FindLast(elements, first), missingSpace, isHorizontal, breaksWords: true);
+                    }
+
                     Shrink(elements, first, end, missingSpace, isHorizontal, breaksWords: true);
                 }
             }
@@ -836,16 +839,16 @@ internal sealed class Layout
         }
     }
 
-    /// <summary>Gives the children with a <see cref="LayoutAxis.Share"/> that part of the row.</summary>
-    private static void SetShares(Span<LayoutElement> elements, in LayoutElement row)
+    /// <summary>Gives the children with a <see cref="LayoutAxis.Share"/> that part of the space.</summary>
+    private static void SetShares(Span<LayoutElement> elements, int first, int space, bool isHorizontal)
     {
-        for (var child = row.FirstChild; child != 0; child = elements[child].NextSibling)
+        for (var child = first; child != 0; child = elements[child].NextSibling)
         {
-            ref var element = ref elements[child];
+            ref var axis = ref GetAxis(elements, child, isHorizontal);
 
-            if (element.Horizontal.Share is { } share)
+            if (axis.Share is { } share)
             {
-                element.Horizontal.SetWanted((int)Math.Round(share * row.Horizontal.InnerSize));
+                axis.SetWanted((int)Math.Round(share * space));
             }
         }
     }
@@ -935,6 +938,17 @@ internal sealed class Layout
                 }
             }
         }
+    }
+
+    /// <summary>Finds the last sibling of a child.</summary>
+    private static int FindLast(ReadOnlySpan<LayoutElement> elements, int child)
+    {
+        while (elements[child].NextSibling != 0)
+        {
+            child = elements[child].NextSibling;
+        }
+
+        return child;
     }
 
     /// <summary>Takes missing space from the largest children first, until none is missing or no child can shrink any more.</summary>
@@ -1033,12 +1047,13 @@ internal sealed class Layout
         if (parent.Style.SlidesX)
         {
             var contentWidth = GetSum(elements, parent.FirstChild, 0, parent.Gap, isHorizontal: true).Size + along.Padding;
-            start -= parent.Control!.Slide(contentWidth);
+            start -= parent.Control!.Call(static (control, width) => control.Slide(width), contentWidth, otherwise: 0);
         }
 
         if (parent.Style.ScrollsY)
         {
-            start -= parent.Control!.ScrollContent(GetContentHeight(elements, in parent));
+            var contentHeight = GetContentHeight(elements, in parent);
+            start -= parent.Control!.Call(static (control, height) => control.ScrollContent(height), contentHeight, otherwise: 0);
         }
 
         var linePosition = across.Position + across.PaddingStart;
@@ -1071,6 +1086,12 @@ internal sealed class Layout
                 }
 
                 childAlong.Position = position;
+
+                if (parent.Style.IsReversed)
+                {
+                    childAlong.Position = start + along.InnerSize - (position - start) - childAlong.Size;
+                }
+
                 childAcross.Position = linePosition + GetOffset(across.Alignment, lineSize - childAcross.Size);
 
                 if (parent.Style.Arrangement != Arrangement.Stack)
@@ -1079,7 +1100,7 @@ internal sealed class Layout
                 }
             }
 
-            linePosition += lineSize + parent.Gap;
+            linePosition += lineSize + parent.LineGap;
             first = end;
         }
     }

@@ -18,7 +18,8 @@ namespace Tests.Viewer
         /// <summary>Callback that loads the rest of the view, or null.</summary>
         public Func<Task>? Loading { get; init; }
 
-        public bool IsCovered { get; init; }
+        /// <summary>Whether the loading panel covers the view, as before the first picture of a viewer.</summary>
+        public bool IsCovered { get; set; }
 
         public override bool IsReady => !IsCovered;
 
@@ -26,6 +27,16 @@ namespace Tests.Viewer
 
         /// <summary>Callback that returns whether the user may close the tab, or null to agree.</summary>
         public Func<Job, Task<bool>>? Confirming { get; init; }
+
+        /// <summary>Callback for <see cref="Start"/>, or null.</summary>
+        public Action? Starting { get; init; }
+
+        /// <summary>Callback for <see cref="Stop"/>, or null.</summary>
+        public Action? Stopping { get; init; }
+
+        public override void Start() => Starting?.Invoke();
+
+        public override void Stop() => Stopping?.Invoke();
 
         public override void Build(Ui ui) => build?.Invoke(ui);
 

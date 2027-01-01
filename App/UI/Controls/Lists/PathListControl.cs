@@ -18,7 +18,7 @@ public static class PathListControl
             Padding = new Edges(Theme.SmallSpacing),
         };
 
-        protected override bool CutsMiddle(int row) => true;
+        protected override bool CutsMiddle(int row, int column) => true;
 
         public override void Draw(Painter painter)
         {

@@ -27,8 +27,6 @@ internal sealed class WrappedLines(int columns)
 
     private int PartCount => FirstRows.Count - 1;
 
-    public int Columns => columns;
-
     public LineWrapper Wrapper { get; } = new(columns);
 
     public long RowCount => FirstRows[^1];
@@ -48,16 +46,24 @@ internal sealed class WrappedLines(int columns)
         LineCount = document.LineCount;
         Version++;
 
-        if (PartCount > 0)
+        var lastPart = PartCount - 1;
+
+        if (lastPart >= 0)
         {
             // The last part can have got more lines
-            LastParts.Remove(PartCount - 1);
+            LastParts.Remove(lastPart);
             FirstRows.RemoveAt(PartCount);
         }
 
         for (var line = PartCount * PartLength; line < LineCount; line += PartLength)
         {
             FirstRows.Add(RowCount + Math.Min(LineCount - line, PartLength));
+        }
+
+        if (lastPart >= 0)
+        {
+            // Rows on the screen keep their numbers
+            GetRowsOfPart(document, lastPart);
         }
 
         return true;

@@ -45,6 +45,12 @@ public sealed class Job
     /// <summary>Task that ends when the method of the job has ended, and never fails.</summary>
     public Task Ended { get; internal set; } = Task.CompletedTask;
 
+    /// <summary>Error that ended the job, or null. An error after a cancel doesn't count.</summary>
+    public Exception? Error { get; internal set; }
+
+    /// <summary>Whether the job waits for an answer of the user, also while the dialog is queued.</summary>
+    public bool IsAsking { get; set; }
+
     internal Job(JobOwner owner, string title)
     {
         Owner = owner;

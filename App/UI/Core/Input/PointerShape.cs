@@ -15,6 +15,9 @@ public enum PointerShape
     /// <summary>Arrows to the left and right, over an edge that can be dragged.</summary>
     ResizeHorizontal,
 
+    /// <summary>Arrows up and down, over an edge that can be dragged.</summary>
+    ResizeVertical,
+
     /// <summary>Sign of the system that something takes time.</summary>
     Wait,
 }

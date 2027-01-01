@@ -8,10 +8,16 @@ namespace ValveResourceFormat.UI.Core;
 public abstract class Dialog
 {
     /// <summary>Text in the title of the dialog.</summary>
-    public string Title { get; }
+    public string Title { get; set; }
 
     /// <summary>Text that says what the dialog is about, for automation and screen readers, or null.</summary>
     public virtual string? Message => null;
+
+    /// <summary>Text above the body that always stays in sight, or null for none.</summary>
+    public virtual string? Introduction => null;
+
+    /// <summary>Whether the question still fits what the window shows, asked right before the dialog opens. False cancels the dialog.</summary>
+    public virtual bool CanOpen => true;
 
     /// <summary>Background work that ends with the dialog. The questions and errors of these jobs show over the dialog. Null before the dialog opens.</summary>
     public JobOwner? Jobs { get; private protected set; }

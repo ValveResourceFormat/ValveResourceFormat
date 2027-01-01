@@ -155,7 +155,9 @@ internal sealed class Scrollbar(bool isHorizontal, bool stopsAtUnits)
     }
 
     /// <summary>Updates <see cref="ShownOffset"/> for the frame that is painted next.</summary>
-    public void Show() => ShownOffset = Math.Clamp(Motion.GetPosition(Time), 0, Range);
+    /// <param name="sizeChange">Distance from the final end of the content to the one that the frame shows, negative for a shorter content.</param>
+    public void Show(double sizeChange = 0)
+        => ShownOffset = Math.Clamp(Motion.GetPosition(Time), 0, Math.Max(ContentSize + sizeChange - VisibleSize, 0));
 
     /// <summary>Sets the offset at once after the size of the content has changed. The next <see cref="SetSizes"/> limits it.</summary>
     public void SetOffset(double offset) => Motion = new ScrollMotion { Target = offset };
@@ -437,7 +439,9 @@ internal sealed class Scrollbar(bool isHorizontal, bool stopsAtUnits)
         var trackLength = GetLength(track);
         var visibleLength = (int)(trackLength * VisibleSize / ContentSize);
         var length = Math.Min(Math.Max(visibleLength, Scale.ToPixels(SmallestThumbLength)), trackLength);
-        var start = (int)Math.Round((trackLength - length) * offset / Range);
+
+        // During a transition, the content can be scrolled beyond the final range
+        var start = (int)Math.Round((trackLength - length) * Math.Min(offset / Range, 1));
 
         return CreatePart(GetStart(track) + start, length);
     }

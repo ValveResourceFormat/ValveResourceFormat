@@ -11,19 +11,28 @@ internal sealed class TableHeaderCell : PressableControl
     private static readonly Icon AscendingMark = OpenIcon("SortUp.svg");
     private static readonly Icon DescendingMark = OpenIcon("SortDown.svg");
 
+    /// <summary>Space at both sides of the title and of the cells below, in pixels at 100% scale.</summary>
+    public const int Spacing = Theme.Spacing;
+
     private ShapedText? Title;
+
+    /// <summary>Width of <see cref="Title"/> in pixels.</summary>
+    private int TextWidth;
 
     /// <summary>Font size in pixels per em.</summary>
     private int FontSize;
 
     private int LineHeight;
-    private int RowHeight;
+    private int Height;
 
     /// <summary>Width and height of the mark in pixels.</summary>
     private int IconSize;
 
-    /// <summary>Space at both sides, and between title and mark, in pixels.</summary>
+    /// <summary>Space at both sides in pixels.</summary>
     private int Space;
+
+    /// <summary>Space between title and mark in pixels.</summary>
+    private int MarkSpace;
 
     /// <summary>Object of the column, which the table identifies it by.</summary>
     public object Column { get; private set; } = null!;
@@ -34,11 +43,20 @@ internal sealed class TableHeaderCell : PressableControl
     /// <summary>Width in pixels that shows the whole title and the mark. The mark has a place in every header, so that sorting changes no width.</summary>
     public int TitleWidth { get; private set; }
 
-    /// <summary>Smallest width in pixels that the user can set, which leaves the mark in view.</summary>
-    public int SmallestWidth => IconSize + 2 * Space;
+    /// <summary>Smallest width in pixels that the user can set, which leaves the mark in view in a table for reading. Any other column can go away.</summary>
+    public int SmallestWidth { get; private set; }
 
     /// <summary>Whether the rows are sorted downwards by the column, or null when another column sorts them.</summary>
     public bool? IsDescending { get; set; }
+
+    /// <summary>Width in pixels without a change by the user, before growing into free space.</summary>
+    public int UsualWidth { get; private set; }
+
+    /// <summary>Whether the column takes free width now.</summary>
+    public bool Grows { get; set; }
+
+    /// <summary>Whether the cells below cut a text that is too wide in the middle.</summary>
+    public bool CutsMiddle { get; set; }
 
     public TableHeader Header => (TableHeader)Parent!.Parent!;
 
@@ -53,7 +71,7 @@ internal sealed class TableHeaderCell : PressableControl
 
     /// <summary>Place without the part at the left that belongs to the <see cref="TableColumnEdge"/> of the column before.</summary>
     public override Rectangle PointerPlace
-        => Header.Cells[0] == this ? Place : Rectangle.FromLTRB(Place.Left + Space, Place.Top, Place.Right, Place.Bottom);
+        => Header.Cells[0] == this ? Place : Rectangle.FromLTRB(Place.Left + Scale.ToPixels(TableColumnEdge.Reach), Place.Top, Place.Right, Place.Bottom);
 
     private static Icon OpenIcon(string name) => new(() => typeof(TableHeaderCell).Assembly.GetManifestResourceStream(name)!);
 
@@ -62,7 +80,6 @@ internal sealed class TableHeaderCell : PressableControl
     public static LayoutStyle GetStyle(bool grows) => new()
     {
         Width = new Sizing(grows),
-        Padding = new Edges(Theme.SmallSpacing, 0, Theme.SmallSpacing, 0),
     };
 
     /// <summary>Takes the column and measures its width. Call in each build.</summary>
@@ -70,38 +87,37 @@ internal sealed class TableHeaderCell : PressableControl
     /// <param name="column">Object of the column.</param>
     /// <param name="width">Width from the user in pixels at 100% scale, or null for none.</param>
     /// <param name="usualText">Text that fits into the column, or null for a column that grows.</param>
-    public void Update(Ui ui, object column, float? width, string? usualText)
+    /// <param name="cellFont">Font of the cells below.</param>
+    /// <param name="isForReading">Whether the table is for reading.</param>
+    public void Update(Ui ui, object column, float? width, string? usualText, TextFont cellFont, bool isForReading)
     {
         Column = column;
         Title = ui.Fonts.Shape(Name);
         FontSize = ui.Scale.ToFontPixels(TextSize.Normal);
         LineHeight = ui.Fonts.GetLineHeight(FontSize);
-        RowHeight = ListControl.GetRowHeight(ui);
+        Height = ListControl.GetRowHeight(ui) + ui.Scale.ToPixels(Theme.Spacing);
         IconSize = ui.Scale.ToPixels(Theme.IconSize);
-        Space = ui.Scale.ToPixels(Theme.SmallSpacing);
-        TitleWidth = Title.Measure(FontSize, int.MaxValue).Width + IconSize + 3 * Space;
+        Space = ui.Scale.ToPixels(Spacing);
+        MarkSpace = ui.Scale.ToPixels(Theme.SmallSpacing);
+        TextWidth = Title.Measure(FontSize, int.MaxValue).Width;
+        TitleWidth = TextWidth + MarkSpace + IconSize + 2 * Space;
+        SmallestWidth = isForReading ? IconSize + 2 * Space : 0;
 
-        if (width != null)
+        if (usualText == null)
         {
-            FullWidth = ui.Scale.ToPixels(width.Value);
-        }
-        else if (usualText == null)
-        {
-            FullWidth = Theme.FieldWidth * FontSize;
+            UsualWidth = Theme.FieldWidth * FontSize;
         }
         else
         {
-            var usualWidth = ui.Fonts.Shape(usualText).Measure(FontSize, int.MaxValue).Width + 2 * Space;
-            FullWidth = Math.Max(TitleWidth, usualWidth);
+            var usualTextWidth = ui.Fonts.Shape(usualText, cellFont).Measure(FontSize, int.MaxValue).Width;
+            UsualWidth = Math.Max(TitleWidth, usualTextWidth + 2 * Space);
         }
+
+        FullWidth = width == null ? UsualWidth : Math.Max(ui.Scale.ToPixels(width.Value), SmallestWidth);
     }
 
     /// <summary>Measures a column that never shrinks, because the table scrolls sideways instead.</summary>
-    public override Measurement Measure(int width)
-    {
-        var contentWidth = FullWidth - 2 * Space;
-        return new Measurement(contentWidth, RowHeight, contentWidth);
-    }
+    public override Measurement Measure(int width) => new(FullWidth, Height, FullWidth);
 
     /// <summary>Gives the focus to the rows after a click.</summary>
     public override void OnClick(Ui ui, in InputEvent input)
@@ -114,19 +130,28 @@ internal sealed class TableHeaderCell : PressableControl
     public override void Draw(Painter painter)
     {
         var theme = Theme.Current;
-        var right = ContentPlace.Right;
+        var textLeft = Place.Left + Space;
+        var right = Place.Right - Space;
+        painter.ClipTo(Place);
 
         if (IsDescending is { } isDescending)
         {
             var mark = isDescending ? DescendingMark : AscendingMark;
+            var left = Math.Min(textLeft + TextWidth + MarkSpace, right - IconSize);
             var top = Place.Y + (Place.Height - IconSize) / 2;
-            painter.Icon(new Rectangle(right - IconSize, top, IconSize, IconSize), mark, isUrgent: true);
-            right -= Space + IconSize;
+            painter.Icon(new Rectangle(left, top, IconSize, IconSize), mark, isUrgent: true, isDisabled: !IsEnabled);
+            right = left - MarkSpace;
         }
 
-        var titlePlace = Rectangle.FromLTRB(ContentPlace.X, Place.Y + (Place.Height - LineHeight) / 2, right, Place.Bottom);
-        painter.Text(titlePlace, Title!, FontSize, theme.Contrast);
-        painter.Box(Rectangle.FromLTRB(Place.Right - painter.LineWidth, Place.Top, Place.Right, Place.Bottom), theme.Border);
+        var titlePlace = Rectangle.FromLTRB(textLeft, Place.Y + (Place.Height - LineHeight) / 2, right, Place.Bottom);
+        var titleColor = IsEnabled ? theme.Contrast : theme.ContrastSoft;
+        painter.Text(titlePlace, Title!, FontSize, titleColor);
+
+        if (Header.CanResize(this))
+        {
+            var space = Header.IsForReading ? 0 : Space;
+            painter.Box(Rectangle.FromLTRB(Place.Right - painter.LineWidth, Place.Top + space, Place.Right, Place.Bottom - space), theme.Border);
+        }
 
         if (Header.Look.HasFocusRing && Header.FocusedPart == this)
         {

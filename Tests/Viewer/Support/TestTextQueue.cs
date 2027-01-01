@@ -41,14 +41,14 @@ namespace Tests.Viewer
         }
 
         /// <summary>Builds the window until all texts have their fonts and glyphs.</summary>
-        public void BuildUntilComplete(UiWindow window, Size size)
+        public void BuildUntilComplete(UiWindow window, Size size, float scale = 1)
         {
-            window.Build(size, 1, TimeSpan.Zero);
+            window.Build(size, scale, TimeSpan.Zero);
 
             while (!Fonts.IsIdle)
             {
                 RunUntilIdle();
-                window.Build(size, 1, TimeSpan.Zero);
+                window.Build(size, scale, TimeSpan.Zero);
             }
         }
 

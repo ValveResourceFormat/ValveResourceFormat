@@ -35,7 +35,7 @@ internal sealed class MatchingBrackets
         Clear();
         Caret = caret;
 
-        if (caret is { } place && jobs != null)
+        if (caret is { } place && jobs != null && document.HasBrackets(place.Line))
         {
             Start(document.Copy(), place, jobs);
         }

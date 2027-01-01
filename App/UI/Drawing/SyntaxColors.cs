@@ -34,6 +34,11 @@ public sealed class SyntaxColors
         [TokenKind.DataBrace] = new(Color.Silver),
         [TokenKind.DataComment] = new(Color.MediumSeaGreen, TextFont.ItalicCode),
         [TokenKind.DataInclude] = new(Color.Goldenrod, TextFont.BoldCode),
+
+        [TokenKind.LogSource] = new(Color.DarkGray),
+        [TokenKind.LogError] = new(Color.Orange, Background: Color.DarkRed),
+        [TokenKind.LogWarning] = new(Color.Orange),
+        [TokenKind.LogDebug] = new(Color.LightGreen),
     };
 
     public static SyntaxColors Light { get; } = new()
@@ -63,9 +68,14 @@ public sealed class SyntaxColors
         [TokenKind.DataBrace] = new(Color.DimGray),
         [TokenKind.DataComment] = new(Color.Green, TextFont.ItalicCode),
         [TokenKind.DataInclude] = new(Color.DarkGoldenrod, TextFont.BoldCode),
+
+        [TokenKind.LogSource] = new(Color.FromArgb(80, 80, 80)),
+        [TokenKind.LogError] = new(Color.Orange, Background: Color.DarkRed),
+        [TokenKind.LogWarning] = new(Color.FromArgb(160, 75, 0)),
+        [TokenKind.LogDebug] = new(Color.ForestGreen),
     };
 
-    private readonly TextStyle[] Styles = new TextStyle[(int)TokenKind.DataInclude + 1];
+    private readonly TextStyle[] Styles = new TextStyle[(int)TokenKind.LogDebug + 1];
 
     internal TextStyle this[TokenKind kind]
     {

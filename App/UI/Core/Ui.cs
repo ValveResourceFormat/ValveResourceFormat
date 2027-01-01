@@ -1,7 +1,10 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Drawing;
 using ValveResourceFormat.UI.Text;
 
@@ -33,6 +36,12 @@ public sealed class Ui
         public bool IsDisabled { get; set; }
 
         public bool IsHidden { get; set; }
+
+        /// <inheritdoc cref="Control.IsBlocked"/>
+        public bool IsBlocked { get; set; }
+
+        /// <inheritdoc cref="Control.IsBehind"/>
+        public bool IsBehind { get; set; }
 
         /// <inheritdoc cref="Control.IsInFold"/>
         public bool IsInFold { get; set; }
@@ -137,6 +146,9 @@ public sealed class Ui
         set => Current.IsInToolbar = value;
     }
 
+    /// <summary>Height in pixels that the last toolbar covers at the upper edge of its picture, by the last layout.</summary>
+    public int ToolbarHeight { get; internal set; }
+
     /// <summary>Size in pixels of a field with a text of the normal size, without the padding.</summary>
     internal Size FieldSize
     {
@@ -162,6 +174,7 @@ public sealed class Ui
     /// <inheritdoc cref="UiWindow.InputSettings"/>
     internal InputSettings InputSettings { get; set; }
 
+    /// <inheritdoc cref="UiWindow.IsActive"/>
     internal bool IsWindowActive { get; set; } = true;
 
     /// <summary>Pointer position in pixels of the window, or null while the pointer is elsewhere.</summary>
@@ -169,6 +182,9 @@ public sealed class Ui
 
     /// <summary>Last text passed to <see cref="Copy"/>, or null.</summary>
     internal string? CopiedText { get; set; }
+
+    /// <summary>Number of texts copied so far, which tells a job whether another one has followed.</summary>
+    private int CopyCount;
 
     /// <summary>Whether the clipboard has a text to paste.</summary>
     internal bool CanPaste { get; set; }
@@ -225,7 +241,7 @@ public sealed class Ui
 
         foreach (var node in BuiltNodes)
         {
-            (node as Control)?.BeforeBuild();
+            (node as Control)?.Call(static (control, _) => control.BeforeBuild(), this);
         }
 
         BuiltNodes.Clear();
@@ -245,6 +261,7 @@ public sealed class Ui
         {
             page.Build?.Invoke(this);
             ThrowIfOpen(depth);
+            ThrowIfMenuIsMissing(page);
         }
         catch (Exception e) when (page.TryHandle(e))
         {
@@ -258,6 +275,27 @@ public sealed class Ui
         MaxWidth = null;
         IsMainNext = false;
         FixedLook = null;
+    }
+
+    /// <summary>
+    /// Throws when a list or tab bar of the page has an open menu that the view has not built. The menu would be invisible, and take the next click.
+    /// Only for shown builds, because a view may return early after an input. Debug builds only.
+    /// </summary>
+    [Conditional("DEBUG")]
+    private void ThrowIfMenuIsMissing(Page page)
+    {
+        // Other controls have no target, and build their menus themselves
+        if (!IsPainted || Layers.Menu is not { Target: not null, IsTargetGone: false } menu)
+        {
+            return;
+        }
+
+        var isOpenedHere = menu.Opener.Page == page && IsBuilt(menu.Opener);
+
+        if (isOpenedHere && Find(Role.Menu) == null)
+        {
+            throw new InvalidOperationException($"The menu of \"{menu.Opener.Name}\" is open, but was not built. Call ui.ContextMenu while the control returns a menu.");
+        }
     }
 
     /// <summary>Removes the items that the build left out. Only for shown builds, because a view may return early after an input.</summary>
@@ -289,10 +327,10 @@ public sealed class Ui
         return null;
     }
 
-    /// <summary>Whether the last build contained a control, and neither disabled, hid nor folded the control. False behind a dialog.</summary>
+    /// <summary>Whether the last build contained a control, and neither disabled, blocked, hid nor folded the control. False behind a dialog.</summary>
     internal bool CanTakeInput(Control control)
     {
-        if (!IsBuilt(control) || Layers.IsBehindDialog(control))
+        if (!IsBuilt(control) || Layers.IsOutOfReach(control))
         {
             return false;
         }
@@ -303,17 +341,28 @@ public sealed class Ui
     /// <summary>Arranges the content from left to right.</summary>
     /// <param name="wraps">Whether content that doesn't fit wraps to the next line. The lines are only as high as the content, without free height to grow into.</param>
     /// <param name="hasSpacing">Whether the content is a line of controls, with space between them and centered vertically.</param>
-    public Scope Row(bool wraps = false, bool hasSpacing = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    /// <param name="isTopAligned">Whether content with <paramref name="hasSpacing"/> begins at the top instead, such as groups of different heights.</param>
+    public Scope Row(bool wraps = false, bool hasSpacing = false, bool isTopAligned = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var style = new LayoutStyle { Arrangement = wraps ? Arrangement.WrappingRow : Arrangement.Row };
 
         if (hasSpacing)
         {
-            style = style with { Gap = Theme.Spacing, AlignY = Alignment.Center };
+            style = style with { Gap = Theme.Spacing, AlignY = isTopAligned ? Alignment.Start : Alignment.Center };
         }
 
         return OpenContainer(style, file, line);
     }
+
+    /// <summary>Arranges controls without a field, such as a check box, in a row as high as one with a field.</summary>
+    public Scope FieldRow([CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+        => OpenContainer(new LayoutStyle
+        {
+            Arrangement = Arrangement.Row,
+            Padding = Theme.FramePadding with { Left = 0, Right = 0 },
+            Gap = Theme.Spacing,
+            AlignY = Alignment.Center,
+        }, file, line);
 
     /// <summary>Arranges the content from top to bottom.</summary>
     /// <param name="hasSpacing">Whether there is space around and between the content.</param>
@@ -338,8 +387,9 @@ public sealed class Ui
     /// Shares the free space with other areas and arranges the content from top to bottom.
     /// The content doesn't change the size of the area, and is clipped where it doesn't fit.
     /// </summary>
-    public Scope Area([CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
-        => OpenContainer(new LayoutStyle { Width = Sizing.Grow, Height = Sizing.Grow, IgnoresContent = true }, file, line);
+    /// <param name="smallestHeight">Height in pixels at 100% scale that a scroll area above or below leaves to the area.</param>
+    public Scope Area(int smallestHeight = 0, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+        => OpenContainer(new LayoutStyle { Width = Sizing.Grow, Height = new Sizing(Grows: true, smallestHeight), IgnoresContent = true }, file, line);
 
     /// <summary>Shares the free space with other areas, and puts the parts over each other, with the last one in front.</summary>
     public Scope Stack([CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
@@ -389,6 +439,29 @@ public sealed class Ui
     }
 
     /// <summary>
+    /// Keeps the mouse and keyboard from all controls inside, which look as before, while work that shows above goes on.
+    /// A focused control inside gets the focus back after that, unless the user has moved the focus elsewhere.
+    /// </summary>
+    /// <param name="isBlocked">Whether to block the controls. False changes nothing, also inside of a blocked scope.</param>
+    public Scope Block(bool isBlocked, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    {
+        var scope = Open(file, line, isContainer: false);
+        Current.IsBlocked |= isBlocked;
+        return scope;
+    }
+
+    /// <summary>
+    /// Places the controls inside without painting, so that a viewer draws the first picture behind the old content.
+    /// The controls take no input, and automation doesn't list any.
+    /// </summary>
+    public Scope Behind([CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    {
+        var scope = Block(true, file, line);
+        Current.IsBehind = true;
+        return scope;
+    }
+
+    /// <summary>
     /// Identifies the controls inside by an object, which is required for controls that are built in a loop.
     /// The state of the controls is lost once a build leaves the object out.
     /// </summary>
@@ -425,7 +498,7 @@ public sealed class Ui
     public void BuildPage(Page page, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         using (Page(page, file, line))
-        using (Area(file, line))
+        using (Area(file: file, line: line))
         {
             RunPage(page);
         }
@@ -433,20 +506,34 @@ public sealed class Ui
 
     /// <summary>
     /// Asks for a key. The control with the focus gets the key first.
-    /// In a disabled scope the key does nothing. Hidden or behind a dialog, the shortcut doesn't count.
+    /// In a disabled scope the key does nothing. Hidden, blocked or behind a dialog, the shortcut doesn't count.
     /// </summary>
     /// <param name="shortcut">Key with exactly these modifiers.</param>
     /// <param name="repeats">Whether a held key counts again and again, for a shortcut that goes in steps.</param>
     /// <returns>Whether the user pressed the key.</returns>
     public bool Shortcut(Shortcut shortcut, bool repeats = false)
     {
-        if (Current.IsHidden || Layers.IsOutOfReach(Current.Dialog))
+        if (Current.IsHidden || Current.IsBlocked || Layers.IsOutOfReach(Current.Dialog))
         {
             return false;
         }
 
         Shortcuts.Add((shortcut, Current.Page, repeats, Current.IsDisabled));
         return !Current.IsDisabled && PressedShortcut == (shortcut, Current.Page);
+    }
+
+    /// <summary>Whether a page, or a page inside, has asked for a key in the current build so far.</summary>
+    public bool HasShortcut(Page page, Shortcut shortcut)
+    {
+        foreach (var asked in Shortcuts)
+        {
+            if (asked.Shortcut == shortcut && Focus.IsInside(asked.Page.Root, page.Root))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Sets <see cref="PressedShortcut"/> when the last build asked for the key, unless in a disabled scope.</summary>
@@ -459,14 +546,9 @@ public sealed class Ui
             Shift: (input.Modifiers & KeyModifiers.Shift) != 0,
             Alt: (input.Modifiers & KeyModifiers.Alt) != 0);
 
-        var windowRoot = Pages[0].Root;
-
-        for (var node = Focus.ContentStart; node != null && node != windowRoot; node = node.Parent)
+        if (PressShortcutAround(Focus.ContentStart, pressed, input.IsRepeat))
         {
-            if (PressShortcut(pressed, input.IsRepeat, node))
-            {
-                return true;
-            }
+            return true;
         }
 
         // A plain key would surprise the user of another page
@@ -475,7 +557,24 @@ public sealed class Ui
             return true;
         }
 
-        return PressShortcut(pressed, input.IsRepeat, windowRoot);
+        return PressShortcut(pressed, input.IsRepeat, Pages[0].Root);
+    }
+
+    /// <summary>Presses a shortcut in the closest page around a node that has asked for the key. Leaves out the page of the window.</summary>
+    /// <inheritdoc cref="PressShortcut(Shortcut, bool, Node?)"/>
+    internal bool PressShortcutAround(Node? node, Shortcut pressed, bool isRepeat)
+    {
+        while (node != null && node != Pages[0].Root)
+        {
+            if (PressShortcut(pressed, isRepeat, node))
+            {
+                return true;
+            }
+
+            node = node.Parent;
+        }
+
+        return false;
     }
 
     /// <summary>Presses the first matching shortcut of a page.</summary>
@@ -535,7 +634,7 @@ public sealed class Ui
             return false;
         }
 
-        var place = target.Control.PlaceToShow;
+        var place = target.Control.Call(static (control, _) => control.PlaceToShow, this, otherwise: target.Control.Place);
         var hasScrolled = false;
 
         for (var area = FindArea(target.Control); area != null; area = FindArea(area))
@@ -563,7 +662,39 @@ public sealed class Ui
     }
 
     /// <summary>Copies a text to the clipboard after the frame.</summary>
-    public void Copy(string text) => CopiedText = text;
+    public void Copy(string text)
+    {
+        CopyCount++;
+        CopiedText = text;
+    }
+
+    /// <summary>Copies a long text once a job has created it, unless another text was copied meanwhile.</summary>
+    /// <param name="createText">Callback that creates the text, on any thread.</param>
+    /// <param name="jobs">Owner of the job.</param>
+    internal void CopyLater(Func<string> createText, JobOwner jobs)
+    {
+        CopyCount++;
+        var number = CopyCount;
+        jobs.Start("Copy text", job => CopyAsync(createText, number, job));
+    }
+
+    private async Task CopyAsync(Func<string> createText, int number, Job job)
+    {
+        try
+        {
+            var text = await job.Run(createText);
+
+            if (number == CopyCount)
+            {
+                CopiedText = text;
+            }
+        }
+        catch (OutOfMemoryException e)
+        {
+            // Also thrown for a text that is too long for a string
+            throw new InvalidOperationException("The selected text is too long to copy.", e);
+        }
+    }
 
     /// <summary>Presses Ctrl+V for a control after the frame, with the text that the clipboard has then.</summary>
     internal void Paste(Control target) => RequestedPastes.Enqueue(new InputEvent
@@ -597,6 +728,8 @@ public sealed class Ui
         control.DisabledReason = control.IsInteractive ? Current.DisabledReason : null;
 
         control.IsHiddenByView = Current.IsHidden;
+        control.IsBlocked = Current.IsBlocked;
+        control.IsBehind = Current.IsBehind;
 
         if (control.IsInFold && !Current.IsInFold)
         {
@@ -707,7 +840,7 @@ public sealed class Ui
             MaxWidth = null;
         }
 
-        return Layout.Add(style, control);
+        return Layout.Add(style, control, Current.IsBehind);
     }
 
     private Scope Open(string file, int line, bool isContainer)

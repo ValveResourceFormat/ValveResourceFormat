@@ -38,8 +38,20 @@ internal sealed class TextSelection(DocumentRows rows)
     /// <param name="extends">Whether to extend the selection to the new place, or to end the selection.</param>
     public void MoveTo(TextPlace place, bool extends)
     {
-        var anchor = extends ? Anchor : place;
+        var anchor = extends ? GetAnchorFor(place) : place;
         Select(anchor, place);
+    }
+
+    /// <summary>Gets <see cref="Anchor"/>, or the end of the folded block around it that is farther from a new caret.</summary>
+    private TextPlace GetAnchorFor(TextPlace caret)
+    {
+        // The block can be folded after the selection has begun inside
+        if (rows.GetFolded(Anchor.Line) is not { } fold)
+        {
+            return Anchor;
+        }
+
+        return caret > Anchor ? new TextPlace(fold.Start, 0) : Document.GetLineEnd(fold.End);
     }
 
     /// <summary>Extends the selection to a place, or over the whole block for a place in a folded one.</summary>
@@ -143,14 +155,18 @@ internal sealed class TextSelection(DocumentRows rows)
         LeaveFolded();
     }
 
-    /// <summary>Moves the caret out of a block that was folded, to the line below or else to the one above. A selection stays.</summary>
+    /// <summary>Moves the caret out of a folded block with <see cref="MoveBeside"/>. A selection stays.</summary>
     public void LeaveFolded()
     {
-        if (HasSelection || rows.GetFolded(Caret.Line) is not { } fold)
+        if (!HasSelection && rows.GetFolded(Caret.Line) is { } fold)
         {
-            return;
+            MoveBeside(fold);
         }
+    }
 
+    /// <summary>Moves the caret to the start of the line below a folded block, or else of the one above.</summary>
+    public void MoveBeside(TextFold fold)
+    {
         var line = rows.FindUnfoldedLine(fold.Start, isBelow: true) ?? rows.FindUnfoldedLine(fold.Start, isBelow: false);
 
         // The whole text can be folded

@@ -15,10 +15,10 @@ public static class TabBarControl
     /// <param name="ui">Builder of the content.</param>
     /// <param name="name">Name for automation.</param>
     /// <param name="plusName">Name of the plus button for automation and the tooltip.</param>
-    /// <param name="tabs">Tabs from left to right.</param>
-    /// <param name="selected">Selected tab, or null without tabs.</param>
+    /// <param name="tabs">Tabs from left to right, at least one. Only the first can be pinned.</param>
+    /// <param name="selected">Selected tab.</param>
     /// <param name="selectionCount">Number of selections so far. Each one scrolls to the selected tab, also when that is the same one.</param>
-    public static TabBarResult<T> TabBar<T>(this Ui ui, string name, string plusName, IReadOnlyList<T> tabs, T? selected, int selectionCount, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    public static TabBarResult<T> TabBar<T>(this Ui ui, string name, string plusName, IReadOnlyList<T> tabs, T selected, int selectionCount, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
         where T : class, ITabItem
     {
         var bar = ui.Add<TabBarBackground>(Role.TabList, name, file, line, new LayoutStyle
@@ -33,13 +33,13 @@ public static class TabBarControl
             ClipsX = true,
         });
 
-        bar.Begin(ui, tabs.Count);
+        bar.Begin(ui, tabs);
         TabBarMenu<T>? menu = null;
 
         if (ui.GetMenu(bar) is { Target: TabBarMenu<ITabItem> target } shown)
         {
             var tab = (T)target.Tab;
-            menu = new TabBarMenu<T>(tab, target.Position, target.Total);
+            menu = new TabBarMenu<T>(tab, target.HasLeft, target.HasRight);
             shown.IsTargetGone = !tabs.Contains(tab);
         }
 
@@ -68,7 +68,7 @@ public static class TabBarControl
     }
 
     /// <summary>Adds the row of tabs to the bar.</summary>
-    private static TabBarResult<T> AddTabs<T>(Ui ui, TabBarBackground bar, IReadOnlyList<T> tabs, T? selected, int selectionCount, TabBarMenu<T>? menu, bool keepsArrows, string file, int line)
+    private static TabBarResult<T> AddTabs<T>(Ui ui, TabBarBackground bar, IReadOnlyList<T> tabs, T selected, int selectionCount, TabBarMenu<T>? menu, bool keepsArrows, string file, int line)
         where T : class, ITabItem
     {
         // Kept arrows stay at both ends, also when the tabs need less space
@@ -77,24 +77,24 @@ public static class TabBarControl
 
         bar.Strip = strip;
         strip.SelectionCount = selectionCount;
-        strip.UpdateDrag(ui, tabs.Count);
+        strip.PinnedCount = tabs[0].IsPinned ? 1 : 0;
+        strip.UpdateDrag(ui, tabs);
 
         T? chosen = null;
         T? closed = null;
         T? moved = null;
-        var dragged = FindDragged(strip, tabs);
 
         using (ui.Enter(strip, file, line))
         {
             for (var i = 0; i < tabs.Count; i++)
             {
-                var index = GetIndexAt(i, dragged, strip.DropIndex);
+                var index = GetIndexAt(i, strip.DraggedIndex, strip.DropIndex);
                 var item = tabs[index];
 
                 using (ui.Item(item, file, line))
                 {
                     var tab = TabButton.Add(ui, item, item == selected, file, line);
-                    bar.Tabs.Add(tab);
+                    bar.Parts.Add(tab);
                     tab.IsRemoved = false;
                     tab.HasMenu = item == menu?.Tab;
                     tab.Position = index + 1;
@@ -115,7 +115,7 @@ public static class TabBarControl
                         closed = item;
                     }
 
-                    if (tab.CloseButton!.IsClicked)
+                    if (tab.CloseButton is { IsClicked: true })
                     {
                         closed = item;
                         bar.HoldsWidths = true;
@@ -133,32 +133,9 @@ public static class TabBarControl
                     }
                 }
             }
-
-            if (tabs.Count == 0)
-            {
-                // Tab without a width, which keeps the height of the bar
-                using (ui.OpenContainer(TabButton.Style with { Width = Sizing.Fixed(0) }, file, line))
-                {
-                    ItemIcon.Add(ui, icon: null, Theme.IconSize);
-                }
-            }
         }
 
         return new TabBarResult<T>(chosen, closed, moved, strip.DropIndex, IsByKey: bar.KeyTarget != null, menu, IsPlusClicked: false);
-    }
-
-    /// <summary>Finds the index of the dragged tab, or -1 for none.</summary>
-    private static int FindDragged<T>(TabStrip strip, IReadOnlyList<T> tabs) where T : class, ITabItem
-    {
-        for (var i = 0; i < tabs.Count; i++)
-        {
-            if (tabs[i] == strip.Dragged?.Tab)
-            {
-                return i;
-            }
-        }
-
-        return -1;
     }
 
     /// <summary>Gets the index of the tab that shows at a position, while the others make room for the dragged one.</summary>

@@ -27,8 +27,20 @@ public static class TaskStripControl
 
     private sealed class Entry : Control
     {
-        /// <summary>Whether the strip has scrolled to the new entry.</summary>
-        public bool HasShown { get; set; }
+        /// <summary>Number of errors at the last build, or null before the first one.</summary>
+        public int? ErrorCount { get; set; }
+
+        /// <summary>Whether the whole entry is in view at the end of a motion of the strip.</summary>
+        public bool IsInView
+        {
+            get
+            {
+                var strip = Ui.FindArea(this)!;
+                var place = Place;
+                place.Offset(0, strip.RemainingMove);
+                return strip.ContentPlace.Contains(place);
+            }
+        }
 
         public override void Draw(Painter painter) => painter.Box(Place with { Height = painter.LineWidth }, Theme.Current.Border);
     }
@@ -49,10 +61,14 @@ public static class TaskStripControl
         return ui.Enter(strip, file, line);
     }
 
-    /// <summary>Arranges the parts of a task from top to bottom, below a thin line. The strip scrolls to a new task.</summary>
+    /// <summary>
+    /// Arranges the parts of a task from top to bottom, below a thin line.
+    /// The strip scrolls to a new task, and to new errors of a task that was in view.
+    /// </summary>
     /// <param name="ui">Builder of the content.</param>
     /// <param name="name">Name of the task, which is the group of the controls for automation.</param>
-    public static Scope TaskEntry(this Ui ui, string name, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    /// <param name="errorCount">Number of errors that make the entry higher.</param>
+    public static Scope TaskEntry(this Ui ui, string name, int errorCount, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var entry = ui.Add<Entry>(Role.Group, name, file, line, new LayoutStyle
         {
@@ -61,10 +77,15 @@ public static class TaskStripControl
             Gap = Theme.SmallSpacing,
         });
 
-        if (!entry.HasShown)
+        if (errorCount != entry.ErrorCount)
         {
-            entry.HasShown = true;
-            ui.ScrollIntoView(entry, isSmooth: true);
+            // Another task in view can have a table that the user reads
+            if (entry.ErrorCount == null || entry.IsInView)
+            {
+                ui.ScrollIntoView(entry, isSmooth: true);
+            }
+
+            entry.ErrorCount = errorCount;
         }
 
         var scope = ui.Enter(entry, file, line);
@@ -75,7 +96,7 @@ public static class TaskStripControl
     /// <summary>Shows the title and the path beside each other, or below each other in a narrow window. The bar and the current step follow.</summary>
     /// <param name="ui">Builder of the content.</param>
     /// <param name="title">Title with the progress as a text.</param>
-    /// <param name="path">Path that the task writes to, or null for none.</param>
+    /// <param name="path">Path that the task writes to or reads, or null for none.</param>
     /// <param name="part">Part of the work that is done, see <see cref="ProgressBarControl.ProgressBar"/>.</param>
     /// <param name="step">Current step, or empty for none.</param>
     public static void TaskStatus(this Ui ui, string title, string? path, float? part, string step, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
@@ -100,7 +121,7 @@ public static class TaskStripControl
                 }
             }
 
-            ui.ProgressBar("Progress", part, file, line);
+            ui.ProgressBar("Progress", part, file: file, line: line);
 
             if (step.Length > 0)
             {
@@ -120,7 +141,7 @@ public static class TaskStripControl
             item.IsSoft = size == TextSize.Small;
 
             // Cutting the end of a title keeps the percent
-            item.CutsMiddle = item.IsSoft;
+            item.Cut = item.IsSoft ? TextCut.Middle : TextCut.End;
         }
     }
 }

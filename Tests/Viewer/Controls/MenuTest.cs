@@ -162,6 +162,26 @@ namespace Tests.Viewer
         }
 
         [Test]
+        public async Task ReleaseOutsideAfterAPressOnAnItemOnlyCloses()
+        {
+            TestApp.Click("File");
+            MoveTo("Open");
+            Input.Press();
+            MoveTo("Add folder");
+            Input.Release();
+            TestApp.RunFrame();
+            await Assert.That(State).StartsWith("File: ");
+
+            MoveTo("Open");
+            Input.Press();
+            MoveTo("Page");
+            Input.Release();
+            TestApp.RunFrame();
+            await Assert.That(State).IsEqualTo("-: -, Field");
+            await Assert.That(Results).IsEmpty();
+        }
+
+        [Test]
         public async Task KeysOfAnOpenMenuDontReachTheFieldBehind()
         {
             Input.Type(SDLK_END);
@@ -391,6 +411,39 @@ namespace Tests.Viewer
             Play(SDLK_F10, SDLK_DOWN, SDLK_F5);
 
             await Assert.That(string.Join(" | ", Results)).IsEqualTo("Save as -: -, Field | F5 -: -, Field");
+        }
+
+        [Test]
+        public async Task SeparatorsStandOnlyBetweenItems()
+        {
+            TestApp.App.Windows[0].BuildContent = static ui =>
+            {
+                using (ui.TitleBar())
+                using (ui.TitleRow())
+                using (ui.MenuBar("Menu bar"))
+                using (ui.Menu("File", Icon))
+                {
+                    ui.MenuSeparator();
+                    ui.MenuItem("a", Icon);
+                    ui.MenuItem("b", Icon);
+                    ui.MenuSeparator();
+                    ui.MenuSeparator();
+                    ui.MenuItem("c", Icon);
+                    ui.MenuSeparator();
+                }
+            };
+            TestApp.Content.SetOutdated();
+            TestApp.RunFrame();
+            TestApp.Click("File");
+
+            var menu = TestApp.FindEntry("File", Role.Menu).Bounds;
+            var a = TestApp.Find("a").Place;
+            var b = TestApp.Find("b").Place;
+            var c = TestApp.Find("c").Place;
+
+            await Assert.That(b.Top).IsEqualTo(a.Bottom);
+            await Assert.That(c.Top - b.Bottom).IsEqualTo(Theme.Spacing);
+            await Assert.That(menu.Bottom - c.Bottom).IsEqualTo(a.Top - menu.Top);
         }
 
         [Test]

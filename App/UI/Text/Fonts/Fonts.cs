@@ -41,6 +41,9 @@ public sealed class Fonts
     /// <inheritdoc cref="GlyphCache.AtlasVersion"/>
     internal int AtlasVersion => Glyphs.AtlasVersion;
 
+    /// <summary>Typeface of Inter Regular, for texts that are drawn without the UI. Any thread can use it.</summary>
+    public SKTypeface RegularTypeface => Regular.Typeface;
+
     /// <summary>Number of cached texts and characters of all fonts.</summary>
     private int TextCount
     {

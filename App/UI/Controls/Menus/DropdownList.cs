@@ -32,7 +32,7 @@ internal sealed class DropdownList : ListControl
     /// <summary>Space before an item below a header, in pixels.</summary>
     private int ItemIndent => Box.Rows.Headers == null ? 0 : Scale.ToPixels(Theme.Spacing);
 
-    protected override bool CutsMiddle(int row) => ItemText.IsPath(Box.Rows.Items[row]);
+    protected override bool CutsMiddle(int row, int column) => ItemText.IsPath(Box.Rows.Items[row]);
 
     public override bool TakesFocus => false;
 
@@ -71,7 +71,7 @@ internal sealed class DropdownList : ListControl
 
         if (Rows.Selected >= 0)
         {
-            ShowRows(ui, Rows.Selected, count: 1, isSmooth: false);
+            ShowRow(ui, Rows.Selected, isSmooth: false);
         }
     }
 
@@ -186,7 +186,7 @@ internal sealed class DropdownList : ListControl
     }
 
     /// <summary>Fills headers and the highlighted row. <see cref="Highlight"/> already moves that row with the pointer.</summary>
-    protected override void DrawFill(Painter painter, int row, Rectangle place, bool isPointed)
+    protected override void DrawFill(Painter painter, int row, Rectangle place)
     {
         if (!Rows.CanSelect(row))
         {

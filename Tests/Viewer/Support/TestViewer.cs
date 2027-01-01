@@ -14,6 +14,7 @@ namespace Tests.Viewer
 
         public Action? OnLoad { get; init; }
         public Action? OnDraw { get; init; }
+        public Action? OnStopSound { get; init; }
         public Action? OnDisposeGraphics { get; init; }
 
         public RendererContext Context => RendererContext;
@@ -22,7 +23,7 @@ namespace Tests.Viewer
         {
         }
 
-        public static TestViewer Create(IPlatform platform, Action? load = null, Action? draw = null, Action? disposeGraphics = null)
+        public static TestViewer Create(IPlatform platform, Action? load = null, Action? draw = null, Action? stopSound = null, Action? disposeGraphics = null)
         {
             GL.LoadBindings(new PlatformBindings(platform));
 
@@ -32,13 +33,16 @@ namespace Tests.Viewer
             {
                 OnLoad = load,
                 OnDraw = draw,
+                OnStopSound = stopSound,
                 OnDisposeGraphics = disposeGraphics,
             };
         }
 
         protected override void Load() => OnLoad?.Invoke();
 
-        protected override void Draw() => OnDraw?.Invoke();
+        protected override void Draw(bool hasRunWork) => OnDraw?.Invoke();
+
+        protected override void StopSound() => OnStopSound?.Invoke();
 
         protected override void DisposeGraphics() => OnDisposeGraphics?.Invoke();
     }

@@ -50,7 +50,6 @@ public sealed class WaveformPeaks
 
         foreach (var sample in samples)
         {
-            // False for a NaN of a damaged file
             if (sample < lowest)
             {
                 lowest = sample;

@@ -12,6 +12,9 @@ public interface ITabItem
 
     Icon Icon { get; }
 
+    /// <summary>Whether the tab stays in front of all others and can't be closed.</summary>
+    bool IsPinned { get; }
+
     /// <summary>Whether the content is loading, which shows in place of the icon after a moment.</summary>
     bool IsLoading { get; }
 }

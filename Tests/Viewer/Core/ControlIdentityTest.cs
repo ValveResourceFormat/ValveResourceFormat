@@ -24,6 +24,8 @@ namespace Tests.Viewer
             protected override void AppendItemText(string item, ref DefaultInterpolatedStringHandler text) => text.AppendLiteral(item);
 
             protected override Icon GetItemIcon(string item) => AppIcons.Icons["File"];
+
+            protected override bool HasMenu(string item) => true;
         }
 
         private readonly Fonts Fonts = new();
@@ -151,5 +153,20 @@ namespace Tests.Viewer
 
             static int GetLine([CallerLineNumber] int line = 0) => line;
         }
+
+#if DEBUG
+        [Test]
+        public async Task OpenMenuThatTheViewLeavesOutFailsAndNamesTheList()
+        {
+            using var app = new TestApp(new TestPlatform(), new Size(870, 600));
+            app.ShowMainPage();
+            var rows = new SmallTree();
+            var tab = app.OpenTab("Tab", ui => ui.Tree("Folders", rows));
+
+            app.Run(() => app.Content.Act(app.FindEntry("Folders", Role.Tree), ControlAction.Menu, row: 0));
+            await Assert.That(tab.Error).IsTypeOf<InvalidOperationException>();
+            await Assert.That(tab.Error!.Message).Contains("\"Folders\"", StringComparison.Ordinal);
+        }
+#endif
     }
 }

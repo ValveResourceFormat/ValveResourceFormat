@@ -42,7 +42,7 @@ internal sealed class TextFinder
     /// <summary>Text that says why there is no match, or empty.</summary>
     private string Message = string.Empty;
 
-    /// <summary>Builds the button above the vertical scrollbar, which the open bar replaces.</summary>
+    /// <summary>Builds the button above the vertical scrollbar, which the open bar replaces. Hidden where the button would cover the line numbers.</summary>
     /// <param name="ui">Builder of the content.</param>
     /// <param name="text">Text whose selection becomes the text to find.</param>
     public void BuildButton(Ui ui, TextPanel text, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
@@ -52,7 +52,10 @@ internal sealed class TextFinder
             return;
         }
 
+        var numbersWidth = (int)MathF.Ceiling(text.GetNumbersWidth(ui.Scale) / ui.Scale.Factor);
+
         using (ui.OpenContainer(new LayoutStyle { Arrangement = Arrangement.Row, Width = Sizing.Grow, AlignX = Alignment.End }))
+        using (ui.OpenContainer(new LayoutStyle { Padding = new Edges(numbersWidth, 0, 0, 0), HideOrder = 1 }))
         {
             if (ui.Add<FindButton>(Role.Button, "Find", file, line, FindButton.Style).IsClicked)
             {
@@ -114,56 +117,59 @@ internal sealed class TextFinder
             Find(text, isBackwards: true);
         }
 
-        using (ui.OpenContainer(new LayoutStyle
+        using (ui.Column(hasSpacing: true))
         {
-            Arrangement = Arrangement.WrappingRow,
-            Width = Sizing.Grow,
-            Padding = new Edges(Theme.Spacing),
-            Gap = Theme.Spacing,
-            AlignY = Alignment.Center,
-        }))
-        {
-            var isChanged = false;
-
-            using (ui.Row("Find:"))
-            {
-                ui.NextIsMain();
-                isChanged |= ui.TextField("", ref Text);
-            }
-
-            isChanged |= ui.Checkbox("Match case", ref MatchesCase);
-            isChanged |= ui.Checkbox("Match whole word", ref MatchesWord);
-            isChanged |= ui.Checkbox("Regex", ref IsRegex);
-
-            if (isChanged)
-            {
-                Cancel();
-            }
-
-            if (ui.Button("Find next"))
-            {
-                Find(text, isBackwards: false);
-            }
-
-            if (ui.Button("Close"))
-            {
-                Close(text);
-            }
-
             if (Message.Length > 0)
             {
+                // Above the buttons, which stay under the pointer because the bar grows upwards
                 ui.Label(Message, wraps: true);
+            }
+
+            using (ui.Row(wraps: true, hasSpacing: true))
+            {
+                BuildControls(ui, text);
             }
         }
     }
 
-    /// <summary>Opens the bar with the selected text, or with the last one.</summary>
+    private void BuildControls(Ui ui, TextPanel text)
+    {
+        var isChanged = false;
+
+        using (ui.Row("Find:"))
+        {
+            ui.NextIsMain();
+            isChanged |= ui.TextField("", ref Text);
+        }
+
+        isChanged |= ui.Checkbox("Match case", ref MatchesCase);
+        isChanged |= ui.Checkbox("Match whole word", ref MatchesWord);
+        isChanged |= ui.Checkbox("Regex", ref IsRegex);
+
+        if (isChanged)
+        {
+            Cancel();
+        }
+
+        if (ui.Button("Find next"))
+        {
+            Find(text, isBackwards: false);
+        }
+
+        if (ui.Button("Close"))
+        {
+            Close(text);
+        }
+    }
+
+    /// <summary>Opens the bar with the selected text, or with the last one. In the open bar, the typed text stays.</summary>
     private void Open(TextPanel text)
     {
+        var takesSelection = !IsOpen || text.IsFocused;
         IsOpen = true;
         Bar.FocusMain();
 
-        if (text.GetTextToFind() is { } selected && selected != Text)
+        if (takesSelection && text.GetTextToFind() is { } selected && selected != Text)
         {
             Text = selected;
             Cancel();

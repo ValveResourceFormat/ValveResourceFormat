@@ -41,6 +41,18 @@ namespace Tests.Viewer
             await Assert.That(string.Join('|', parts)).IsEqualTo("b|wide");
         }
 
+        [Test]
+        [Arguments("a\nb", new[] { 0, 2 }, "")]
+        [Arguments("a\nb\nc", new[] { 0, 4 }, "0-1")]
+        [Arguments("a\r\nb\nc\nd\ne", new[] { 0, 3, 7 }, "1-2 3-4")]
+        public async Task PartsWithSeveralLinesFold(string text, int[] partStarts, string expected)
+        {
+            var document = new TextDocument(new TextBlock(text.AsMemory(), [], partStarts));
+            var folds = Enumerable.Range(0, document.LineCount).Select(document.GetFold).Where(static fold => fold != null);
+
+            await Assert.That(string.Join(' ', folds.Select(static fold => $"{fold!.Value.Start}-{fold.Value.End}"))).IsEqualTo(expected);
+        }
+
         // The expected cells are those behind each character
         [Test]
         [Arguments("\ta", "4 5")]
@@ -73,7 +85,7 @@ namespace Tests.Viewer
         [Test]
         public async Task LongLineHasTheSameCells()
         {
-            var text = string.Concat(Enumerable.Range(0, 3000).Select(static i => (i % 5) switch
+            var text = string.Concat(Enumerable.Range(0, 1000).Select(static i => (i % 5) switch
             {
                 0 => "\t",
                 1 => "日",

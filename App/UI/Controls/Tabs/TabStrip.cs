@@ -25,13 +25,19 @@ internal sealed class TabStrip : Control
     /// <summary>Tabs at their places in the picture, which move there in a transition.</summary>
     public SlidingRow Pictures { get; } = new();
 
+    /// <summary>Number of pinned tabs, which are the first ones.</summary>
+    public int PinnedCount { get; set; }
+
     /// <summary>Tab that follows the pointer, or null.</summary>
     public TabButton? Dragged { get; private set; }
+
+    /// <summary>Index of <see cref="Dragged"/> among the tabs of the current build, or -1 for none.</summary>
+    public int DraggedIndex { get; private set; } = -1;
 
     /// <summary>Index that <see cref="Dragged"/> gets with the release. The others make room there.</summary>
     public int DropIndex { get; private set; }
 
-    /// <summary>X of the pointer at the last press on a tab in pixels of the window. Null after a press of another button than the left one.</summary>
+    /// <summary>X of the pointer at the last press on a tab in pixels of the window. Null after a press of another button than the left one, or on a pinned tab.</summary>
     private int? PressedX;
 
     /// <summary>Distance in pixels from the left edge of the tab to the pointer at that press.</summary>
@@ -67,7 +73,8 @@ internal sealed class TabStrip : Control
     /// <summary>Handles the press of a mouse button on a tab, which can begin a drag.</summary>
     public void Press(TabButton tab, in InputEvent input)
     {
-        PressedX = input.Button == MouseButton.Left ? input.Position.X : null;
+        var canDrag = input.Button == MouseButton.Left && !tab.Tab!.IsPinned;
+        PressedX = canDrag ? input.Position.X : null;
         GrabbedAt = input.Position.X - tab.Place.X;
     }
 
@@ -105,24 +112,31 @@ internal sealed class TabStrip : Control
         ShownSelectionCount = null;
     }
 
-    /// <summary>Moves the dragged tab to the pointer. Scrolls by one tab after another while the pointer is beyond the end of the bar.</summary>
+    /// <summary>
+    /// Moves the dragged tab to the pointer, or ends the drag when that tab is gone.
+    /// Scrolls by one tab after another while the pointer is beyond the end of the bar.
+    /// </summary>
     /// <param name="ui">Builder of the content.</param>
-    /// <param name="count">Number of tabs in the new build.</param>
-    public void UpdateDrag(Ui ui, int count)
+    /// <param name="tabs">Tabs of the new build.</param>
+    public void UpdateDrag(Ui ui, IReadOnlyList<ITabItem> tabs)
     {
-        if (Dragged is { IsHeld: false })
-        {
-            EndDrag();
-        }
+        DraggedIndex = FindDragged(tabs);
 
-        if (Dragged == null || count == 0)
+        if (Dragged == null)
         {
             return;
         }
 
+        if (DraggedIndex < 0)
+        {
+            EndDrag();
+            return;
+        }
+
         var wantedLeft = DragX - GrabbedAt;
-        var lowest = ContentPlace.Left;
-        var lastTabLeft = lowest + (int)Math.Round((count - 1) * Step);
+        var start = ContentPlace.Left;
+        var lowest = Math.Max(start, start - Offset + (int)Math.Round(PinnedCount * Step));
+        var lastTabLeft = start + (int)Math.Round((tabs.Count - 1) * Step);
         var highest = Math.Max(lowest, Math.Min(lastTabLeft, ContentPlace.Right - Dragged.Place.Width));
 
         if (wantedLeft < lowest && Offset > 0)
@@ -135,7 +149,26 @@ internal sealed class TabStrip : Control
         }
 
         DraggedLeft = Math.Clamp(wantedLeft, lowest, highest);
-        DropIndex = Math.Clamp((int)Math.Round((DraggedLeft - lowest + Offset) / Step), 0, count - 1);
+        DropIndex = Math.Clamp((int)Math.Round((DraggedLeft - start + Offset) / Step), PinnedCount, tabs.Count - 1);
+    }
+
+    /// <summary>Finds the index of <see cref="Dragged"/>, or returns -1 when nothing is dragged or the tab is gone.</summary>
+    private int FindDragged(IReadOnlyList<ITabItem> tabs)
+    {
+        if (Dragged is not { IsHeld: true, Tab: { } dragged })
+        {
+            return -1;
+        }
+
+        for (var i = 0; i < tabs.Count; i++)
+        {
+            if (tabs[i] == dragged)
+            {
+                return i;
+            }
+        }
+
+        return -1;
     }
 
     private void ScrollDrag(Ui ui, int direction)
@@ -163,11 +196,11 @@ internal sealed class TabStrip : Control
     /// <summary>Scrolls to the selected tab after a selection or another width. Tabs that don't fit all have the smallest width.</summary>
     public override int Slide(int contentWidth)
     {
-        var tabs = Bar.Tabs;
+        var tabs = Bar.Parts;
         var gap = Scale.ToPixels(Gap);
         var padding = Place.Width - ContentPlace.Width;
 
-        Step = tabs.Count == 0 ? 0 : (double)(contentWidth - padding + gap) / tabs.Count;
+        Step = (double)(contentWidth - padding + gap) / tabs.Count;
         LargestOffset = Math.Max(contentWidth - Place.Width, 0);
 
         var showsSelected = SelectionCount != ShownSelectionCount || Place.Width != LastWidth;
@@ -195,7 +228,7 @@ internal sealed class TabStrip : Control
     }
 
     // Place of the bar, because the strip also moves when the arrow buttons appear
-    public override void Animate(Ui ui) => Pictures.Animate(ui, Bar.Place, Bar.Tabs, Scale.ToPixels(Gap), Bar.PlusButton!.Place.Left, Dragged, DraggedLeft);
+    public override void Animate(Ui ui) => Pictures.Animate(ui, Bar.Place, Bar.Parts, Scale.ToPixels(Gap), Bar.PlusButton!.Place.Left, Dragged, DraggedLeft);
 
     /// <summary>Paints the separators between the tabs.</summary>
     public override void Draw(Painter painter)
@@ -214,10 +247,7 @@ internal sealed class TabStrip : Control
                 continue;
             }
 
-            var left = tabs[i - 1].Place.Right;
-            var middle = left + (tabs[i].Place.Left - left - painter.LineWidth) / 2;
-
-            painter.Box(new Rectangle(middle, Place.Y + Place.Height / 4, painter.LineWidth, Place.Height / 2), Theme.Current.Border);
+            painter.TabSeparator(Place, tabs[i - 1].Place.Right, tabs[i].Place.Left);
         }
     }
 }

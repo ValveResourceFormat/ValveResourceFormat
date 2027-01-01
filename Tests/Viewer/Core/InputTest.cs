@@ -493,6 +493,7 @@ namespace Tests.Viewer
         public async Task OnlyConsecutiveMovesAreJoined()
         {
             var inputs = new List<InputEvent>();
+            RunFrame();
 
             Input.MoveTo(new Point(1, 1));
             Input.MoveTo(new Point(2, 2));

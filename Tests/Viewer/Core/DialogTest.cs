@@ -19,6 +19,10 @@ namespace Tests.Viewer
         {
             private string Text = "Text";
 
+            public bool FitsContent { get; set; } = true;
+
+            public override bool CanOpen => FitsContent;
+
             public override void Build(Ui ui) => ui.TextField("Field", ref Text);
 
             public override void BuildButtons(Ui ui)
@@ -166,6 +170,21 @@ namespace Tests.Viewer
         }
 
         [Test]
+        public async Task QuestionThatNoLongerFitsIsCancelledBeforeItOpens()
+        {
+            var first = new Question("first");
+            var second = new Question("second");
+            Ask(App.Jobs, first);
+            Ask(App.Jobs, second);
+            Post(() => second.FitsContent = false);
+            Post(first.Cancel);
+            WaitForAnswers(2);
+
+            await Assert.That(OpenDialogs).IsEmpty();
+            await Assert.That(string.Join(' ', Answers)).IsEqualTo("cancelled cancelled");
+        }
+
+        [Test]
         public async Task UrgentQuestionShowsOverOneOfTheSameFrame()
         {
             Post(() =>
@@ -236,7 +255,7 @@ namespace Tests.Viewer
 
             await Assert.That(value).IsEqualTo("Text!");
             await Assert.That(hasRunCommand).IsFalse();
-            await Assert.That(App.ActiveTabs.Tabs.Count).IsEqualTo(1);
+            await Assert.That(TestApp.OpenedTabs.Length).IsEqualTo(1);
             await Assert.That(string.Join(' ', stops)).IsEqualTo("Field OK Cancel Field");
             await Assert.That(Focused).IsEqualTo("OK");
             await Assert.That(Content.Describe().Exists(static entry => entry.Role == Role.Menu)).IsFalse();

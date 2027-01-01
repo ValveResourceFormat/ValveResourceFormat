@@ -22,6 +22,7 @@ public sealed class Theme
 
         HoverAccent = Color.FromArgb(0, 66, 151),
         Accent = Color.FromArgb(99, 161, 255),
+        Attention = Color.FromArgb(214, 55, 55),
 
         FrameLine = Color.FromArgb(83, 92, 119),
         HoveredFrameLine = Color.FromArgb(0, 95, 223),
@@ -42,6 +43,9 @@ public sealed class Theme
 
         Placeholder = Color.FromArgb(150, 150, 150),
 
+        HexBytes = Color.FromArgb(31, 31, 31),
+        Checkerboard = Color.FromArgb(51, 57, 74),
+
         LineNumber = Color.FromArgb(150, 150, 150),
         SelectionFill = Color.FromArgb(40, 100, 180),
         Caret = Color.FromArgb(240, 240, 240),
@@ -51,6 +55,7 @@ public sealed class Theme
         HoveredTabCloseButton = Color.FromArgb(0, 95, 223),
 
         ScrollThumb = Color.FromArgb(149, 149, 149),
+        ColumnLine = Color.FromArgb(67, 71, 81),
 
         ClosedTreeArrow = Color.FromArgb(217, 217, 217),
         OpenTreeArrow = Color.White,
@@ -61,6 +66,8 @@ public sealed class Theme
         TooltipText = Color.White,
 
         DialogTitle = Color.FromArgb(32, 32, 32),
+
+        Graph = GraphColors.Dark,
     };
 
     public static Theme Light { get; } = new()
@@ -78,6 +85,7 @@ public sealed class Theme
 
         HoverAccent = Color.FromArgb(140, 191, 255),
         Accent = Color.FromArgb(99, 161, 255),
+        Attention = Color.FromArgb(200, 40, 40),
 
         FrameLine = Color.FromArgb(124, 124, 124),
         HoveredFrameLine = Color.FromArgb(6, 118, 255),
@@ -98,6 +106,9 @@ public sealed class Theme
 
         Placeholder = Color.FromArgb(109, 109, 109),
 
+        HexBytes = Color.White,
+        Checkerboard = Color.FromArgb(236, 236, 236),
+
         LineNumber = Color.FromArgb(109, 109, 109),
         SelectionFill = Color.FromArgb(0, 120, 212),
         Caret = Color.Black,
@@ -107,6 +118,7 @@ public sealed class Theme
         HoveredTabCloseButton = Color.FromArgb(6, 118, 255),
 
         ScrollThumb = Color.FromArgb(133, 133, 133),
+        ColumnLine = Color.Transparent,
 
         ClosedTreeArrow = Color.FromArgb(139, 139, 139),
         OpenTreeArrow = Color.FromArgb(27, 27, 27),
@@ -117,6 +129,8 @@ public sealed class Theme
         TooltipText = Color.FromArgb(87, 87, 87),
 
         DialogTitle = Color.FromArgb(243, 243, 243),
+
+        Graph = GraphColors.Light,
     };
 
     // Declared after Light, because static members are initialized in this order
@@ -159,6 +173,12 @@ public sealed class Theme
 
     /// <summary>Color of what stands out, such as a pressed button or a checked box.</summary>
     public required Color Accent { get; init; }
+
+    /// <summary>Fill of a button that has to be noticed, such as the one for an update.</summary>
+    public required Color Attention { get; init; }
+
+    /// <summary>Text on <see cref="Attention"/>.</summary>
+    internal static Color AttentionText => Color.White;
 
     /// <summary>Line around a button or field.</summary>
     public required Color FrameLine { get; init; }
@@ -217,6 +237,12 @@ public sealed class Theme
     /// <summary>Text in an empty field.</summary>
     public required Color Placeholder { get; init; }
 
+    /// <summary>Background of the bytes and characters in a hex view, beside the offsets.</summary>
+    public required Color HexBytes { get; init; }
+
+    /// <summary>Darker or lighter squares behind transparent parts of a texture. The others are gray in both themes.</summary>
+    public required Color Checkerboard { get; init; }
+
     /// <summary>Line numbers of a text viewer.</summary>
     public required Color LineNumber { get; init; }
 
@@ -259,6 +285,9 @@ public sealed class Theme
     /// <summary><see cref="ScrollThumb"/> while dragged.</summary>
     internal Color HeldScrollThumb => Mix(ScrollThumb, Contrast, 0.5f);
 
+    /// <summary>Line between the columns of a list, which only the dark theme shows.</summary>
+    public required Color ColumnLine { get; init; }
+
     /// <summary>Selected row of a list with the focus, over the background of the list.</summary>
     internal Color SelectedRow => Color.FromArgb(64, Accent);
 
@@ -288,6 +317,9 @@ public sealed class Theme
     /// <summary>Background of the title of a dialog.</summary>
     public required Color DialogTitle { get; init; }
 
+    /// <summary>Colors that only graphs have.</summary>
+    public required GraphColors Graph { get; init; }
+
     /// <summary>Zero line of the played part of a waveform, and tips of the bars in the rest.</summary>
     internal static Color WaveformMiddle => Color.FromArgb(0, 75, 189);
 
@@ -303,7 +335,7 @@ public sealed class Theme
     /// <summary>Distance that the shadow is moved down, in pixels at 100% scale.</summary>
     internal const int ShadowOffset = 4;
 
-    /// <summary>Corner radius of menus, dialogs, cards, tabs and the content below them, in pixels at 100% scale.</summary>
+    /// <summary>Corner radius of menus, dialogs, tabs and the content below them, in pixels at 100% scale.</summary>
     internal const int LargeRadius = 8;
 
     /// <summary>Space around and between the controls of a page and the parts of a menu, in pixels at 100% scale.</summary>
@@ -359,6 +391,9 @@ public sealed class Theme
 
     /// <summary>Inverts each channel of an opaque color.</summary>
     internal static Color Invert(Color color) => Color.FromArgb(255 - color.R, 255 - color.G, 255 - color.B);
+
+    /// <summary>Gets the body of a tinted node in a graph.</summary>
+    public Color GetGraphBodyTint(GraphHueColors hue) => Mix(AppSoft, hue.Category, 0.55f);
 
     /// <summary>Mixes an opaque color with another one.</summary>
     /// <param name="color">Color to change.</param>

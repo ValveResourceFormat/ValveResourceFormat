@@ -109,8 +109,9 @@ namespace Tests.Viewer
         [Arguments(false)]
         public async Task GraphicsAreFreedOnlyAfterAllLoads(bool isStarted)
         {
+            using var stopping = new ManualResetEventSlim();
             using var freed = new ManualResetEventSlim();
-            var viewer = TestViewer.Create(Platform, disposeGraphics: freed.Set);
+            var viewer = TestViewer.Create(Platform, stopSound: stopping.Set, disposeGraphics: freed.Set);
             var loading = viewer.Context.BeginLoading();
 
             if (isStarted)
@@ -119,10 +120,14 @@ namespace Tests.Viewer
             }
 
             var ended = viewer.CloseAsync();
-            var isFreedEarly = freed.Wait(TimeSpan.FromSeconds(1.5));
+
+            // The wait for the loads follows the end of the sound
+            var isStopping = stopping.Wait(Timeout);
+            var isFreedEarly = freed.Wait(TimeSpan.FromMilliseconds(100));
             loading.Dispose();
             await ended.WaitAsync(Timeout);
 
+            await Assert.That(isStopping).IsTrue();
             await Assert.That(isFreedEarly).IsFalse();
             await Assert.That(freed.IsSet).IsTrue();
         }

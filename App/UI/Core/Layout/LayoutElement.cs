@@ -17,8 +17,17 @@ internal struct LayoutElement
     /// <summary>Whether the element is left out, by <see cref="LayoutStyle.HidesWithoutContent"/>, <see cref="LayoutStyle.HideOrder"/> or <see cref="Control.IsFolded"/>, or as one of several empty labels.</summary>
     public bool IsHidden { get; set; }
 
+    /// <summary>Whether the element is inside of <see cref="Ui.Behind"/>, and has a place without being painted.</summary>
+    public bool IsBehind { get; init; }
+
+    /// <summary>Whether the user can see the element, unless it is scrolled or clipped away.</summary>
+    public readonly bool IsShown => !IsHidden && !IsBehind;
+
     /// <summary>Space between two children in pixels.</summary>
     public int Gap { get; init; }
+
+    /// <summary>Space between two lines of a <see cref="Arrangement.WrappingRow"/> in pixels.</summary>
+    public int LineGap { get; init; }
 
     public int Parent { get; init; }
 

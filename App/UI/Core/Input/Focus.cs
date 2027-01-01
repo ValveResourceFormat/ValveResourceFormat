@@ -47,13 +47,16 @@ internal sealed class Focus(Ui ui)
     /// <summary><see cref="Start"/> in the content. The menu bar and the opener of a menu don't count.</summary>
     public Node? ContentStart => IsTemporary ? Before : Start;
 
+    /// <summary>Last focused node outside of menus and dialogs, or the closest remaining parent. Null for none.</summary>
+    private Node? LastInContent;
+
     /// <summary>Control that gets the keys, or null.</summary>
     public Control? Control { get; private set; }
 
     /// <summary>Whether Space is held since a press on <see cref="Control"/>.</summary>
     public bool IsSpaceHeld { get; set; }
 
-    /// <summary>Whether the last press was a key and not a mouse button, which shows the focus ring.</summary>
+    /// <summary>Whether the last press was a key and not a mouse button, which shows the focus ring. A key that a viewport uses counts as a mouse button.</summary>
     public bool IsKeyboardUsed { get; set; }
 
     /// <summary>Whether a control shows the focus ring.</summary>
@@ -93,6 +96,11 @@ internal sealed class Focus(Ui ui)
                 }
 
                 page.LastFocused = control;
+            }
+
+            if (control.Dialog == null)
+            {
+                LastInContent = control;
             }
         }
         else if (!IsTemporary)
@@ -146,8 +154,12 @@ internal sealed class Focus(Ui ui)
                 return last;
             }
 
-            // The page inside with that control can be gone
-            page = FindBuiltPage(last.Page) ?? page;
+            // In a blocked page inside, nothing takes the focus
+            if (!last.IsBlocked)
+            {
+                // The page inside with that control can be gone
+                page = FindBuiltPage(last.Page) ?? page;
+            }
         }
 
         if (page.Main is PageNode mainPage)
@@ -293,6 +305,11 @@ internal sealed class Focus(Ui ui)
     /// <returns>Control that lost the focus and has a result for the next build, or null when done. Call again after that build.</returns>
     public Control? Update(Control? opener)
     {
+        if (Control is { IsBlocked: true })
+        {
+            RequestReturn();
+        }
+
         if (Control != null && !CanFocus(Control) && Lose() is { } removed)
         {
             if (ExpectsResult(removed))
@@ -300,7 +317,7 @@ internal sealed class Focus(Ui ui)
                 return removed;
             }
 
-            removed.ClearResult();
+            removed.Call(static (control, _) => control.ClearResult(), ui);
 
             if (ui.IsBuilt(removed.Page!.Root))
             {
@@ -316,6 +333,7 @@ internal sealed class Focus(Ui ui)
         }
 
         Start = FindBuilt(Start);
+        LastInContent = FindBuilt(LastInContent);
 
         if (Before != null && !ui.IsBuilt(Before))
         {
@@ -399,10 +417,14 @@ internal sealed class Focus(Ui ui)
             return !page.DropsLastChange;
         }
 
-        return control.IsInFold || control.IsHiddenByLayout || ui.Layers.IsBehindDialog(control);
+        return control.IsInFold || control.IsHiddenByLayout || ui.Layers.IsOutOfReach(control);
     }
 
-    private static bool IsInside(Node? node, Node container)
+    /// <summary>Whether a page contains the focus, or gets it back when the open menu or dialogs close.</summary>
+    public bool IsInPage(Page page) => IsInside(LastInContent, page.Root);
+
+    /// <summary>Whether a node is a container or anywhere inside of it, as of the last build.</summary>
+    public static bool IsInside(Node? node, Node container)
     {
         while (node != null && node != container)
         {

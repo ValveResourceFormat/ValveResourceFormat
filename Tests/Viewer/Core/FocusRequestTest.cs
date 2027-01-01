@@ -25,6 +25,9 @@ namespace Tests.Viewer
         public FocusRequestTest()
         {
             TestApp = new TestApp(Platform, new Size(800, 600));
+
+            // The window gets active, which is an input that would build
+            TestApp.RunFrame();
         }
 
         public void Dispose() => TestApp.Dispose();
@@ -368,6 +371,43 @@ namespace Tests.Viewer
             TestApp.RunFrames();
 
             await Assert.That(TestApp.FocusedName).IsEqualTo(expected);
+        }
+
+        [Test]
+        [Arguments("Sidebar", false, true)]
+        [Arguments("Tree", false, false)]
+        [Arguments("Sidebar", true, true)]
+        [Arguments("Tree", true, false)]
+        public async Task PageAroundAViewportHasTheFocusThatReturnsThere(string focused, bool opensDialog, bool expected)
+        {
+            var viewport = new TestViewport();
+            var page = new Page(ui =>
+            {
+                ui.Button("Sidebar");
+                ui.Viewport("View", viewport);
+            });
+
+            TestApp.ShowMainPage();
+            TestApp.OpenTab("Tab", ui =>
+            {
+                ui.Button("Tree");
+                ui.BuildPage(page);
+            });
+            TestApp.Focus(focused);
+
+            if (opensDialog)
+            {
+                TestApp.OpenDialog();
+            }
+            else
+            {
+                Input.Type(SDLK_F10);
+                Input.Type(SDLK_DOWN);
+            }
+
+            TestApp.RunFrames();
+
+            await Assert.That(Content.HasFocusAround(viewport)).IsEqualTo(expected);
         }
     }
 }

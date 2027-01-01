@@ -1,7 +1,5 @@
 using System.Drawing;
 using System.Globalization;
-using System.Threading.Tasks;
-using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Core;
 using ValveResourceFormat.UI.Drawing;
 using ValveResourceFormat.UI.Syntax;
@@ -29,6 +27,9 @@ internal sealed class TextPanel : Control
     /// <summary>Whether lines wrap at the right edge.</summary>
     private bool Wraps;
 
+    /// <summary>Whether the text scrolls to new lines, see <see cref="FollowedEnd"/>.</summary>
+    private bool FollowsEnd;
+
     private TextZoom Zoom;
 
     /// <summary>Last pointer position, in pixels of the window.</summary>
@@ -42,9 +43,6 @@ internal sealed class TextPanel : Control
     /// <summary>Whether the blinking caret shows in this frame.</summary>
     private bool ShowsCaret;
 
-    /// <summary>Last copy of a long text, which a newer copy cancels, or null.</summary>
-    private Job? Copying;
-
     private DocumentRows Rows => Shown.Rows;
 
     private TextSelection Selection => Shown.Selection;
@@ -53,7 +51,7 @@ internal sealed class TextPanel : Control
 
     private ScrollbarPair Scrollbars => Shown.Scrollbars;
 
-    private Scrollbar Vertical => Scrollbars.Vertical;
+    public Scrollbar Vertical => Scrollbars.Vertical;
 
     private Scrollbar Horizontal => Scrollbars.Horizontal;
 
@@ -114,7 +112,7 @@ internal sealed class TextPanel : Control
 
     /// <summary>Sets the text and the font size. Another text shows from the start and without a selection, and keeps the zoom. Call in each build.</summary>
     /// <returns>Whether the text is another one than in the last build.</returns>
-    public bool Update(Ui ui, TextDocument document, float fontSize, bool wraps)
+    public bool Update(Ui ui, TextDocument document, float fontSize, bool wraps, bool followsEnd)
     {
         var last = Shown;
 
@@ -127,6 +125,7 @@ internal sealed class TextPanel : Control
 
         Rows.Document = document;
         Wraps = wraps;
+        FollowsEnd = followsEnd;
         Zoom.UsualSize = fontSize;
         Layout.FontSize = ui.Scale.ToFontPixels(Zoom.Size);
         Layout.Cell = ui.Fonts.GetCodeCell(Layout.FontSize);
@@ -280,16 +279,51 @@ internal sealed class TextPanel : Control
     private void SetFolded(TextFold fold, bool isFolded)
     {
         Rows.SetFolded(fold, isFolded);
-        Selection.LeaveFolded();
+        Shown.End.IsAttached = false;
+
+        if (isFolded && !Selection.HasSelection)
+        {
+            // Also from outside of the block
+            Selection.MoveBeside(fold);
+        }
+        else
+        {
+            Selection.LeaveFolded();
+        }
     }
 
-    /// <summary>Folds the innermost block around the caret.</summary>
+    /// <summary>Folds the innermost block around the caret that is not folded.</summary>
     private void FoldAtCaret()
     {
-        if (Document.GetFoldAround(Selection.Caret.Line) is { } fold)
+        if (FindOpenFold(Selection.Caret.Line) is { } fold)
         {
             SetFolded(fold, isFolded: true);
         }
+    }
+
+    /// <summary>Finds the innermost block around a line that is not folded, or null.</summary>
+    private TextFold? FindOpenFold(int line)
+    {
+        if (Rows.GetFolded(line) is not { } folded)
+        {
+            return Document.GetFoldAround(line);
+        }
+
+        // With a selection, the caret stays in a folded block
+        var start = folded.Start;
+
+        while (start > 0 && Document.GetFoldAround(start - 1) is { } fold)
+        {
+            if (fold.Contains(line))
+            {
+                return fold;
+            }
+
+            // A block beside the folded one
+            start = fold.Start;
+        }
+
+        return null;
     }
 
     /// <summary>Opens the folded block of the caret, or the one in the row above or below. The caret goes to the start of the block.</summary>
@@ -488,28 +522,13 @@ internal sealed class TextPanel : Control
             length += part.Length;
         }
 
-        Copying?.Cancel();
-
         if (length > CopiedAtOnce && Page!.Jobs is { } jobs)
         {
-            Copying = jobs.Start("Copy text", job => CopyAsync(ui, parts, job));
+            ui.CopyLater(() => Join(parts), jobs);
         }
         else
         {
             ui.Copy(Join(parts));
-        }
-    }
-
-    private static async Task CopyAsync(Ui ui, ReadOnlyMemory<char>[] parts, Job job)
-    {
-        try
-        {
-            ui.Copy(await job.Run(() => Join(parts)));
-        }
-        catch (OutOfMemoryException e)
-        {
-            // Also thrown for a text that is too long for a string
-            throw new InvalidOperationException("The selected text is too long to copy.", e);
         }
     }
 
@@ -565,6 +584,7 @@ internal sealed class TextPanel : Control
     /// <summary>Lays out the parts, scrolls, and updates the caret.</summary>
     public override void Animate(Ui ui)
     {
+        var lastRange = Vertical.Range;
         Arrange(ui.Scale);
 
         if (Shown.CentersSelection)
@@ -574,6 +594,11 @@ internal sealed class TextPanel : Control
         else if (Shown.CaretScroll is { } scroll)
         {
             ScrollToCaret(ui, scroll.StartsAtLeft, scroll.IsSmooth);
+        }
+
+        if (FollowsEnd)
+        {
+            Shown.End.Update(ui, lastRange, IsHeld);
         }
 
         Shown.CaretScroll = null;
@@ -597,6 +622,16 @@ internal sealed class TextPanel : Control
         ShowsCaret = IsFocused && ui.IsWindowActive && Blink.Update(ui);
     }
 
+    /// <summary>Gets the width in pixels of the line numbers with the column for the fold boxes.</summary>
+    public int GetNumbersWidth(Scale scale)
+    {
+        Span<char> digits = stackalloc char[10];
+        Document.LineCount.TryFormat(digits, out var digitCount, provider: CultureInfo.InvariantCulture);
+
+        // A free cell keeps the numbers away from the edge
+        return (digitCount + 1) * Layout.Cell.Width + scale.ToPixels(Theme.FoldColumnWidth);
+    }
+
     /// <summary>Divides <see cref="Control.Place"/> into line numbers, text and the scrollbars that the text needs.</summary>
     private void Arrange(Scale scale)
     {
@@ -604,11 +639,7 @@ internal sealed class TextPanel : Control
         Layout.FoldColumnWidth = scale.ToPixels(Theme.FoldColumnWidth);
         Layout.TextSpace = scale.ToPixels(Theme.Spacing);
 
-        Span<char> digits = stackalloc char[10];
-        Document.LineCount.TryFormat(digits, out var digitCount, provider: CultureInfo.InvariantCulture);
-
-        // A free cell keeps the numbers away from the edge
-        var numbersWidth = (digitCount + 1) * cell.Width + Layout.FoldColumnWidth;
+        var numbersWidth = GetNumbersWidth(scale);
         var freePlace = Place with { X = Place.X + numbersWidth, Width = Math.Max(Place.Width - numbersWidth, 0) };
 
         // The find button is above the vertical scrollbar

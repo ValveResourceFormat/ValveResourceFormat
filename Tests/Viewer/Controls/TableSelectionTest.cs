@@ -50,6 +50,13 @@ namespace Tests.Viewer
             return place.Location + place.Size / 2;
         }
 
+        private void DoubleClick(Point position)
+        {
+            Input.Click(position);
+            Input.Click(position);
+            Table.RunFrame();
+        }
+
         private void Click(int row, SDL_Keymod modifiers = SDL_Keymod.SDL_KMOD_NONE, SDLButton button = SDLButton.SDL_BUTTON_LEFT)
         {
             Input.Held = modifiers;
@@ -117,6 +124,16 @@ namespace Tests.Viewer
             Table.PressKey(SDL_Keycode.SDLK_SPACE, Ctrl);
             await Assert.That(Selection).IsEqualTo("1 2 100 | 100");
 
+            // Space alone only adds the row, and Shift selects from there
+            Table.PressKey(SDL_Keycode.SDLK_UP, Ctrl);
+            Table.PressKey(SDL_Keycode.SDLK_SPACE);
+            Table.PressKey(SDL_Keycode.SDLK_SPACE);
+            await Assert.That(Selection).IsEqualTo("1 2 99 100 | 99");
+            Table.PressKey(SDL_Keycode.SDLK_UP, Ctrl);
+            Table.PressKey(SDL_Keycode.SDLK_UP, Ctrl);
+            Table.PressKey(SDL_Keycode.SDLK_SPACE, Shift);
+            await Assert.That(Selection).IsEqualTo("97 98 99 | 97");
+
             // Windows sends the text of Space also with Ctrl, which must not begin a search
             Input.PressKey(SDL_Keycode.SDLK_SPACE, Ctrl);
             Input.SendText(" ");
@@ -127,6 +144,61 @@ namespace Tests.Viewer
 
             Table.PressKey(SDL_Keycode.SDLK_A, Ctrl);
             await Assert.That(Table.Rows.GetSelectedItems()).Count().IsEqualTo(100);
+        }
+
+        [Test]
+        public async Task OnlyOneRowIsSelectedWhereSeveralCannotBe()
+        {
+            using var table = new TestTable(WindowSize, [Number], selectsSeveral: false);
+            table.Show([1, 2, 3, 4, 5]);
+            table.FocusRows();
+
+            // Enter has nothing to open, also with Shift
+            table.PressKey(SDL_Keycode.SDLK_RETURN);
+            table.PressKey(SDL_Keycode.SDLK_RETURN, Shift);
+            await Assert.That(table.Rows.GetSelectedItems()).IsEmpty();
+
+            table.PressKey(SDL_Keycode.SDLK_DOWN);
+            table.PressKey(SDL_Keycode.SDLK_DOWN, Shift);
+            await Assert.That(table.Rows.GetSelectedItems().Single()).IsEqualTo(3);
+
+            // Ctrl+Space clears the selection, and the next one brings the focused row back
+            table.PressKey(SDL_Keycode.SDLK_SPACE, Ctrl);
+            await Assert.That(table.Rows.GetSelectedItems()).IsEmpty();
+            table.PressKey(SDL_Keycode.SDLK_SPACE, Ctrl);
+            await Assert.That(table.Rows.GetSelectedItems().Single()).IsEqualTo(3);
+
+            // Shift changes nothing, also with Space
+            table.PressKey(SDL_Keycode.SDLK_SPACE, Ctrl);
+            table.PressKey(SDL_Keycode.SDLK_SPACE, Shift);
+            await Assert.That(table.Rows.GetSelectedItems().Single()).IsEqualTo(3);
+
+            var place = table.Entry.GetRows(0, 1).Single().Bounds!.Value;
+            table.App.Input.Held = Shift;
+            table.App.Input.Click(place.Location + place.Size / 2);
+            table.RunFrame();
+            await Assert.That(table.Rows.GetSelectedItems().Single()).IsEqualTo(1);
+            await Assert.That(table.SelectedResults).IsEqualTo(7);
+        }
+
+        [Test]
+        public async Task ArrowKeyWithoutANextRowKeepsTheSelection()
+        {
+            Show(3);
+            Table.FocusRows();
+
+            Table.PressKey(SDL_Keycode.SDLK_UP);
+            await Assert.That(Selection).IsEqualTo(" | 1");
+            Table.PressKey(SDL_Keycode.SDLK_UP, Shift);
+            await Assert.That(Selection).IsEqualTo(" | 1");
+            await Assert.That(Table.SelectedResults).IsEqualTo(0);
+
+            Table.PressKey(SDL_Keycode.SDLK_PAGEUP);
+            await Assert.That(Selection).IsEqualTo("1 | 1");
+
+            Table.PressKey(SDL_Keycode.SDLK_END, Shift);
+            Table.PressKey(SDL_Keycode.SDLK_DOWN);
+            await Assert.That(Selection).IsEqualTo("1 2 3 | 3");
         }
 
         [Test]
@@ -174,8 +246,7 @@ namespace Tests.Viewer
             // Beside narrow columns, a rectangle goes on beyond the visible rows
             Show(100);
             Control number = Table.App.Find("Number");
-            Drag(new Point(number.Place.Right, number.Place.Y + 1), new Point(100, number.Place.Y));
-            Release();
+            DoubleClick(new Point(number.Place.Right, number.Place.Y + 1));
             var second = GetRowMiddle(1);
             Drag(second with { X = 300 }, new Point(50, WindowSize.Height + 50));
 
@@ -223,48 +294,53 @@ namespace Tests.Viewer
             var tableWidth = Table.Entry.Bounds.Width;
             await Assert.That(digit.Place.Left).IsEqualTo(number.Place.Right);
 
-            // The other column takes less, and none is hidden
+            // The other column gets wider, and is not hidden in a narrow table
             var edge = new Point(number.Place.Right, number.Place.Y + number.Place.Height / 2);
-            Drag(edge, edge + new Size(tableWidth, 0));
+            var distance = number.Place.Width / 2;
+            var digitWidth = digit.Place.Width + distance;
+            Drag(edge, edge - new Size(distance, 0));
             Release();
+            var narrowSize = WindowSize with { Width = digitWidth };
+            Table.App.Window.RequestFrame(narrowSize, 1);
+            Table.RunFrame();
             var width = number.Place.Width;
-            await Assert.That(number.Place.Right).IsEqualTo(edge.X + tableWidth);
-            await Assert.That(digit.IsHidden).IsFalse();
+            await Assert.That(digit.Place.Width).IsEqualTo(digitWidth);
 
             Table.FocusRows();
             Table.PressKey(SDL_Keycode.SDLK_RIGHT);
             await Assert.That(number.Place.Left).IsLessThan(Table.Entry.Bounds.Left);
             await Assert.That(number.Place.Width).IsEqualTo(width);
-            RepeatedFrame.AllocatesNothing(() => Table.Build(WindowSize));
+            RepeatedFrame.AllocatesNothing(() => Table.Build(narrowSize));
 
             // The focused title scrolls into view
             Table.PressKey(SDL_Keycode.SDLK_TAB, Shift);
             Table.PressKey(SDL_Keycode.SDLK_END);
             await Assert.That(digit.Place.Right).IsLessThanOrEqualTo(Table.Entry.Bounds.Right);
 
-            edge = new Point(number.Place.Right, edge.Y);
-            Input.Click(edge);
-            Input.Click(edge);
+            Table.App.Window.RequestFrame(WindowSize, 1);
             Table.RunFrame();
+            DoubleClick(new Point(number.Place.Right, edge.Y));
             await Assert.That(digit.Place.Right).IsLessThan(tableWidth);
             await Assert.That(number.Place.Left).IsEqualTo(Table.Entry.Bounds.Left);
         }
 
         [Test]
-        public async Task NarrowTableHidesColumnsUntilTheUserSetsAWidth()
+        public async Task EscapeTakesBackTheWidthsOfADrag()
         {
-            Table.App.Window.RequestFrame(new Size(120, 200), 1);
             Show(3);
             Control number = Table.App.Find("Number");
             Control digit = Table.App.Find("Digit");
-            await Assert.That(digit.IsHidden).IsTrue();
+            var width = number.Place.Width;
 
             var edge = new Point(number.Place.Right, number.Place.Y + number.Place.Height / 2);
             Drag(edge, edge - new Size(10, 0));
-            await Assert.That(digit.IsHidden).IsFalse();
-
-            // Escape takes back the drag
+            await Assert.That(number.Place.Width).IsEqualTo(width - 10);
             Table.PressKey(SDL_Keycode.SDLK_ESCAPE);
+            await Assert.That(number.Place.Width).IsEqualTo(width);
+
+            // A narrow table still hides columns then
+            Table.App.Window.RequestFrame(new Size(120, 200), 1);
+            Table.RunFrame();
             await Assert.That(digit.IsHidden).IsTrue();
         }
     }

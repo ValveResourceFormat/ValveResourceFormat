@@ -9,10 +9,16 @@ namespace ValveResourceFormat.UI.Controls;
 /// <summary>Field for a number, which also changes by keys, by the wheel and by a drag with the middle button.</summary>
 public static class NumberFieldControl
 {
-    private sealed class State : TextField
+    /// <summary>Step of a drag without limits, so that a drag ends at a round number.</summary>
+    private const double FreeDragStep = 0.1;
+
+    internal sealed class State : TextField
     {
         /// <summary>Distance of a drag through the whole range, in pixels at 100% scale.</summary>
         private const int DragDistance = 300;
+
+        /// <summary>Distance of a drag that adds 1 to a number without limits, in pixels at 100% scale.</summary>
+        private const int UnitDistance = 30;
 
         /// <summary>Value that <see cref="NumberText"/> shows, or null before the first build.</summary>
         private double? ShownValue;
@@ -31,12 +37,13 @@ public static class NumberFieldControl
         /// <summary>Number of decimal places that the field shows, 0 for whole numbers.</summary>
         public int Decimals { get; set; }
 
-        private bool IsWhole => Decimals == 0;
+        /// <summary>Whether a text with decimal places is no number. Otherwise, the number goes to the closest step.</summary>
+        public bool TakesOnlyIntegers { get; set; }
 
-        public override NumberInRange? NumberInRange => new NumberInRange(Number.Value, Number.Smallest, Number.Largest, IsWhole);
+        public override NumberInRange? NumberInRange => new NumberInRange(Number.Value, Number.Smallest, Number.Largest, IsWhole: Decimals == 0);
 
-        /// <summary>Number that doesn't fit into the field, or else the name.</summary>
-        protected override ReadOnlySpan<char> HiddenText => IsCut ? Text : Name;
+        /// <summary>Measures a field that can shrink to the frame, for several of them in a narrow row.</summary>
+        public override Measurement Measure(int width) => base.Measure(width) with { SmallestWidth = 0, UnbrokenWidth = 0 };
 
         public override bool TakesButton(MouseButton button) => true;
 
@@ -159,8 +166,16 @@ public static class NumberFieldControl
 
         private void Drag(Ui ui, int x)
         {
-            var part = (double)(x - PressedX) / ui.Scale.ToPixels(DragDistance);
-            Number.DragBy(part * (Number.Largest - Number.Smallest));
+            var distance = (double)(x - PressedX);
+
+            if (Number.HasLimits)
+            {
+                Number.DragBy(distance / ui.Scale.ToPixels(DragDistance) * (Number.Largest - Number.Smallest));
+            }
+            else
+            {
+                Number.DragBy(distance / ui.Scale.ToPixels(UnitDistance));
+            }
         }
 
         /// <summary>Changes the value to the typed number, or drops a text that is no number.</summary>
@@ -175,7 +190,7 @@ public static class NumberFieldControl
                 return true;
             }
 
-            var isNumber = EditedNumber.TryParse(Text, IsWhole, out var typed);
+            var isNumber = EditedNumber.TryParse(Text, TakesOnlyIntegers, out var typed);
 
             if (isNumber)
             {
@@ -189,7 +204,7 @@ public static class NumberFieldControl
         /// <summary>Changes the value to the number typed so far, and leaves the text as it is. Any other text, or one pasted without the focus, changes nothing.</summary>
         public void FollowTyping()
         {
-            if (IsFocused && IsChanged && EditedNumber.TryParse(Text, IsWhole, out var typed))
+            if (IsFocused && IsChanged && EditedNumber.TryParse(Text, TakesOnlyIntegers, out var typed))
             {
                 Number.Choose(typed);
             }
@@ -199,7 +214,7 @@ public static class NumberFieldControl
         {
             switch (action)
             {
-                case ControlAction.Set when EditedNumber.TryParse(value, IsWhole, out var number):
+                case ControlAction.Set when EditedNumber.TryParse(value, TakesOnlyIntegers, out var number):
                     SetText(ui, NumberText);
                     Number.Choose(number);
                     return true;
@@ -219,7 +234,7 @@ public static class NumberFieldControl
         {
             base.Draw(painter);
 
-            // Lets the tooltip show the whole number
+            // LayoutChecker reports a field that is too narrow for the number
             IsCut = TextWidth > ContentPlace.Width;
         }
     }
@@ -273,17 +288,55 @@ public static class NumberFieldControl
         field.Show(ui);
     }
 
+    /// <summary>
+    /// Shows a field that takes any number, over a share of the free width.
+    /// Keys go in steps of 1, and drags in steps of 0.1.
+    /// </summary>
+    /// <param name="decimals">Largest number of decimal places that the field shows.</param>
+    /// <inheritdoc cref="NumberField(Ui, string, ref int, int, int, int, bool, string, int)"/>
+    public static bool NumberField(this Ui ui, string name, ref float value, int decimals = 3, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    {
+        var field = AddWithoutLimits(ui, name, decimals, file, line);
+        var isChanged = field.Number.Update(ref value, field.IsHeld);
+        field.Show(ui);
+        return isChanged;
+    }
+
+    /// <inheritdoc cref="NumberField(Ui, string, ref float, int, string, int)"/>
+    public static void NumberField(this Ui ui, string name, IValue<float> value, int decimals = 3, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    {
+        var field = AddWithoutLimits(ui, name, decimals, file, line);
+        field.Number.Update(value, field.IsHeld);
+        field.Show(ui);
+    }
+
+    /// <summary>Adds a field that takes any number. The caller updates it with the value of the view, and calls <see cref="State.Show"/>.</summary>
+    internal static State AddWithoutLimits(Ui ui, string name, int decimals, string file, int line, int spaceBesideText = Theme.Spacing)
+    {
+        var field = Add(ui, name, decimals, file, line, spaceBesideText);
+        field.Number.SetSteps(step: null, FreeDragStep, keyStep: 1);
+        return field;
+    }
+
     private static State Add(Ui ui, string name, double min, double max, double? step, int decimals, bool followsTyping, string file, int line)
     {
-        var field = TextFieldControl.Add<State>(ui, Role.NumberField, name, placeholder: string.Empty, TextSize.Normal, file, line);
+        var field = Add(ui, name, decimals, file, line);
         field.Number.SetRange(min, max, step);
-        field.Decimals = decimals;
+        field.TakesOnlyIntegers = decimals == 0;
 
         if (followsTyping)
         {
             field.FollowTyping();
         }
 
+        return field;
+    }
+
+    /// <summary>Adds a field. The caller sets the limits or steps of <see cref="State.Number"/>, updates it with the value of the view, and calls <see cref="State.Show"/>.</summary>
+    internal static State Add(Ui ui, string name, int decimals, string file, int line, int spaceBesideText = Theme.Spacing)
+    {
+        var field = TextFieldControl.Add<State>(ui, Role.NumberField, name, placeholder: string.Empty, TextSize.Normal, file, line, spaceBesideText);
+        field.Decimals = decimals;
         return field;
     }
 }

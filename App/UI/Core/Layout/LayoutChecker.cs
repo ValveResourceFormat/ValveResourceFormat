@@ -25,7 +25,7 @@ internal sealed class LayoutChecker(LayoutInspector inspector)
         {
             ref readonly var element = ref elements[i];
 
-            if (element.IsHidden)
+            if (!element.IsShown)
             {
                 continue;
             }
@@ -76,7 +76,7 @@ internal sealed class LayoutChecker(LayoutInspector inspector)
             var place = elements[child].Place;
 
             // Skip empty boxes, such as the free space of ui.Space in a full row
-            if (elements[child].IsHidden || !place.HasArea())
+            if (!elements[child].IsShown || !place.HasArea())
             {
                 continue;
             }

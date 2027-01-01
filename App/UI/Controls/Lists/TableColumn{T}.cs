@@ -15,9 +15,12 @@ public sealed class TableColumn<T>(string title, AppendCell<T> appendCell)
     /// <summary>Text that fits into the column, unless the header is wider. Null for a column that takes a share of the free width.</summary>
     public string? UsualText { get; init; }
 
+    /// <summary>Whether a text that is too wide loses the middle instead of the end, as a path does.</summary>
+    public bool CutsMiddle { get; init; }
+
     /// <summary>
     /// Turn in which the column is hidden when a table is too narrow, from 1 on. 0 for a column that always shows.
-    /// Once the user has set the width of any column, none is hidden, and the table scrolls sideways.
+    /// Once the user has changed a width, the columns that show then stay, and the table scrolls sideways.
     /// </summary>
     public int HideOrder { get; init; }
 

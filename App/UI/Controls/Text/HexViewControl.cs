@@ -163,10 +163,7 @@ public static class HexViewControl
         public override void Draw(Painter painter)
         {
             var theme = Theme.Current;
-            var edge = painter.LineWidth;
-
-            painter.Box(Offsets with { Height = Place.Height }, theme.Border);
-            painter.Box(new Rectangle(Offsets.Right - edge, Place.Y, edge, Place.Height), theme.App);
+            painter.Box(Rectangle.FromLTRB(Offsets.Right, Place.Top, Place.Right, Place.Bottom), theme.HexBytes);
 
             var shownTop = (long)Math.Round(Vertical.ShownOffset * Cell.Height);
             var shownLeft = (int)Math.Round(Horizontal.ShownOffset * Cell.Width);
@@ -204,7 +201,7 @@ public static class HexViewControl
         {
             Span<char> digits = stackalloc char[OffsetDigits];
             FormatOffset(row, digits);
-            painter.CodeText(new Point(Offsets.Left + Cell.Width, top), digits, Cell.Width, FontSize, new TextStyle(Theme.Current.LineNumber));
+            painter.CodeText(new Point(Offsets.Left + Cell.Width, top), digits, Cell.Width, FontSize, new TextStyle(Theme.Current.Contrast));
         }
 
         /// <summary>Draws the bytes and characters of a row.</summary>

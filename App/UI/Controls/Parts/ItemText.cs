@@ -17,6 +17,9 @@ internal sealed class ItemText : Control
     /// <summary>Whether the text stands out less, as that of a disabled control does. Set by the control around the text, which is drawn first.</summary>
     public bool IsSoft { get; set; }
 
+    /// <summary>Whether the text is on <see cref="Theme.Attention"/>. Set in the same way as <see cref="IsSoft"/>.</summary>
+    public bool IsOnAttention { get; set; }
+
     /// <summary>Index of the character with a line below, or null.</summary>
     public int? UnderlinedIndex { get; set; }
 
@@ -26,11 +29,20 @@ internal sealed class ItemText : Control
     /// <summary>Whether the text keeps the whole width in a row that is too narrow.</summary>
     public bool IsNeverCut { get; set; }
 
-    /// <summary>Whether a text that is too wide keeps both ends, as a path does.</summary>
-    public bool CutsMiddle { get; set; }
+    /// <summary>Whether the text stays whole in a narrow row until the words beside break, as that of a button.</summary>
+    public bool IsCutLast { get; set; }
 
-    /// <summary>Whether a text is or has a path, for <see cref="CutsMiddle"/>.</summary>
+    /// <summary>Whether the text can shrink to nothing, and not only to one letter with "...".</summary>
+    public bool CanVanish { get; set; }
+
+    /// <summary>Place of the "..." when the text is too wide.</summary>
+    public TextCut Cut { get; set; }
+
+    /// <summary>Whether a text is or has a path.</summary>
     public static bool IsPath(string text) => text.AsSpan().ContainsAny('/', '\\');
+
+    /// <summary>Gets the cut that keeps both ends of a path, and the start of any other text.</summary>
+    public static TextCut GetCut(string text) => IsPath(text) ? TextCut.Middle : TextCut.End;
 
     /// <summary>Adds a text to the current control.</summary>
     /// <param name="ui">Builder of the content.</param>
@@ -62,7 +74,12 @@ internal sealed class ItemText : Control
             return new Measurement(measured.Width, measured.Height, measured.Width);
         }
 
-        return measured;
+        if (CanVanish)
+        {
+            measured = measured with { SmallestWidth = 0, UnbrokenWidth = 0 };
+        }
+
+        return IsCutLast ? measured with { UnbrokenWidth = measured.Width } : measured;
     }
 
     /// <summary>Gives the tooltip to the control around the text.</summary>
@@ -72,14 +89,12 @@ internal sealed class ItemText : Control
     {
         var color = IsSoft || !IsEnabled ? Theme.Current.ContrastSoft : Theme.Current.Contrast;
 
-        if (CutsMiddle)
+        if (IsOnAttention)
         {
-            painter.MiddleCutText(Place, Text!, FontSize, color);
+            color = Theme.AttentionText;
         }
-        else
-        {
-            painter.Text(Place, Text!, FontSize, color);
-        }
+
+        painter.CutText(Place, Text!, FontSize, color, Cut);
 
         if (UnderlinedIndex is { } index)
         {

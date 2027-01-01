@@ -33,6 +33,15 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
     /// <summary>Mouse button of the last press, or null after the release.</summary>
     private MouseButton? HeldButton;
 
+    /// <summary>Button that was pressed after <see cref="HeldButton"/> on a control with a <see cref="Control.ViewportInput"/>, or null.</summary>
+    private MouseButton? SecondButton;
+
+    /// <summary>Focused control that gets every mouse input while the pointer is hidden, or null. <see cref="Ui.Pointer"/> stands still meanwhile.</summary>
+    private Control? PointerHolder;
+
+    /// <summary>Place where the hidden pointer shows again, in pixels of the window, or null while no control holds the pointer.</summary>
+    public Point? HeldPointer => PointerHolder == null ? null : ui.Pointer;
+
     /// <summary>Whether the press on <see cref="Captured"/> gave the focus to that control.</summary>
     private bool HasMovedFocus;
 
@@ -105,7 +114,8 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
     /// <summary>Whether the focused control gets typed text. An open menu covers the control, and an open dropdown searches the text in the list.</summary>
     public bool TakesText => !layers.IsActive || layers.Dropdown != null;
 
-    public PointerShape PointerShape => Hovered is { IsEnabled: true } ? Hovered.PointerShape : PointerShape.Arrow;
+    /// <summary><see cref="Control.NextRepeat"/> of the held control, or null.</summary>
+    public TimeSpan? NextRepeat => Captured?.NextRepeat;
 
     /// <summary>Handles an input. A control that loses the focus by the input can return a result first.</summary>
     public InputResult Handle(in InputEvent input)
@@ -118,6 +128,12 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
 
         switch (input.Kind)
         {
+            case InputKind.PointerMoved when PointerHolder != null:
+                return new InputResult(Send(PointerHolder, input));
+
+            case InputKind.PointerLeft when PointerHolder != null:
+                return default;
+
             case InputKind.PointerMoved:
                 var hasMoved = input.Position != ui.Pointer;
                 ui.Pointer = input.Position;
@@ -137,17 +153,36 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
                 return default;
 
             case InputKind.ButtonPressed:
-                ui.Pointer = input.Position;
+                SetPointer(input);
                 TurnedArea = null;
                 focus.IsKeyboardUsed = false;
                 IsAltAlone = false;
                 HideTooltip();
                 return Press(input);
 
+            case InputKind.ButtonReleased when input.Button is MouseButton.Back or MouseButton.Forward:
+                SetPointer(input);
+                PressSideKey(input.Button);
+                return default;
+
+            case InputKind.ButtonReleased when SecondButton != null && (input.Button == SecondButton || input.Button == HeldButton):
+                SetPointer(input);
+
+                if (input.Button == HeldButton)
+                {
+                    HeldButton = SecondButton;
+                }
+
+                SecondButton = null;
+                return new InputResult(Send(Captured, input));
+
             case InputKind.ButtonReleased:
-                ui.Pointer = input.Position;
+                SetPointer(input);
 
                 return input.Button == HeldButton ? new InputResult(Release(input)) : default;
+
+            case InputKind.ButtonRepeated:
+                return new InputResult(Send(Captured, input));
 
             case InputKind.WheelTurned:
                 IsAltAlone = false;
@@ -189,6 +224,17 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
             case InputKind.TextComposed:
                 return TakesText ? CreateKeyResult(SendAndShow(focus.Control, input)) : default;
 
+            case InputKind.ReleasesLost:
+                focus.Control?.ViewportInput?.OnInput(input);
+
+                // The middle button drags without the focus
+                if (Captured != focus.Control)
+                {
+                    Captured?.ViewportInput?.OnInput(input);
+                }
+
+                return default;
+
             case InputKind.CloseRequested:
                 // The system keeps F4 for itself, so the release of Alt would focus the menu bar
                 IsAltAlone = false;
@@ -217,6 +263,51 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
             default:
                 throw new ArgumentOutOfRangeException(nameof(input));
         }
+    }
+
+    /// <summary>Moves the pointer to the position of a mouse button, unless a control holds the pointer.</summary>
+    private void SetPointer(in InputEvent input)
+    {
+        if (PointerHolder == null)
+        {
+            ui.Pointer = input.Position;
+        }
+    }
+
+    /// <summary>
+    /// Begins or ends to hold the pointer for the focused control. The pointer has to be over the control at the start.
+    /// Call after each input and after a build, which can change what the control wants.
+    /// </summary>
+    public void UpdatePointerHolder()
+    {
+        var control = focus.Control is { ViewportInput.WantsPointer: true } wanting && CanHoldPointer(wanting) ? wanting : null;
+
+        if (control == PointerHolder)
+        {
+            return;
+        }
+
+        PointerHolder?.ViewportInput?.OnPointerHeld(false);
+        PointerHolder = control;
+
+        if (control != null && control == Captured)
+        {
+            // The pointer shows again where the drag began
+            ui.Pointer = LastPress.Position;
+        }
+
+        PointerHolder?.ViewportInput?.OnPointerHeld(true);
+    }
+
+    private bool CanHoldPointer(Control control)
+    {
+        if (!ui.IsWindowActive || HasNativeDialog || !ui.CanTakeInput(control))
+        {
+            return false;
+        }
+
+        // Not in the middle of a drag of another control
+        return control == Captured || (Captured == null && control == FindUnderPointer());
     }
 
     /// <summary>Creates the result of a key or text, which goes on after the build when the control <see cref="Control.PassesKeyOn"/>.</summary>
@@ -278,8 +369,21 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
     /// <inheritdoc cref="Handle"/>
     private InputResult Press(in InputEvent input)
     {
-        // While a control is held, the other buttons do nothing
         if (Captured != null && input.Button != HeldButton)
+        {
+            var isThird = SecondButton != null && input.Button != SecondButton;
+
+            // Only a viewport gets a second button, and nothing a third one
+            if (Captured.ViewportInput == null || isThird || !Captured.TakesButton(input.Button))
+            {
+                return default;
+            }
+
+            SecondButton = input.Button;
+            return new InputResult(Send(Captured, input));
+        }
+
+        if (input.Button is MouseButton.Back or MouseButton.Forward)
         {
             return default;
         }
@@ -311,6 +415,7 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
         }
 
         HeldButton = input.Button;
+        SecondButton = null;
         PressedOn = pressed;
 
         if (pressed == null || !ui.CanTakeInput(pressed) || !pressed.TakesButton(input.Button))
@@ -372,6 +477,16 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
         return first.Button == second.Button && isInTime && isNearX && isNearY;
     }
 
+    /// <summary>Presses the shortcut for a button at the side of the mouse, in the page under the pointer. Does nothing during a drag, while the pointer is hidden, or while a menu is open.</summary>
+    private void PressSideKey(MouseButton button)
+    {
+        if (HeldButton == null && PointerHolder == null && layers.Menu == null)
+        {
+            var key = button == MouseButton.Back ? Key.Back : Key.Forward;
+            ui.PressShortcutAround(FindAnyUnderPointer(), new Shortcut(key), isRepeat: false);
+        }
+    }
+
     private Control? Release(in InputEvent input)
     {
         var pressed = Captured;
@@ -382,6 +497,12 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
         if (Send(pressed, input) is { } dropped)
         {
             return dropped;
+        }
+
+        if (pressed is { Role: Role.MenuItem, IsInPopup: true } && released is not { IsInPopup: true })
+        {
+            layers.Close();
+            return null;
         }
 
         if (pressed == null || released == null)
@@ -415,6 +536,7 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
     private void InterruptPress()
     {
         HeldButton = null;
+        SecondButton = null;
         PressedOn = null;
     }
 
@@ -422,7 +544,7 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
     /// <inheritdoc cref="Handle"/>
     private InputResult PressKey(in InputEvent input)
     {
-        if (input.Key == Key.Escape && Send(Captured, input) is { } dragged)
+        if (input.Key == Key.Escape && Captured is { ViewportInput: null } && Send(Captured, input) is { } dragged)
         {
             EndPress();
             return new InputResult(dragged);
@@ -444,6 +566,18 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
 
         layers.StopFollowing();
         var control = SendAndShow(focus.Control, input);
+
+        if (control is { ViewportInput: not null })
+        {
+            // Like a mouse button, such a key moves the camera and not the focus
+            focus.IsKeyboardUsed = false;
+        }
+
+        if (control is { EndsPress: true })
+        {
+            InterruptPress();
+        }
+
         var isText = control == null && focus.Control?.TakesText(input) == true;
 
         if (control == null && !isText)
@@ -470,12 +604,15 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
         switch (input.Key)
         {
             case Key.Tab when !input.HasCommandModifier:
+            case Key.Escape when !input.IsRepeat && focus.Control is { ViewportInput: not null }:
                 if (focus.Lose() is { } changed)
                 {
                     return new InputResult(changed, IsRepeated: true);
                 }
 
-                return new InputResult(focus.Move(isBackwards: input.Modifiers == KeyModifiers.Shift));
+                // Escape leaves a viewport, which can use Tab
+                var isBackwards = input.Key == Key.Escape || input.Modifiers == KeyModifiers.Shift;
+                return new InputResult(focus.Move(isBackwards));
 
             case Key.F10 when input.Modifiers == KeyModifiers.None && !input.IsRepeat:
                 return MenuKeys.FocusBar();
@@ -518,6 +655,8 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
     /// <returns>Released control with a result for the next build, or null when done. Call again after that build.</returns>
     public Control? Update()
     {
+        UpdatePointerHolder();
+
         if (ReleaseCaptured() is { } released)
         {
             return released;
@@ -569,10 +708,10 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
         Hovered = FindTarget();
 
         // Outside of the menu, FollowPointer could close or switch the menu that is laid out already
-        if (IsMenuScrolledByWheel && Hovered is { IsInPopup: true })
+        if (IsMenuScrolledByWheel && Hovered is { IsInPopup: true } && ui.Pointer is { } position)
         {
             layers.FollowPointer(Hovered);
-            Send(layers.Dropdown, new InputEvent { Kind = InputKind.PointerMoved, Position = ui.Pointer!.Value });
+            Send(layers.Dropdown, new InputEvent { Kind = InputKind.PointerMoved, Position = position });
         }
     }
 
@@ -585,6 +724,17 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
                 Shown.Add(control);
             }
         }
+    }
+
+    /// <summary>Gets the shape of the pointer over the painted controls.</summary>
+    public PointerShape GetPointerShape()
+    {
+        if (Hovered is not { IsEnabled: true })
+        {
+            return PointerShape.Arrow;
+        }
+
+        return Hovered.Call(static (control, _) => control.PointerShape, ui, otherwise: PointerShape.Arrow);
     }
 
     /// <summary>Tells the tooltip which control is under the pointer, unless a button is held.</summary>
@@ -632,7 +782,7 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
                 continue;
             }
 
-            var isInReach = control.IsInPopup == isMenuOpen && !layers.IsBehindDialog(control);
+            var isInReach = control.IsInPopup == isMenuOpen && !layers.IsOutOfReach(control);
 
             if (isInReach && control.TooltipText.Length > 0)
             {
@@ -649,6 +799,12 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
     /// </summary>
     private void UpdateTurnedArea(in InputEvent input)
     {
+        if (PointerHolder != null)
+        {
+            TurnedArea = PointerHolder;
+            return;
+        }
+
         if (ui.Pointer is not { } position)
         {
             TurnedArea = null;
@@ -725,9 +881,14 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
         return isHovered ? ControlState.Hovered : ControlState.Normal;
     }
 
-    /// <summary>Finds the topmost control under the pointer, also a disabled one.</summary>
+    /// <summary>Finds the topmost control under the pointer, also a disabled one. A hidden pointer is always over the control that holds it.</summary>
     private Control? FindUnderPointer()
     {
+        if (PointerHolder != null)
+        {
+            return PointerHolder;
+        }
+
         if (ui.Pointer is not { } position)
         {
             return null;
@@ -738,6 +899,27 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
             var control = Shown[i];
 
             if (control.IsAt(position) && !layers.Covers(control))
+            {
+                return control;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Finds the innermost control under the pointer, also a label or an empty part of a panel.</summary>
+    private Control? FindAnyUnderPointer()
+    {
+        if (ui.Pointer is not { } position)
+        {
+            return null;
+        }
+
+        var nodes = ui.Nodes;
+
+        for (var i = nodes.Length - 1; i >= 0; i--)
+        {
+            if (nodes[i] is Control { IsHidden: false } control && control.IsAt(position) && !layers.Covers(control))
             {
                 return control;
             }

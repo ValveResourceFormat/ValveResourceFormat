@@ -7,6 +7,9 @@ public interface IValue<T>
 {
     T Value { get; }
 
+    /// <summary>Whether <see cref="Value"/> is a choice of the user that the owner hasn't applied yet, and can still limit.</summary>
+    bool IsPending => false;
+
     /// <summary>Changes the value after an input of the user.</summary>
     [SuppressMessage("Naming", "CA1716:Identifiers should not match keywords", Justification = "Only a keyword in Visual Basic")]
     void Set(T value);

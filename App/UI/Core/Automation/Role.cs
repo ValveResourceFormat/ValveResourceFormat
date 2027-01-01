@@ -18,14 +18,30 @@ public enum Role
     Icon,
     Button,
 
+    /// <summary>Button that switches between on and off.</summary>
+    Toggle,
+
+    Link,
+
     [JsonStringEnumMemberName("textbox")]
     TextField,
 
     [JsonStringEnumMemberName("number")]
     NumberField,
 
+    /// <summary>Row with a <see cref="NumberField"/> for each component, which can be set together.</summary>
+    Vector,
+
     Slider,
     Checkbox,
+
+    /// <summary>Several <see cref="RadioButton"/> controls, of which one is selected.</summary>
+    [JsonStringEnumMemberName("radiogroup")]
+    RadioGroup,
+
+    [JsonStringEnumMemberName("radio")]
+    RadioButton,
+
     Dropdown,
 
     /// <summary>List of texts, such as the open list of a <see cref="Dropdown"/>.</summary>

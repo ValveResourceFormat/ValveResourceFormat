@@ -10,6 +10,9 @@ public static class ButtonControl
 {
     private sealed class State : PressableControl
     {
+        /// <summary>Space on each side that a text takes from the padding before it is cut, in pixels at 100% scale.</summary>
+        private const int SparePadding = Theme.SmallSpacing;
+
         public ShapedText? Text { get; set; }
 
         /// <summary>Text that sets the width, or null for <see cref="Text"/>.</summary>
@@ -18,6 +21,8 @@ public static class ButtonControl
         public ShapedText? Dots { get; set; }
 
         public bool IsDefault { get; set; }
+
+        public bool IsAccented { get; set; }
 
         public bool Wraps { get; set; }
 
@@ -33,7 +38,7 @@ public static class ButtonControl
         /// <summary>Font size in pixels per em.</summary>
         public int FontSize { get; set; }
 
-        /// <summary>Measures the text. One that doesn't wrap stays whole until the words beside the button break.</summary>
+        /// <summary>Measures the text. One that doesn't wrap stays whole until the words beside the button break, and always in a toolbar.</summary>
         public override Measurement Measure(int width)
         {
             if (Wraps)
@@ -42,7 +47,10 @@ public static class ButtonControl
             }
 
             var text = (WidestText ?? Text!).MeasureCut(FontSize, Dots!);
-            return text with { UnbrokenWidth = text.Width };
+
+            // A toolbar never cuts the text of a button
+            var smallestWidth = IsInToolbar ? text.Width : Math.Max(text.SmallestWidth - 2 * Scale.ToPixels(SparePadding), 0);
+            return text with { SmallestWidth = smallestWidth, UnbrokenWidth = text.Width };
         }
 
         public override void Draw(Painter painter)
@@ -50,7 +58,7 @@ public static class ButtonControl
             var theme = Theme.Current;
             var textColor = Look.State == ControlState.Disabled ? theme.DisabledButtonText : theme.Contrast;
 
-            painter.ButtonFrame(Place, Look, IsDefault, isOn: IsSelected);
+            painter.ButtonFrame(Place, Look, IsDefault, isOn: IsSelected, isAccented: IsAccented);
 
             if (Wraps)
             {
@@ -58,7 +66,14 @@ public static class ButtonControl
             }
             else
             {
-                painter.CenteredText(ContentPlace, Text!, FontSize, textColor, UnderlinedIndex);
+                var place = ContentPlace;
+
+                if (Text!.Measure(FontSize, int.MaxValue).Width > place.Width)
+                {
+                    place.Inflate(Scale.ToPixels(SparePadding), 0);
+                }
+
+                painter.CenteredText(place, Text, FontSize, textColor, UnderlinedIndex);
             }
         }
     }
@@ -72,13 +87,15 @@ public static class ButtonControl
     /// <param name="wraps">Whether the text goes on in another line and is not cut.</param>
     /// <param name="movesUnderPointer">Whether a press can bring another button under the pointer, which then ignores the second press of a double click.</param>
     /// <param name="widestText">Longest text of a button whose text changes but doesn't wrap, which keeps the width the same. Null for <paramref name="text"/>.</param>
+    /// <param name="isAccented">Whether the button has the accent color, for the one action that a page of texts offers.</param>
     /// <returns>Whether the user pressed the button.</returns>
-    public static bool Button(this Ui ui, string text, TextSize size = TextSize.Normal, bool isDefault = false, char? accessKey = null, bool wraps = false, bool movesUnderPointer = false, string? widestText = null, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    public static bool Button(this Ui ui, string text, TextSize size = TextSize.Normal, bool isDefault = false, char? accessKey = null, bool wraps = false, bool movesUnderPointer = false, string? widestText = null, bool isAccented = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var button = Add(ui, text, size, file, line);
 
         button.WidestText = widestText == null ? null : ui.Fonts.Shape(widestText);
         button.IsDefault = isDefault;
+        button.IsAccented = isAccented;
         button.Wraps = wraps;
         button.IsMovedByPress = movesUnderPointer;
 
@@ -99,6 +116,17 @@ public static class ButtonControl
     /// <returns>Whether the user changed the button.</returns>
     public static bool ToggleButton(this Ui ui, string text, ref bool isOn, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
         => Add(ui, text, TextSize.Normal, file, line).Toggle(ref isOn);
+
+    /// <inheritdoc cref="ToggleButton(Ui, string, ref bool, string, int)"/>
+    public static void ToggleButton(this Ui ui, string text, IValue<bool> isOn, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    {
+        var value = isOn.Value;
+
+        if (ui.ToggleButton(text, ref value, file, line))
+        {
+            isOn.Set(value);
+        }
+    }
 
     private static State Add(Ui ui, string text, TextSize size, string file, int line)
     {

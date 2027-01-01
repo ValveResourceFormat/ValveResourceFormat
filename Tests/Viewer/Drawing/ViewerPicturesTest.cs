@@ -254,12 +254,9 @@ namespace Tests.Viewer
 
             using (app.CreateRenderer())
             {
-                // Without vertical sync, only a hidden view stops the viewer
-                Pictures.HasVerticalSync = false;
                 app.RunFrame();
                 DrawFrame();
                 app.RunFrame();
-                DrawFrame();
 
                 // The title bar and the tab bar take the whole height
                 app.Window.RequestFrame(new Size(765, barHeight), 1);
@@ -324,7 +321,9 @@ namespace Tests.Viewer
             await Assert.That(string.Join(' ', rectCounts)).IsEqualTo(string.Join(' ', first, first + 1, first + 2, first + 3));
         }
 
+        // Starts early, because the closing app waits for seconds
         [Test]
+        [ExecutionPriority(TUnit.Core.Enums.Priority.High)]
         public async Task StuckViewerHoldsTheAppOnlyForAMoment()
         {
             using var drawing = new ManualResetEventSlim();

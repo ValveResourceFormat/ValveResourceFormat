@@ -62,6 +62,7 @@ public abstract class Dialog<T> : Dialog
         Job = job;
         Jobs = job.Owner.CreateSimilar();
         layers.Add(this);
+        job.IsAsking = true;
 
         try
         {
@@ -69,6 +70,8 @@ public abstract class Dialog<T> : Dialog
         }
         finally
         {
+            job.IsAsking = false;
+
             if (!IsClosed)
             {
                 Cancel();

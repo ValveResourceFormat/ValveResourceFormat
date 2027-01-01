@@ -16,7 +16,7 @@ public sealed class ControlEntry
     /// <summary>Title of the innermost group around the control, or null.</summary>
     public string? Group { get; }
 
-    /// <summary>Text of a field, selected row or chosen item, or "true" or "false" for a check box. Null for a control without a value.</summary>
+    /// <summary>Text of a field, selected row or chosen item, or numbers of a vector. "true" or "false" for a check box. Null for a control without a value.</summary>
     public string? Value { get; }
 
     /// <summary>Number of a field or slider, or place of a splitter. Null for any other control.</summary>
@@ -43,6 +43,12 @@ public sealed class ControlEntry
 
     /// <inheritdoc cref="Control.IsSelected"/>
     public bool IsSelected { get; }
+
+    /// <summary>Whether a click of the user gives the focus to the main control of the page. <see cref="UiWindow.Act"/> leaves the focus where it is.</summary>
+    public bool FocusesMain { get; }
+
+    /// <summary>Whether the control is a field of a <see cref="Role.Vector"/>.</summary>
+    public bool IsVectorComponent { get; }
 
     /// <inheritdoc cref="Control.Position"/>
     public int Position { get; }
@@ -85,6 +91,8 @@ public sealed class ControlEntry
         IsFocused = control.IsFocused;
         IsExpanded = control.IsExpanded;
         IsSelected = control.IsSelected;
+        FocusesMain = control is PressableControl { FocusesMain: true };
+        IsVectorComponent = control.Container is Control { Role: Role.Vector };
         Position = control.Position;
         Total = control.Total;
         Bounds = bounds;
@@ -143,6 +151,9 @@ public sealed class ControlEntry
 
         return entries;
     }
+
+    /// <summary>Path and current state of each item with a check box, also in folded rows. Null without any, and after the control was removed. UI thread only.</summary>
+    public List<(string Path, bool IsChecked)>? ItemStates => HasRows ? Control.ItemStates : null;
 
     /// <summary>Whether both entries describe the same control, which may have changed in between.</summary>
     public bool IsSameControl(ControlEntry other) => Control == other.Control;

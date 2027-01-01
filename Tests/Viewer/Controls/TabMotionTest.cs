@@ -47,10 +47,10 @@ namespace Tests.Viewer
             TestApp.RunFrame(Time);
         }
 
-        private string Titles => string.Concat(Tabs.Tabs.Select(static tab => tab.Title));
+        private string Titles => string.Join(' ', Tabs.Tabs.Select(static tab => tab.Title));
 
         /// <summary>Titles of the tabs in the order of their places.</summary>
-        private string TitlesOnScreen => string.Concat(Content.Describe().Where(static entry => entry.Role == Role.Tab).OrderBy(static entry => entry.Bounds.X).Select(static entry => entry.Name));
+        private string TitlesOnScreen => string.Join(' ', Content.Describe().Where(static entry => entry.Role == Role.Tab).OrderBy(static entry => entry.Bounds.X).Select(static entry => entry.Name));
 
         private Rectangle[] Places => [.. Content.Describe().Where(static entry => entry.Role == Role.Tab).Select(static entry => entry.Bounds)];
 
@@ -69,7 +69,7 @@ namespace Tests.Viewer
         [Test]
         public async Task InputGoesByTheFinalPlacesWhileTabsMove()
         {
-            OpenTabs(10);
+            OpenTabs(9);
             Input.Click(TestApp.Find("c Close"));
             Wait(10);
 
@@ -82,7 +82,7 @@ namespace Tests.Viewer
             TestApp.Post(() =>
             {
                 Tabs.Add(TestApp.CreateTab("x", static (tab, _) => Task.FromResult<View>(new TestView(tab))));
-                Tabs.Select(Tabs.Tabs[0]);
+                Tabs.Select(TestApp.OpenedTabs[0]);
             });
             Wait(10);
             Input.Click(TestApp.Find("x"));
@@ -90,7 +90,7 @@ namespace Tests.Viewer
 
             await Assert.That(isMoving).IsTrue();
             await Assert.That(whileMoving.SequenceEqual(afterwards)).IsTrue();
-            await Assert.That(Tabs.Selected!.Title).IsEqualTo("x");
+            await Assert.That(Tabs.Selected.Title).IsEqualTo("x");
 
             // Nothing is drawn any more after the end
             Input.MoveTo(new Point(400, 400));
@@ -112,7 +112,7 @@ namespace Tests.Viewer
             [MethodImpl(MethodImplOptions.NoInlining)]
             WeakReference CloseAndMinimize()
             {
-                var tab = new WeakReference(Tabs.Tabs[1]);
+                var tab = new WeakReference(TestApp.OpenedTabs[1]);
                 Input.Click(TestApp.Find("b Close"));
                 Wait(10);
                 TestApp.Window.IsMinimized = true;
@@ -122,11 +122,12 @@ namespace Tests.Viewer
         }
 
         [Test]
-        [Arguments("b", 1, "abcde")]
-        [Arguments("b", 110, "acbde")]
-        [Arguments("b", 9999, "acdeb")]
-        [Arguments("d", -110, "abdce")]
-        [Arguments("d", -9999, "dabce")]
+        [Arguments("Console", 9999, "Console a b c d e")]
+        [Arguments("b", 1, "Console a b c d e")]
+        [Arguments("b", 110, "Console a c b d e")]
+        [Arguments("b", 9999, "Console a c d e b")]
+        [Arguments("d", -110, "Console a b d c e")]
+        [Arguments("d", -9999, "Console d a b c e")]
         public async Task DroppedTabChangesTheOrder(string tab, int distance, string expected)
         {
             OpenTabs(5);
@@ -135,9 +136,26 @@ namespace Tests.Viewer
             Input.Release();
             Wait(10);
 
-            await Assert.That(before).IsEqualTo(("abcde", expected));
+            await Assert.That(before).IsEqualTo(("Console a b c d e", expected));
             await Assert.That((Titles, TitlesOnScreen)).IsEqualTo((expected, expected));
-            await Assert.That(Tabs.Selected!.Title).IsEqualTo(tab);
+            await Assert.That(Tabs.Selected.Title).IsEqualTo(tab);
+        }
+
+        [Test]
+        [Arguments(1, "Console")]
+        [Arguments(3, "Console a b")]
+        public async Task DragEndsWhenTheTabCloses(int count, string expected)
+        {
+            OpenTabs(count);
+            Drag(TestApp.OpenedTabs[^1].Title, -9999);
+            Input.Type(SDL_Keycode.SDLK_W, SDL_Keymod.SDL_KMOD_LCTRL);
+            Wait(10);
+            Input.MoveTo(new Point(20, 50));
+            Wait(10);
+            Input.Release();
+            Wait(1000);
+
+            await Assert.That((Titles, TitlesOnScreen)).IsEqualTo((expected, expected));
         }
 
         [Test]
@@ -165,7 +183,7 @@ namespace Tests.Viewer
             Input.Release();
             Wait(10);
 
-            await Assert.That((Titles, TitlesOnScreen)).IsEqualTo(("abcde", "abcde"));
+            await Assert.That((Titles, TitlesOnScreen)).IsEqualTo(("Console a b c d e", "Console a b c d e"));
         }
     }
 }

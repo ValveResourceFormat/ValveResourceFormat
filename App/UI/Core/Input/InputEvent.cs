@@ -13,8 +13,11 @@ public readonly record struct InputEvent
     /// <summary>Pointer position in pixels of the window. Set for a move, and for a press or release of a button.</summary>
     public Point Position { get; init; }
 
-    /// <summary>Distance of a move in pixels, added up over joined moves.</summary>
+    /// <summary>Distance of a move in pixels, added up over joined moves. In steps of the mouse while the window holds the pointer.</summary>
     public Vector2 Distance { get; init; }
+
+    /// <summary>Whether a finger or pen has moved the pointer, which the window can't hold then.</summary>
+    public bool IsTouch { get; init; }
 
     /// <summary>
     /// Edges of the screen that stop the pointer in a drag. -1 is the left or upper one, 1 the right or lower one.

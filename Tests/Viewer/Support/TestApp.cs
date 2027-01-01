@@ -36,20 +36,29 @@ namespace Tests.Viewer
         /// <summary>Name of the control with the focus, or null.</summary>
         public string? FocusedName => Content.Describe().Find(static entry => entry.IsFocused)?.Name;
 
-        /// <summary>Titles of the tabs from left to right, with the selected one in brackets.</summary>
-        public string Titles => string.Join(' ', App.ActiveTabs.Tabs.Select(tab => tab == App.ActiveTab ? $"[{tab.Title}]" : tab.Title));
+        /// <summary>Tabs from left to right, without the console in front of them.</summary>
+        public Tab[] OpenedTabs => [.. App.ActiveTabs.Tabs.Skip(1)];
+
+        /// <summary>Titles of <see cref="OpenedTabs"/>, with the selected one in brackets.</summary>
+        public string Titles => string.Join(' ', OpenedTabs.Select(tab => tab == App.ActiveTab ? $"[{tab.Title}]" : tab.Title));
 
         /// <param name="platform">Platform that records the calls.</param>
         /// <param name="size">Size of the window in pixels.</param>
         /// <param name="loadViewer">Method that loads files, or null for the one of the app.</param>
         /// <param name="writeSettings">Method that saves the settings, or null to save nothing.</param>
-        public TestApp(IPlatform platform, Size size, Func<VrfGuiContext, CancellationToken, Task<IViewer>>? loadViewer = null, Func<Job, Task>? writeSettings = null)
+        /// <param name="isActive">Whether the window gets active with the first frame, as after a start in front of others.</param>
+        public TestApp(IPlatform platform, Size size, Func<VrfGuiContext, CancellationToken, Task<IViewer>>? loadViewer = null, Func<Job, Task>? writeSettings = null, bool isActive = true)
         {
             Window.RequestFrame(size, 1);
-            App = new Application(platform, loadViewer ?? ViewerFactory.CreateAndLoadAsync, writeSettings ?? (static _ => Task.CompletedTask));
+            App = new Application(platform, loadViewer ?? ViewerFactory.CreateAndLoadAsync, writeSettings ?? (static _ => Task.CompletedTask), ConsoleView.CreateTab);
             App.Windows.Add(new AppWindow(App, Window));
             UiThread = new UiThread(App);
             Input = new TestInput(Window);
+
+            if (isActive)
+            {
+                Input.Send(SDL_EventType.SDL_EVENT_WINDOW_FOCUS_GAINED);
+            }
         }
 
         /// <summary>Makes <see cref="UiThread"/> draw the frames that a test runs. The caller disposes the renderer.</summary>
@@ -131,7 +140,7 @@ namespace Tests.Viewer
             RunUntilIconsShow();
         }
 
-        /// <summary>Shows the pictures of all viewers in the window beside each other, below an empty title bar and tab bar.</summary>
+        /// <summary>Shows the pictures of all viewers beside each other, below an empty title bar and the tab bar.</summary>
         public void ShowPictures()
         {
             App.Windows[0].BuildContent = ui =>
@@ -140,7 +149,7 @@ namespace Tests.Viewer
                 using (ui.Column())
                 {
                     ui.TitleRow().Dispose();
-                    ui.TabBar<Tab>("Tabs", "Plus", [], null, 0);
+                    ui.TabBar("Tabs", "Plus", App.ActiveTabs.Tabs, App.ActiveTab, 0);
                 }
 
                 using (ui.Row())
@@ -163,7 +172,7 @@ namespace Tests.Viewer
         public Tab OpenTab(string title, Action<Ui>? build = null)
         {
             var tab = CreateTab(title, (tab, _) => Task.FromResult<View>(new TestView(tab, build)));
-            App.ActiveTabs.Add(tab);
+            Post(() => App.ActiveTabs.Add(tab));
             Load(tab);
             return tab;
         }
@@ -195,6 +204,22 @@ namespace Tests.Viewer
             RunFrame();
         }
 
+        /// <summary>Opens a file in a tab, and runs frames until the tab has loaded.</summary>
+        public void OpenFile(string path)
+        {
+            Post(() => App.OpenFiles([path]));
+            RunUntil(() => App.ActiveTab is { IsPinned: false, IsLoading: false });
+            RunFrames();
+        }
+
+        /// <summary>Runs frames until all jobs of the active tab have ended and their result shows.</summary>
+        public void WaitForJobs()
+        {
+            RunFrame();
+            RunUntil(() => App.ActiveTab.Jobs.IsIdle);
+            RunFrames();
+        }
+
         /// <summary>Runs frames until the last one shows all icons.</summary>
         public void RunUntilIconsShow() => RunUntil(() => !Content.LacksIcons);
 
@@ -220,6 +245,21 @@ namespace Tests.Viewer
         {
             task.GetAwaiter().OnCompleted(App.UiQueue.Wake);
             RunUntil(() => task.IsCompleted);
+        }
+
+        /// <summary>Closes all tabs, and waits until their packages are closed. The file of a package that was read from can't be deleted earlier.</summary>
+        public void CloseTabs()
+        {
+            var contexts = OpenedTabs.Select(static tab => tab.Context).ToArray();
+            Run(App.ActiveTabs.CloseAll);
+
+            foreach (var context in contexts)
+            {
+                for (var outer = context; outer != null; outer = outer.ParentGuiContext)
+                {
+                    RunUntilEnded(outer.DisposalCompleted);
+                }
+            }
         }
 
         public void Dispose() => Window.Dispose();

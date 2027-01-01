@@ -11,8 +11,11 @@ internal readonly record struct LayoutStyle
 
     public Edges Padding { get; init; }
 
-    /// <summary>Space between two children, and between two lines of a <see cref="Arrangement.WrappingRow"/>.</summary>
+    /// <summary>Space between two children.</summary>
     public int Gap { get; init; }
+
+    /// <summary>Space between two lines of a <see cref="Arrangement.WrappingRow"/>, or null for <see cref="Gap"/>.</summary>
+    public int? LineGap { get; init; }
 
     public Alignment AlignX { get; init; }
 
@@ -65,8 +68,14 @@ internal readonly record struct LayoutStyle
     /// </summary>
     public int HideOrder { get; init; }
 
+    /// <summary>Whether the children of a <see cref="Arrangement.Row"/> go from right to left. The Tab key still follows the order of the build.</summary>
+    public bool IsReversed { get; init; }
+
     /// <summary>Whether the last child of a row goes to the right end, when nothing else takes the free space.</summary>
     public bool MovesToEndX { get; init; }
+
+    /// <summary>Whether the last child of a narrow row breaks words only after all others have their smallest width.</summary>
+    public bool ShrinksLastChildLast { get; init; }
 
     /// <summary>Whether the element is hidden while the last child has no visible children, as a group without controls.</summary>
     public bool HidesWithoutContent { get; init; }

@@ -5,7 +5,7 @@ using ValveResourceFormat.UI.Drawing;
 
 namespace ValveResourceFormat.UI.Controls;
 
-/// <summary>Frame of a <see cref="Dialog"/>: the title with the close button, the body that scrolls, and the buttons.</summary>
+/// <summary>Frame of a <see cref="Dialog"/>: the title with the close button, the introduction, the body that scrolls, and the buttons.</summary>
 internal static class DialogControl
 {
     /// <summary>Largest width in pixels at 100% scale, at which the lines of a text are still easy to read.</summary>
@@ -33,12 +33,15 @@ internal static class DialogControl
 
         public ScrollArea? Body { get; set; }
 
-        public override string? Description => Dialog!.Message;
+        /// <summary>First part below the title, which is the introduction or <see cref="Body"/>.</summary>
+        public Control? FirstPart { get; set; }
+
+        public override string? Description => Dialog!.Message ?? Dialog.Introduction;
 
         public override bool TakesFocus => false;
 
         /// <summary>Title of the dialog.</summary>
-        public override Rectangle PointerPlace => Place with { Height = Body!.Place.Top - Place.Top };
+        public override Rectangle PointerPlace => Place with { Height = FirstPart!.Place.Top - Place.Top };
 
         public override bool IsInteractive => true;
 
@@ -99,7 +102,7 @@ internal static class DialogControl
             painter.Box(Place, theme.DialogTitle, Theme.LargeRadius);
 
             // The same shape below the title, which keeps the round lower corners
-            painter.ClipTo(Rectangle.FromLTRB(Place.Left, Body!.Place.Top, Place.Right, Place.Bottom));
+            painter.ClipTo(Rectangle.FromLTRB(Place.Left, FirstPart!.Place.Top, Place.Right, Place.Bottom));
             painter.Box(Place, theme.App, Theme.LargeRadius);
 
             painter.ReplaceClip(Clip);
@@ -170,13 +173,18 @@ internal static class DialogControl
     /// <summary>Builds the body and the buttons of a dialog.</summary>
     public static void BuildContent(Ui ui, Dialog dialog, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
+        var introduction = dialog.Introduction == null ? null : AddIntroduction(ui, dialog.Introduction);
+
         // Without a width that grows, which would ignore the width of the content
         var body = ui.Add<ScrollArea>(Role.ScrollArea, dialog.Title, file, line, new LayoutStyle { ScrollsY = true });
 
         body.Update(ui);
-        ((Frame)dialog.Frame!).Body = body;
 
-        // The padding scrolls with the content, because the area would clip focus outlines at padding of its own
+        var frame = (Frame)dialog.Frame!;
+        frame.Body = body;
+        frame.FirstPart = introduction ?? body;
+
+        // The padding scrolls with the content, up to the edges of the area
         using (ui.Enter(body))
         using (ui.OpenContainer(new LayoutStyle
         {
@@ -190,7 +198,7 @@ internal static class DialogControl
 
         using (ui.OpenContainer(new LayoutStyle
         {
-            Arrangement = Arrangement.Row,
+            Arrangement = Arrangement.WrappingRow,
             Width = Sizing.Grow,
             Padding = new Edges(Theme.Spacing, Theme.SmallSpacing, Theme.Spacing, Theme.Spacing),
             Gap = Theme.Spacing,
@@ -201,6 +209,21 @@ internal static class DialogControl
         }
 
         dialog.Page.Main ??= FindFirstField(ui, dialog) ?? dialog.DefaultButton;
+    }
+
+    private static Control AddIntroduction(Ui ui, string text, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    {
+        var introduction = ui.Add<Control>(Role.Group, string.Empty, file, line, new LayoutStyle
+        {
+            Padding = new Edges(Theme.Spacing, Theme.Spacing, Theme.Spacing, 0),
+        });
+
+        using (ui.Enter(introduction))
+        {
+            ui.Label(text, wraps: true);
+        }
+
+        return introduction;
     }
 
     private static TextField? FindFirstField(Ui ui, Dialog dialog)

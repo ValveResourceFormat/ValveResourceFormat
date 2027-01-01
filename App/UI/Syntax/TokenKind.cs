@@ -62,4 +62,16 @@ public enum TokenKind : byte
 
     /// <summary>Directive of KeyValues with a source map that includes another file.</summary>
     DataInclude,
+
+    /// <summary>Time and component of a line in the log.</summary>
+    LogSource,
+
+    /// <summary>Message of an error in the log.</summary>
+    LogError,
+
+    /// <summary>Message of a warning in the log.</summary>
+    LogWarning,
+
+    /// <summary>Message in the log that only helps to find mistakes.</summary>
+    LogDebug,
 }

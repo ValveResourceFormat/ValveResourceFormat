@@ -15,6 +15,9 @@ public static class WaveformControl
 
         public WaveformPeaks? Peaks { get; set; }
 
+        /// <summary>Position to show, which goes on while the user holds the button still.</summary>
+        public TimeSpan ShownPosition { get; set; }
+
         public override bool TakesFocus => false;
 
         /// <summary>None, because a tooltip would cover the bars.</summary>
@@ -42,7 +45,7 @@ public static class WaveformControl
         {
             var theme = Theme.Current;
 
-            var part = Number.Largest > 0 ? Number.Value / Number.Largest : 0;
+            var part = Number.Largest > 0 ? ShownPosition.TotalSeconds / Number.Largest : 0;
 
             // The column of pixels at the position counts as played, also at the start
             var playedWidth = Math.Min((int)(part * Place.Width) + 1, Place.Width);
@@ -98,6 +101,8 @@ public static class WaveformControl
         var style = new LayoutStyle { Width = Sizing.Grow, Height = Sizing.Grow };
         var waveform = SliderControl.Add<State>(ui, name, style, file, line);
         waveform.Peaks = peaks;
-        return waveform.Update(ref position, length);
+        var isChanged = waveform.Update(ref position, length);
+        waveform.ShownPosition = position;
+        return isChanged;
     }
 }

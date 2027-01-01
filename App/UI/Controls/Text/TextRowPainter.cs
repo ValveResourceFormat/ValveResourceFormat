@@ -165,6 +165,12 @@ internal readonly ref struct TextRowPainter(Painter painter, TextLayout layout, 
             }
 
             var width = (int)(reader.EndCell - reader.Cell) * Cell.Width;
+
+            if (style.Background is { } background)
+            {
+                painter.Box(new Rectangle((int)left, top, width, Cell.Height), background);
+            }
+
             painter.CodeCharacter(new Point((int)left, top), reader.Character, width, layout.FontSize, style);
         }
     }

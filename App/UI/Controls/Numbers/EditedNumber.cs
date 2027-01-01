@@ -10,10 +10,13 @@ internal sealed class EditedNumber
     private double? Step;
 
     /// <summary>Distance between two numbers that a drag can choose, counted from 0.</summary>
-    private double DragStep;
+    public double DragStep { get; private set; }
 
     /// <summary>Change by a key or a notch of the wheel.</summary>
-    private double KeyStep;
+    public double KeyStep { get; private set; }
+
+    /// <summary>Whether the user can only set the numbers from <see cref="Smallest"/> to <see cref="Largest"/>, or else any <see cref="float"/>.</summary>
+    public bool HasLimits => Largest < float.MaxValue;
 
     /// <summary>Value at the start of the drag, or null without a drag.</summary>
     private double? DragStart;
@@ -46,6 +49,19 @@ internal sealed class EditedNumber
         Step = step;
         DragStep = step ?? GetUsualStep(largest - smallest);
         KeyStep = keyStep ?? DragStep;
+    }
+
+    /// <summary>Sets the steps, and lets the user set any number.</summary>
+    /// <param name="step">Distance between two numbers that the user can set, or null for any number.</param>
+    /// <param name="dragStep">Distance between two numbers that a drag can choose.</param>
+    /// <param name="keyStep">Change by a key or a notch of the wheel.</param>
+    public void SetSteps(double? step, double dragStep, double keyStep)
+    {
+        Smallest = float.MinValue;
+        Largest = float.MaxValue;
+        Step = step;
+        DragStep = dragStep;
+        KeyStep = keyStep;
     }
 
     /// <summary>Gets the largest of 1, 0.1 and 0.01 that is at most a hundredth of the range.</summary>
@@ -157,14 +173,15 @@ internal sealed class EditedNumber
     /// <param name="isHeld">Whether a mouse button is still held on the control.</param>
     public void Update<T>(IValue<T> owner, bool isHeld) where T : struct, INumber<T>
     {
-        var value = owner.Value;
-        var isChanged = Update(ref value, isHeld);
-
+        // Before the update, which ends the drag of automation in the same build
         if (IsDragged && ReportHeld == null)
         {
             ReportHeld = owner.SetHeld;
             ReportHeld(true);
         }
+
+        var value = owner.Value;
+        var isChanged = Update(ref value, isHeld);
 
         if (isChanged)
         {

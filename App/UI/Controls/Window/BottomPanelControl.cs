@@ -1,22 +1,26 @@
+using System.Drawing;
 using System.Runtime.CompilerServices;
 using ValveResourceFormat.UI.Core;
 using ValveResourceFormat.UI.Drawing;
 
 namespace ValveResourceFormat.UI.Controls;
 
-/// <summary>Panel at the bottom of the window, with a title, key hints and the version of the app.</summary>
+/// <summary>Panel at the bottom of the window, with title, key hints, update button and version of the app.</summary>
 public static class BottomPanelControl
 {
     /// <summary>Width and height of the picture of a key, in pixels at 100% scale. The files have free space around the picture.</summary>
     private const int PictureSize = 28;
+
+    /// <summary>Width and height of the icon for an update, in pixels at 100% scale.</summary>
+    private const int UpdateIconSize = 16;
 
     private sealed class Panel : Control
     {
         public override void Draw(Painter painter) => painter.Box(Place, Theme.Current.App);
     }
 
-    /// <summary>Button with the version, with an <see cref="ItemText"/> inside.</summary>
-    private sealed class VersionButton : PressableControl
+    /// <summary>Button with an <see cref="ItemText"/> inside.</summary>
+    private class PanelButton : PressableControl
     {
         public string Text { get; set; } = string.Empty;
 
@@ -39,7 +43,36 @@ public static class BottomPanelControl
         }
     }
 
-    /// <summary>Arranges title, key hints and version from left to right, over the whole width.</summary>
+    /// <summary>Button with an icon and a text on <see cref="Theme.Attention"/>.</summary>
+    private sealed class UpdateButton : PanelButton
+    {
+        public ItemIcon? Picture { get; set; }
+
+        public ItemText? Label { get; set; }
+
+        public Icon? WhiteIcon { get; set; }
+
+        /// <summary>Icon on the light fill under the pointer.</summary>
+        public Icon? BlackIcon { get; set; }
+
+        public override void Draw(Painter painter)
+        {
+            var isHighlighted = Look.IsHoveredOrPressed;
+            var isTextBlack = isHighlighted && Theme.Current == Theme.Light;
+
+            Picture!.Icon = isTextBlack ? BlackIcon : WhiteIcon;
+            Label!.IsOnAttention = !isHighlighted;
+
+            if (!isHighlighted)
+            {
+                painter.Box(Place, Theme.Current.Attention, Theme.FrameRadius);
+            }
+
+            base.Draw(painter);
+        }
+    }
+
+    /// <summary>Arranges title, key hints, update button and version from left to right, over the whole width.</summary>
     public static Scope BottomPanel(this Ui ui, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var style = new LayoutStyle
@@ -68,7 +101,7 @@ public static class BottomPanelControl
 
         using (TextPart.Open(ui, "Title", title, new LayoutStyle { Width = Sizing.Grow, HideOrder = 1 }, file, line))
         {
-            ItemText.Add(ui, title, TextSize.Small).CutsMiddle = ItemText.IsPath(title);
+            ItemText.Add(ui, title, TextSize.Small).Cut = ItemText.GetCut(title);
         }
     }
 
@@ -116,13 +149,42 @@ public static class BottomPanelControl
         }
     }
 
+    /// <summary>Shows a button about an update, which stands out. Never cut or left out.</summary>
+    /// <param name="ui">Builder of the content.</param>
+    /// <param name="text">Text of the button.</param>
+    /// <param name="whiteIcon">Icon in front of the text.</param>
+    /// <param name="blackIcon">The same icon for a black text, which the light theme has under the pointer.</param>
+    /// <returns>Whether the user pressed the button.</returns>
+    public static bool PanelUpdate(this Ui ui, string text, Icon whiteIcon, Icon blackIcon, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    {
+        var button = ui.Add<UpdateButton>(Role.Button, "Update", file, line, new LayoutStyle
+        {
+            Arrangement = Arrangement.Row,
+            Padding = new Edges(Theme.SmallSpacing),
+            Gap = Theme.SmallSpacing,
+            AlignY = Alignment.Center,
+        });
+        button.Text = text;
+        button.WhiteIcon = whiteIcon;
+        button.BlackIcon = blackIcon;
+
+        using (ui.Enter(button, file, line))
+        {
+            button.Picture = ItemIcon.Add(ui, whiteIcon, UpdateIconSize);
+            button.Label = ItemText.Add(ui, text, TextSize.Small);
+            button.Label.IsNeverCut = true;
+        }
+
+        return button.IsClicked;
+    }
+
     /// <summary>Shows a button with the version of the app at the right end of the panel. Never cut or left out.</summary>
     /// <param name="ui">Builder of the content.</param>
     /// <param name="version">Text of the version.</param>
     /// <returns>Whether the user pressed the button.</returns>
     public static bool PanelVersion(this Ui ui, string version, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
-        var button = ui.Add<VersionButton>(Role.Button, "Version", file, line, new LayoutStyle { Padding = new Edges(Theme.SmallSpacing) });
+        var button = ui.Add<PanelButton>(Role.Button, "Version", file, line, new LayoutStyle { Padding = new Edges(Theme.SmallSpacing) });
         button.Text = version;
 
         using (ui.Enter(button, file, line))

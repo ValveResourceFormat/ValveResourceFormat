@@ -10,7 +10,9 @@ namespace Tests.Viewer
         private const int MaxAttempts = 5;
 
         /// <summary>Repeats a frame, and fails when the managed memory of the calling thread grows each time.</summary>
-        public static void AllocatesNothing(Action runFrame)
+        /// <param name="runFrame">Runs the frame.</param>
+        /// <param name="name">Content of the frame for the message.</param>
+        public static void AllocatesNothing(Action runFrame, string name = "the window")
         {
             // The first frames create controls and pictures, and compile methods
             RunFrames(runFrame);
@@ -30,7 +32,7 @@ namespace Tests.Viewer
                 }
             }
 
-            Fail.Test($"{FrameCount} repeated frames allocated {allocated} bytes");
+            Fail.Test($"{FrameCount} repeated frames of {name} allocated {allocated} bytes");
         }
 
         private static void RunFrames(Action runFrame)

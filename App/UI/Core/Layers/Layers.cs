@@ -97,7 +97,15 @@ internal sealed class Layers(Focus focus)
             if (TopDialog == null || owner == TopDialog.Jobs || owner == UrgentJobs)
             {
                 WaitingDialogs.Remove(dialog);
-                Open(dialog);
+
+                if (dialog.CanOpen)
+                {
+                    Open(dialog);
+                }
+                else
+                {
+                    dialog.Cancel();
+                }
             }
         }
     }
@@ -141,8 +149,9 @@ internal sealed class Layers(Focus focus)
         return isBlocked || dialog != TopDialog;
     }
 
-    /// <summary>Whether a dialog or <see cref="Block"/> keeps the user from a control. The buttons of the system stay in reach.</summary>
-    public bool IsBehindDialog(Control control) => control.TitleBarPart == TitleBarPart.Control && IsOutOfReach(control.Dialog);
+    /// <summary>Whether a dialog, <see cref="Block"/> or <see cref="Ui.Block"/> keeps the user from a control. The buttons of the system stay in reach.</summary>
+    public bool IsOutOfReach(Control control)
+        => control.IsBlocked || (control.TitleBarPart == TitleBarPart.Control && IsOutOfReach(control.Dialog));
 
     /// <summary>Opens a menu in place of the current one, starting with the next build. Only a menu without one before grows.</summary>
     public void Open(ShownMenu menu)
@@ -185,7 +194,7 @@ internal sealed class Layers(Focus focus)
         ActiveBar = null;
         Chosen = null;
         focus.Return();
-        opener?.OnPopupClosed();
+        opener?.Call(static (control, _) => control.OnPopupClosed(), this);
     }
 
     /// <summary>Closes the menu, and gives the focus to the menu bar. Call <see cref="Focus.Lose"/> first.</summary>
@@ -198,7 +207,7 @@ internal sealed class Layers(Focus focus)
         ActiveBar = null;
         Chosen = item;
         focus.Set(bar);
-        opener?.OnPopupClosed();
+        opener?.Call(static (control, _) => control.OnPopupClosed(), this);
     }
 
     /// <summary>Stops opening menus under the pointer.</summary>
@@ -255,7 +264,7 @@ internal sealed class Layers(Focus focus)
     public bool Covers(Control control)
     {
         var isInReach = control.IsInPopup || control == Dropdown || control == ActiveBar || control.Container == ActiveBar;
-        return (Menu != null && !isInReach) || IsBehindDialog(control);
+        return (Menu != null && !isInReach) || IsOutOfReach(control);
     }
 
     /// <summary>Whether to underline the access key of an item, which begins with the first use of the keyboard.</summary>

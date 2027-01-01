@@ -101,7 +101,7 @@ internal sealed class LayoutInspector(Ui ui, Layout layout, Layout popupLayout)
         for (var child = container.AllElements[index].FirstChild; child != 0; child = container.AllElements[child].NextSibling)
         {
             // A hidden child has a size but no place
-            if (!container.AllElements[child].IsHidden)
+            if (container.AllElements[child].IsShown)
             {
                 children.Add(Describe(container, child));
             }
@@ -138,20 +138,39 @@ internal sealed class LayoutInspector(Ui ui, Layout layout, Layout popupLayout)
         return index < 0 ? null : (layout, index);
     }
 
-    /// <summary>Finds the last element that shows at a position.</summary>
+    /// <summary>Finds the last element that shows at a position, first among those in a <see cref="Control.IsRaised"/> control.</summary>
     /// <returns>Index of the element, or -1 without one.</returns>
     private static int FindLast(ReadOnlySpan<LayoutElement> elements, Point position)
+    {
+        var raised = FindLast(elements, position, isRaised: true);
+        return raised >= 0 ? raised : FindLast(elements, position, isRaised: false);
+    }
+
+    private static int FindLast(ReadOnlySpan<LayoutElement> elements, Point position, bool isRaised)
     {
         for (var i = elements.Length - 1; i >= 0; i--)
         {
             // A hidden element has a size but no place
-            if (!elements[i].IsHidden && elements[i].Place.Contains(position) && elements[i].Clip.Contains(position))
+            var isShown = elements[i].IsShown && elements[i].Place.Contains(position) && elements[i].Clip.Contains(position);
+
+            if (isShown && IsRaised(elements, i) == isRaised)
             {
                 return IsPart(elements[i]) ? ((Control)elements[i].Control!.Parent!).Element : i;
             }
         }
 
         return -1;
+    }
+
+    /// <summary>Whether an element is painted above the others, as the control that it belongs to.</summary>
+    private static bool IsRaised(ReadOnlySpan<LayoutElement> elements, int index)
+    {
+        while (index > 0 && elements[index].Control == null)
+        {
+            index = elements[index].Parent;
+        }
+
+        return elements[index].Control is { IsRaised: true };
     }
 
     /// <summary>Whether an element is the icon or text of a control. What a view puts into a scroll area is not.</summary>

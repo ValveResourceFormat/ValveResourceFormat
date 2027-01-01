@@ -8,7 +8,7 @@ namespace ValveResourceFormat.UI.Controls;
 public static class InnerTabBarControl
 {
     /// <summary>Background of the tabs, which has the focus for all of them.</summary>
-    private sealed class Bar : TabListControl<TabButton>
+    private sealed class Bar : ChoiceGroup<TabButton>
     {
         public static readonly LayoutStyle Style = new()
         {
@@ -16,6 +16,24 @@ public static class InnerTabBarControl
             Width = Sizing.Grow,
             Padding = new Edges(Theme.ThinSpacing, Theme.ThinSpacing, Theme.ThinSpacing, 0),
         };
+
+        /// <summary>Paints the separators between the tabs of each row.</summary>
+        public override void Draw(Painter painter)
+        {
+            for (var i = 1; i < Parts.Count; i++)
+            {
+                var previous = Parts[i - 1];
+                var next = Parts[i];
+                var isWrapped = previous.Place.Y != next.Place.Y;
+
+                if (isWrapped || previous.HasShape || next.HasShape)
+                {
+                    continue;
+                }
+
+                painter.TabSeparator(next.Place, previous.Place.Right, next.Place.Left);
+            }
+        }
     }
 
     /// <summary>One tab with a title.</summary>
@@ -34,6 +52,9 @@ public static class InnerTabBarControl
 
         /// <summary>Whether the user selected the tab with the mouse. True only in the build with that input.</summary>
         public bool IsChosen { get; private set; }
+
+        /// <summary>Whether the tab has another background than the bar.</summary>
+        public bool HasShape => IsSelected || Look.IsHoveredOrPressed;
 
         public override bool TakesFocus => false;
 
@@ -63,7 +84,7 @@ public static class InnerTabBarControl
         public override void Draw(Painter painter)
         {
             var theme = Theme.Current;
-            Title!.IsSoft = !IsSelected && !Look.IsHoveredOrPressed;
+            Title!.IsSoft = !HasShape;
 
             if (IsSelected)
             {
@@ -98,7 +119,7 @@ public static class InnerTabBarControl
         var bar = ui.Add<Bar>(Role.TabList, name, file, line, Bar.Style);
         T? chosen = null;
 
-        bar.Tabs.Clear();
+        bar.Parts.Clear();
 
         using (ui.Enter(bar, file, line))
         {
@@ -109,7 +130,7 @@ public static class InnerTabBarControl
                 using (ui.Item(item, file, line))
                 {
                     var tab = ui.Add<TabButton>(Role.Tab, item.Title, file, line, TabButton.Style);
-                    bar.Tabs.Add(tab);
+                    bar.Parts.Add(tab);
                     tab.IsSelected = item == selected;
                     tab.Position = i + 1;
                     tab.Total = tabs.Count;

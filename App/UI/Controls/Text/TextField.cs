@@ -22,7 +22,10 @@ internal class TextField : Control
     /// <summary>Text of the editor, or with <see cref="Composition"/> in place of the selection.</summary>
     private string ShownText = string.Empty;
 
-    /// <summary><see cref="ShownText"/> of the last painted build, or null before the first one.</summary>
+    /// <summary>Index of the caret in <see cref="ShownText"/>.</summary>
+    private int ShownCaret => IsComposing ? Editor.SelectionStart + ComposedRange.Start.Value : Editor.Caret;
+
+    /// <summary><see cref="ShownText"/> of the last <see cref="Animate"/>, or null before the first one.</summary>
     private ShapedText? Shaped;
 
     /// <summary>Pixels of the text that are scrolled out at the left.</summary>
@@ -51,6 +54,9 @@ internal class TextField : Control
     /// <summary>Font size in pixels per em.</summary>
     public int FontSize { get; set; }
 
+    /// <summary>Width in em, before growing into free space.</summary>
+    public int UsualWidth { get; set; } = Theme.FieldWidth;
+
     public ShapedText? Placeholder { get; set; }
 
     /// <summary>Whether Enter submits, or passes on to the parents of the field.</summary>
@@ -69,8 +75,22 @@ internal class TextField : Control
 
     public override string? Value => Text;
 
-    /// <summary>Whole placeholder when that is cut, or else the name. The name is empty when that of the row shows beside.</summary>
-    protected override ReadOnlySpan<char> HiddenText => IsCut ? Placeholder!.Text : Name;
+    /// <summary>Whether <see cref="ShownText"/> was wider than the field in the last painted build.</summary>
+    private bool IsTextTooWide;
+
+    /// <summary>Text or placeholder that doesn't fit, or else the name. The name is empty when that of the row shows beside.</summary>
+    protected override ReadOnlySpan<char> HiddenText
+    {
+        get
+        {
+            if (IsTextTooWide)
+            {
+                return ShownText;
+            }
+
+            return IsCut ? Placeholder!.Text : Name;
+        }
+    }
 
     /// <summary>Whether the user changed the text. True only in the build with that input.</summary>
     public bool IsChanged { get; private set; }
@@ -113,7 +133,7 @@ internal class TextField : Control
     /// <summary>Measures one line, which can shrink to the width of one character, because the text scrolls.</summary>
     public override Measurement Measure(int width)
     {
-        var shownWidth = Math.Clamp(width, FontSize, Theme.FieldWidth * FontSize);
+        var shownWidth = Math.Clamp(width, FontSize, UsualWidth * FontSize);
         return new Measurement(shownWidth, Placeholder!.Font.GetLineHeight(FontSize), smallestWidth: FontSize);
     }
 
@@ -467,9 +487,20 @@ internal class TextField : Control
         ui.WakeAt(NextScroll);
     }
 
-    /// <summary>Lets the caret of the focused field blink, and requests the frame for the next change.</summary>
+    /// <summary>
+    /// Shapes the text, and scrolls to the caret.
+    /// Lets the caret of the focused field blink, and requests the frame for the next change.
+    /// </summary>
     public override void Animate(Ui ui)
     {
+        Shaped = ui.Fonts.ShapeChanging(ShownText, Shaped);
+        IsTextTooWide = TextWidth > ContentPlace.Width;
+
+        var caretLeft = GetLeft(ShownCaret);
+        var caretWidth = Scale.ToPixels(1);
+        Scroll = GetScroll(caretLeft, ContentPlace.Width - caretWidth);
+        Caret = new Rectangle(ContentPlace.X - Scroll + caretLeft, ContentPlace.Y, caretWidth, ContentPlace.Height);
+
         // A fixed look doesn't blink
         var blinks = IsFocused && ui.IsWindowActive;
         ShowsCaret = Look.HasFocusRing && (!blinks || Blink.Update(ui));
@@ -480,18 +511,13 @@ internal class TextField : Control
         var theme = Theme.Current;
         var color = Look.State == ControlState.Disabled ? theme.ContrastSoft : theme.Contrast;
 
+        // The picture of a closing group shows a field that Animate has left out
+        Shaped = painter.Shape(ShownText, Shaped);
+
         painter.Frame(Place, theme.AppSoft, Look);
         painter.ClipTo(ContentPlace);
 
-        Shaped = painter.Shape(ShownText, Shaped);
-
-        var caret = IsComposing ? Editor.SelectionStart + ComposedRange.Start.Value : Editor.Caret;
-        var caretLeft = GetLeft(caret);
-        var caretWidth = painter.LineWidth;
-        Scroll = GetScroll(caretLeft, ContentPlace.Width - caretWidth);
-
         var origin = ContentPlace.Location - new Size(Scroll, 0);
-        Caret = new Rectangle(origin.X + caretLeft, ContentPlace.Y, caretWidth, ContentPlace.Height);
 
         if (Look.HasSelection)
         {
@@ -516,7 +542,7 @@ internal class TextField : Control
 
         if (ShowsCaret)
         {
-            painter.Box(Caret, color);
+            painter.Box(GetPlace(origin, ShownCaret, ShownCaret) with { Width = Caret.Width }, color);
         }
     }
 

@@ -12,11 +12,20 @@ public sealed class ListPlace
     /// <summary>Index of the row that the mouse has pressed last, or -1 for none and after the row was removed.</summary>
     internal int PressedRow { get; set; } = -1;
 
-    /// <summary>Indices of the visible rows of the last layout, from top to bottom. -1 for a row that was removed since.</summary>
-    internal List<int> ShownRows { get; } = [];
+    /// <summary>Visible rows of the last layout, from top to bottom.</summary>
+    internal List<ShownRow> ShownRows { get; } = [];
+
+    /// <summary>Transition of the picture after the user has opened or closed a row in the list.</summary>
+    internal RowFolding Folding { get; } = new();
 
     /// <summary>Whether the next build of the list scrolls to the focused row.</summary>
     internal bool MustShowFocused { get; set; }
+
+    /// <summary>Index of the row that the next build of the list scrolls to, or -1 for none.</summary>
+    internal int RowToShow { get; set; } = -1;
+
+    /// <summary>Whether the next build of the list ends a drag that selects rows.</summary>
+    internal bool MustEndDrag { get; set; }
 
     /// <summary>First visible item before a search, with the hidden part of the row. Null for the start.</summary>
     internal (object Item, double HiddenPart)? Saved { get; set; }
@@ -35,23 +44,28 @@ public sealed class ListPlace
         TypedText = string.Empty;
     }
 
-    /// <summary>Forgets the pressed and visible rows, so that a click does nothing until the next layout.</summary>
+    /// <summary>Forgets the pressed and visible rows, so that a click does nothing until the next layout. Also ends a drag that selects rows.</summary>
     internal void ForgetShownRows()
     {
         PressedRow = -1;
         ShownRows.Clear();
+        MustEndDrag = true;
     }
 
-    /// <summary>Keeps the indices of the pressed and visible rows on their rows.</summary>
+    /// <summary>Keeps the indices of the pressed and visible rows, and of <see cref="RowToShow"/>, on their rows. Ends the transition of <see cref="Folding"/>.</summary>
     /// <param name="move">Function that returns the new index of a row, or -1 for a removed one.</param>
     internal void MoveIndices(Func<int, int> move)
     {
         PressedRow = PressedRow < 0 ? -1 : move(PressedRow);
+        RowToShow = RowToShow < 0 ? -1 : move(RowToShow);
 
         for (var i = 0; i < ShownRows.Count; i++)
         {
-            ShownRows[i] = ShownRows[i] < 0 ? -1 : move(ShownRows[i]);
+            var shown = ShownRows[i];
+            ShownRows[i] = shown with { Row = shown.Row < 0 ? -1 : move(shown.Row) };
         }
+
+        Folding.End();
     }
 
     /// <summary>Scrolls along with the first visible row, or with the next one that is not removed.</summary>

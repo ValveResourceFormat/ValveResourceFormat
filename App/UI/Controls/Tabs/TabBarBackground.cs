@@ -5,7 +5,7 @@ using ValveResourceFormat.UI.Drawing;
 namespace ValveResourceFormat.UI.Controls;
 
 /// <summary>Background of the tabs and buttons in a <see cref="TabBarControl"/>. Has the focus for all tabs.</summary>
-internal sealed class TabBarBackground : TabListControl<TabButton>
+internal sealed class TabBarBackground : ChoiceGroup<TabButton>
 {
     public TabStrip? Strip { get; set; }
 
@@ -34,30 +34,57 @@ internal sealed class TabBarBackground : TabListControl<TabButton>
                 return ContentPlace;
             }
 
-            if (Tabs.Count == 0)
+            if (Parts.Count == 0)
             {
                 return Rectangle.Empty;
             }
 
-            return Rectangle.FromLTRB(Tabs[0].Place.Left, Place.Top, Tabs[^1].Place.Right, Place.Bottom);
+            return Rectangle.FromLTRB(Parts[0].Place.Left, Place.Top, Parts[^1].Place.Right, Place.Bottom);
         }
     }
 
     /// <summary>Clears the tabs for a new build.</summary>
     /// <param name="ui">Builder of the content.</param>
-    /// <param name="count">Number of tabs in the new build.</param>
-    public void Begin(Ui ui, int count)
+    /// <param name="tabs">Tabs of the new build.</param>
+    public void Begin(Ui ui, IReadOnlyList<ITabItem> tabs)
     {
         var isPointerInside = ui.Pointer is { } position && Place.Contains(position);
 
-        // A new tab has no width to keep
-        if (LastScale != Scale || !isPointerInside || count == 0 || count > Tabs.Count)
+        if (HoldsWidths)
         {
-            HoldsWidths = false;
+            // A new tab has no width to keep
+            HoldsWidths = LastScale == Scale && isPointerInside && HasAllTabs(tabs);
         }
 
-        Tabs.Clear();
+        Parts.Clear();
         LastScale = Scale;
+    }
+
+    /// <summary>Whether the last build has shown all of the tabs. False for a tab that has replaced another one.</summary>
+    private bool HasAllTabs(IReadOnlyList<ITabItem> tabs)
+    {
+        for (var i = 0; i < tabs.Count; i++)
+        {
+            if (!HasPart(tabs[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private bool HasPart(ITabItem tab)
+    {
+        foreach (var part in Parts)
+        {
+            if (part.Tab == tab)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Scrolls by one tab after a click on an arrow button.</summary>
@@ -82,7 +109,7 @@ internal sealed class TabBarBackground : TabListControl<TabButton>
         {
             if (!input.IsRepeat)
             {
-                Tabs[SelectedIndex].OpenMenu();
+                Parts[SelectedIndex].OpenMenu();
             }
 
             return true;

@@ -80,6 +80,12 @@ public static class MenuControl
         /// <summary><see cref="Layers.MenuCount"/> of the menu that the popup shows.</summary>
         private int MenuNumber;
 
+        /// <summary>Whether the build has added an item since the last separator.</summary>
+        public bool HasItem { get; set; }
+
+        /// <summary>Whether a separator shows once another item follows.</summary>
+        public bool EndsGroup { get; set; }
+
         public override bool TakesFocus => false;
 
         public override Rectangle PointerPlace => Place;
@@ -88,6 +94,8 @@ public static class MenuControl
         public void Begin(Ui ui)
         {
             Update(ui);
+            HasItem = false;
+            EndsGroup = false;
 
             if (MenuNumber != ui.Layers.MenuCount)
             {
@@ -102,6 +110,18 @@ public static class MenuControl
 
             painter.PopupFrame(Place, theme.AppMiddle, theme.Border, Theme.LargeRadius);
             base.Draw(painter);
+        }
+    }
+
+    /// <summary>Line between two groups of items.</summary>
+    private sealed class Separator : Control
+    {
+        public static readonly LayoutStyle Style = new() { Width = Sizing.Grow, Height = Sizing.Fixed(Theme.Spacing) };
+
+        public override void Draw(Painter painter)
+        {
+            var line = Place with { Y = Place.Y + (Place.Height - painter.LineWidth) / 2, Height = painter.LineWidth };
+            painter.Box(line, Theme.Current.Border);
         }
     }
 
@@ -220,7 +240,7 @@ public static class MenuControl
     /// <returns>Whether the user chose the item or pressed the key. The menu is closed then, and the focus is back.</returns>
     public static bool MenuItem(this Ui ui, string text, Icon? icon = null, Shortcut? shortcut = null, char? accessKey = null, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
-        var container = ui.Parent is ItemNode item ? item.Container : ui.Parent;
+        var container = FindContainer(ui);
         var isInContextMenu = container is Popup { Parent: not Title };
         var isPressed = !isInContextMenu && shortcut is { } key && ui.Shortcut(key);
 
@@ -234,8 +254,29 @@ public static class MenuControl
             return AddToBar(ui, text, icon, accessKey, file, line).IsClicked || isPressed;
         }
 
+        var popup = (Popup)container!;
+
+        if (popup.EndsGroup)
+        {
+            ui.Add<Separator>(Role.Separator, string.Empty, file, line, Separator.Style);
+            popup.EndsGroup = false;
+        }
+
+        popup.HasItem = true;
         return AddToMenu(ui, text, icon, shortcut, accessKey, file, line).IsClicked || isPressed;
     }
+
+    /// <summary>Shows a line between the items before and after. Not without any on one of the sides, and never twice in a row.</summary>
+    public static void MenuSeparator(this Ui ui)
+    {
+        if (FindContainer(ui) is Popup popup)
+        {
+            popup.EndsGroup = popup.HasItem;
+        }
+    }
+
+    /// <summary>Finds the menu, the closed title or the bar around the next item.</summary>
+    private static Node? FindContainer(Ui ui) => ui.Parent is ItemNode item ? item.Container : ui.Parent;
 
     /// <summary>Adds a button with icon and text to the menu bar.</summary>
     private static BarItem AddToBar(Ui ui, string text, Icon? icon, char? accessKey, string file, int line)

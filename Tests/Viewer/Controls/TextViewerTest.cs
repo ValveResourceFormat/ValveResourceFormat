@@ -45,7 +45,8 @@ namespace Tests.Viewer
         /// <param name="language">Language of the text, or null.</param>
         /// <param name="wraps">Whether long lines wrap.</param>
         /// <param name="jobs">Owner of the searches, or null for a viewer that finds nothing.</param>
-        private void Show(string text, SyntaxLanguage? language = null, bool wraps = false, JobOwner? jobs = null)
+        /// <param name="followsEnd">Whether the viewer scrolls to new lines.</param>
+        private void Show(string text, SyntaxLanguage? language = null, bool wraps = false, JobOwner? jobs = null, bool followsEnd = false)
         {
             var page = new Page(jobs: jobs);
 
@@ -53,7 +54,7 @@ namespace Tests.Viewer
             {
                 using (ui.Page(page))
                 {
-                    ui.TextViewer("Text", Document!, fontSize: 10, wraps);
+                    ui.TextViewer("Text", Document!, fontSize: 10, wraps, followsEnd);
                 }
             };
 
@@ -184,6 +185,38 @@ namespace Tests.Viewer
         }
 
         [Test]
+        [Arguments(0, 0, "a\n{\n  b\n  c\n}")]
+        [Arguments(1, 0, "{\n  b\n  c\n}")]
+        [Arguments(2, 1, "{\n  b\n  c\n}\nd")]
+        public async Task SelectionThatBeganInAFoldedBlockExtendsOverTheWholeBlock(int row, int column, string expected)
+        {
+            Show("a\n{\n  b\n  c\n}\nd", SyntaxLanguage.KeyValues);
+            Drag(GetPoint(3, 0), GetPoint(3, 3));
+            Content.Act(Text, ControlAction.Collapse, row: 1);
+            RunFrame();
+
+            Input.Held = SDL_KMOD_LSHIFT;
+            Input.Click(GetPoint(row, column));
+            Input.Held = SDL_KMOD_NONE;
+            RunFrame();
+            await Assert.That(Copy()).IsEqualTo(expected);
+        }
+
+        [Test]
+        public async Task KeyFoldsTheOuterBlockWhileSomethingIsSelected()
+        {
+            Show("x\n{\n  {\n  }\n  {\n    a\n  }\n}\ny", SyntaxLanguage.KeyValues);
+            Drag(GetPoint(5, 0), GetPoint(5, 3));
+            PressKey(SDLK_UP, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT);
+            PressKey(SDLK_UP, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT);
+
+            // The row below the outer block
+            Input.Click(GetPoint(2, 0));
+            RunFrame();
+            await Assert.That(Copy()).IsEqualTo("y");
+        }
+
+        [Test]
         public async Task KeysFoldAndOpenBlocks()
         {
             Show("{\n  {\n    a\n  }\n  b\n}", SyntaxLanguage.KeyValues);
@@ -275,6 +308,19 @@ namespace Tests.Viewer
         }
 
         [Test]
+        public async Task FindButtonDoesNotCoverTheLineNumbers()
+        {
+            Show("word");
+            var button = TestApp.FindEntry("Find", Role.Button);
+            await Assert.That(button.IsHidden).IsFalse();
+            await Assert.That(button.Bounds.Right).IsEqualTo(WindowSize.Width);
+
+            TestApp.Window.RequestFrame(WindowSize with { Width = 25 }, 1);
+            RunFrame();
+            await Assert.That(TestApp.FindEntry("Find", Role.Button).IsHidden).IsTrue();
+        }
+
+        [Test]
         public async Task TextThatWasHiddenKeepsCaretAndScrollPosition()
         {
             Show(string.Join('\n', Enumerable.Range(0, 100)));
@@ -293,6 +339,91 @@ namespace Tests.Viewer
             Input.Click(GetPoint(0, 0));
             RunFrame();
             await Assert.That(Copy()).IsNotEqualTo("0");
+        }
+
+        private void AddLines()
+        {
+            Document!.Add(new TextBlock(string.Join('\n', Enumerable.Repeat("line", 50)).AsMemory()));
+            Content.SetOutdated();
+        }
+
+        /// <summary>More lines arrive in the same frame as the last input, and once more after that.</summary>
+        [Test]
+        [Arguments("nothing", true)]
+        [Arguments("Ctrl+Up", false)]
+        [Arguments("touchpad", false)]
+        [Arguments("wheel back", true)]
+        [Arguments("Ctrl+End", true)]
+        [Arguments("Page Down", true)]
+        [Arguments("held thumb", true)]
+        [Arguments("select", false)]
+        [Arguments("open block", false)]
+        public async Task NewLinesScrollOnlyFromTheEnd(string step, bool follows)
+        {
+            // The first row is cut, so whole rows end before the end of the text
+            TestApp.Window.RequestFrame(new Size(400, Cell.Height * 12 + Cell.Height / 3), 1);
+            Show($"{string.Join('\n', Enumerable.Range(0, 50))}\n{{\n{new string('\n', 50)}}}", SyntaxLanguage.KeyValues, followsEnd: true);
+            var scrollbar = ((TextPanel)Text.Control).Vertical;
+            Input.MoveTo(new Point(100, 50));
+
+            switch (step)
+            {
+                case "Ctrl+Up":
+                    Input.Type(SDLK_UP, SDL_KMOD_LCTRL);
+                    break;
+
+                case "touchpad":
+                    Input.TurnWheel(0.1f);
+                    break;
+
+                case "wheel back":
+                    Input.TurnWheel(1);
+                    RunFrame();
+                    Input.TurnWheel(-1);
+                    break;
+
+                case "Ctrl+End":
+                    Input.TurnWheel(1);
+                    RunFrame();
+                    Input.Type(SDLK_END, SDL_KMOD_LCTRL);
+                    break;
+
+                case "Page Down":
+                    Input.TurnWheel(1);
+                    RunFrame();
+                    Input.Type(SDLK_PAGEDOWN);
+                    break;
+
+                case "held thumb":
+                    Input.TurnWheel(100);
+                    RunFrame();
+                    Input.MoveTo(scrollbar.Place.Location + new Size(5, 10));
+                    Input.Press();
+                    Input.MoveTo(new Point(200, 1000));
+                    RunFrame();
+                    AddLines();
+                    RunFrame();
+                    Input.Release();
+                    break;
+
+                case "select":
+                    Input.Type(SDLK_UP, SDL_KMOD_LSHIFT);
+                    break;
+
+                case "open block":
+                    Content.Act(Text, ControlAction.Collapse, row: 50);
+                    RunFrame();
+                    Content.Act(Text, ControlAction.Expand, row: 50);
+                    break;
+            }
+
+            AddLines();
+            RunFrame();
+            var offset = scrollbar.Offset;
+            AddLines();
+            RunFrame();
+
+            await Assert.That(scrollbar.Offset).IsEqualTo(follows ? scrollbar.Range : offset);
         }
     }
 }

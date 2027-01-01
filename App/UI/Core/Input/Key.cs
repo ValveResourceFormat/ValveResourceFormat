@@ -26,6 +26,12 @@ public enum Key
     /// <summary>Key that opens the context menu.</summary>
     Menu,
 
+    /// <summary>Key of a keyboard with keys for a browser, which goes back. Shortcuts also get <see cref="MouseButton.Back"/> as this key.</summary>
+    Back,
+
+    /// <summary>Key of a keyboard with keys for a browser, which goes forward. Shortcuts also get <see cref="MouseButton.Forward"/> as this key.</summary>
+    Forward,
+
     Shift,
     Ctrl,
     Alt,

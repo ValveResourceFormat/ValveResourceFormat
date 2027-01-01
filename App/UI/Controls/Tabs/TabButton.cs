@@ -30,6 +30,7 @@ internal sealed class TabButton : Control
     /// <summary>Tab of the caller, or null once the build has left out the tab.</summary>
     public ITabItem? Tab => (ITabItem?)Parent!.Item;
 
+    /// <summary>Close button, or null for a pinned tab.</summary>
     public ItemCloseButton? CloseButton { get; private set; }
 
     /// <summary>Whether the context menu of the tab is open, which keeps the highlight.</summary>
@@ -80,7 +81,9 @@ internal sealed class TabButton : Control
     /// <summary>Highlight of <see cref="CloseButton"/>.</summary>
     private Fade CloseHighlight;
 
-    private bool IsHovered => HasMenu || Look.IsHoveredOrPressed || CloseButton!.Look.IsHoveredOrPressed;
+    private bool IsHovered => HasMenu || Look.IsHoveredOrPressed || IsCloseButtonHovered;
+
+    private bool IsCloseButtonHovered => CloseButton is { Look.IsHoveredOrPressed: true };
 
     private bool IsDragged => Strip.Dragged == this;
 
@@ -113,16 +116,17 @@ internal sealed class TabButton : Control
 
     /// <summary>
     /// Adds a tab with icon, title and close button. A narrow tab hides the close button first and then the title.
-    /// A narrow selected tab keeps the close button, and hides the title first and then the icon.
+    /// A narrow selected tab keeps the close button, and hides the title first and then the icon. A pinned tab has no close button.
     /// </summary>
     public static TabButton Add(Ui ui, ITabItem item, bool isSelected, string file, int line)
     {
         var tab = ui.Add<TabButton>(Role.Tab, item.Title, file, line, Style);
         tab.IsSelected = isSelected;
 
-        var iconOrder = isSelected ? 2 : 0;
-        var titleOrder = isSelected ? 1 : 2;
-        var closeButtonOrder = isSelected ? 0 : 1;
+        var keepsCloseButton = isSelected && !item.IsPinned;
+        var iconOrder = keepsCloseButton ? 2 : 0;
+        var titleOrder = keepsCloseButton ? 1 : 2;
+        var closeButtonOrder = keepsCloseButton ? 0 : 1;
 
         using (ui.Enter(tab, file, line))
         {
@@ -137,9 +141,12 @@ internal sealed class TabButton : Control
 
             tab.Title = ItemText.Add(ui, item.Title, TextSize.Normal, new LayoutStyle { Width = Sizing.Grow, HideOrder = titleOrder });
 
-            // Puts the title in front of the name of the close button for automation
-            ui.RowName = item.Title;
-            tab.CloseButton = ItemCloseButton.Add(ui, new LayoutStyle { HideOrder = closeButtonOrder, MovesToEndX = true }, file, line);
+            if (!item.IsPinned)
+            {
+                // Puts the title in front of the name of the close button for automation
+                ui.RowName = item.Title;
+                tab.CloseButton = ItemCloseButton.Add(ui, new LayoutStyle { HideOrder = closeButtonOrder, MovesToEndX = true }, file, line);
+            }
         }
 
         return tab;
@@ -211,7 +218,8 @@ internal sealed class TabButton : Control
     /// <summary>Opens the context menu below the tab, for a key.</summary>
     public void OpenMenu() => OpenMenu(Place, isByKey: true);
 
-    private void OpenMenu(Rectangle anchor, bool isByKey) => Page!.OpenMenu(Bar, anchor, isByKey, new TabBarMenu<ITabItem>(Tab!, Position, Total));
+    private void OpenMenu(Rectangle anchor, bool isByKey)
+        => Page!.OpenMenu(Bar, anchor, isByKey, new TabBarMenu<ITabItem>(Tab!, HasLeft: Position > Strip.PinnedCount + 1, HasRight: Position < Total));
 
     public override bool OnAction(Ui ui, ControlAction action, string? value)
     {
@@ -222,7 +230,7 @@ internal sealed class TabButton : Control
         }
 
         IsChosen = action == ControlAction.Select;
-        IsClosed = action == ControlAction.Close;
+        IsClosed = action == ControlAction.Close && CloseButton != null;
         return IsChosen || IsClosed;
     }
 
@@ -236,7 +244,7 @@ internal sealed class TabButton : Control
     public override void Animate(Ui ui)
     {
         Highlight.Update(ui, IsHovered);
-        CloseHighlight.Update(ui, CloseButton!.Look.IsHoveredOrPressed);
+        CloseHighlight.Update(ui, IsCloseButtonHovered);
     }
 
     public override void Draw(Painter painter)
@@ -245,8 +253,12 @@ internal sealed class TabButton : Control
         var circleColor = IsSelected ? theme.SelectedTabCloseButton : theme.HoveredTabCloseButton;
 
         Title!.IsSoft = !HasShape;
-        CloseButton!.IsSoft = !HasShape;
-        CloseButton.CircleColor = CloseHighlight.Apply(circleColor);
+
+        if (CloseButton != null)
+        {
+            CloseButton.IsSoft = !HasShape;
+            CloseButton.CircleColor = CloseHighlight.Apply(circleColor);
+        }
 
         if (IsSelected)
         {

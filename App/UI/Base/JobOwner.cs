@@ -99,6 +99,11 @@ public sealed class JobOwner(Action<JobOwner, Exception>? onError = null)
 
     private void ReportError(Job job, Exception error)
     {
+        if (!job.IsCancelled)
+        {
+            job.Error = error;
+        }
+
         if (onError == null || job.IsCancelled)
         {
             Job.LogError(job.Title, error);

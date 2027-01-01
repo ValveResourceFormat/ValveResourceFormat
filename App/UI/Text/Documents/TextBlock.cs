@@ -31,7 +31,7 @@ public sealed class TextBlock
     /// <summary>Language that knows the brackets, or null for a text without any.</summary>
     internal SyntaxLanguage? Language { get; }
 
-    /// <summary>Blocks of lines that can fold, or null for a text without a language.</summary>
+    /// <summary>Blocks of lines that can fold, or null for a text without any.</summary>
     internal TextFolds? Folds { get; }
 
     internal ReadOnlySpan<char> Text => Characters.Span;
@@ -61,6 +61,27 @@ public sealed class TextBlock
 
         finder.Finish();
         Folds = finder.Folds;
+    }
+
+    /// <summary>Finds the lines of a text with given colors and parts. Each part with several lines can fold into the first one.</summary>
+    /// <param name="text">Text whose lines end with <c>\r\n</c>, <c>\n</c> or <c>\r</c>.</param>
+    /// <param name="tokens">Colored parts of the text in ascending order, which must not overlap.</param>
+    /// <param name="partStarts">Index of the first character of each part in ascending order, always at the start of a line.</param>
+    public TextBlock(ReadOnlyMemory<char> text, TextToken[] tokens, int[] partStarts) : this(text)
+    {
+        Tokens = tokens;
+        Folds = new TextFolds();
+
+        for (var i = 0; i < partStarts.Length; i++)
+        {
+            var firstLine = FindLine(partStarts[i]);
+            var nextLine = i + 1 < partStarts.Length ? FindLine(partStarts[i + 1]) : LineCount;
+
+            if (nextLine - firstLine > 1)
+            {
+                Folds.SetEnd(Folds.Add(firstLine, parent: -1), nextLine - 1);
+            }
+        }
     }
 
     /// <summary>Finds the lines of a text. An empty text is one empty line.</summary>
