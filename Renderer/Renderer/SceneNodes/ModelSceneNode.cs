@@ -40,8 +40,8 @@ namespace ValveResourceFormat.Renderer.SceneNodes
 
         private readonly (string Name, string[] Materials)[] materialGroups;
 
-        private float?[] flexControllerOverrides = [];
-        private float[] flexControllerValues = [];
+        private readonly float?[] flexControllerOverrides;
+        private readonly float[] flexControllerValues;
 
         /// <summary>Gets the animation graphs the model is bound to, by identifier and resource name. The first is the default.</summary>
         public IReadOnlyList<(string Identifier, string GraphPath)> AnimationGraphReferences { get; }
@@ -79,6 +79,9 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             AnimationController = new(model.Skeleton, model.FlexControllers, model.ClothRootPins);
             AnimationController.Sound = Scene.RendererContext.Sound;
             AnimationController.TaggedSounds = LoadTaggedSounds(model);
+
+            flexControllerOverrides = new float?[model.FlexControllers.Length];
+            flexControllerValues = new float[model.FlexControllers.Length];
 
             foreach (var skeletonName in model.NmSkeletonRefs)
             {
@@ -334,10 +337,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
                 UpdateAnimatedBoundingBox();
             }
 
-            if (AnimationController.FlexValues is { } flexValues)
-            {
-                PushFlexControllers(flexValues);
-            }
+            PushFlexControllers();
         }
 
         /// <summary>
@@ -347,41 +347,36 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         /// <param name="value">The value, which the flex controller's range clamps.</param>
         public void SetFlexControllerOverride(int controller, float value)
         {
-            var controllerCount = Model.FlexControllers.Length;
+            flexControllerOverrides[controller] = ClampToFlexController(controller, value);
 
-            if (flexControllerOverrides.Length != controllerCount)
-            {
-                flexControllerOverrides = new float?[controllerCount];
-                flexControllerValues = new float[controllerCount];
-            }
-
-            flexControllerOverrides[controller] = value;
-
-            PushFlexControllers(AnimationController.FlexValues ?? []);
+            PushFlexControllers();
         }
 
         /// <summary>
-        /// Pushes flex controller values, with the overrides applied over them, to every mesh that morphs.
+        /// Gets the value from <see cref="SetFlexControllerOverride"/>, or the rest value of a flex controller without one.
         /// </summary>
-        private void PushFlexControllers(float[] animatedValues)
+        /// <param name="controller">Index of the flex controller in <see cref="Model.FlexControllers"/>.</param>
+        public float GetFlexControllerOverride(int controller)
+            => flexControllerOverrides[controller] ?? ClampToFlexController(controller, 0f);
+
+        private float ClampToFlexController(int controller, float value)
         {
-            var values = animatedValues;
+            var range = Model.FlexControllers[controller];
+            return Math.Clamp(value, range.Min, range.Max);
+        }
 
-            if (flexControllerOverrides.Length > 0)
+        /// <summary>
+        /// Pushes the animated flex controller values, with the overrides applied over them, to every drawn mesh that morphs.
+        /// </summary>
+        private void PushFlexControllers()
+        {
+            // The bind pose has no values, and every controller without an override is at rest
+            var animatedValues = AnimationController.FlexValues ?? [];
+
+            for (var i = 0; i < flexControllerValues.Length; i++)
             {
-                for (var i = 0; i < flexControllerOverrides.Length; i++)
-                {
-                    if (flexControllerOverrides[i] is { } overridden)
-                    {
-                        flexControllerValues[i] = overridden;
-                    }
-                    else
-                    {
-                        flexControllerValues[i] = i < animatedValues.Length ? animatedValues[i] : 0f;
-                    }
-                }
-
-                values = flexControllerValues;
+                var animatedValue = i < animatedValues.Length ? animatedValues[i] : 0f;
+                flexControllerValues[i] = flexControllerOverrides[i] ?? animatedValue;
             }
 
             foreach (var renderableMesh in RenderableMeshes)
@@ -391,7 +386,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
                     continue;
                 }
 
-                if (renderableMesh.FlexStateManager.SetControllerValues(values))
+                if (renderableMesh.FlexStateManager.SetControllerValues(flexControllerValues))
                 {
                     renderableMesh.FlexStateManager.UpdateComposite();
                     Scene.RendererContext.MorphAtlas.Queue(renderableMesh.FlexStateManager.MorphComposite);
