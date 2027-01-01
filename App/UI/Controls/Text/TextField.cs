@@ -62,6 +62,9 @@ internal class TextField : Control
     /// <summary>Whether Enter submits, or passes on to the parents of the field.</summary>
     public bool CanSubmit { get; set; }
 
+    /// <summary>Whether the field is inside of a <see cref="FieldFrameControl.FieldFrame"/>, which draws the frame.</summary>
+    private bool IsInFrame => Parent is FieldFrameControl.State;
+
     /// <summary>Whether a held Enter submits again and again, also together with Alt.</summary>
     public bool RepeatsSubmit { get; set; }
 
@@ -137,7 +140,10 @@ internal class TextField : Control
     public override Measurement Measure(int width)
     {
         var shownWidth = Math.Clamp(width, FontSize, UsualWidth * FontSize);
-        return new Measurement(shownWidth, Placeholder!.Font.GetLineHeight(FontSize), smallestWidth: FontSize);
+        var measured = new Measurement(shownWidth, Placeholder!.Font.GetLineHeight(FontSize), smallestWidth: FontSize);
+
+        // The buttons beside go before the text gets narrower
+        return IsInFrame ? measured with { UnbrokenWidth = FieldFrameControl.SmallestTextWidth * FontSize } : measured;
     }
 
     public override void ClearResult()
@@ -523,7 +529,11 @@ internal class TextField : Control
         // The picture of a closing group shows a field that Animate has left out
         Shaped = painter.Shape(ShownText, Shaped);
 
-        painter.Frame(Place, theme.AppSoft, Look);
+        if (!IsInFrame)
+        {
+            painter.Frame(Place, theme.AppSoft, Look);
+        }
+
         painter.ClipTo(ContentPlace);
 
         var origin = ContentPlace.Location - new Size(Scroll, 0);

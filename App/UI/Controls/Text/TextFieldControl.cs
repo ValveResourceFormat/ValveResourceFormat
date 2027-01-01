@@ -38,7 +38,8 @@ public static class TextFieldControl
         return field.IsChanged;
     }
 
-    private static TextField Add(Ui ui, string name, ref string text, string placeholder, TextSize size, string file, int line)
+    /// <summary>Adds a field that replaces the text after each change by the user.</summary>
+    internal static TextField Add(Ui ui, string name, ref string text, string placeholder, TextSize size, string file, int line)
     {
         var field = Add<TextField>(ui, Role.TextField, name, placeholder, size, file, line);
 
@@ -64,6 +65,11 @@ public static class TextFieldControl
 
         field.FontSize = ui.Scale.ToFontPixels(size);
         field.Placeholder = ui.Fonts.Shape(placeholder);
+
+        if (ui.Parent is FieldFrameControl.State frame)
+        {
+            frame.Field = field;
+        }
 
         if (ui.GetMenu(field) != null)
         {

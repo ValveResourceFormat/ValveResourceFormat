@@ -4,7 +4,7 @@ using ValveResourceFormat.UI.Drawing;
 
 namespace ValveResourceFormat.UI.Controls;
 
-/// <summary>Several choices below or beside each other, of which one is on.</summary>
+/// <summary>Several choices, of which one is on.</summary>
 public static class RadioButtonsControl
 {
     /// <summary>All choices together, which have the focus as one control.</summary>
@@ -25,7 +25,17 @@ public static class RadioButtonsControl
     {
         public Group Group => (Group)Container!;
 
+        /// <summary>Icon in place of the circle and the text, or null.</summary>
+        public Icon? Icon { get; set; }
+
+        /// <summary>Width and height of <see cref="Icon"/> in the layout, in pixels.</summary>
+        public int IconSize { get; set; }
+
         public override string? Value => IsSelected ? "true" : "false";
+
+        protected override ReadOnlySpan<char> HiddenText => Icon != null ? Name : base.HiddenText;
+
+        public override Measurement Measure(int width) => new(IconSize, IconSize, smallestWidth: IconSize);
 
         public override bool TakesFocus => false;
 
@@ -38,6 +48,18 @@ public static class RadioButtonsControl
         }
 
         public override bool OnAction(Ui ui, ControlAction action, string? value) => action == ControlAction.Select && Press(ui, isByKey: false);
+
+        /// <summary>Look with the focus ring of the group on the choice that is on.</summary>
+        public ControlLook GetGroupLook() => Look with { HasFocusRing = IsSelected && Group.Look.HasFocusRing };
+
+        public override void Draw(Painter painter)
+        {
+            if (Icon != null)
+            {
+                painter.FlatButtonFrame(Place, GetGroupLook(), isOn: IsSelected);
+                painter.ButtonIcon(ContentPlace, Icon, isDisabled: Look.State == ControlState.Disabled);
+            }
+        }
     }
 
     /// <summary>Circle before the text. The one that is on shows the focus of the group.</summary>
@@ -46,8 +68,7 @@ public static class RadioButtonsControl
         public override void Draw(Painter painter)
         {
             var button = (RadioButton)Parent!;
-            var look = button.Look with { HasFocusRing = button.IsSelected && button.Group.Look.HasFocusRing };
-            ItemBox.Draw(painter, Place, look, button.IsSelected, isRound: true);
+            ItemBox.Draw(painter, Place, button.GetGroupLook(), button.IsSelected, isRound: true);
         }
     }
 
@@ -59,19 +80,28 @@ public static class RadioButtonsControl
     /// <param name="name">Name for automation.</param>
     /// <param name="selected">Index of the choice that is on, replaced after each other choice of the user.</param>
     /// <param name="texts">Text of each choice, at least one and all different.</param>
-    /// <param name="isRow">Whether the choices are beside each other, and not below.</param>
     /// <returns>Whether the user chose another one.</returns>
-    public static bool RadioButtons(this Ui ui, string name, ref int selected, IReadOnlyList<string> texts, bool isRow = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    public static bool RadioButtons(this Ui ui, string name, ref int selected, IReadOnlyList<string> texts, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
-        var width = ui.WidthOfButton;
-        var style = new LayoutStyle { Arrangement = Arrangement.Column, Width = width, Gap = Theme.Spacing };
+        var style = new LayoutStyle { Arrangement = Arrangement.Column, Width = ui.WidthOfButton, Gap = Theme.Spacing };
+        return Add(ui, name, ref selected, texts, icons: null, style, file, line);
+    }
 
-        if (isRow)
-        {
-            // More space than between a circle and its text
-            style = style with { Arrangement = Arrangement.Row, Gap = Theme.LargeSpacing };
-        }
+    /// <summary>Shows an icon for each choice, beside each other, with the text as the tooltip.</summary>
+    /// <param name="ui">Builder of the content.</param>
+    /// <param name="name">Name for automation.</param>
+    /// <param name="selected">Index of the choice that is on, replaced after each other choice of the user.</param>
+    /// <param name="texts">Text of each choice, at least one and all different.</param>
+    /// <param name="icons">Icon of each choice.</param>
+    /// <returns>Whether the user chose another one.</returns>
+    public static bool RadioButtons(this Ui ui, string name, ref int selected, IReadOnlyList<string> texts, IReadOnlyList<Icon> icons, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    {
+        var style = new LayoutStyle { Arrangement = Arrangement.Row, Gap = Theme.ThinSpacing };
+        return Add(ui, name, ref selected, texts, icons, style, file, line);
+    }
 
+    private static bool Add(Ui ui, string name, ref int selected, IReadOnlyList<string> texts, IReadOnlyList<Icon>? icons, in LayoutStyle style, string file, int line)
+    {
         var group = ui.Add<Group>(Role.RadioGroup, name, file, line, style);
         var chosen = group.KeyTarget ?? selected;
 
@@ -81,8 +111,11 @@ public static class RadioButtonsControl
         {
             for (var i = 0; i < texts.Count; i++)
             {
-                var button = AddButton(ui, texts[i], width, isSelected: i == selected, file, line);
+                var button = icons == null
+                    ? AddButton(ui, texts[i], style.Width, file, line)
+                    : AddIconButton(ui, texts[i], icons[i], file, line);
 
+                button.IsSelected = i == selected;
                 button.Position = i + 1;
                 button.Total = texts.Count;
                 button.FixedLook = group.FixedLook;
@@ -100,7 +133,18 @@ public static class RadioButtonsControl
         return isChanged;
     }
 
-    private static RadioButton AddButton(Ui ui, string text, Sizing width, bool isSelected, string file, int line)
+    private static RadioButton AddIconButton(Ui ui, string text, Icon icon, string file, int line)
+    {
+        using (ui.Item(text, file, line))
+        {
+            var button = ui.Add<RadioButton>(Role.RadioButton, text, file, line, new LayoutStyle { Padding = Theme.FlatPadding });
+            button.Icon = icon;
+            button.IconSize = ui.FieldSize.Height;
+            return button;
+        }
+    }
+
+    private static RadioButton AddButton(Ui ui, string text, Sizing width, string file, int line)
     {
         using (ui.Item(text, file, line))
         {
@@ -112,8 +156,6 @@ public static class RadioButtonsControl
                 Gap = Theme.Spacing,
                 AlignY = Alignment.Center,
             });
-
-            button.IsSelected = isSelected;
 
             using (ui.Enter(button, file, line))
             {

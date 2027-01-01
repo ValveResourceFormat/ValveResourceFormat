@@ -19,6 +19,9 @@ public abstract class Dialog
     /// <summary>Whether the question still fits what the window shows, asked right before the dialog opens. False cancels the dialog.</summary>
     public virtual bool CanOpen => true;
 
+    /// <summary>Whether closing the window cancels only the dialog, and leaves the window open.</summary>
+    public virtual bool KeepsWindowOpen => true;
+
     /// <summary>Background work that ends with the dialog. The questions and errors of these jobs show over the dialog. Null before the dialog opens.</summary>
     public JobOwner? Jobs { get; private protected set; }
 
@@ -53,8 +56,11 @@ public abstract class Dialog
     private protected Dialog(string title)
     {
         Title = title;
-        Page = new Page(ui => DialogControl.BuildContent(ui, this), Fail);
+        Page = new Page(BuildContent, Fail);
     }
+
+    /// <summary>Builds everything that the frame contains.</summary>
+    private protected virtual void BuildContent(Ui ui) => DialogControl.BuildContent(ui, this);
 
     /// <summary>Builds the body, which scrolls when the window is too low.</summary>
     public abstract void Build(Ui ui);
@@ -71,7 +77,7 @@ public abstract class Dialog
     /// <summary>Lays out the dialog in the middle of an area, or where the user has moved it. No part leaves the area.</summary>
     /// <param name="area">Place in pixels of the window.</param>
     /// <param name="scale">Scale of the window.</param>
-    internal void CalculateLayout(Rectangle area, Scale scale)
+    internal virtual void CalculateLayout(Rectangle area, Scale scale)
     {
         Layout.Calculate(area);
 

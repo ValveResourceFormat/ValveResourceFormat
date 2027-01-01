@@ -118,7 +118,7 @@ internal sealed class AppWindow
     }
 
     /// <summary>
-    /// Cancels the open dialog, or closes the app without one. A dialog that waits for the closing of the app doesn't count.
+    /// Cancels the open dialog, or closes the app without one. A popover closes with the app. A dialog that waits for the closing of the app doesn't count.
     /// A question of the closing stays, or a double click on the button would open and cancel it.
     /// </summary>
     private void Close()
@@ -126,11 +126,14 @@ internal sealed class AppWindow
         if (Content.TopDialog is { IsBlocked: false } dialog && !App.Closing.IsAsking)
         {
             dialog.Cancel();
+
+            if (dialog.KeepsWindowOpen)
+            {
+                return;
+            }
         }
-        else
-        {
-            App.Closing.RequestClose();
-        }
+
+        App.Closing.RequestClose();
     }
 
     /// <summary>Gets the title for a window.</summary>

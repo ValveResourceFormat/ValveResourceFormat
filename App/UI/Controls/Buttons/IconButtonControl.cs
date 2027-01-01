@@ -8,15 +8,15 @@ namespace ValveResourceFormat.UI.Controls;
 /// <summary>Button with an icon in place of a text.</summary>
 public static class IconButtonControl
 {
-    /// <summary>Distance that the picture reaches into the padding at each side, in pixels at 100% scale. The files have free space around it.</summary>
-    private const int IconOverlap = Theme.ThinSpacing;
-
     private sealed class State : PressableControl
     {
         public Icon? Icon { get; set; }
 
         /// <summary>Width and height of the icon in the layout, in pixels.</summary>
         public int IconSize { get; set; }
+
+        /// <summary>Whether the frame shows only under the pointer.</summary>
+        public bool IsFlat { get; set; }
 
         /// <summary>Whether a mouse press counts at once, and again and again until the release. Pauses while the pointer is beside the button.</summary>
         public bool Repeats { get; set; }
@@ -100,10 +100,6 @@ public static class IconButtonControl
 
         public override void Draw(Painter painter)
         {
-            var place = ContentPlace with { Width = IconSize, Height = IconSize };
-            var overlap = painter.Scale.ToPixels(IconOverlap);
-            place.Inflate(overlap, overlap);
-
             var look = Look;
 
             if (IsBetweenPresses && look.State == ControlState.Pressed)
@@ -111,10 +107,18 @@ public static class IconButtonControl
                 look = look with { State = ControlState.Hovered };
             }
 
-            painter.ButtonFrame(Place, look, isOn: IsSelected);
+            if (IsFlat)
+            {
+                painter.FlatButtonFrame(Place, look, isOn: IsSelected);
+            }
+            else
+            {
+                painter.ButtonFrame(Place, look, isOn: IsSelected);
+            }
 
             // The first picture of a dialog has to show all icons
-            painter.Icon(place, Icon!, isUrgent: Dialog != null, isDisabled: Look.State == ControlState.Disabled);
+            var place = ContentPlace with { Width = IconSize, Height = IconSize };
+            painter.ButtonIcon(place, Icon!, isUrgent: Dialog != null, isDisabled: Look.State == ControlState.Disabled);
         }
     }
 
@@ -124,10 +128,11 @@ public static class IconButtonControl
     /// <param name="icon">Icon to show.</param>
     /// <param name="focusesMain">Whether a click gives the focus to the main control of the page. In a toolbar, a key that presses the button does too.</param>
     /// <param name="repeats">Whether a mouse press counts at once, and repeats at the speed of a held key until the release.</param>
+    /// <param name="isFlat">Whether the frame shows only under the pointer, as for the buttons of a <see cref="ToolRowControl.ToolRow"/>.</param>
     /// <returns>Whether the user pressed the button.</returns>
-    public static bool IconButton(this Ui ui, string name, Icon icon, bool focusesMain = false, bool repeats = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    public static bool IconButton(this Ui ui, string name, Icon icon, bool focusesMain = false, bool repeats = false, bool isFlat = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
-        var button = Add(ui, name, icon, focusesMain, file, line);
+        var button = Add(ui, name, icon, focusesMain, isFlat, file, line);
         button.Repeats = repeats;
         return button.IsClicked;
     }
@@ -140,14 +145,16 @@ public static class IconButtonControl
     /// <param name="focusesMain">Whether a click gives the focus to the main control of the page. In a toolbar, a key that presses the button does too.</param>
     /// <returns>Whether the user changed the button.</returns>
     public static bool ToggleButton(this Ui ui, string name, Icon icon, ref bool isOn, bool focusesMain = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
-        => Add(ui, name, icon, focusesMain, file, line).Toggle(ref isOn);
+        => Add(ui, name, icon, focusesMain, isFlat: false, file, line).Toggle(ref isOn);
 
-    private static State Add(Ui ui, string name, Icon icon, bool focusesMain, string file, int line)
+    private static State Add(Ui ui, string name, Icon icon, bool focusesMain, bool isFlat, string file, int line)
     {
-        var button = ui.Add<State>(Role.Button, name, file, line, new LayoutStyle { Padding = Theme.FramePadding });
+        var padding = isFlat ? Theme.FlatPadding : Theme.FramePadding;
+        var button = ui.Add<State>(Role.Button, name, file, line, new LayoutStyle { Padding = padding });
 
         button.IconSize = ui.FieldSize.Height;
         button.Icon = icon;
+        button.IsFlat = isFlat;
         button.FocusesMain = focusesMain;
         return button;
     }

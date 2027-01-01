@@ -34,6 +34,21 @@ internal sealed class PackageHistory
         return visit;
     }
 
+    /// <summary>Drops the steps beside the current one at the same place, after a change of the current one.</summary>
+    public void DropEqualSteps()
+    {
+        if (CanGoForward && Visits[Current + 1].IsSamePlace(CurrentVisit))
+        {
+            Visits.RemoveAt(Current + 1);
+        }
+
+        if (CanGoBack && Visits[Current - 1].IsSamePlace(CurrentVisit))
+        {
+            Current--;
+            Visits.RemoveAt(Current);
+        }
+    }
+
     /// <summary>Goes to the step before. Only while <see cref="CanGoBack"/>.</summary>
     public PackageVisit GoBack()
     {

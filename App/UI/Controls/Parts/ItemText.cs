@@ -23,7 +23,7 @@ internal sealed class ItemText : Control
     /// <summary>Index of the character with a line below, or null.</summary>
     public int? UnderlinedIndex { get; set; }
 
-    /// <summary>Width in em that the layout uses instead of the width of the text, or null. The text can then shrink to nothing.</summary>
+    /// <summary>Width in em that the layout uses instead of the width of the text, or null. The text can then shrink to nothing, unless it <see cref="IsNeverCut"/>.</summary>
     public int? FixedWidth { get; set; }
 
     /// <summary>Whether the text keeps the whole width in a row that is too narrow.</summary>
@@ -66,7 +66,8 @@ internal sealed class ItemText : Control
         // A limited width comes after the layout, where the width of the text tells whether it is cut
         if (width == int.MaxValue && FixedWidth is { } fixedWidth)
         {
-            return new Measurement(fixedWidth * FontSize, measured.Height);
+            var shownWidth = fixedWidth * FontSize;
+            return new Measurement(shownWidth, measured.Height, smallestWidth: IsNeverCut ? shownWidth : 0);
         }
 
         if (IsNeverCut)

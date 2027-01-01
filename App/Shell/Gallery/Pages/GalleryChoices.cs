@@ -5,6 +5,7 @@ using ValveResourceFormat.App.Files;
 using ValveResourceFormat.App.Main;
 using ValveResourceFormat.UI.Controls;
 using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Drawing;
 
 namespace ValveResourceFormat.App.Shell;
 
@@ -13,6 +14,9 @@ internal sealed class GalleryChoices(Tab tab) : GalleryPage(tab, "Choices")
 {
     private static readonly string[] Sizes = ["Tiny", "Small", "Medium", "Large", "Very large", "Huge"];
     private static readonly string[] Choices = ["First", "Second"];
+
+    /// <summary>Icon of each choice in <see cref="Choices"/>.</summary>
+    private static readonly Icon[] ChoiceIcons = [AppIcons.Icons["ViewList"], AppIcons.Icons["ViewGrid"]];
     private static readonly string[] Animations = [.. Enumerable.Range(1, 200).Select(static number => $"animation_{number:000}")];
     private static readonly string[] Paths = ["materials/de_inferno/brick/inferno_brick_01.vmat_c", "日本語", "rock&roll", ""];
 
@@ -140,9 +144,12 @@ internal sealed class GalleryChoices(Tab tab) : GalleryPage(tab, "Choices")
                 }
             }
 
-            using (OpenNamed(ui, "In a row", FormWidth))
+            foreach (var state in GalleryState.All)
             {
-                ui.RadioButtons("", ref Choice, Choices, isRow: true);
+                using (state.OpenNamed(ui))
+                {
+                    ui.RadioButtons("", ref Choice, Choices, ChoiceIcons);
+                }
             }
         }
     }

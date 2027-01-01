@@ -326,6 +326,19 @@ internal sealed class PackageFolder(string name, PackageFolder? parent)
         return (folder, null);
     }
 
+    /// <summary>Lists the folders from the top one down to this one.</summary>
+    public List<PackageFolder> GetFolders()
+    {
+        var folders = new List<PackageFolder>();
+
+        for (var folder = this; folder != null; folder = folder.Parent)
+        {
+            folders.Insert(0, folder);
+        }
+
+        return folders;
+    }
+
     /// <summary>Gets the path in the package, without a separator at the end. Empty for the top folder.</summary>
     public string GetPath()
     {

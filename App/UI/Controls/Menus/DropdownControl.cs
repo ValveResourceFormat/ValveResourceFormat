@@ -7,6 +7,9 @@ namespace ValveResourceFormat.UI.Controls;
 /// <summary>Box with the chosen one of several items, which opens a list of all items.</summary>
 public static class DropdownControl
 {
+    /// <summary>Width of the text in a flat dropdown in em, whichever item shows.</summary>
+    private const int FlatWidth = 4;
+
     private static readonly LayoutStyle BoxStyle = new()
     {
         Arrangement = Arrangement.Row,
@@ -16,6 +19,8 @@ public static class DropdownControl
         AlignY = Alignment.Center,
     };
 
+    private static readonly LayoutStyle FlatStyle = BoxStyle with { Width = new Sizing(Grows: false, FitsContent: true) };
+
     /// <summary>Shows a dropdown, which takes a share of the free width. Disabled without items.</summary>
     /// <remarks>A closed one in a toolbar shows the name while the first item is chosen, which stands for no choice.</remarks>
     /// <param name="ui">Builder of the content.</param>
@@ -24,12 +29,14 @@ public static class DropdownControl
     /// <param name="items">Texts of the items. Another list after each change.</param>
     /// <param name="headers">Indices of the items that are headers of the items below and can't be chosen, or null for none.</param>
     /// <param name="cutsStart">Whether an item that is too wide for the box loses the start. For items with different ends.</param>
+    /// <param name="isFlat">Whether the frame shows only under the pointer, as for the buttons of a <see cref="ToolRowControl.ToolRow"/>. For short items, whose width the dropdown keeps.</param>
     /// <returns>Whether the user chose another item.</returns>
-    public static bool Dropdown(this Ui ui, string name, ref int selected, IReadOnlyList<string> items, IReadOnlySet<int>? headers = null, bool cutsStart = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    public static bool Dropdown(this Ui ui, string name, ref int selected, IReadOnlyList<string> items, IReadOnlySet<int>? headers = null, bool cutsStart = false, bool isFlat = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         using (ui.Disable(items.Count == 0))
         {
-            var box = ui.Add<DropdownBox>(Role.Dropdown, name, file, line, BoxStyle);
+            var box = ui.Add<DropdownBox>(Role.Dropdown, name, file, line, isFlat ? FlatStyle : BoxStyle);
+            box.IsFlat = isFlat;
             var isChanged = box.IsChanged;
 
             if (isChanged)
@@ -46,7 +53,8 @@ public static class DropdownControl
                 text.Cut = cutsStart ? TextCut.Start : ItemText.GetCut(shownText);
 
                 // As wide as a field, whichever item shows
-                text.FixedWidth = Theme.FieldWidth;
+                text.FixedWidth = isFlat ? FlatWidth : Theme.FieldWidth;
+                text.IsNeverCut = isFlat;
                 ItemArrow.Add(ui, pointsDown: true, file, line);
             }
 
@@ -63,12 +71,12 @@ public static class DropdownControl
         }
     }
 
-    /// <inheritdoc cref="Dropdown(Ui, string, ref int, IReadOnlyList{string}, IReadOnlySet{int}, bool, string, int)"/>
+    /// <inheritdoc cref="Dropdown(Ui, string, ref int, IReadOnlyList{string}, IReadOnlySet{int}, bool, bool, string, int)"/>
     public static void Dropdown(this Ui ui, string name, IValue<int> selected, IReadOnlyList<string> items, IReadOnlySet<int>? headers = null, bool cutsStart = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var index = selected.Value;
 
-        if (ui.Dropdown(name, ref index, items, headers, cutsStart, file, line))
+        if (ui.Dropdown(name, ref index, items, headers, cutsStart, isFlat: false, file, line))
         {
             selected.Set(index);
         }

@@ -113,12 +113,21 @@ internal static class DialogControl
     /// <summary>Builds the open dialogs of the window above the content, from the lowest to the topmost one.</summary>
     public static void BuildAll(Ui ui)
     {
+        ui.Layers.CloseLostPopover(ui);
+
         foreach (var dialog in ui.Layers.Dialogs)
         {
             using (ui.Item(dialog))
             using (ui.EnterDialog(dialog))
             {
-                Build(ui, dialog);
+                if (dialog is Popover popover)
+                {
+                    PopoverControl.Build(ui, popover);
+                }
+                else
+                {
+                    Build(ui, dialog);
+                }
             }
         }
     }

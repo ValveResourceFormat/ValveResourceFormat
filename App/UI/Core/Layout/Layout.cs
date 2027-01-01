@@ -302,7 +302,7 @@ internal sealed class Layout
 
         foreach (ref var element in elements)
         {
-            if (element.Style.ScrollsY && !element.HasScrollbar && GetContentHeight(elements, in element) > element.Vertical.InnerSize)
+            if (element.Style.ScrollsY && !element.HasScrollbar && (element.Style.KeepsScrollbarSpace || GetContentHeight(elements, in element) > element.Vertical.InnerSize))
             {
                 element.HasScrollbar = true;
                 element.Horizontal.AddPadding(Scale.ToPixels(Theme.ScrollbarWidth));

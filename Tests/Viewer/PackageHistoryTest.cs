@@ -88,19 +88,19 @@ namespace Tests.Viewer
         }
 
         [Test]
-        [Arguments("many\\b/c/", "c", "..")]
-        [Arguments("/many/a/door.txt", "door.txt", "..")]
-        [Arguments("many/none/a", "many", "..")]
-        [Arguments("MANY", "test.vpk", "many")]
-        [Arguments("", "test.vpk", "many")]
-        public async Task PathLeadsToTheDeepestFolder(string path, string selected, string firstRow)
+        [Arguments("many\\b/c/", "c", "..", "many/b/c/")]
+        [Arguments("/many/a/door.txt", "door.txt", "..", "many/a/")]
+        [Arguments("many/none/a", "many", "..", "many/")]
+        [Arguments("MANY", "test.vpk", "many", "")]
+        [Arguments("", "test.vpk", "many", "")]
+        public async Task PathLeadsToTheDeepestFolder(string path, string selected, string firstRow, string reached)
         {
             EnterPath("many/b");
             EnterPath(path);
 
             await Assert.That(Tree.Value).EndsWith(selected);
             await Assert.That(Rows[0].Text).StartsWith(firstRow);
-            await Assert.That(TestApp.FindEntry("Path", Role.TextField).Value).IsEqualTo(path);
+            await Assert.That(TestApp.FindEntry("Path", Role.TextField).Value).IsEqualTo(reached);
         }
 
         [Test]

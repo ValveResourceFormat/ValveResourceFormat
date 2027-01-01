@@ -230,13 +230,18 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     /// <summary>Rounds the upper corners of the content below a place, also over controls that are drawn later.</summary>
     /// <param name="place">Place above the content.</param>
     /// <param name="color">Color that shows in the cut off corners.</param>
-    /// <param name="radius">Radius of both corners.</param>
-    public void RoundCornersBelow(Rectangle place, Color color, int radius)
+    /// <param name="radius">Radius of the corners.</param>
+    /// <param name="isOnlyLeft">Whether the upper right corner stays square.</param>
+    public void RoundCornersBelow(Rectangle place, Color color, int radius, bool isOnlyLeft = false)
     {
         var corner = Scale.ToPixels(radius);
 
         AddCorner(new Point(place.Left + corner, place.Bottom + corner), new Rectangle(place.Left, place.Bottom, corner, corner));
-        AddCorner(new Point(place.Right - corner, place.Bottom + corner), new Rectangle(place.Right - corner, place.Bottom, corner, corner));
+
+        if (!isOnlyLeft)
+        {
+            AddCorner(new Point(place.Right - corner, place.Bottom + corner), new Rectangle(place.Right - corner, place.Bottom, corner, corner));
+        }
 
         void AddCorner(Point center, Rectangle part)
         {
@@ -323,6 +328,29 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
 
         var standsOut = isDefault || isOn || isAccented;
         Frame(place, fill, look, standsOut);
+    }
+
+    /// <summary>Draws the frame of a button without a line. It has a fill only under the pointer, while pressed and while on.</summary>
+    /// <param name="place">Place of the control in the window.</param>
+    /// <param name="look">Look that decides the fill, and whether the frame has the focus outline.</param>
+    /// <param name="isOn">Whether a toggle is on or a popover is open.</param>
+    public void FlatButtonFrame(Rectangle place, ControlLook look, bool isOn = false)
+    {
+        var theme = Theme.Current;
+
+        if (isOn || look.State == ControlState.Pressed)
+        {
+            Box(place, theme.SelectedRow, Theme.FrameRadius);
+        }
+        else if (look.State == ControlState.Hovered)
+        {
+            Box(place, theme.HoveredRow, Theme.FrameRadius);
+        }
+
+        if (look.HasFocusRing)
+        {
+            FocusFrame(place, Theme.FrameRadius);
+        }
     }
 
     /// <summary>Fills a button or menu in the title bar while hovered or pressed.</summary>
@@ -634,6 +662,15 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
         var glyph = fonts.GetIcon(icon, place.Width, isUrgent || IsBuildUrgent);
         var color = isDisabled ? Theme.DisabledIcon : Color.White;
         DrawImage(glyph, place.Location, color);
+    }
+
+    /// <summary>Draws the icon of a button. It reaches into the padding, because the files have free space around the picture.</summary>
+    /// <param name="contentPlace">Place inside of the padding.</param>
+    /// <inheritdoc cref="Icon"/>
+    public void ButtonIcon(Rectangle contentPlace, Icon icon, bool isUrgent = false, bool isDisabled = false)
+    {
+        var overlap = Scale.ToPixels(Theme.ThinSpacing);
+        Icon(Rectangle.Inflate(contentPlace, overlap, overlap), icon, isUrgent, isDisabled);
     }
 
     /// <summary>Draws two smooth lines between the opposite corners of a square place.</summary>

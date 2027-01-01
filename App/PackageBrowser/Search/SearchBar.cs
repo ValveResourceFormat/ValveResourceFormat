@@ -1,385 +1,266 @@
 using System.IO;
-using System.Linq;
-using System.Threading.Tasks;
+using ValveResourceFormat.App.Files;
 using ValveResourceFormat.App.Main;
 using ValveResourceFormat.IO;
-using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Controls;
 using ValveResourceFormat.UI.Core;
 
 namespace ValveResourceFormat.App.PackageBrowser;
 
-/// <summary>Controls for a search in a package, above the list of files.</summary>
-/// <param name="tab">Tab of the package.</param>
-/// <param name="tree">Tree of the package.</param>
-internal sealed class SearchBar(Tab tab, PackageTree tree)
+/// <summary>Search text and filter button above the tree of a package, and the active filters above the files.</summary>
+internal sealed class SearchBar
 {
-    /// <summary>Largest width of the search type, in pixels at 100% scale. The text gets the rest.</summary>
-    private const int TypeWidth = 190;
-
     /// <summary>Names in the order of <see cref="PackageSearchType"/>.</summary>
     public static readonly string[] SearchTypeNames = ["File name", "Full path", "File contents", "File contents hex bytes"];
 
-    private const string NoFolderText = "Search only in: no folder selected";
+    /// <summary><see cref="SearchChip.Id"/> of the folder, which shows only without results. The path has the folder of the results.</summary>
+    private const string FolderChip = "folder";
 
-    private static readonly string[] LoadingItems = ["Loading asset info\u2026"];
-    private static readonly string[] NoAssetInfoItems = ["No asset info"];
+    private readonly Tab Tab;
+    private readonly PackageView View;
+    private readonly FilterMenu FilterMenu;
+    private readonly string Placeholder;
 
-    private readonly string Placeholder = $"Search in {Path.GetFileName(tab.Context!.FileName)}";
-
-    /// <summary>Page around the controls, for the focus and for Enter and Escape.</summary>
+    /// <summary>Page around the search text and the buttons beside, for the focus and for Escape.</summary>
     private readonly Page Page = new();
-
-    /// <summary>Last row that was selected in the tree.</summary>
-    private PackageItem TreeItem;
-
-    /// <summary>Whether the folder of <see cref="Request"/> is <see cref="TreeFolder"/>, also after a change of the package.</summary>
-    private bool FollowsTree;
-
-    private bool ShowsFilters;
 
     /// <summary>Reason why nothing can be found with the text, or null.</summary>
     private string? Error;
 
-    private string FiltersText = "Filters";
+    /// <summary>Active filters and options of <see cref="Request"/>, with the folder at the end.</summary>
+    private List<SearchChip> Chips = [];
 
-    private string FolderText = NoFolderText;
+    /// <summary>Values that the controls show. The search that shows can have another text and other options.</summary>
+    public SearchRequest Request { get; private set; } = new(new PackageSearchQuery(string.Empty, PackageSearchType.FileName), FileFilter.None);
 
-    /// <summary>Items of the dropdown for the extension. The first one stands for any.</summary>
-    private string[] Extensions = [];
+    /// <summary>Whether the search text or a button beside has the focus.</summary>
+    public bool HasFocus => Tab.App.Windows[0].Content.HasFocusIn(Page);
 
-    /// <summary>Task of <see cref="LoadAssetInfoAsync"/>, or null until the filters show.</summary>
-    private Task<PackageAssetInfo?>? AssetInfoLoad;
-
-    /// <summary>Items of the dropdown for the key. The first one stands for no filter.</summary>
-    private string[] KeyItems = [];
-
-    /// <summary>Key that <see cref="ValueItems"/> belongs to, or null.</summary>
-    private string? ValuesKey;
-
-    /// <summary>Items of the dropdown for the value. The first one stands for any.</summary>
-    private string[] ValueItems = [];
-
-    /// <summary>Asset info that <see cref="KeyItems"/> belongs to, or null. Never null for a <see cref="Request"/> with a key.</summary>
-    public PackageAssetInfo? AssetInfo { get; private set; }
-
-    /// <summary>Values that the controls show.</summary>
-    public SearchRequest Request { get; private set; } = new(new PackageSearchQuery(string.Empty, PackageSearchType.FileName));
-
-    /// <summary>Folder of the selected row in the tree, or null for a top folder.</summary>
-    private PackageFolder? TreeFolder => GetSearchable(TreeItem.Folder ?? tree.FindFolder(TreeItem.File!));
-
-    private bool CanSearch => Error == null && Request.HasLimit;
-
-    /// <summary>Whether a control of the bar has the focus.</summary>
-    public bool HasFocus => tab.App.Windows[0].Content.HasFocusIn(Page);
-
-    /// <summary>Changes <see cref="Request"/> and the texts that depend on it. The folder of the tree takes the place of a removed one.</summary>
-    private void Set(SearchRequest request)
+    /// <param name="tab">Tab of the package.</param>
+    /// <param name="view">View of the package, which searches and shows the results.</param>
+    public SearchBar(Tab tab, PackageView view)
     {
-        if (FollowsTree || request.Folder is { IsRemoved: true })
-        {
-            request = request with { Folder = TreeFolder };
-        }
+        Tab = tab;
+        View = view;
+        FilterMenu = new FilterMenu(tab, this);
+        Placeholder = $"Search in {Path.GetFileName(tab.Context!.FileName)}";
+    }
 
+    /// <summary>Changes <see cref="Request"/> for the next search.</summary>
+    public void Set(SearchRequest request)
+    {
         Request = request;
         Error = PackageSearch.GetError(request.Query);
-
-        var count = request.FilterCount;
-        FiltersText = count > 0 ? $"Filters ({count})" : "Filters";
-        FolderText = request.Folder == null ? NoFolderText : $"Search only in: {request.Folder.GetPath()}/";
+        Chips = CreateChips(request);
     }
 
-    private void Set(PackageSearchQuery query) => Set(Request with { Query = query });
+    /// <summary>Changes the text or an option, which count with the next search.</summary>
+    public void Set(PackageSearchQuery query) => Set(Request with { Query = query });
 
-    /// <summary>Offers the folder of the selected row of the tree, once after each change and each click. Call in each build.</summary>
-    /// <param name="item">Item of the selected row.</param>
-    /// <param name="isClicked">Whether the user has just chosen the row, also when it was selected before.</param>
-    public void FollowTree(PackageItem item, bool isClicked)
+    /// <summary>Changes a filter, which counts at once, also in the results that show.</summary>
+    /// <param name="change">Callback that returns a request with the change.</param>
+    private void Apply(Func<SearchRequest, SearchRequest> change)
     {
-        if (item == TreeItem && !isClicked)
-        {
-            return;
-        }
-
-        TreeItem = item;
-        FollowsTree = true;
-        Set(Request);
+        Set(change(Request));
+        View.ApplyFilters(change);
     }
 
-    /// <summary>Keeps the folder of <see cref="Request"/>, although the tree goes to the row of a file from the list.</summary>
-    public void IgnoreTree(PackageItem item)
+    /// <summary>Shows only the files that pass a filter, in the folder or the results.</summary>
+    public void Apply(FileFilter filter) => Apply(request => request with { Filter = filter });
+
+    /// <summary>Limits the search to a folder, and the results that show at once. Null and the top folder of the package limit nothing.</summary>
+    public void LimitTo(PackageFolder? folder)
     {
-        TreeItem = item;
-        FollowsTree = false;
+        var limit = folder is { IsPackage: true } ? null : folder;
+        Apply(request => request with { Folder = limit });
     }
 
-    /// <summary>Shows the values of an earlier search again.</summary>
-    public void Restore(SearchRequest request)
+    /// <summary>Limits the search to a folder, and moves the focus into the search text.</summary>
+    public void SearchInFolder(PackageFolder folder)
     {
-        // The filter goes on with the folder of the tree when the search has none
-        FollowsTree = request.Folder == null;
-        Set(request);
-        UpdateExtensions();
+        LimitTo(folder);
+        FocusText();
     }
 
     /// <summary>Moves the focus into the search text, and selects the text.</summary>
     public void FocusText() => Page.FocusMain();
 
-    /// <summary>Limits the next search to a folder, and moves the focus into the search text. A top folder limits nothing.</summary>
-    public void SearchInFolder(PackageFolder folder)
+    /// <summary>Takes over the name of the folder after a change of the package.</summary>
+    public void FollowChange() => Set(Request);
+
+    /// <summary>Starts the search when anything limits it.</summary>
+    public void Submit()
     {
-        FollowsTree = false;
-        Set(Request with { Folder = GetSearchable(folder), IsOnlyInFolder = true });
-        ShowsFilters = true;
-        OpenFilters();
+        if (Error == null && Request.HasLimit)
+        {
+            View.Search();
+        }
+    }
+
+    /// <summary>Empties the search text, and goes from the results back to the folder before.</summary>
+    private void End()
+    {
+        var folder = View.ShowsResults ? null : Request.Folder;
+        Set(Request with { Query = Request.Query with { Text = string.Empty }, Folder = folder });
+        View.EndSearch();
         FocusText();
     }
 
-    /// <summary>Prepares the items of the filters, and starts to load the asset info.</summary>
-    private void OpenFilters()
-    {
-        UpdateExtensions();
-        AssetInfoLoad ??= LoadAssetInfoAsync();
-    }
-
-    /// <summary>Takes over the extensions and the name of the folder after a change of the package.</summary>
-    public void FollowChange()
-    {
-        UpdateExtensions();
-        Set(Request);
-    }
-
-    /// <summary>Lists the extensions that the package has now, and the chosen one, which can be gone.</summary>
-    private void UpdateExtensions()
-    {
-        // Without a lock, because a cover blocks the tab while another thread changes the package
-        var extensions = tab.Context!.CurrentPackage!.Entries?.Keys ?? Enumerable.Empty<string>();
-
-        if (Request.Extension is { } chosen)
-        {
-            extensions = extensions.Union([chosen]);
-        }
-
-        Extensions = ["Any extension", .. extensions.Order(PackageAssetInfo.NumericComparer)];
-    }
-
-    /// <summary>Collects the searchable values from the asset info of the package.</summary>
-    /// <returns>Task that ends with null for no values, and for a file that can't be read.</returns>
-    private async Task<PackageAssetInfo?> LoadAssetInfoAsync()
-    {
-        PackageAssetInfo? assetInfo = null;
-        var context = tab.Context!;
-
-        await tab.Jobs.Start("Load asset info", async job =>
-        {
-            try
-            {
-                if (await job.Wait(context.LoadToolsAssetInfoAsync(tab.App.Jobs)) is { } toolsAssetInfo)
-                {
-                    assetInfo = await job.RunLong(() => PackageAssetInfo.Create(toolsAssetInfo));
-                }
-            }
-            catch (Exception e) when (!job.IsCancelled)
-            {
-                // The search still works without the filter
-                Log.Warn(nameof(SearchBar), $"Failed to read the asset info of \"{context.FileName}\": {e}");
-            }
-        }).Ended;
-
-        return assetInfo;
-    }
-
-    /// <summary>Builds the bar over the free width.</summary>
-    /// <returns>Whether the user starts a search with <see cref="Request"/>.</returns>
-    public bool Build(Ui ui)
+    /// <summary>Builds the row above the tree.</summary>
+    public void Build(Ui ui)
     {
         using (ui.Page(Page))
+        using (ui.ToolRow("Search"))
         {
-            var starts = BuildText(ui);
+            BuildText(ui);
 
-            if (Error != null)
-            {
-                ui.Label(Error, wraps: true);
-            }
-
-            if (ShowsFilters)
-            {
-                BuildOptions(ui);
-                BuildFilters(ui);
-            }
+            FilterMenu.BuildButton(ui, CountChips());
 
             if (ui.Shortcut(new(Key.Escape)))
             {
                 Page.ReturnFocus();
             }
-
-            return starts;
         }
     }
 
-    private bool BuildText(Ui ui)
+    /// <summary>Counts the filters that <see cref="BuildChips"/> shows in a wide window.</summary>
+    private int CountChips() => View.ShowsResults && Request.Folder != null ? Chips.Count - 1 : Chips.Count;
+
+    private void BuildText(Ui ui)
     {
-        using (ui.Row(wraps: true, hasSpacing: true))
-        {
-            var text = Request.Query.Text;
-            ui.NextIsMain();
-
-            if (ui.TextField("Search text", ref text, Placeholder))
-            {
-                Set(Request.Query with { Text = text });
-            }
-
-            var type = (int)Request.Query.Type;
-            ui.NextMaxWidth(TypeWidth);
-
-            if (ui.Dropdown("Search type", ref type, SearchTypeNames))
-            {
-                Set(Request.Query with { Type = (PackageSearchType)type });
-            }
-
-            bool starts;
-
-            using (ui.Disable(!CanSearch))
-            {
-                var isPressed = ui.Button("Find");
-                var isEnter = ui.Shortcut(new(Key.Enter));
-                starts = isPressed || isEnter;
-            }
-
-            if (ui.FoldButton(FiltersText, ref ShowsFilters, isOn: Request.FilterCount > 0) && ShowsFilters)
-            {
-                OpenFilters();
-            }
-
-            return starts;
-        }
-    }
-
-    private void BuildOptions(Ui ui)
-    {
-        using (ui.Row(wraps: true, hasSpacing: true))
+        using (ui.FieldFrame())
         {
             var query = Request.Query;
+            var text = query.Text;
+            ui.NextIsMain();
+
+            if (ui.TextField("Search text", ref text, out var isSubmitted, Placeholder))
+            {
+                Set(query with { Text = text });
+            }
+
+            if (isSubmitted)
+            {
+                Submit();
+            }
+
             var matchCase = query.MatchCase;
             var wholeWord = query.WholeWord;
             var useRegex = query.UseRegex;
-            var allWords = query.AllWords;
 
             using (ui.Disable(query.Type == PackageSearchType.FileContentsHex))
             {
-                if (ui.Checkbox("Match case", ref matchCase))
+                if (BuildToggle(ui, "Match case", "Aa", ref matchCase))
                 {
                     Set(query with { MatchCase = matchCase });
                 }
 
-                if (ui.Checkbox("Whole word", ref wholeWord))
+                if (BuildToggle(ui, "Whole word", "ab", ref wholeWord))
                 {
                     Set(query with { WholeWord = wholeWord });
                 }
 
-                if (ui.Checkbox("Regex", ref useRegex))
+                if (BuildToggle(ui, "Regex", ".*", ref useRegex))
                 {
                     Set(query with { UseRegex = useRegex });
                 }
-
-                using (ui.Disable(query.UseRegex))
-                {
-                    if (ui.Checkbox("All words", ref allWords))
-                    {
-                        Set(query with { AllWords = allWords });
-                    }
-                }
             }
 
-            var isOnlyInFolder = Request.IsOnlyInFolder;
-
-            using (ui.Disable(Request.Folder == null))
+            using (ui.Disable(text.Length == 0 && !View.ShowsResults))
             {
-                if (ui.Checkbox(FolderText, ref isOnlyInFolder))
+                if (ui.FieldCross("End search"))
                 {
-                    Set(Request with { IsOnlyInFolder = isOnlyInFolder });
+                    End();
                 }
             }
         }
     }
 
-    private void BuildFilters(Ui ui)
+    /// <summary>Builds an option of the text. A narrow row hides one that is on last.</summary>
+    private static bool BuildToggle(Ui ui, string name, string text, ref bool isOn)
     {
-        using (ui.Row(wraps: true, hasSpacing: true))
-        {
-            using (ui.Row("Extension:", wraps: true))
-            {
-                var extension = FindItem(Extensions, Request.Extension);
+        var order = isOn ? 2 : 1;
 
-                if (ui.Dropdown(string.Empty, ref extension, Extensions))
+        using (ui.Item(name))
+        {
+            ui.NextHideOrder(order);
+            return ui.FieldToggle(name, text, ref isOn);
+        }
+    }
+
+    /// <summary>Shows the reason why nothing can be found, while the user works on the search.</summary>
+    public void BuildError(Ui ui)
+    {
+        if (Error != null && HasFocus)
+        {
+            ui.FieldError(Error);
+        }
+    }
+
+    /// <summary>Builds the active filters, of which a narrow row hides the last one first.</summary>
+    public void BuildChips(Ui ui)
+    {
+        for (var i = 0; i < Chips.Count; i++)
+        {
+            var chip = Chips[i];
+
+            if (chip.Id == FolderChip && View.ShowsResults)
+            {
+                continue;
+            }
+
+            using (ui.Item(chip.Id))
+            {
+                ui.NextHideOrder(Chips.Count - i);
+
+                if (ui.Chip(chip.Text, chip.Icon))
                 {
-                    Set(Request with { Extension = GetItem(Extensions, extension) });
+                    Apply(chip.Remove);
+                    return;
                 }
             }
-
-            using (ui.Row("Asset info filter:", wraps: true))
-            {
-                BuildKey(ui);
-            }
-
-            if (Request.AssetInfoKey != null)
-            {
-                BuildValue(ui);
-            }
         }
     }
 
-    private void BuildKey(Ui ui)
+    private static List<SearchChip> CreateChips(SearchRequest request)
     {
-        var loading = AssetInfoLoad!;
+        var (query, filter, folder) = request;
+        List<SearchChip> chips = [];
 
-        if (loading.IsCompleted && loading.Result != AssetInfo)
+        if (filter.Kind is { } kind)
         {
-            AssetInfo = loading.Result;
-            KeyItems = ["(No filter)", .. AssetInfo!.Keys];
+            chips.Add(new SearchChip("type", kind.Name, static request => request with { Filter = request.Filter with { Kind = null } }, kind.Icon));
         }
 
-        var items = KeyItems;
-
-        if (AssetInfo == null)
+        if (filter.Extension is { } extension)
         {
-            items = loading.IsCompleted ? NoAssetInfoItems : LoadingItems;
+            chips.Add(new SearchChip("extension", $"Extension: {extension}", static request => request with { Filter = request.Filter with { Extension = null } }));
         }
 
-        var key = FindItem(items, Request.AssetInfoKey);
-
-        using (ui.Disable(AssetInfo == null))
+        if (filter.AssetInfo is { } assetInfo)
         {
-            if (ui.Dropdown(string.Empty, ref key, items))
-            {
-                Set(Request with { AssetInfoKey = GetItem(items, key), AssetInfoValue = null });
-            }
+            chips.Add(new SearchChip("asset info", $"{assetInfo.Key} = {assetInfo.Value ?? "any"}", static request => request with { Filter = request.Filter with { AssetInfo = null } }));
         }
+
+        if (query.Type != PackageSearchType.FileName)
+        {
+            chips.Add(new SearchChip("search type", SearchTypeNames[(int)query.Type], static request => request with { Query = request.Query with { Type = PackageSearchType.FileName } }));
+        }
+
+        if (query.AllWords)
+        {
+            chips.Add(new SearchChip("all words", "All words", static request => request with { Query = request.Query with { AllWords = false } }));
+        }
+
+        if (folder != null)
+        {
+            var path = new PackageItem(folder).GetPath();
+
+            // The top folder of the recovered files has no path
+            var name = path.Length > 0 ? path : folder.Name;
+            chips.Add(new SearchChip(FolderChip, $"In {name}", static request => request with { Folder = null }));
+        }
+
+        return chips;
     }
-
-    private void BuildValue(Ui ui)
-    {
-        if (Request.AssetInfoKey != ValuesKey)
-        {
-            ValuesKey = Request.AssetInfoKey;
-            ValueItems = ["(Any value)", .. AssetInfo!.GetValues(ValuesKey!)];
-        }
-
-        var value = FindItem(ValueItems, Request.AssetInfoValue);
-
-        if (ui.Dropdown("Asset info value", ref value, ValueItems))
-        {
-            Set(Request with { AssetInfoValue = GetItem(ValueItems, value) });
-        }
-    }
-
-    /// <summary>Returns the folder, or null for a top folder or a removed one, which no search is limited to.</summary>
-    private static PackageFolder? GetSearchable(PackageFolder? folder) => folder is { Parent: not null, IsRemoved: false } ? folder : null;
-
-    /// <summary>Finds the index of a value among the items of a dropdown. Null is the first item.</summary>
-    private static int FindItem(string[] items, string? value) => value == null ? 0 : Array.IndexOf(items, value, 1);
-
-    /// <summary>Gets the value of an item, or null for the first one.</summary>
-    private static string? GetItem(string[] items, int index) => index == 0 ? null : items[index];
 }

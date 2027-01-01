@@ -34,6 +34,9 @@ internal sealed class Layers(Focus focus)
     /// <summary>Dialog that takes the input, or null.</summary>
     public Dialog? TopDialog => Dialogs.Count > 0 ? Dialogs[^1] : null;
 
+    /// <summary>Popover that takes the input, or null.</summary>
+    public Popover? Popover => TopDialog as Popover;
+
     /// <summary>Open menu, or null.</summary>
     public ShownMenu? Menu { get; private set; }
 
@@ -85,10 +88,16 @@ internal sealed class Layers(Focus focus)
     /// <summary>Removes the closed dialogs, and opens the next one and all urgent ones. Call at the start of each build.</summary>
     public void UpdateDialogs()
     {
-        Dialogs.RemoveAll(static dialog => dialog.IsClosed);
-
         // A cancelled job closes its dialog only a little later
         WaitingDialogs.RemoveAll(static dialog => dialog.IsClosed || dialog.Job!.IsCancelled);
+
+        if (WaitingDialogs.Count > 0)
+        {
+            // A dialog opens only once no other one is open
+            Popover?.Cancel();
+        }
+
+        Dialogs.RemoveAll(static dialog => dialog.IsClosed);
 
         foreach (var dialog in WaitingDialogs.ToArray())
         {
@@ -110,12 +119,26 @@ internal sealed class Layers(Focus focus)
         }
     }
 
-    private void Open(Dialog dialog)
+    /// <summary>Opens a dialog or popover at once, above the open ones.</summary>
+    public void Open(Dialog dialog)
     {
         focus.RequestReturn();
         dialog.Page.FocusLast();
         Dialogs.Add(dialog);
         Tooltip.Hide();
+    }
+
+    /// <summary>Closes the popover whose opener the user can no longer press. Call once the content is built, and after the layout.</summary>
+    /// <returns>Whether a popover has closed.</returns>
+    public bool CloseLostPopover(Ui ui)
+    {
+        if (Popover is not { } popover || popover.HasOpener(ui))
+        {
+            return false;
+        }
+
+        popover.Cancel();
+        return Dialogs.Remove(popover);
     }
 
     /// <summary>Keeps the user from the content and from all open dialogs, until <see cref="Unblock"/>.</summary>

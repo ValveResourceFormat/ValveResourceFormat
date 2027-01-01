@@ -97,6 +97,9 @@ public sealed class Ui
     /// <summary>Limit from <see cref="NextMaxWidth"/>, or null.</summary>
     private int? MaxWidth;
 
+    /// <summary>Turn from <see cref="NextHideOrder"/>, or 0 for none.</summary>
+    private int HideOrder;
+
     /// <summary>Whether <see cref="NextIsMain"/> was called and no control has followed yet.</summary>
     private bool IsMainNext;
 
@@ -230,6 +233,7 @@ public sealed class Ui
         IsPainted = isPainted;
         WakeTime = null;
         MaxWidth = null;
+        HideOrder = 0;
         IsMainNext = false;
         FixedLook = null;
         Current = new Context { Dialog = dialog };
@@ -273,6 +277,7 @@ public sealed class Ui
 
         // None of them reaches the controls behind the page
         MaxWidth = null;
+        HideOrder = 0;
         IsMainNext = false;
         FixedLook = null;
     }
@@ -412,6 +417,10 @@ public sealed class Ui
 
     /// <summary>Limits the width of the next control or container, in pixels at 100% scale.</summary>
     public void NextMaxWidth(int width) => MaxWidth = width;
+
+    /// <summary>Hides the next control or container when the row around is too narrow for everything. Not in a row that wraps.</summary>
+    /// <param name="order">Turn in which the row hides the control, from 1 on.</param>
+    public void NextHideOrder(int order) => HideOrder = order;
 
     /// <summary>Makes the next page or interactive control the main one of its page, for <see cref="Page.FocusMain"/>. Not the label of a row in front.</summary>
     public void NextIsMain() => IsMainNext = true;
@@ -840,13 +849,19 @@ public sealed class Ui
         return Open(file, line, isContainer: true);
     }
 
-    /// <summary>Adds an element with the limit from <see cref="NextMaxWidth"/>.</summary>
+    /// <summary>Adds an element with the limit from <see cref="NextMaxWidth"/> and the turn from <see cref="NextHideOrder"/>.</summary>
     private int AddElement(LayoutStyle style, Control? control = null)
     {
         if (MaxWidth != null)
         {
             style = style with { Width = style.Width with { Largest = MaxWidth } };
             MaxWidth = null;
+        }
+
+        if (HideOrder > 0)
+        {
+            style = style with { HideOrder = HideOrder };
+            HideOrder = 0;
         }
 
         return Layout.Add(style, control, Current.IsBehind);

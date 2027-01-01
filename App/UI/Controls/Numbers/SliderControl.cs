@@ -190,7 +190,7 @@ public static class SliderControl
 
             var knob = Knob;
             var barHeight = Scale.ToPixels(BarHeight);
-            var bar = Place with { Y = Place.Y + (Place.Height - barHeight) / 2, Height = barHeight };
+            var bar = Place.CenterY(barHeight);
 
             painter.Box(bar, barColor, BarHeight);
             painter.Box(bar with { Width = knob.X + knob.Width / 2 - bar.X }, color, BarHeight);

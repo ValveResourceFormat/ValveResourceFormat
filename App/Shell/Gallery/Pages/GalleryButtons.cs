@@ -12,18 +12,26 @@ internal sealed class GalleryButtons(Tab tab) : GalleryPage(tab, "Buttons")
 {
     private readonly CopyButton Copy = new(tab.App, tab.Jobs, "Copy to clipboard", null, static () => "Text");
 
+    private static readonly string[] Items = ["First item", "Second item", "Third item"];
+
     /// <summary>Number of clicks on the first button.</summary>
     private int Clicks;
 
-    /// <summary>Whether the fold buttons are open.</summary>
-    private bool IsOpen = true;
+    /// <summary>Whether the filters are on.</summary>
+    private bool IsOn = true;
+
+    /// <summary>Index in <see cref="Items"/>.</summary>
+    private int Chosen;
+
+    private Action<Ui> BuildPopoverContent => field ??= BuildPopover;
 
     protected override void Build(Ui ui)
     {
         BuildButtons(ui);
         BuildAccentButtons(ui);
         BuildIconButtons(ui);
-        BuildFoldButtons(ui);
+        BuildFilterButtons(ui);
+        BuildPopoverButtons(ui);
         BuildLinks(ui);
 
         using (ui.Group("Button that copies"))
@@ -97,32 +105,76 @@ internal sealed class GalleryButtons(Tab tab) : GalleryPage(tab, "Buttons")
                     ui.IconButton("", AppIcons.Icons["AudioPlay"]);
                 }
             }
+
+            foreach (var state in GalleryState.All)
+            {
+                using (state.OpenNamed(ui))
+                {
+                    ui.IconButton("", AppIcons.Icons["NavigateBack"], isFlat: true);
+                }
+            }
         }
     }
 
-    private void BuildFoldButtons(Ui ui)
+    private void BuildFilterButtons(Ui ui)
     {
-        using (ui.Group("Fold buttons"))
+        using (ui.Group("Filters and chips"))
         {
             using (ui.Row(wraps: true, hasSpacing: true))
             {
-                ui.FoldButton("More", ref IsOpen);
-
-                foreach (var state in GalleryState.Fixed)
+                foreach (var state in GalleryState.All)
                 {
                     using (state.Open(ui))
                     {
-                        ui.FoldButton(state.Name, ref IsOpen);
+                        ui.NextMaxWidth(GalleryState.Width);
+                        ui.FilterButton(state.Name, AppIcons.ForExtension("vmdl"), ref IsOn);
+                    }
+                }
+            }
+
+            using (ui.Row(wraps: true, hasSpacing: true))
+            {
+                foreach (var state in GalleryState.Enabled)
+                {
+                    using (state.Open(ui))
+                    {
+                        ui.Chip(state.Name, AppIcons.ForExtension("vmdl"));
                     }
                 }
 
-                ui.FoldButton("More (1)", ref IsOpen, isOn: true);
+                ui.Chip("Text that is too long for a chip, as the path of a folder");
+            }
+        }
+    }
+
+    private void BuildPopoverButtons(Ui ui)
+    {
+        using (ui.Group("Buttons that open a popover"))
+        using (ui.Row(wraps: true, hasSpacing: true))
+        {
+            foreach (var state in GalleryState.All)
+            {
+                using (state.OpenNamed(ui))
+                {
+                    ui.PopoverButton("", AppIcons.Icons["Filter"], number: 2, BuildPopoverContent);
+                }
             }
 
-            if (IsOpen)
+            using (OpenNamed(ui, "Arrow"))
             {
-                ui.Label("Shows while the buttons are open");
+                ui.PopoverArrow("", BuildPopoverContent);
             }
+        }
+    }
+
+    private void BuildPopover(Ui ui)
+    {
+        ui.FilterButton("Filter", AppIcons.ForExtension("vmdl"), ref IsOn);
+        ui.Dropdown("Dropdown", ref Chosen, Items);
+
+        if (ui.Button("Close"))
+        {
+            ui.ClosePopover();
         }
     }
 

@@ -14,6 +14,9 @@ internal sealed class DropdownBox : Control
     /// <summary>Index of the chosen item, or -1 for none.</summary>
     private int Selected;
 
+    /// <summary>Whether the frame shows only under the pointer and while the list is open.</summary>
+    public bool IsFlat { get; set; }
+
     /// <summary>List below or above the box, or null before the first use.</summary>
     public DropdownList? List { get; set; }
 
@@ -225,7 +228,11 @@ internal sealed class DropdownBox : Control
 
     public override void Draw(Painter painter)
     {
-        if (IsInToolbar)
+        if (IsFlat)
+        {
+            painter.FlatButtonFrame(Place, Look, isOn: IsOpen);
+        }
+        else if (IsInToolbar)
         {
             var look = IsOpen ? Look with { State = ControlState.Pressed } : Look;
             painter.ButtonFrame(Place, look);

@@ -19,7 +19,7 @@ namespace Tests.Viewer
         // Not a temporary folder. The search for the game looks into all folders beside, and there can be many.
         private readonly string Folder = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, $"{nameof(PackageSearchBarTest)}-{Guid.NewGuid()}")).FullName;
         private readonly string PackagePath;
-        private readonly TestApp TestApp = new(new TestPlatform(), new Size(1000, 600));
+        private readonly TestApp TestApp = new(new TestPlatform(), new Size(1300, 600));
 
         /// <summary>Names in the list.</summary>
         private string Found
@@ -79,15 +79,56 @@ namespace Tests.Viewer
             Wait();
         }
 
+        /// <summary>Searches as Enter in the search text does.</summary>
+        private void Search()
+        {
+            TestApp.Post(() => TestApp.Content.Act(TestApp.FindEntry("Search text", Role.TextField), ControlAction.Submit));
+            Wait();
+        }
+
+        /// <summary>Selects a folder in the tree.</summary>
+        private void SelectFolder(int row)
+        {
+            TestApp.Post(() => TestApp.Content.Act(TestApp.FindEntry("Folders", Role.Tree), ControlAction.Select, row: row));
+            Wait();
+        }
+
+        /// <summary>Chooses "Search in folder" in the menu of a folder in the tree.</summary>
+        private void SearchInFolder(int row)
+        {
+            TestApp.Post(() => TestApp.Content.Act(TestApp.FindEntry("Folders", Role.Tree), ControlAction.Menu, row: row));
+            Wait();
+            TestApp.Click("Search in folder");
+            Wait();
+        }
+
         private void Press(string name)
         {
             TestApp.Post(() => TestApp.Content.Act(TestApp.FindEntry(name, Role.Button), ControlAction.Press));
             Wait();
         }
 
-        private bool HasText(string text) => TestApp.Content.Describe().Exists(entry => entry.Name == text);
+        /// <summary>Path of the folder that shows, or the number of results and the folder that limits them.</summary>
+        private string Shown
+        {
+            get
+            {
+                var path = TestApp.FindEntry("Path", Role.TextField);
+                return path.Description?.EndsWith(" in", StringComparison.Ordinal) == true ? $"{path.Description} {path.Value}" : path.Value!;
+            }
+        }
 
-        private bool CanFind => TestApp.Find("Find").IsEnabled;
+        /// <summary>Texts of the filters beside the path.</summary>
+        private string Chips
+        {
+            get
+            {
+                var chips = TestApp.Content.Describe().Where(static entry => entry.Description == "Remove filter");
+                return string.Join('|', chips.Select(static entry => entry.Name));
+            }
+        }
+
+        private string? FilterCount => TestApp.FindEntry("Filters", Role.Button).Value;
 
         [Test]
         public async Task KeysSearchAndReturnToTheTree()
@@ -104,7 +145,7 @@ namespace Tests.Viewer
             PressKey(SDL_Keycode.SDLK_RETURN);
             await Assert.That(Found).IsEqualTo("door.txt door.vjs");
             await Assert.That(TestApp.FocusedName).IsEqualTo("Search text");
-            RepeatedFrame.AllocatesNothing(() => TestApp.Content.Build(new Size(1000, 600), 1, TimeSpan.Zero));
+            RepeatedFrame.AllocatesNothing(() => TestApp.Content.Build(new Size(1300, 600), 1, TimeSpan.Zero));
 
             // The new text replaces the selected one
             PressKey(SDL_Keycode.SDLK_F, SDL_Keymod.SDL_KMOD_LCTRL);
@@ -112,7 +153,7 @@ namespace Tests.Viewer
             PressKey(SDL_Keycode.SDLK_RETURN);
             await Assert.That(TestApp.FindEntry("Files", Role.ListBox).Value).IsEqualTo("No results");
 
-            // Also from another control of the bar
+            // Also from a button beside the text
             PressKey(SDL_Keycode.SDLK_TAB);
             PressKey(SDL_Keycode.SDLK_ESCAPE);
             await Assert.That(TestApp.FocusedName).IsEqualTo("Folders");
@@ -122,64 +163,138 @@ namespace Tests.Viewer
         }
 
         [Test]
-        public async Task FiltersLimitTheSearch()
+        public async Task FiltersCountAtOnceInAFolderAndInResults()
         {
-            var tree = TestApp.FindEntry("Folders", Role.Tree);
+            SelectFolder(1);
             Press("Filters");
-            await Assert.That(CanFind).IsFalse();
-
-            // The folder of the selected row counts, also after another selection
-            await Assert.That(TestApp.Find("Search only in: no folder selected").IsEnabled).IsFalse();
-            TestApp.Post(() => TestApp.Content.Act(tree, ControlAction.Select, row: 1));
-            Wait();
-            Set("Search only in: maps/", Role.Checkbox, "true");
+            Set("Extension", Role.Dropdown, "vmap_c");
+            await Assert.That(Found).IsEqualTo(".. doors scripts cs_script_demo.vmap_c");
             Set("Extension", Role.Dropdown, "vjs");
-            Press("Find");
-            await Assert.That(Found).IsEqualTo("chess.vjs door.vjs");
-
+            await Assert.That(Found).IsEqualTo(".. doors scripts");
             Set("Asset info filter", Role.Dropdown, "IsChildResource");
-            Press("Find");
+            PressKey(SDL_Keycode.SDLK_ESCAPE);
+            await Assert.That(Chips).IsEqualTo("Extension: vjs|IsChildResource = any");
+            await Assert.That(FilterCount).IsEqualTo("2");
+
+            Search();
             await Assert.That(Found).IsEqualTo("chess.vjs");
-            await Assert.That(TestApp.FindEntry("Filters (3)", Role.Button).IsExpanded).IsTrue();
+            Press("IsChildResource = any");
+            await Assert.That(Chips).IsEqualTo("Extension: vjs");
+            await Assert.That(Found).IsEqualTo("chess.vjs door.vjs");
+            await Assert.That(Shown).IsEqualTo("2 results in ");
 
             // A compiled file has the values of the uncompiled one
+            Press("Filters");
             Set("Extension", Role.Dropdown, "Any extension");
+            await Assert.That(Shown).IsEqualTo("maps/");
+
+            // Without the last filter there is no search, and Back shows the one before
+            PressKey(SDL_Keycode.SDLK_ESCAPE);
+            Press("Back");
+            await Assert.That(Found).IsEqualTo("chess.vjs door.vjs");
+            await Assert.That(Chips).IsEqualTo("Extension: vjs");
+            Press("Forward");
+            Press("Extension: vjs");
+            Press("Filters");
+            Set("Asset info filter", Role.Dropdown, "IsChildResource");
             Set("Asset info value", Role.Dropdown, "0");
-            Press("Find");
+            PressKey(SDL_Keycode.SDLK_ESCAPE);
+            Search();
             await Assert.That(Found).IsEqualTo("chess.vjs cs_script_demo.vmap_c");
 
             // Another key starts without a value
+            Press("Filters");
             Set("Asset info filter", Role.Dropdown, "WorldModelDocAll");
             await Assert.That(TestApp.Find("Asset info value").Value).IsEqualTo("(Any value)");
-            Press("Find");
             await Assert.That(Found).IsEqualTo("cs_script_demo.vmap_c");
+        }
+
+        [Test]
+        public async Task FilterOfResultsLeavesATextThatIsNotSearchedYet()
+        {
+            Set("Search text", Role.TextField, "door");
+            Search();
+            Set("Search text", Role.TextField, "chess");
+            Press("Filters");
+            Set("Extension", Role.Dropdown, "vjs");
+            await Assert.That(Found).IsEqualTo("door.vjs");
+            await Assert.That(TestApp.Find("Search text").Value).IsEqualTo("chess");
+
+            // The change makes no step of its own
+            PressKey(SDL_Keycode.SDLK_ESCAPE);
+            Press("Back");
+            await Assert.That(Shown).IsEmpty();
+            await Assert.That(TestApp.FindEntry("Back", Role.Button).IsEnabled).IsFalse();
+            Press("Forward");
+            await Assert.That(Found).IsEqualTo("door.vjs");
+
+            // Nor does a change that leads to the search before
+            Press("Filters");
+            Set("Search type", Role.Dropdown, "Full path");
+            PressKey(SDL_Keycode.SDLK_ESCAPE);
+            Search();
+            Press("Full path");
+            await Assert.That(Found).IsEqualTo("door.vjs");
+            Press("Back");
+            await Assert.That(Shown).IsEmpty();
+        }
+
+        [Test]
+        public async Task CrossLeavesTheResults()
+        {
+            SelectFolder(1);
+            Press("Filters");
+            TestApp.Post(() => TestApp.Content.Act(TestApp.FindEntry("Sounds", Role.Toggle), ControlAction.Press));
+            Wait();
+            PressKey(SDL_Keycode.SDLK_ESCAPE);
+            Set("Search text", Role.TextField, "door");
+            Search();
+            await Assert.That(Found).IsEmpty();
+            await Assert.That(Shown).IsEqualTo("0 results in ");
+
+            Press("End search");
+            await Assert.That(Found).IsEqualTo(".. doors scripts");
+            await Assert.That(TestApp.Find("Search text").Value).IsEmpty();
+            await Assert.That(TestApp.FocusedName).IsEqualTo("Search text");
+            await Assert.That(TestApp.FindEntry("End search", Role.Button).IsEnabled).IsFalse();
+
+            // The filter stays until its chip goes
+            Press("Sounds");
+            await Assert.That(Found).IsEqualTo(".. doors scripts cs_script_demo.vmap_c");
+            await Assert.That(FilterCount).IsNull();
         }
 
         [Test]
         public async Task OptionsWithoutATextFindNothing()
         {
-            Press("Filters");
-            Set("Regex", Role.Checkbox, "true");
-            await Assert.That(CanFind).IsFalse();
+            TestApp.Click("Regex");
+            Search();
+            await Assert.That(Shown).IsEmpty();
             Set("Search text", Role.TextField, "(");
-            await Assert.That(CanFind).IsFalse();
+            Search();
+            await Assert.That(Shown).IsEmpty();
             Set("Search text", Role.TextField, "^door");
-            await Assert.That(CanFind).IsTrue();
+            Search();
+            await Assert.That(Found).IsEqualTo("door.txt door.vjs");
 
-            // Hex bytes ignore the options, which stay checked
+            // Hex bytes ignore the options, which stay on
+            Press("Filters");
             Set("Search type", Role.Dropdown, "File contents hex bytes");
-            await Assert.That(CanFind).IsFalse();
+            PressKey(SDL_Keycode.SDLK_ESCAPE);
+            await Assert.That(TestApp.FocusedName).IsEqualTo("Search text");
+            await Assert.That(Chips).IsEqualTo("File contents hex bytes");
+            await Assert.That(TestApp.Find("Regex").IsEnabled).IsFalse();
             Set("Search text", Role.TextField, "77 6F 6F 64");
-            Press("Find");
+            Search();
             await Assert.That(Found).IsEqualTo("chess.vjs door.txt");
-            await Assert.That(TestApp.Find("Regex").Value).IsEqualTo("true");
+            await Assert.That(TestApp.Find("Regex").IsSelected).IsTrue();
         }
 
         [Test]
         public async Task ResultsOfTheSameTypeAreSortedByName()
         {
             Set("Search text", Role.TextField, "vjs");
-            Press("Find");
+            Search();
             Set("Sort by", Role.Dropdown, "Type");
             Wait();
             await Assert.That(Found).IsEqualTo("chess.vjs door.vjs");
@@ -192,12 +307,11 @@ namespace Tests.Viewer
         [Test]
         public async Task SearchComesBackWithItsValuesAndColumns()
         {
-            Press("Filters");
             Set("Search text", Role.TextField, "door");
-            Press("Find");
+            Search();
             var rows = TestApp.FindEntry("Files", Role.ListBox).GetRows(0, 2);
             await Assert.That(string.Join(' ', rows.SelectMany(static row => row.Cells))).IsEqualTo("4 B txt  10 B vjs maps/doors");
-            await Assert.That(HasText("File name \"door\": 2 found")).IsTrue();
+            await Assert.That(Shown).IsEqualTo("2 results in ");
 
             Set("Sort by", Role.Dropdown, "Folder");
             TestApp.Click("Ascending");
@@ -210,7 +324,7 @@ namespace Tests.Viewer
             await Assert.That(Found).IsEqualTo("maps door.txt");
             await Assert.That(TestApp.FindEntry("Sort by", Role.Dropdown).Value).IsEqualTo("Name");
             await Assert.That(TestApp.FindEntry("Sort by", Role.Dropdown).GetRows(0, 9)).Count().IsEqualTo(3);
-            await Assert.That(HasText("File name \"door\": 2 found")).IsFalse();
+            await Assert.That(Shown).IsEmpty();
 
             // The press disables Forward, and no other button gets the focus
             TestApp.Focus("Forward");
@@ -221,43 +335,36 @@ namespace Tests.Viewer
         }
 
         [Test]
-        public async Task FilterWithoutAFolderStaysOff()
+        public async Task FolderLimitsTheSearchUntilAnyWayOut()
         {
-            var tree = TestApp.FindEntry("Folders", Role.Tree);
-            Press("Filters");
-            TestApp.Post(() => TestApp.Content.Act(tree, ControlAction.Select, row: 1));
-            Wait();
-            Set("Search only in: maps/", Role.Checkbox, "true");
-
-            // The top folder doesn't limit the search
-            TestApp.Post(() => TestApp.Content.Act(tree, ControlAction.Select, row: 0));
-            Wait();
+            SearchInFolder(1);
+            await Assert.That(Chips).IsEqualTo("In maps/");
+            await Assert.That(TestApp.FocusedName).IsEqualTo("Search text");
             Set("Search text", Role.TextField, "door");
-            Press("Find");
+            Search();
+            await Assert.That(Found).IsEqualTo("door.vjs");
 
-            TestApp.Post(() => TestApp.Content.Act(tree, ControlAction.Select, row: 1));
-            Wait();
-            Press("Back");
-            await Assert.That(Found).IsEqualTo("door.txt door.vjs");
-            await Assert.That(TestApp.Find("Search only in: maps/").Value).IsEqualTo("false");
-        }
-
-        [Test]
-        public async Task MenuOfAResultKeepsTheFolderOfTheSearch()
-        {
-            var tree = TestApp.FindEntry("Folders", Role.Tree);
-            Press("Filters");
-            TestApp.Post(() => TestApp.Content.Act(tree, ControlAction.Select, row: 1));
-            Wait();
-            Set("Search only in: maps/", Role.Checkbox, "true");
-            Set("Search text", Role.TextField, "door");
-            Press("Find");
+            // The path shows the folder now, and not a chip
+            await Assert.That(Shown).IsEqualTo("1 result in maps/");
+            await Assert.That(Chips).IsEmpty();
+            await Assert.That(FilterCount).IsNull();
 
             TestApp.Post(() => TestApp.Content.Act(TestApp.FindEntry("Files", Role.ListBox), ControlAction.Menu, row: 0));
             Wait();
             PressKey(SDL_Keycode.SDLK_ESCAPE);
             await Assert.That(TestApp.FindEntry("Folders", Role.Tree).Value).IsEqualTo("door.vjs");
-            await Assert.That(TestApp.Find("Search only in: maps/").Value).IsEqualTo("true");
+            await Assert.That(Shown).IsEqualTo("1 result in maps/");
+
+            TestApp.Post(() => TestApp.Content.Act(TestApp.FindEntry("Path", Role.TextField), ControlAction.Select, row: 0));
+            Wait();
+            await Assert.That(Found).IsEqualTo("door.txt door.vjs");
+
+            // A typed path leads out of the search, and the focus stays
+            Set("Path", Role.TextField, "maps/scripts");
+            PressKey(SDL_Keycode.SDLK_RETURN);
+            await Assert.That(TestApp.FocusedName).IsEqualTo("Path");
+            await Assert.That(Found).IsEqualTo(".. maps chess.vjs");
+            await Assert.That(Shown).IsEqualTo("maps/scripts/");
         }
 
         [Test]
@@ -270,8 +377,8 @@ namespace Tests.Viewer
             root.Folders.Remove("removed");
 
             using var package = new Package();
-            var request = new SearchRequest(new PackageSearchQuery("door", PackageSearchType.FileName), folder, IsOnlyInFolder: true);
-            var (matches, _) = request.Find(root, package, assetInfo: null, progress: null, CancellationToken.None);
+            var request = new SearchRequest(new PackageSearchQuery("door", PackageSearchType.FileName), FileFilter.None, folder);
+            var (matches, _) = request.Find(root, package, progress: null, CancellationToken.None);
             await Assert.That(matches).Count().IsEqualTo(1);
         }
     }

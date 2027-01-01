@@ -120,7 +120,7 @@ public static class MenuControl
 
         public override void Draw(Painter painter)
         {
-            var line = Place with { Y = Place.Y + (Place.Height - painter.LineWidth) / 2, Height = painter.LineWidth };
+            var line = Place.CenterY(painter.LineWidth);
             painter.Box(line, Theme.Current.Border);
         }
     }

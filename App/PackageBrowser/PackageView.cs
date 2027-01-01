@@ -10,29 +10,20 @@ using ValveResourceFormat.UI.Core;
 
 namespace ValveResourceFormat.App.PackageBrowser;
 
-/// <summary>Content of a package, with the folders on the left. On the right are the files of one of them or of a search, or the preview of a file.</summary>
+/// <summary>Content of a package, with the folders on the left. On the right are the files of one of them or of a search, or the preview of a file. One row with the search and the path is above both.</summary>
 internal sealed class PackageView : View
 {
     /// <summary>Smallest width of the right side in pixels at 100% scale, which the three columns of the list need.</summary>
     private const int SmallestListWidth = 190;
 
-    /// <summary>Width of the slider for the size of the icons, in pixels at 100% scale.</summary>
-    private const int SizeSliderWidth = 110;
-
-    /// <summary>Largest width of the dropdown that sorts the grid, in pixels at 100% scale.</summary>
-    private const int SortWidth = 90;
-
-    private static readonly string[] ViewNames = ["List", "Grid"];
-
-    /// <summary>Widths and heights of the icons in the grid, in pixels at 100% scale.</summary>
-    private static readonly int[] IconSizes = [24, 64, 128, 192, 256];
+    /// <summary>Smallest width of the tree in pixels at 100% scale, which the search text above needs.</summary>
+    private const int SmallestTreeWidth = 110;
 
     /// <summary>Place of the user in the package.</summary>
     /// <param name="MoveCount">Value of <see cref="MoveCount"/>.</param>
-    /// <param name="Path">Text of the path box.</param>
     /// <param name="TreeRow">Selected row of the tree.</param>
     /// <param name="ListRow">Focused row of the list, or the default value for none. A held key changes the row before <see cref="MoveCount"/>.</param>
-    private readonly record struct UserPlace(int MoveCount, string Path, PackageItem TreeRow, PackageItem ListRow);
+    private readonly record struct UserPlace(int MoveCount, PackageItem TreeRow, PackageItem ListRow);
 
     /// <summary>Top folder of the package.</summary>
     private readonly PackageFolder Root;
@@ -53,11 +44,9 @@ internal sealed class PackageView : View
 
     private readonly PackageHistory History = new();
 
-    /// <summary>Summary of the results in the list, or null for a folder.</summary>
-    private SearchSummary? Summary;
+    private readonly PathBar PathBar;
 
-    /// <summary>Text of the path box: path of <see cref="ShownFolder"/>, or what the user types.</summary>
-    private string Path = string.Empty;
+    private readonly ViewOptions ViewOptions;
 
     /// <summary>Folder that the list has shown last, which search results don't change.</summary>
     private PackageFolder ShownFolder;
@@ -70,18 +59,18 @@ internal sealed class PackageView : View
     /// <summary>Width of the tree in pixels at 100% scale.</summary>
     private float TreeWidth;
 
-    /// <summary>Whether the files show as a grid of icons, and not as a list.</summary>
-    private bool ShowsGrid = Settings.Config.PackageGridView != 0;
-
-    /// <summary>Index in <see cref="IconSizes"/>.</summary>
-    private int IconSizeIndex = Settings.Config.PackageGridSize;
-
     /// <summary>Number of steps, searches and selections in the list so far.</summary>
     private int MoveCount;
 
-    private UserPlace CurrentPlace => new(MoveCount, Path, Tree.SelectedRow, Files.Place.Focused);
+    private UserPlace CurrentPlace => new(MoveCount, Tree.SelectedRow, Files.Place.Focused);
 
     public SearchBar SearchBar { get; }
+
+    /// <summary>Whether the list has the results of a search, and not a folder.</summary>
+    public bool ShowsResults => Files.Folder == null;
+
+    /// <summary>Folder that shows, or the one that limits the results.</summary>
+    public PackageFolder PathFolder => ShowsResults ? Files.Visit?.Search?.Folder ?? Root : ShownFolder;
 
     /// <summary>Commands that change the package, or null without an editor.</summary>
     public PackageChanges? Changes { get; }
@@ -131,7 +120,9 @@ internal sealed class PackageView : View
         Thumbnails = new Thumbnails(tab);
         Files = new PackageFiles(tab.Jobs, tab.IsEditor, Thumbnails);
         Menu = new PackageMenu(tab);
-        SearchBar = new SearchBar(tab, Tree);
+        SearchBar = new SearchBar(tab, this);
+        PathBar = new PathBar(this, Files);
+        ViewOptions = new ViewOptions(Files);
         TreeWidth = tab.App.PackageTreeWidth;
 
         if (tab.IsEditor)
@@ -158,13 +149,20 @@ internal sealed class PackageView : View
         {
             var lastWidth = TreeWidth;
 
-            using (ui.Panel("Folders", ref TreeWidth))
+            using (ui.Panel("Folders", ref TreeWidth, SmallestTreeWidth))
             {
-                ui.NextIsMain();
+                SearchBar.Build(ui);
 
-                using (ui.Page(TreePage))
+                using (ui.Stack())
                 {
-                    BuildTree(ui);
+                    ui.NextIsMain();
+
+                    using (ui.Page(TreePage))
+                    {
+                        BuildTree(ui);
+                    }
+
+                    SearchBar.BuildError(ui);
                 }
             }
 
@@ -175,16 +173,7 @@ internal sealed class PackageView : View
 
             using (ui.SplitRest(isSoft: true))
             {
-                using (ui.Bar("Search"))
-                {
-                    BuildPath(ui);
-
-                    if (SearchBar.Build(ui))
-                    {
-                        Search();
-                    }
-                }
-
+                BuildPathRow(ui);
                 BuildContent(ui);
             }
         }
@@ -234,7 +223,6 @@ internal sealed class PackageView : View
                 using (ui.Page(FilesPage))
                 using (ui.Area())
                 {
-                    BuildViewOptions(ui);
                     BuildFiles(ui);
                 }
             }
@@ -247,14 +235,14 @@ internal sealed class PackageView : View
         }
     }
 
-    /// <summary>Builds Back, Forward and the path box in a row.</summary>
-    private void BuildPath(Ui ui)
+    /// <summary>Builds the row above the files.</summary>
+    private void BuildPathRow(Ui ui)
     {
-        using (ui.Row(hasSpacing: true))
+        using (ui.ToolRow("Path", roundsContent: true))
         {
             using (ui.Disable(!History.CanGoBack))
             {
-                var isPressed = ui.IconButton("Back", AppIcons.Icons["NavigateBack"]);
+                var isPressed = ui.IconButton("Back", AppIcons.Icons["NavigateBack"], isFlat: true);
                 var isKey = ui.Shortcut(new(Key.Back));
                 var isAltLeft = ui.Shortcut(new(Key.Left, Alt: true));
 
@@ -266,7 +254,7 @@ internal sealed class PackageView : View
 
             using (ui.Disable(!History.CanGoForward))
             {
-                var isPressed = ui.IconButton("Forward", AppIcons.Icons["NavigateForward"]);
+                var isPressed = ui.IconButton("Forward", AppIcons.Icons["NavigateForward"], isFlat: true);
                 var isKey = ui.Shortcut(new(Key.Forward));
                 var isAltRight = ui.Shortcut(new(Key.Right, Alt: true));
 
@@ -276,11 +264,12 @@ internal sealed class PackageView : View
                 }
             }
 
-            ui.TextField("Path", ref Path, out var isSubmitted, placeholder: "Path");
+            PathBar.Build(ui);
+            SearchBar.BuildChips(ui);
 
-            if (isSubmitted)
+            if (Preview.Shown == null)
             {
-                EnterPath(Path);
+                ViewOptions.Build(ui);
             }
         }
     }
@@ -289,7 +278,6 @@ internal sealed class PackageView : View
     {
         ui.NextIsMain();
         var result = ui.Tree("Folders", Tree);
-        SearchBar.FollowTree(result.Item, isClicked: result.Action == RowAction.Selected);
         Preview.FollowSelection(result.Item.File);
 
         if (result is { Action: RowAction.Opened, Item.File: { } file })
@@ -329,97 +317,24 @@ internal sealed class PackageView : View
         }
     }
 
-    /// <summary>Builds the row with the form of the list and the text about the results. Part of the list, so that the next preview has the whole height behind.</summary>
-    private void BuildViewOptions(Ui ui)
-    {
-        using (ui.Column(hasSpacing: true))
-        using (ui.Row(wraps: true, hasLargeSpacing: true))
-        {
-            var view = ShowsGrid ? 1 : 0;
-
-            if (ui.RadioButtons("View", ref view, ViewNames, isRow: true))
-            {
-                SetView(view);
-            }
-
-            if (ShowsGrid)
-            {
-                BuildSizeSlider(ui);
-                BuildSorting(ui);
-            }
-
-            Summary?.Build(ui, Files.ItemCount);
-        }
-    }
-
-    private void BuildSizeSlider(Ui ui)
-    {
-        var size = (float)IconSizeIndex;
-        ui.NextMaxWidth(SizeSliderWidth);
-
-        if (ui.Slider("Thumbnail size", ref size, 0, IconSizes.Length - 1, step: 1, hasTicks: true))
-        {
-            SetIconSize((int)size);
-        }
-    }
-
-    /// <summary>Builds the controls for the order of the grid, which has no headers.</summary>
-    private void BuildSorting(Ui ui)
-    {
-        using (ui.Row(hasSpacing: true))
-        {
-            var column = Files.SortIndex;
-            ui.NextMaxWidth(SortWidth);
-
-            if (ui.Dropdown("Sort by", ref column, Files.SortTitles))
-            {
-                Files.SortBy(column);
-            }
-
-            var direction = Files.WantedIsDescending ? "Descending" : "Ascending";
-            var icon = Files.WantedIsDescending ? "SortDown" : "SortUp";
-
-            if (ui.IconButton(direction, AppIcons.Icons[icon]))
-            {
-                Files.TurnAround();
-            }
-        }
-    }
-
-    /// <param name="view">Index in <see cref="ViewNames"/>.</param>
-    private void SetView(int view)
-    {
-        ShowsGrid = view == 1;
-        Settings.Change(config => config with { PackageGridView = view });
-    }
-
-    /// <summary>Changes the size of the icons in the grid.</summary>
-    /// <param name="index">Index in <see cref="IconSizes"/>. The closest one counts when there is none.</param>
-    private void SetIconSize(int index)
-    {
-        var size = Math.Clamp(index, 0, IconSizes.Length - 1);
-        IconSizeIndex = size;
-        Settings.Change(config => config with { PackageGridSize = size });
-    }
-
     /// <summary>Builds the grid or the table. Both show the same rows, with the same selection and place.</summary>
     private RowResult<PackageItem> BuildRows(Ui ui)
     {
         ui.NextIsMain();
 
-        if (!ShowsGrid)
+        if (!ViewOptions.ShowsGrid)
         {
             Thumbnails.Stop();
             return ui.Table("Files", Files);
         }
 
-        var iconSize = IconSizes[IconSizeIndex];
+        var iconSize = ViewOptions.IconSize;
         var result = ui.Grid("Files", Files, iconSize, out var zoomSteps);
         Thumbnails.Update(Files, ui.ToPixels(iconSize));
 
         if (zoomSteps != 0)
         {
-            SetIconSize(IconSizeIndex + zoomSteps);
+            ViewOptions.Zoom(zoomSteps);
         }
 
         return result;
@@ -436,9 +351,13 @@ internal sealed class PackageView : View
 
         if (result.Action == RowAction.Opened)
         {
-            if (result.Item.Folder is { } folder)
+            if (result.Item is { IsParent: true, Folder: { } parent })
             {
-                EnterFolder(folder);
+                ReturnTo(parent);
+            }
+            else if (result.Item.Folder is { } folder)
+            {
+                ShowVisit(History.Add(new PackageVisit(folder)));
             }
             else
             {
@@ -479,9 +398,9 @@ internal sealed class PackageView : View
         {
             Tree.Reveal(item.Folder, opens: false);
         }
-        else if (item.File != null && button == MouseButton.Right && Tree.Reveal(item.File))
+        else if (item.File != null && button == MouseButton.Right)
         {
-            SearchBar.IgnoreTree(item);
+            Tree.Reveal(item.File);
         }
     }
 
@@ -510,14 +429,13 @@ internal sealed class PackageView : View
         Preview.CloseAfter(Files.Sorted);
     }
 
-    /// <summary>Puts a folder into the list and the path box. A preview stays.</summary>
+    /// <summary>Puts a folder into the list and the path. A preview stays.</summary>
     /// <inheritdoc cref="ShowFolder" path="/param"/>
     private void SetFolder(PackageVisit visit, PackageFolder folder, PackageFolder? left)
     {
+        Files.ApplyFilter(SearchBar.Request.Filter);
         Files.Show(visit, folder, left);
-        Summary = null;
         ShownFolder = folder;
-        Path = new PackageItem(folder).GetPath();
     }
 
     /// <summary>Shows a step at the place where the list was, with the focus on the folder that the user leaves. Opens a folder in the tree too.</summary>
@@ -533,7 +451,7 @@ internal sealed class PackageView : View
             return;
         }
 
-        SearchBar.Restore(visit.Search!);
+        SearchBar.Set(visit.Search!);
 
         if (visit == Files.Visit)
         {
@@ -547,13 +465,12 @@ internal sealed class PackageView : View
         }
     }
 
-    /// <summary>Goes to a folder from the list. The way up leads to the place of the last visit.</summary>
-    private void EnterFolder(PackageFolder folder)
+    /// <summary>Goes to a folder that is open or was open before, at the place of the last visit.</summary>
+    public void ReturnTo(PackageFolder folder)
     {
         var visit = new PackageVisit(folder);
 
-        // Files.Folder is null while search results are sorted, though the rows of a folder still show
-        if (Files.Folder?.Parent == folder && History.FindLast(folder) is { } last)
+        if (History.FindLast(folder) is { } last)
         {
             visit.Place = last.Place;
         }
@@ -565,16 +482,15 @@ internal sealed class PackageView : View
     {
         if (Files.Folder?.Parent is { } parent)
         {
-            EnterFolder(parent);
+            ReturnTo(parent);
         }
     }
 
-    /// <summary>Goes to the deepest folder of a path that exists. A file at the end is only selected in the tree. The text stays as typed.</summary>
-    private void EnterPath(string path)
+    /// <summary>Goes to the deepest folder of a path that exists. A file at the end is only selected in the tree.</summary>
+    public void EnterPath(string path)
     {
         var (folder, file) = Root.FindDeepest(path);
         GoTo(folder);
-        Path = path;
 
         if (file == null)
         {
@@ -586,17 +502,56 @@ internal sealed class PackageView : View
         }
     }
 
-    private void Search()
+    /// <summary>Shows the results of the values in the search bar.</summary>
+    public void Search()
     {
-        // A folder that doesn't limit the search makes no other step of the history
-        var folder = SearchBar.Request.SearchedFolder;
-        var request = SearchBar.Request with { Folder = folder, IsOnlyInFolder = folder != null };
-        var visit = History.Add(new PackageVisit(request));
+        var visit = History.Add(new PackageVisit(SearchBar.Request));
 
         // The same search again also shows from the start
         visit.Place = default;
         MoveCount++;
         StartSearch(visit);
+    }
+
+    /// <summary>Goes from the results of a search, or one that still runs, to the folder before.</summary>
+    public void EndSearch()
+    {
+        if (History.CurrentVisit.Search != null)
+        {
+            ReturnTo(ShownFolder);
+        }
+    }
+
+    /// <summary>Changes the filters or the folder of the current search, which then starts again. Without one, filters the folder.</summary>
+    /// <param name="change">Callback that returns a request with the change.</param>
+    public void ApplyFilters(Func<SearchRequest, SearchRequest> change)
+    {
+        var visit = History.CurrentVisit;
+
+        if (visit.Search is { } search)
+        {
+            var changed = change(search);
+
+            if (!changed.HasLimit)
+            {
+                // Back then shows the results again
+                EndSearch();
+                return;
+            }
+
+            visit.Search = changed;
+            visit.Place = default;
+            History.DropEqualSteps();
+            MoveCount++;
+            StartSearch(visit);
+        }
+        else if (SearchBar.Request.Filter != Files.Filter)
+        {
+            MoveCount++;
+            CancelLoads();
+            Files.ApplyFilter(SearchBar.Request.Filter);
+            Preview.CloseAfter(Files.Sorted);
+        }
     }
 
     private void StartSearch(PackageVisit visit)
@@ -609,7 +564,6 @@ internal sealed class PackageView : View
     {
         var request = visit.Search!;
         var package = Tab.Context!.CurrentPackage!;
-        var assetInfo = SearchBar.AssetInfo;
 
         using var cover = request.ReadsContents ? new TabCover(Tab, "Searching file contents…", job) : null;
 
@@ -617,28 +571,28 @@ internal sealed class PackageView : View
         {
             var (files, notSearched) = await job.RunLong(() =>
             {
-                var (matches, notSearched) = request.Find(Root, package, assetInfo, cover?.Progress, cover?.Token ?? job.Token);
+                var (matches, notSearched) = request.Find(Root, package, cover?.Progress, cover?.Token ?? job.Token);
 
                 // Rows with the same type or folder keep this order
                 var sorted = matches.OrderBy(static file => file.GetFileName(), StringComparer.Ordinal);
                 return (sorted.Select(static file => new PackageItem(file)).ToArray(), notSearched);
             });
 
-            ShowResults(visit, files, new SearchSummary(request, notSearched, cover is { IsCancelled: true }));
+            ShowResults(visit, files, notSearched, isCancelled: cover is { IsCancelled: true });
         }
         catch (Exception) when (!job.IsCancelled)
         {
             // Behind the dialog with the error
-            ShowResults(visit, files: [], new SearchSummary(request, notSearched: 0, isCancelled: false));
+            ShowResults(visit, files: [], notSearched: 0, isCancelled: false);
             throw;
         }
     }
 
-    private void ShowResults(PackageVisit visit, PackageItem[] files, SearchSummary summary)
+    private void ShowResults(PackageVisit visit, PackageItem[] files, int notSearched, bool isCancelled)
     {
         Files.ShowResults(visit, files);
         Preview.CloseAfter(Files.Sorted);
-        Summary = summary;
+        PathBar.SetResult(notSearched, isCancelled);
     }
 
     /// <summary>Starts a task that scans for deleted files, and adds their row to the tree at the end.</summary>
@@ -663,7 +617,7 @@ internal sealed class PackageView : View
     /// <param name="place">Place of the user at the start of the scan.</param>
     private void ShowRecoveredFiles(PackageFolder folder, UserPlace place)
     {
-        var hasStayed = Tab.App.ActiveTab == Tab && CurrentPlace == place;
+        var hasStayed = Tab.App.ActiveTab == Tab && CurrentPlace == place && !PathBar.IsEditing;
         Tree.AddRecoveredFiles(folder);
 
         if (hasStayed && folder.SortedItems.Length > 0)
@@ -691,13 +645,13 @@ internal sealed class PackageView : View
         Tree.ShowChange(replacedRows, opened);
         Thumbnails.FollowChange(replaced, removed);
         Files.Refresh(replacedRows, removed);
-        Summary?.FollowChange();
         SearchBar.FollowChange();
+        PathBar.FollowChange();
         Preview.FollowChange(removed);
         UpdateShownFolder();
     }
 
-    /// <summary>Starts a running search again, or leaves a removed folder. Then shows the path that the folder has now.</summary>
+    /// <summary>Starts a running search again, or leaves a removed folder.</summary>
     private void UpdateShownFolder()
     {
         ShownFolder = ShownFolder.FindClosest();
@@ -711,8 +665,6 @@ internal sealed class PackageView : View
         {
             SetFolder(History.Add(new PackageVisit(ShownFolder)), ShownFolder, left: null);
         }
-
-        Path = new PackageItem(ShownFolder).GetPath();
     }
 
     public override void Stop()

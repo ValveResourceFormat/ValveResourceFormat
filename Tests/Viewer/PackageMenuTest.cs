@@ -154,7 +154,7 @@ namespace Tests.Viewer
             TestApp.RunFrame();
 
             await Assert.That(TestApp.FocusedName).IsEqualTo("Search text");
-            await Assert.That(TestApp.Find("Search only in: a/b/").Value).IsEqualTo("true");
+            await Assert.That(TestApp.Find("In a/b/").Role).IsEqualTo(Role.Button);
         }
 
         /// <param name="fixture">Test file.</param>

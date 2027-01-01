@@ -311,9 +311,17 @@ internal abstract class ListControl : ScrollArea
     /// <summary>Gets the distance in pixels that shows a value of <see cref="ListPlace.TopRow"/> at the top.</summary>
     private double GetOffset(double topRow)
     {
+        if (topRow <= 0)
+        {
+            return 0;
+        }
+
         var row = (int)topRow;
-        return (row / RowsPerLine + topRow - row) * RowHeight;
+        return EdgeSpace + (row / RowsPerLine + topRow - row) * RowHeight;
     }
+
+    /// <summary>Space above the first line and below the last one in pixels, which scrolls with the rows.</summary>
+    protected virtual int EdgeSpace => 0;
 
     /// <summary>Measures <see cref="RowHeight"/>.</summary>
     protected virtual int MeasureRowHeight(Ui ui) => GetRowHeight(ui, IconSize, RowSpacing);
@@ -349,7 +357,7 @@ internal abstract class ListControl : ScrollArea
     {
         var rowsPerLine = GetRowsPerLine(width);
         var lineCount = (Rows.Count + rowsPerLine - 1) / rowsPerLine;
-        return new(0, lineCount * RowHeight);
+        return new(0, lineCount * RowHeight + 2 * EdgeSpace);
     }
 
     /// <summary>Measures the width in pixels that shows the whole texts of a column in the visible rows.</summary>
@@ -399,7 +407,7 @@ internal abstract class ListControl : ScrollArea
         {
             // A new row has a place only after the layout
             RowToShow = null;
-            ScrollIntoView(shown.Ui, GetRowPlace(shown.Row), space: 0, shown.IsSmooth);
+            ScrollIntoView(shown.Ui, GetPlaceToShow(shown.Row), space: 0, shown.IsSmooth);
             base.ScrollContent(contentHeight);
         }
 
@@ -410,8 +418,9 @@ internal abstract class ListControl : ScrollArea
 
         FindShownRows();
 
-        var line = ScrollPosition / RowHeight;
-        TopRow = line * RowsPerLine + (double)ScrollPosition / RowHeight - line;
+        var scrolledRows = Math.Max(ScrollPosition - EdgeSpace, 0);
+        var line = scrolledRows / RowHeight;
+        TopRow = line * RowsPerLine + (double)scrolledRows / RowHeight - line;
         RowsPlace.TopRow = TopRow;
         RowsPlace.KeptRow = ScrollPosition == position ? keptRow : null;
         return ShownOffset;
@@ -455,7 +464,7 @@ internal abstract class ListControl : ScrollArea
     /// <param name="bottom">Bottom edge of the space for the rows, in pixels below the top of the list.</param>
     private void AddShownRows(int first, int end, int shift, int bottom)
     {
-        var offset = ShownOffset - shift;
+        var offset = ShownOffset - EdgeSpace - shift;
         var firstShown = Math.Max(first, offset / RowHeight * RowsPerLine);
         var endShown = Math.Min(end, (bottom + offset + RowHeight - 1) / RowHeight * RowsPerLine);
 
@@ -467,7 +476,26 @@ internal abstract class ListControl : ScrollArea
     }
 
     /// <summary>Gets the place of a row on the screen, or beyond the edges of the list. Leaves out the transition of <see cref="ListPlace.Folding"/>.</summary>
-    protected Rectangle GetRowPlace(int row) => CreateRowPlace(row, row / RowsPerLine * RowHeight - ShownOffset);
+    protected Rectangle GetRowPlace(int row) => CreateRowPlace(row, EdgeSpace + row / RowsPerLine * RowHeight - ShownOffset);
+
+    /// <summary>Gets the place of a row, with <see cref="EdgeSpace"/> for the first and the last line.</summary>
+    private Rectangle GetPlaceToShow(int row)
+    {
+        var place = GetRowPlace(row);
+        var line = row / RowsPerLine;
+
+        if (line == 0)
+        {
+            place = Rectangle.FromLTRB(place.Left, place.Top - EdgeSpace, place.Right, place.Bottom);
+        }
+
+        if (line == (Rows.Count - 1) / RowsPerLine)
+        {
+            place.Height += EdgeSpace;
+        }
+
+        return place;
+    }
 
     /// <param name="row">Index of the row.</param>
     /// <param name="top">Top edge of the line in pixels below the top of the list.</param>
@@ -613,8 +641,8 @@ internal abstract class ListControl : ScrollArea
         }
 
         var space = RowHeight - GetPlaceInLine(0).Height;
-        var firstLine = (place.Top + space) / RowHeight;
-        var endLine = (place.Bottom + RowHeight - 1) / RowHeight;
+        var firstLine = Math.Max(place.Top - EdgeSpace + space, 0) / RowHeight;
+        var endLine = Math.Max(place.Bottom - EdgeSpace + RowHeight - 1, 0) / RowHeight;
 
         var block = Rectangle.FromLTRB(firstColumn, firstLine, endColumn, endLine);
         Rows.SelectTouched(block, RowsPerLine, SelectionRectangle.OpensDown(place), SelectionRectangle.OpensRight(place));

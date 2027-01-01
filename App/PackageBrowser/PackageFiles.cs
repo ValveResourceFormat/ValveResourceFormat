@@ -60,7 +60,10 @@ internal sealed class PackageFiles(JobOwner jobs, bool isEditor, Thumbnails thum
     /// <summary>Folder of <see cref="Visit"/>. Null for the results of a search.</summary>
     public PackageFolder? Folder => Visit?.Folder;
 
-    public override string? EmptyText => Folder == null ? "No results" : null;
+    /// <summary>Filter for the files of a folder. The results of a search have passed it already.</summary>
+    public FileFilter Filter { get; private set; } = FileFilter.None;
+
+    public override string? EmptyText => Folder == null || Filter != FileFilter.None ? "No results" : null;
 
     /// <summary>Sorts by another column.</summary>
     /// <param name="index">Index in <see cref="SortTitles"/>.</param>
@@ -85,6 +88,22 @@ internal sealed class PackageFiles(JobOwner jobs, bool isEditor, Thumbnails thum
         }
     }
 
+    /// <summary>Shows only the files that pass a filter, also in the folders that show later. Folders stay.</summary>
+    public void ApplyFilter(FileFilter filter)
+    {
+        if (filter == Filter)
+        {
+            return;
+        }
+
+        Filter = filter;
+
+        if (Folder != null)
+        {
+            Set(GetItems(Folder), RowScrolling.ToStart);
+        }
+    }
+
     /// <summary>Shows the folders and files that the folder has now, without scrolling. Search results only lose files, and get their new names.</summary>
     /// <param name="replaced">New row for the row of each replaced file.</param>
     /// <param name="removed">Files that the package doesn't have any more, without the replaced ones.</param>
@@ -102,8 +121,17 @@ internal sealed class PackageFiles(JobOwner jobs, bool isEditor, Thumbnails thum
         }
     }
 
-    private static PackageItem[] GetItems(PackageFolder folder)
-        => folder.Parent == null ? folder.SortedItems : [new(folder.Parent, isParent: true), .. folder.SortedItems];
+    private PackageItem[] GetItems(PackageFolder folder)
+    {
+        var items = folder.SortedItems;
+
+        if (Filter != FileFilter.None)
+        {
+            items = Array.FindAll(items, item => item.File == null || Filter.IsMatch(item.File));
+        }
+
+        return folder.Parent == null ? items : [new(folder.Parent, isParent: true), .. items];
+    }
 
     /// <summary>Shows the files that a search has found, with their folders.</summary>
     /// <param name="visit">Step of the search.</param>

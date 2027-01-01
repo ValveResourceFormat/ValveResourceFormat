@@ -123,8 +123,20 @@ namespace Tests.Viewer
             await Assert.That(Platform.CopiedText).IsNull();
             ReadMenu("Deleted files");
             Choose("Search in folder");
-            var filter = TestApp.Find("Search only in: no folder selected");
-            await Assert.That((filter.IsEnabled, filter.Value)).IsEqualTo((false, "true"));
+            await Assert.That(TestApp.Find("In Deleted files (2 files found, names are guessed)").Role).IsEqualTo(Role.Button);
+
+            // The cross behind the path also leads to the files of the package
+            TestApp.Input.TypeText("spidergraph");
+            TestApp.Type(SDL_Keycode.SDLK_RETURN);
+            TestApp.WaitForJobs();
+            await Assert.That(Files.Total).IsEqualTo(2);
+            TestApp.Run(() => TestApp.Content.Act(TestApp.FindEntry("Path", Role.TextField), ControlAction.Focus));
+            TestApp.Type(SDL_Keycode.SDLK_END);
+            TestApp.Type(SDL_Keycode.SDLK_RETURN);
+            TestApp.WaitForJobs();
+            await Assert.That(Files.Total).IsEqualTo(1);
+            await Assert.That(TestApp.FindEntry("Path", Role.TextField).Value).IsEmpty();
+            Choose("End search");
 
             // The package has another file with the path of both
             foreach (var folder in new[] { "panorama", "styles", "tooltips" })
@@ -161,6 +173,23 @@ namespace Tests.Viewer
             await Assert.That(Tree.Value).IsEqualTo("kept");
             await Assert.That(TestApp.FindEntry("Path", Role.TextField).Value).IsEqualTo("kept/");
             await Assert.That(Tree.GetRows(0, 1)[0].Text).IsEqualTo("Deleted files (1 file found, names are guessed)");
+
+            TestApp.CloseTabs();
+        }
+
+        [Test]
+        public async Task ScanLeavesAPathThatTheUserTypes()
+        {
+            OpenPackage(Style);
+            TestApp.Post(((PackageView)App.ActiveTab.View!).RecoverFiles);
+            TestApp.Run(() => TestApp.Content.Act(TestApp.FindEntry("Path", Role.TextField), ControlAction.Focus));
+            TestApp.Type(SDL_Keycode.SDLK_F4);
+            TestApp.Input.TypeText("ke");
+            TestApp.RunUntil(() => App.Tasks is [{ HasEnded: true }]);
+            TestApp.WaitForJobs();
+
+            await Assert.That(TestApp.FocusedName).IsEqualTo("Edit path");
+            await Assert.That(TestApp.FindEntry("Path", Role.TextField).Value).IsEqualTo("ke");
 
             TestApp.CloseTabs();
         }

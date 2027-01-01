@@ -394,6 +394,13 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
 
         var pressed = FindUnderPointer(input.Button);
 
+        if (layers.Popover is { } popover && !popover.Contains(input.Position) && pressed is not { IsInPopup: true })
+        {
+            layers.Close();
+            popover.Cancel();
+            return new InputResult(popover.Frame);
+        }
+
         if (pressed == null || (pressed != layers.Opener && !pressed.IsInPopup))
         {
             layers.Close();

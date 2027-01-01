@@ -46,6 +46,9 @@ internal readonly record struct LayoutStyle
     /// </summary>
     public bool ScrollsY { get; init; }
 
+    /// <summary>Whether an element with <see cref="ScrollsY"/> has the space of the scrollbar also while the content fits.</summary>
+    public bool KeepsScrollbarSpace { get; init; }
+
     /// <summary>
     /// Whether the padding at the bottom gets the space of a scrollbar while the <see cref="Measurement.SmallestWidth"/> doesn't fit.
     /// That width includes the space of a vertical scrollbar, which then never makes the horizontal one appear.

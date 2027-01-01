@@ -21,7 +21,7 @@ public static class ColorSliderControl
         {
             var knob = Knob;
             var barHeight = Scale.ToPixels(ColorBarHeight);
-            var bar = Place with { Y = Place.Y + (Place.Height - barHeight) / 2, Height = barHeight };
+            var bar = Place.CenterY(barHeight);
             var middle = bar.X + bar.Width / 2;
 
             // The middle of the knob never reaches the round ends, which have one color each

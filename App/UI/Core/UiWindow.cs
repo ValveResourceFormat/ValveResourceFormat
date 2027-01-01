@@ -486,7 +486,8 @@ public sealed class UiWindow
                 CalculateLayouts(size);
             }
 
-            if (Focus.NeedsUpdate(Ui.Layers.Opener))
+            // The layout of a narrow row can hide the button of a popover
+            if (Ui.Layers.CloseLostPopover(Ui) || Focus.NeedsUpdate(Ui.Layers.Opener))
             {
                 // Build again before the next input, and in the next frame
                 IsOutdated = true;

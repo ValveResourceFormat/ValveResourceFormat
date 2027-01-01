@@ -297,13 +297,13 @@ public sealed class Theme
     /// <summary>Line between the columns of a list, which only the dark theme shows.</summary>
     public required Color ColumnLine { get; init; }
 
-    /// <summary>Selected row of a list with the focus, over the background of the list.</summary>
+    /// <summary>Selected row of a list with the focus, and a flat button that is on, over the background.</summary>
     internal Color SelectedRow => Color.FromArgb(64, Accent);
 
     /// <summary>Selected row of a list without the focus, over the background of the list.</summary>
     internal Color UnfocusedRow => Color.FromArgb(32, Contrast);
 
-    /// <summary>Row under the pointer, over the background of the list.</summary>
+    /// <summary>Row or flat button under the pointer, over the background.</summary>
     internal Color HoveredRow => Color.FromArgb(32, Accent);
 
     /// <summary>Arrow of a closed tree row or a folded group.</summary>
@@ -391,6 +391,9 @@ public sealed class Theme
 
     /// <summary>Space between the edge and the content of buttons and fields, in pixels at 100% scale.</summary>
     internal static readonly Edges FramePadding = new(Left: Spacing, Top: 5, Right: Spacing, Bottom: 5);
+
+    /// <summary>Space between the edge and the icon of a flat button, in pixels at 100% scale.</summary>
+    internal static readonly Edges FlatPadding = new(5);
 
     /// <summary>Width of a field or slider in em, before growing into free space.</summary>
     internal const int FieldWidth = 8;

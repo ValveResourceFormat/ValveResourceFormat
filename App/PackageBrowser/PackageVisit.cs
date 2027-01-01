@@ -8,8 +8,8 @@ internal sealed class PackageVisit
     /// <summary>Folder of the list, or null for a search.</summary>
     public PackageFolder? Folder { get; }
 
-    /// <summary>Search whose results the list shows, or null for a folder.</summary>
-    public SearchRequest? Search { get; }
+    /// <summary>Search whose results the list shows, or null for a folder. A change of the filters makes no other step.</summary>
+    public SearchRequest? Search { get; set; }
 
     /// <summary>Place that the list had when the user left.</summary>
     public TablePlace<PackageItem> Place { get; set; }

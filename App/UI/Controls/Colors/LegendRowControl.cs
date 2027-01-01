@@ -42,7 +42,7 @@ public static class LegendRowControl
             }
 
             var height = painter.Scale.ToPixels(LineHeight);
-            var line = Place with { Y = Place.Y + (Place.Height - height) / 2, Height = height };
+            var line = Place.CenterY(height);
 
             if (Shape == LegendSample.Line)
             {

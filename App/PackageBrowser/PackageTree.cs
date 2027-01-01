@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Runtime.CompilerServices;
 using ValvePak;
 using ValveResourceFormat.App.Files;
@@ -48,7 +49,7 @@ internal sealed class PackageTree : TreeRows<PackageItem>
     }
 
     /// <summary>Finds the folder that contains a file of the package or a recovered one, which can have the same path. Null for a file that is gone.</summary>
-    public PackageFolder? FindFolder(PackageEntry file) => RecoveredFiles?.FindFolder(file) ?? Root.FindFolder(file);
+    private PackageFolder? FindFolder(PackageEntry file) => RecoveredFiles?.FindFolder(file) ?? Root.FindFolder(file);
 
     /// <summary>Selects a folder, and opens the folders around. The selection stays when the folder is gone.</summary>
     /// <param name="folder">Folder to select.</param>
@@ -112,15 +113,5 @@ internal sealed class PackageTree : TreeRows<PackageItem>
     }
 
     /// <summary>Lists the folders from the top one to a folder.</summary>
-    private static List<PackageItem> GetPath(PackageFolder folder)
-    {
-        var path = new List<PackageItem>();
-
-        for (var current = folder; current != null; current = current.Parent)
-        {
-            path.Insert(0, new PackageItem(current));
-        }
-
-        return path;
-    }
+    private static IEnumerable<PackageItem> GetPath(PackageFolder folder) => folder.GetFolders().Select(static folder => new PackageItem(folder));
 }

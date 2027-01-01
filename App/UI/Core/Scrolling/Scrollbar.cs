@@ -479,7 +479,7 @@ internal sealed class Scrollbar(bool isHorizontal, bool stopsAtUnits)
     {
         if (isHorizontal)
         {
-            return thumb with { Y = thumb.Y + (thumb.Height - width) / 2, Height = width };
+            return thumb.CenterY(width);
         }
 
         return thumb with { X = thumb.X + (thumb.Width - width) / 2, Width = width };

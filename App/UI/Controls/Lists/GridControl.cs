@@ -13,6 +13,8 @@ public static class GridControl
         /// <summary>Number of lines for a name. A short name leaves the second one empty, so that all items have the same height.</summary>
         private const int NameLineCount = 2;
 
+        public static readonly LayoutStyle GridStyle = Style with { KeepsScrollbarSpace = true };
+
         private WheelNotches Notches;
 
         /// <summary>Visible rows that the last build of the view could read, from the layout before.</summary>
@@ -40,8 +42,10 @@ public static class GridControl
         /// <summary>Space inside of an item, and between icon and name, in pixels.</summary>
         private int ItemPadding => Scale.ToPixels(Theme.SmallSpacing);
 
-        /// <summary>Space at both sides of a line in pixels.</summary>
-        private int Margin => Scale.ToPixels(Theme.Spacing);
+        /// <summary>Space around all items in pixels. At the right, it is the one of the scrollbar.</summary>
+        private int Margin => Scale.ToPixels(Theme.ScrollbarWidth);
+
+        protected override int EdgeSpace => Margin;
 
         /// <summary>Smallest width of an item in pixels. Small icons leave as much space for the name as a field has.</summary>
         private int SmallestItemWidth => Math.Max(Scale.ToPixels(IconSize + 2 * Theme.LargeSpacing), Theme.FieldWidth * FontSize);
@@ -50,14 +54,21 @@ public static class GridControl
 
         protected override int MeasureRowHeight(Ui ui) => ItemHeight + Gap;
 
-        protected override int GetRowsPerLine(int width) => Math.Max((width - 2 * Margin + Gap) / (SmallestItemWidth + Gap), 1);
+        protected override int GetRowsPerLine(int width) => Math.Max((width - Margin + Gap) / (SmallestItemWidth + Gap), 1);
+
+        /// <summary>Leaves out the gap below the last line.</summary>
+        public override Measurement Measure(int width)
+        {
+            var measured = base.Measure(width);
+            return measured with { Height = measured.Height - Gap };
+        }
 
         /// <summary>Gets the place of an item, which takes an equal share of the line also when the line is shorter.</summary>
         protected override Rectangle GetPlaceInLine(int column)
         {
-            var distance = (ContentPlace.Width - 2 * Margin + Gap) / RowsPerLine;
-            var width = Math.Max(distance - Gap, SmallestItemWidth);
-            return new Rectangle(Margin + column * distance, 0, width, ItemHeight);
+            var lineWidth = ContentPlace.Width - Margin + Gap;
+            var width = Math.Max(lineWidth / RowsPerLine - Gap, SmallestItemWidth);
+            return new Rectangle(Margin + column * lineWidth / RowsPerLine, 0, width, ItemHeight);
         }
 
         public override bool OnInput(Ui ui, in InputEvent input)
@@ -146,7 +157,7 @@ public static class GridControl
     /// <param name="zoomSteps">Number of steps that the user wants the icons larger, or negative for smaller, by Ctrl and the wheel. 0 without a turn.</param>
     public static RowResult<T> Grid<T>(this Ui ui, string name, TableRows<T> rows, int iconSize, out int zoomSteps, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0) where T : notnull
     {
-        var grid = ui.Add<State>(Role.ListBox, name, file, line, ListControl.Style);
+        var grid = ui.Add<State>(Role.ListBox, name, file, line, State.GridStyle);
         zoomSteps = grid.ZoomSteps;
         grid.ItemIconSize = iconSize;
         grid.Update(ui, rows);
