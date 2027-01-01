@@ -41,6 +41,29 @@ namespace Tests.Renderer
         }
 
         [Test]
+        public async Task SeekingInALaterCycleKeepsFrameAndRootMotion()
+        {
+            using var resource = new Resource();
+            resource.Read(TestFixtures.Path("box_creature_ik_model.vmdl_c"));
+            var model = (Model)resource.DataBlock!;
+
+            var controller = new AnimationController(model.Skeleton, model.FlexControllers, model.ClothRootPins);
+            var walk = model.GetEmbeddedAnimations().First(a => a.Name == "box_creature_leggy_walk");
+            controller.SetAnimation(walk);
+
+            controller.Update(2.5f * walk.CycleDuration);
+            controller.ConsumeRootMotionDelta();
+            controller.Frame = 0;
+            await Assert.That(controller.Frame).IsEqualTo(0);
+
+            controller.Update(0f);
+
+            var expected = walk.GetRootMotionDelta(0.5f * walk.CycleDuration, 0f);
+            await Assert.That(expected.Translation.Length()).IsGreaterThan(1f);
+            await Assert.That(Vector3.Distance(controller.ConsumeRootMotionDelta().Translation, expected.Translation)).IsLessThan(0.01f);
+        }
+
+        [Test]
         public async Task SwitchingPlayersCarriesPauseAndRemapsTheExternalPose()
         {
             using var modelResource = new Resource();
