@@ -129,6 +129,9 @@ public abstract class TreeRows<T> : ListRows where T : notnull
         MoveIndices(FindNewRow);
         Rows = rows;
 
+        // The transition has ended, and the items can be gone
+        ClosedRows = [];
+
         int FindNewRow(int row)
         {
             var item = Rows[row].Item;
@@ -142,8 +145,14 @@ public abstract class TreeRows<T> : ListRows where T : notnull
         }
     }
 
-    /// <summary>Selects an item that has a row, without scrolling to the row.</summary>
-    protected void Select(T item) => SelectRow(FindRow(item, first: 0));
+    /// <summary>Selects an item without scrolling to the row. Clears the selection when the item has no row.</summary>
+    /// <returns>Whether the item has a row.</returns>
+    protected bool Select(T item)
+    {
+        var row = FindRow(item);
+        SelectRow(row);
+        return row >= 0;
+    }
 
     /// <summary>Selects an item, opens the closed ones around, and scrolls to the row. Leaves the keyboard focus where it is. The selection stays when the item is gone.</summary>
     /// <param name="path">Items from a top row to the item, each one a child of the one before.</param>

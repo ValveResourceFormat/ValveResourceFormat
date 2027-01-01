@@ -148,6 +148,13 @@ internal sealed class Tab : ITabItem
         }
     }
 
+    /// <summary>Takes over the new path of the previewed file after a rename in an editor.</summary>
+    public void UpdateFileName()
+    {
+        Context!.UpdateFileName();
+        UpdateFile();
+    }
+
     /// <summary>Changes the texts and the icon of a tab without a file, such as once the load knows the path.</summary>
     public void SetLabel(TabLabel label) => Label = label;
 

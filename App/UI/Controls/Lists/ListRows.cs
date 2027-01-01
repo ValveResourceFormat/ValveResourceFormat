@@ -282,19 +282,29 @@ public abstract class ListRows
     /// <param name="move">Function that returns the new index of a row, or -1 for a removed one.</param>
     private protected void MoveIndices(Func<int, int> move)
     {
+        MoveTopRows(move);
+
         foreach (var place in Places)
         {
-            if (!IsAtStart(place))
-            {
-                place.MoveTopRow(move, Count);
-            }
-
             place.MoveIndices(move);
         }
 
         var selected = Selected < 0 ? -1 : move(Selected);
         Focused = Focused < 0 ? -1 : move(Focused);
         Selection.Select(selected);
+    }
+
+    /// <summary>Keeps the first visible row of each list in place, except at the start. Call before the change.</summary>
+    /// <param name="move">Function that returns the new index of a row, or -1 for a removed one.</param>
+    private protected void MoveTopRows(Func<int, int> move)
+    {
+        foreach (var place in Places)
+        {
+            if (!IsAtStart(place))
+            {
+                place.MoveTopRow(move, Count);
+            }
+        }
     }
 
     /// <summary>

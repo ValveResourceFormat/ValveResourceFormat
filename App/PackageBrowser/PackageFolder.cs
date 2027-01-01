@@ -4,14 +4,14 @@ using ValvePak;
 
 namespace ValveResourceFormat.App.PackageBrowser;
 
-/// <summary>Folder of a package, made from the paths of the files.</summary>
+/// <summary>Folder of a package, made from the paths of the files. Stays the same object when an editor renames the folder.</summary>
 [DebuggerDisplay("{Name,nq}")]
 internal sealed class PackageFolder(string name, PackageFolder? parent)
 {
     /// <summary>
     /// Folder name.
     /// </summary>
-    public string Name { get; } = name;
+    public string Name { get; private set; } = name;
 
     /// <summary>
     /// Summed up size of all the files in this folder (recursively).
@@ -19,9 +19,9 @@ internal sealed class PackageFolder(string name, PackageFolder? parent)
     public long TotalSize { get; private set; }
 
     /// <summary>
-    /// Parent folder.
+    /// Parent folder, which a removed folder keeps.
     /// </summary>
-    public PackageFolder? Parent { get; } = parent;
+    public PackageFolder? Parent { get; private set; } = parent;
 
     /// <summary>
     /// Whether this is the top folder of the recovered files, which are not part of the package.
@@ -32,6 +32,9 @@ internal sealed class PackageFolder(string name, PackageFolder? parent)
     /// Whether this is the top folder of the package.
     /// </summary>
     public bool IsPackage => Parent == null && !HoldsRecoveredFiles;
+
+    /// <summary>Whether the folder or one around is no longer part of the package. UI thread only, as <see cref="Folders"/>.</summary>
+    public bool IsRemoved => Parent != null && (Parent.Folders.GetValueOrDefault(Name) != this || Parent.IsRemoved);
 
     /// <summary>
     /// Folders in this folder.
@@ -162,6 +165,84 @@ internal sealed class PackageFolder(string name, PackageFolder? parent)
         Sort();
     }
 
+    /// <summary>Takes this folder out of the parent.</summary>
+    private void Detach()
+    {
+        Parent!.Folders.Remove(Name);
+        Parent.AddSize(-TotalSize);
+        Parent.HasChanged = true;
+    }
+
+    /// <summary>Removes folders, whose files are already removed. Call on the top folder, in the background as <see cref="ChangeFiles"/>.</summary>
+    public void RemoveFolders(List<PackageFolder> folders)
+    {
+        foreach (var folder in folders)
+        {
+            folder.Detach();
+        }
+
+        Sort();
+    }
+
+    /// <summary>Moves a folder with everything inside, once the files have the new paths. Call on the top folder, in the background as <see cref="ChangeFiles"/>.</summary>
+    /// <param name="folder">Folder to move. Counts as removed when the path has another folder, which then gets the content.</param>
+    /// <param name="path">New path of the folder, which is normalized.</param>
+    public void MoveFolder(PackageFolder folder, string path)
+    {
+        folder.MoveTo(path, this);
+        Sort();
+    }
+
+    /// <summary>Moves the folder and the ones inside to the paths that the files have already.</summary>
+    /// <param name="path">New path of the folder, which is normalized.</param>
+    /// <param name="root">Top folder.</param>
+    private void MoveTo(string path, PackageFolder root)
+    {
+        var target = root.FindFolder(path);
+
+        if (target == null)
+        {
+            var nameStart = path.LastIndexOf(Package.DirectorySeparatorChar, StringComparison.Ordinal) + 1;
+            Detach();
+            Name = path[nameStart..];
+            Parent = root.AddFolder(path.AsSpan(0, nameStart).TrimEnd(Package.DirectorySeparatorChar));
+            Parent.Folders.Add(Name, this);
+            Parent.AddSize(TotalSize);
+            Parent.HasChanged = true;
+            target = this;
+        }
+
+        // Names inside can have capital letters. Only a whole path normalizes a single space as the package does.
+        foreach (var folder in Folders.Values.ToArray())
+        {
+            folder.MoveTo(Package.NormalizeDirectoryPath($"{path}{Package.DirectorySeparatorChar}{folder.Name}"), root);
+        }
+
+        // The names of the files can have changed too
+        target.HasChanged = true;
+
+        if (target != this)
+        {
+            target.Files.AddRange(Files);
+            target.AddSize(TotalSize);
+            Detach();
+            Files.Clear();
+            SortedItems = [];
+        }
+    }
+
+    /// <summary>Moves a file to the folder of its new path. Call on the top folder.</summary>
+    /// <param name="file">File with the new path.</param>
+    /// <param name="folder">Folder that the file was in.</param>
+    public void MoveFile(PackageEntry file, PackageFolder folder)
+    {
+        folder.Files.Remove(file);
+        folder.AddSize(-file.TotalLength);
+        folder.HasChanged = true;
+        AddFile(file);
+        Sort();
+    }
+
     /// <summary>Lists the files of the folder and all folders inside, after <see cref="Sort"/>. Each folder comes after the ones inside.</summary>
     /// <remarks>Any thread can call this, because only <see cref="SortedItems"/> is read, whose array never changes.</remarks>
     public IEnumerable<PackageEntry> EnumerateFiles()
@@ -184,7 +265,14 @@ internal sealed class PackageFolder(string name, PackageFolder? parent)
     /// <summary>Finds the folder that contains a file, or returns null. Call on the top folder. Another file with the same path doesn't count.</summary>
     public PackageFolder? FindFolder(PackageEntry file)
     {
-        var directory = file.GetDirectoryPath().AsSpan();
+        var folder = FindFolder(file.GetDirectoryPath());
+        return folder != null && folder.Files.Contains(file) ? folder : null;
+    }
+
+    /// <summary>Finds a folder by the exact path, or returns null. Call on the top folder.</summary>
+    /// <param name="directory">Path of the folder, or an empty one for the top folder.</param>
+    public PackageFolder? FindFolder(ReadOnlySpan<char> directory)
+    {
         var folder = this;
 
         if (directory.Length > 0)
@@ -200,7 +288,20 @@ internal sealed class PackageFolder(string name, PackageFolder? parent)
             }
         }
 
-        return folder.Files.Contains(file) ? folder : null;
+        return folder;
+    }
+
+    /// <summary>Gets this folder, or the closest one around that is not <see cref="IsRemoved"/>.</summary>
+    public PackageFolder FindClosest()
+    {
+        var folder = this;
+
+        while (folder.IsRemoved)
+        {
+            folder = folder.Parent!;
+        }
+
+        return folder;
     }
 
     /// <summary>Follows a path from this folder as far as there are folders. Separators at both ends don't matter.</summary>

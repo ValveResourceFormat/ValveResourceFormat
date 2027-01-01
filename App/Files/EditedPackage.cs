@@ -64,6 +64,68 @@ internal sealed class EditedPackage : Package
         }
     }
 
+    /// <summary>Gets the path and the <see cref="PackageEntry.TypeName"/> that a file has now.</summary>
+    public (string Path, string TypeName) GetPathAndType(PackageEntry file)
+    {
+        lock (EntriesLock)
+        {
+            return (file.GetFullPath(), file.TypeName);
+        }
+    }
+
+    /// <summary>Removes files. Goes through the files of each type only once, unlike <see cref="Package.RemoveFile"/>.</summary>
+    /// <param name="files">Files to remove. Those that the package doesn't have any more are left out.</param>
+    /// <returns>Files that were removed.</returns>
+    public HashSet<PackageEntry> RemoveFiles(HashSet<PackageEntry> files)
+    {
+        var removed = new HashSet<PackageEntry>();
+        var typeNames = files.Select(static file => file.TypeName).ToHashSet();
+
+        foreach (var typeName in typeNames)
+        {
+            // Other threads can look up files between two types
+            lock (EntriesLock)
+            {
+                if (!Entries!.TryGetValue(typeName, out var entries))
+                {
+                    continue;
+                }
+
+                removed.UnionWith(entries.Where(files.Contains));
+                entries.RemoveAll(removed.Contains);
+
+                if (entries.Count == 0)
+                {
+                    Entries.Remove(typeName);
+                }
+            }
+        }
+
+        return removed;
+    }
+
+    /// <summary>Gives a file another path, which no other file has.</summary>
+    /// <exception cref="ArgumentException">The package can't store the path. Nothing has changed then.</exception>
+    public void MoveFile(PackageEntry file, string newPath)
+    {
+        lock (EntriesLock)
+        {
+            RenameFile(file, newPath);
+        }
+    }
+
+    /// <summary>Moves all files of a folder and the folders inside into another folder, which has none of their paths yet.</summary>
+    /// <param name="path">Normalized path of the folder.</param>
+    /// <param name="newPath">Normalized path of the other folder.</param>
+    /// <exception cref="ArgumentException">The package can't store one of the new paths. Nothing has changed then.</exception>
+    public void MoveFolder(string path, string newPath)
+    {
+        lock (EntriesLock)
+        {
+            RenameDirectory(path, newPath);
+        }
+    }
+
     /// <summary>Adds a file, and then removes the one that had the path. When this throws, the package has the same files as before.</summary>
     /// <param name="path">Path in the package.</param>
     /// <param name="content">Content of the file, which a package with chunk files writes to one at once.</param>

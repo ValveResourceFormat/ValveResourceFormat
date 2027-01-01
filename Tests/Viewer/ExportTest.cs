@@ -173,15 +173,19 @@ namespace Tests.Viewer
             var output = Path.Combine(Folder, "output");
             var tab = OpenPackage("a.txt", "outside.txt", "b/damaged.vmdl_c", "b/readme", "b/source.vtex");
             var entries = tab.Context!.CurrentPackage!.Entries!.Values.SelectMany(static entries => entries).ToArray();
+            var types = ExportFolder.FindOutputTypes(entries);
             entries.Single(static entry => entry.FileName == "outside").DirectoryName = "..";
 
-            TestApp.Post(() => ExportFolder.StartTask(App, tab.Context, entries, ExportFolder.FindOutputTypes(entries), output));
+            // An editor can rename a file after the user has chosen the types
+            entries.Single(static entry => entry.FileName == "readme").TypeName = "other";
+
+            TestApp.Post(() => ExportFolder.StartTask(App, tab.Context, entries, types, output));
             TestApp.RunUntil(() => App.Tasks is [{ HasEnded: true }]);
 
             var failedFiles = App.Tasks[0].Errors.Select(static error => error.File).Order(StringComparer.Ordinal);
 
             await Assert.That(string.Join(' ', failedFiles)).IsEqualTo("../outside.txt b/damaged.vmdl_c");
-            await Assert.That(ListFiles(output)).IsEqualTo("a.txt b/readme b/source.image");
+            await Assert.That(ListFiles(output)).IsEqualTo("a.txt b/readme.other b/source.image");
             await Assert.That(File.Exists(Path.Combine(Folder, "outside.txt"))).IsFalse();
         }
 

@@ -33,6 +33,9 @@ internal sealed class SearchBar(Tab tab, PackageTree tree)
     /// <summary>Last row that was selected in the tree.</summary>
     private PackageItem TreeItem;
 
+    /// <summary>Whether the folder of <see cref="Request"/> is <see cref="TreeFolder"/>, also after a change of the package.</summary>
+    private bool FollowsTree;
+
     private bool ShowsFilters;
 
     /// <summary>Reason why nothing can be found with the text, or null.</summary>
@@ -71,9 +74,14 @@ internal sealed class SearchBar(Tab tab, PackageTree tree)
     /// <summary>Whether a control of the bar has the focus.</summary>
     public bool HasFocus => tab.App.Windows[0].Content.HasFocusIn(Page);
 
-    /// <summary>Changes <see cref="Request"/> and the texts that depend on it.</summary>
+    /// <summary>Changes <see cref="Request"/> and the texts that depend on it. The folder of the tree takes the place of a removed one.</summary>
     private void Set(SearchRequest request)
     {
+        if (FollowsTree || request.Folder is { IsRemoved: true })
+        {
+            request = request with { Folder = TreeFolder };
+        }
+
         Request = request;
         Error = PackageSearch.GetError(request.Query);
 
@@ -95,17 +103,24 @@ internal sealed class SearchBar(Tab tab, PackageTree tree)
         }
 
         TreeItem = item;
-        Set(Request with { Folder = TreeFolder });
+        FollowsTree = true;
+        Set(Request);
     }
 
     /// <summary>Keeps the folder of <see cref="Request"/>, although the tree goes to the row of a file from the list.</summary>
-    public void IgnoreTree(PackageItem item) => TreeItem = item;
+    public void IgnoreTree(PackageItem item)
+    {
+        TreeItem = item;
+        FollowsTree = false;
+    }
 
     /// <summary>Shows the values of an earlier search again.</summary>
     public void Restore(SearchRequest request)
     {
         // The filter goes on with the folder of the tree when the search has none
-        Set(request with { Folder = request.Folder ?? TreeFolder });
+        FollowsTree = request.Folder == null;
+        Set(request);
+        UpdateExtensions();
     }
 
     /// <summary>Moves the focus into the search text, and selects the text.</summary>
@@ -114,6 +129,7 @@ internal sealed class SearchBar(Tab tab, PackageTree tree)
     /// <summary>Limits the next search to a folder, and moves the focus into the search text. A top folder limits nothing.</summary>
     public void SearchInFolder(PackageFolder folder)
     {
+        FollowsTree = false;
         Set(Request with { Folder = GetSearchable(folder), IsOnlyInFolder = true });
         ShowsFilters = true;
         OpenFilters();
@@ -127,11 +143,24 @@ internal sealed class SearchBar(Tab tab, PackageTree tree)
         AssetInfoLoad ??= LoadAssetInfoAsync();
     }
 
-    /// <summary>Lists the extensions that the package has now. Call after each change of the package.</summary>
-    public void UpdateExtensions()
+    /// <summary>Takes over the extensions and the name of the folder after a change of the package.</summary>
+    public void FollowChange()
+    {
+        UpdateExtensions();
+        Set(Request);
+    }
+
+    /// <summary>Lists the extensions that the package has now, and the chosen one, which can be gone.</summary>
+    private void UpdateExtensions()
     {
         // Without a lock, because a cover blocks the tab while another thread changes the package
         var extensions = tab.Context!.CurrentPackage!.Entries?.Keys ?? Enumerable.Empty<string>();
+
+        if (Request.Extension is { } chosen)
+        {
+            extensions = extensions.Union([chosen]);
+        }
+
         Extensions = ["Any extension", .. extensions.Order(PackageAssetInfo.NumericComparer)];
     }
 
@@ -345,8 +374,8 @@ internal sealed class SearchBar(Tab tab, PackageTree tree)
         }
     }
 
-    /// <summary>Returns the folder, or null for a top folder, which no search is limited to.</summary>
-    private static PackageFolder? GetSearchable(PackageFolder? folder) => folder?.Parent == null ? null : folder;
+    /// <summary>Returns the folder, or null for a top folder or a removed one, which no search is limited to.</summary>
+    private static PackageFolder? GetSearchable(PackageFolder? folder) => folder is { Parent: not null, IsRemoved: false } ? folder : null;
 
     /// <summary>Finds the index of a value among the items of a dropdown. Null is the first item.</summary>
     private static int FindItem(string[] items, string? value) => value == null ? 0 : Array.IndexOf(items, value, 1);

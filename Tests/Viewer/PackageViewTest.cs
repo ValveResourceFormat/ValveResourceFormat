@@ -25,6 +25,8 @@ namespace Tests.Viewer
         /// <summary>Selected row of the tree, and the rows of the list. The selected one is in brackets, and the focused one has a star.</summary>
         private string Shown => $"{Tree.Value}: {string.Join(' ', Files.GetRows(0, Files.Total).Select(Describe))}";
 
+        private string FirstShown => Files.GetRows(0, Files.Total).First(static row => row.Bounds != null).Text;
+
         public PackageViewTest()
         {
             AddFile(Root, "a/b", "z", "txt", 1);
@@ -157,14 +159,21 @@ namespace Tests.Viewer
             await Assert.That(Shown).IsEqualTo("a: *.. b c");
         }
 
+        /// <summary>Adds 100.txt to 199.txt to a folder, and shows the folder in the list.</summary>
+        private List<PackageEntry> AddNumberedFiles()
+        {
+            var files = Enumerable.Range(100, 100).Select(static number => new PackageEntry { DirectoryName = "a", FileName = $"{number}", TypeName = "txt", Length = 1 }).ToList();
+            Root.ChangeFiles([], files);
+            TestApp.Run(() => View.ShowChange([], removed: [], opened: null));
+            Wait();
+            Click(Files, "a", count: 2);
+            return files;
+        }
+
         [Test]
         public async Task ReplacedFilesKeepPlacesAndSelections()
         {
-            var old = Enumerable.Range(100, 100).Select(static number => new PackageEntry { DirectoryName = "a", FileName = $"{number}", TypeName = "txt", Length = 1 }).ToList();
-            Root.ChangeFiles([], old);
-            TestApp.Run(() => View.ShowChange([], opened: null));
-            Wait();
-            Click(Files, "a", count: 2);
+            var old = AddNumberedFiles();
 
             foreach (var list in new[] { Tree, Files })
             {
@@ -178,13 +187,95 @@ namespace Tests.Viewer
 
             var replaced = old.ToDictionary(static file => file, static file => new PackageEntry { DirectoryName = "a", FileName = file.FileName, TypeName = "txt", Length = 2 });
             Root.ChangeFiles([.. old], [.. replaced.Values]);
-            TestApp.Run(() => View.ShowChange(replaced, opened: null));
+            TestApp.Run(() => View.ShowChange(replaced, removed: [], opened: null));
             Wait();
             await Assert.That(shown).Contains("[");
             await Assert.That(Shown).IsEqualTo(shown);
             await Assert.That(places.Item1).IsGreaterThan(0);
             await Assert.That(places.Item2).IsGreaterThan(0);
             await Assert.That((Tree.ScrollPosition, Files.ScrollPosition)).IsEqualTo(places);
+        }
+
+        /// <summary>Removes a folder with everything inside, and shows that.</summary>
+        private void Remove(string path)
+        {
+            var folder = Root.FindFolder(path)!;
+            HashSet<PackageEntry> files = [.. folder.EnumerateFiles()];
+            Root.ChangeFiles(files, []);
+            Root.RemoveFolders([folder]);
+            TestApp.Run(() => View.ShowChange([], files, opened: null));
+            Wait();
+        }
+
+        [Test]
+        public async Task RemovedFoldersLeaveTheHistory()
+        {
+            Click(Files, "a", count: 2);
+            Click(Tree, "c");
+            Click(Tree, "b");
+            Remove("a/b");
+
+            // The closest folder that is left shows as a new step
+            await Assert.That(Shown).IsEqualTo("a: *.. c");
+            await Assert.That(TestApp.FindEntry("Path", Role.TextField).Value).IsEqualTo("a/");
+            await Assert.That(Tree.GetRows(0, Tree.Total)[1].Text).IsEqualTo("a");
+            PressKey(SDL_Keycode.SDLK_LEFT, SDL_Keymod.SDL_KMOD_LALT);
+            await Assert.That(Shown).IsEqualTo("c: *.. a w.txt");
+
+            // The top folder is left twice in a row
+            Click(Tree, Tree.GetRows(0, 1)[0].Text);
+            Remove("a");
+            await Assert.That(Shown).EndsWith("test.vpk: *v.txt");
+            await Assert.That(TestApp.Find("Back").IsEnabled).IsTrue();
+            PressKey(SDL_Keycode.SDLK_LEFT, SDL_Keymod.SDL_KMOD_LALT);
+            await Assert.That(Shown).EndsWith("test.vpk: *v.txt");
+            await Assert.That(TestApp.Find("Back").IsEnabled).IsFalse();
+        }
+
+        [Test]
+        public async Task BackGoesToAFileThatWasReplacedMeanwhile()
+        {
+            Click(Files, "a", count: 2);
+            Click(Files, "b", count: 2);
+            Click(Files, "z.txt");
+            Click(Tree, "c");
+
+            var old = Root.FindFolder("a/b")!.Files.Find(static file => file.FileName == "z")!;
+            var file = new PackageEntry { DirectoryName = "a/b", FileName = "z", TypeName = "txt", Length = 2 };
+            Root.ChangeFiles([old], [file]);
+            TestApp.Run(() => View.ShowChange(new() { [old] = file }, removed: [], opened: null));
+            Wait();
+            PressKey(SDL_Keycode.SDLK_LEFT, SDL_Keymod.SDL_KMOD_LALT);
+
+            await Assert.That(Shown).IsEqualTo("b: .. a Y.vmdl_c x *z.txt");
+        }
+
+        [Test]
+        public async Task ListKeepsItsPlaceWhenFilesGoOrGetOtherNames()
+        {
+            var files = AddNumberedFiles();
+            TestApp.Post(() => TestApp.Content.Act(Files, ControlAction.ScrollIntoView, row: 64));
+            Wait();
+            Click(Files, "158.txt");
+            var first = FirstShown;
+
+            // Above the first visible row, the focused one, and the last one
+            HashSet<PackageEntry> removed = [files[3], files[58], files[99]];
+            Root.ChangeFiles(removed, []);
+            TestApp.Run(() => View.ShowChange([], removed, opened: null));
+            Wait();
+            await Assert.That(Shown).Contains(" 157.txt *159.txt ");
+            await Assert.That(Shown).DoesNotContain("[");
+            await Assert.That(first).IsNotEqualTo("..");
+            await Assert.That(FirstShown).IsEqualTo(first);
+
+            var renamed = files[50];
+            Click(Files, "150.txt");
+            renamed.FileName = "1575";
+            Root.MoveFile(renamed, Root.FindFolder("a")!);
+            TestApp.Run(() => View.ShowChange([], [], opened: null));
+            Wait();
+            await Assert.That(Shown).Contains(" 157.txt *[1575.txt] 159.txt ");
         }
 
         [Test]

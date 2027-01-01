@@ -13,16 +13,21 @@ namespace ValveResourceFormat.App.Main;
 internal sealed class TabCover : IDisposable
 {
     private readonly Tab Tab;
-    private readonly CancellationTokenSource Stopping;
+
+    /// <summary>Source of <see cref="Token"/>, or null without "Cancel".</summary>
+    private readonly CancellationTokenSource? Stopping;
 
     /// <summary>Page with "Cancel", which gets the focus from the content.</summary>
     private readonly Page Page = new();
+
+    /// <summary>Whether the progress never shows.</summary>
+    private readonly bool IsSilent;
 
     private BuildDelay Delay;
 
     public WorkProgress Progress { get; }
 
-    /// <summary>Token that tells the work to stop, also after a cancel of the job.</summary>
+    /// <summary>Token that stops the work, also after a cancel of the job. <see cref="CancellationToken.None"/> without "Cancel".</summary>
     public CancellationToken Token { get; }
 
     /// <summary>Whether the progress shows, and not only blocks the content.</summary>
@@ -43,11 +48,22 @@ internal sealed class TabCover : IDisposable
         tab.Cover = this;
     }
 
+    /// <summary>Creates a cover without "Cancel", for work that must not stop halfway.</summary>
+    /// <param name="tab">Tab to block.</param>
+    /// <param name="title">Description of the work, or null for short work, whose progress never shows.</param>
+    public TabCover(Tab tab, string? title)
+    {
+        Tab = tab;
+        Progress = new WorkProgress(title ?? string.Empty);
+        IsSilent = title == null;
+        tab.Cover = this;
+    }
+
     /// <summary>Builds the progress above the content, after the usual delay.</summary>
     public void Build(Ui ui)
     {
         // Outside of the page, so that the key works before the button shows
-        if (ui.Shortcut(new(Key.Escape)))
+        if (Stopping != null && ui.Shortcut(new(Key.Escape)))
         {
             Cancel();
         }
@@ -56,7 +72,7 @@ internal sealed class TabCover : IDisposable
 
         using (ui.Page(Page))
         {
-            IsShown = Delay.HasPassed(ui);
+            IsShown = !IsSilent && Delay.HasPassed(ui);
 
             if (!IsShown)
             {
@@ -68,7 +84,11 @@ internal sealed class TabCover : IDisposable
             using (ui.Cover("Progress"))
             {
                 ui.TaskStatus(Progress.Heading, path: null, Progress.Part, Progress.Step);
-                BuildCancelButton(ui);
+
+                if (Stopping != null)
+                {
+                    BuildCancelButton(ui);
+                }
             }
         }
     }
@@ -91,12 +111,12 @@ internal sealed class TabCover : IDisposable
     }
 
     // Cancel() would run registered callbacks before returning
-    private void Cancel() => Stopping.CancelAsync();
+    private void Cancel() => Stopping!.CancelAsync();
 
     public void Dispose()
     {
         Page.LeaveFocus();
         Tab.Cover = null;
-        Stopping.Dispose();
+        Stopping?.Dispose();
     }
 }

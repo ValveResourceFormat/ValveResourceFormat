@@ -29,10 +29,14 @@ internal sealed class PackageChanges(Tab tab, PackageFolder root, PackageView vi
 
     private const string FailedTitle = "Failed to add files";
 
+    private const string RenameFailedTitle = "Failed to rename";
+
     /// <summary>Whether files have changed since the package was opened. Folders without files don't count.</summary>
     public bool HasUnsavedChanges { get; private set; }
 
     private VrfGuiContext Context => tab.Context!;
+
+    private EditedPackage CurrentPackage => (EditedPackage)Context.CurrentPackage!;
 
     private UiWindow Window => tab.App.Windows[0].Content;
 
@@ -125,7 +129,7 @@ internal sealed class PackageChanges(Tab tab, PackageFolder root, PackageView vi
     /// <param name="job">Job of the tab.</param>
     private async Task AddAsync(PackageFolder folder, Func<CancellationToken, List<(string PathOnDisk, string EntryPath)>> listFiles, Job job)
     {
-        var addition = new FileAddition((EditedPackage)Context.CurrentPackage!, root);
+        var addition = new FileAddition(CurrentPackage, root);
         var folderPath = folder.GetPath();
 
         if (!await ListFilesAsync(addition, folderPath, listFiles, job))
@@ -226,9 +230,8 @@ internal sealed class PackageChanges(Tab tab, PackageFolder root, PackageView vi
             MarkUnsaved();
 
             // Paths are stored in lower case, so the files never go into a folder with capital letters
-            var hasFiles = Package.NormalizeDirectoryPath(folderPath) == folderPath;
-            var opened = hasFiles ? folder : null;
-            view.ShowChange(addition.ReplacedFiles, opened);
+            var opened = FolderRename.IsNormalized(folderPath) ? folder : null;
+            view.ShowChange(addition.ReplacedFiles, removed: [], opened);
         }
 
         if (addition.FailedFiles.Count > 0)
@@ -236,6 +239,181 @@ internal sealed class PackageChanges(Tab tab, PackageFolder root, PackageView vi
             var count = DeletedFileScan.FormatCount(addition.FailedFiles.Count);
             await ShowMessageAsync(MessageIcon.Error, FailedTitle, $"Failed to add {count}:\n{ListLines(addition.FailedFiles, LargestMessageLineCount)}", job);
         }
+    }
+
+    /// <summary>Asks for a new name of a file or folder, which stays in the same folder.</summary>
+    /// <param name="item">File or folder. Not the top folder.</param>
+    public void Rename(PackageItem item) => tab.Jobs.Start("Rename", async job =>
+    {
+        var oldName = item.File?.GetFileName() ?? item.Folder!.Name;
+        var name = await new PromptForm("New name", "Rename", oldName).Ask(Window, job);
+
+        if (string.IsNullOrEmpty(name) || name == oldName)
+        {
+            return;
+        }
+
+        if (name is "." or ".." || name.AsSpan().ContainsAny(Package.DirectorySeparatorChar, '\\'))
+        {
+            await ShowMessageAsync(MessageIcon.Warning, RenameFailedTitle, $"\"{name}\" is not a valid name.", job);
+            return;
+        }
+
+        var error = item.File != null ? RenameFile(item.File, name) : await RenameFolderAsync(item.Folder!, name, job);
+
+        if (error != null)
+        {
+            await ShowMessageAsync(MessageIcon.Warning, RenameFailedTitle, error, job);
+        }
+    });
+
+    /// <returns>Message for the user when the file can't have the name, or null.</returns>
+    private string? RenameFile(PackageEntry file, string name)
+    {
+        // Another change can have removed the file, whose row still showed
+        if (root.FindFolder(file) is not { } folder)
+        {
+            return null;
+        }
+
+        var newPath = $"{new PackageItem(folder).GetPath()}{name}";
+
+        // MoveFile refuses an invalid path, with a message
+        if (Package.TryParseEntryPath(newPath, out var path))
+        {
+            if (path == file.GetFullPath())
+            {
+                return null;
+            }
+
+            if (CurrentPackage.Find(path) is { } existing && existing != file)
+            {
+                return $"\"{existing.GetFullPath()}\" already exists.";
+            }
+        }
+
+        try
+        {
+            CurrentPackage.MoveFile(file, newPath);
+        }
+        catch (ArgumentException e)
+        {
+            return e.Message;
+        }
+
+        root.MoveFile(file, folder);
+        MarkUnsaved();
+        view.ShowChange(replaced: [], removed: [], opened: null);
+        return null;
+    }
+
+    /// <summary>Renames a folder behind a cover. Asks before the content goes into another folder with the name.</summary>
+    /// <returns>Message for the user when nothing has changed, or null.</returns>
+    private async Task<string?> RenameFolderAsync(PackageFolder folder, string name, Job job)
+    {
+        var newPath = $"{new PackageItem(folder.Parent!).GetPath()}{name}";
+        var rename = new FolderRename(CurrentPackage, root, folder, newPath);
+
+        if (rename.Path.Length == 0)
+        {
+            return $"\"{newPath}\" is not a valid folder.";
+        }
+
+        if (rename.Path == folder.GetPath())
+        {
+            return null;
+        }
+
+        if (root.FindFolder(rename.Path) is { } existing)
+        {
+            if (await RunCoveredAsync(rename.GetError, job) is { } conflict)
+            {
+                return conflict;
+            }
+
+            var message = $"\"{existing.Name}\" already exists. Merge the folders?";
+
+            if (await new ConfirmDialog(MessageIcon.Question, "Rename folder", message, "Merge", isDestructive: false).Ask(Window, job) == null)
+            {
+                return null;
+            }
+        }
+
+        // Another change can have removed the folder during the questions
+        if (folder.IsRemoved)
+        {
+            return null;
+        }
+
+        if (await RunCoveredAsync(rename.Apply, job) is { } error)
+        {
+            return error;
+        }
+
+        if (rename.HasFiles)
+        {
+            MarkUnsaved();
+        }
+
+        view.ShowChange(replaced: [], removed: [], opened: null);
+        return null;
+    }
+
+    /// <summary>Removes files, and folders with everything inside, without a question. Then names the folders that the package can't find.</summary>
+    /// <param name="items">Files and folders of the same folder or of a search. Without the top folder.</param>
+    public void Remove(PackageItem[] items) => tab.Jobs.Start("Remove", async job =>
+    {
+        var files = new HashSet<PackageEntry>();
+        var folders = new List<PackageFolder>();
+        var refused = new List<string>();
+
+        foreach (var item in items)
+        {
+            if (item.File != null)
+            {
+                files.Add(item.File);
+                continue;
+            }
+
+            var folder = item.Folder!;
+
+            if (FolderRename.GetPathError(folder, "deleted") is { } error)
+            {
+                refused.Add(error);
+            }
+            else if (!folder.IsRemoved)
+            {
+                folders.Add(folder);
+            }
+        }
+
+        var removed = await RunCoveredAsync(() =>
+        {
+            files.UnionWith(folders.SelectMany(static folder => folder.EnumerateFiles()));
+            var removed = CurrentPackage.RemoveFiles(files);
+            root.ChangeFiles(removed, added: []);
+            root.RemoveFolders(folders);
+            return removed;
+        }, job);
+
+        if (removed.Count > 0)
+        {
+            MarkUnsaved();
+        }
+
+        view.ShowChange(replaced: [], removed, opened: null);
+
+        if (refused.Count > 0)
+        {
+            await ShowMessageAsync(MessageIcon.Warning, "Failed to delete", string.Join('\n', refused), job);
+        }
+    });
+
+    /// <summary>Runs work of less than a second in the background, while a cover without "Cancel" blocks the tab.</summary>
+    private async Task<T> RunCoveredAsync<T>(Func<T> work, Job job)
+    {
+        using var cover = new TabCover(tab, title: null);
+        return await job.RunLong(work);
     }
 
     private Task<bool?> ShowMessageAsync(MessageIcon icon, string title, string message, Job job) => new MessageDialog(icon, title, message).Ask(Window, job);

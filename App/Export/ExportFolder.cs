@@ -98,23 +98,22 @@ internal static class ExportFolder
         // Returns null for a type that is not exported
         FileToExport? CreateFile(PackageEntry entry)
         {
-            var path = entry.GetFullPath();
+            var (path, extension) = packageContext.GetPathAndType(entry);
             var outputPath = Path.Join(folder, path);
             var format = ExportFormat.AsIs;
 
-            if (outputs != null)
+            // A rename in an editor can give the file a type that had no choice
+            if (outputs != null && outputs.TryGetValue(extension, out var output))
             {
-                var output = outputs[entry.TypeName];
-
                 if (output == null)
                 {
                     return null;
                 }
 
-                format = GetFormat(entry, output);
+                format = GetFormat(extension, output);
 
                 // The type of a file without an extension is a space, which the name must not get
-                if (output != entry.TypeName)
+                if (output != extension)
                 {
                     outputPath = Path.ChangeExtension(outputPath, output);
                 }
@@ -130,9 +129,9 @@ internal static class ExportFolder
         return index < 0 ? TypeOrder.Length : index;
     }
 
-    private static ExportFormat GetFormat(PackageEntry entry, string output)
+    private static ExportFormat GetFormat(string extension, string output)
     {
-        if (!entry.TypeName.EndsWith(GameFileLoader.CompiledFileSuffix, StringComparison.Ordinal))
+        if (!extension.EndsWith(GameFileLoader.CompiledFileSuffix, StringComparison.Ordinal))
         {
             return ExportFormat.AsIs;
         }

@@ -43,8 +43,11 @@ internal sealed class PackageView : View
     /// <summary>Summary of the results in the list, or null for a folder.</summary>
     private SearchSummary? Summary;
 
-    /// <summary>Text of the path box: the folder that was shown last, or what the user types.</summary>
+    /// <summary>Text of the path box: path of <see cref="ShownFolder"/>, or what the user types.</summary>
     private string Path = string.Empty;
+
+    /// <summary>Folder that the list has shown last, which search results don't change.</summary>
+    private PackageFolder ShownFolder;
 
     private Job? SearchJob;
 
@@ -99,6 +102,7 @@ internal sealed class PackageView : View
     public PackageView(Tab tab, PackageFolder root) : base(tab)
     {
         Root = root;
+        ShownFolder = root;
         Tree = new PackageTree(root);
         TreePage = new Page(jobs: tab.Jobs);
         FilesPage = new Page(jobs: tab.Jobs);
@@ -396,10 +400,18 @@ internal sealed class PackageView : View
     private void ShowFolder(PackageVisit visit, PackageFolder folder, PackageFolder? left = null)
     {
         CancelLoads();
-        Files.Show(visit, folder, left);
+        SetFolder(visit, folder, left);
         Preview.CloseAfter(Files.Sorted);
-        Path = new PackageItem(folder).GetPath();
+    }
+
+    /// <summary>Puts a folder into the list and the path box. A preview stays.</summary>
+    /// <inheritdoc cref="ShowFolder" path="/param"/>
+    private void SetFolder(PackageVisit visit, PackageFolder folder, PackageFolder? left)
+    {
+        Files.Show(visit, folder, left);
         Summary = null;
+        ShownFolder = folder;
+        Path = new PackageItem(folder).GetPath();
     }
 
     /// <summary>Shows a step at the place where the list was, with the focus on the folder that the user leaves. Opens a folder in the tree too.</summary>
@@ -559,24 +571,41 @@ internal sealed class PackageView : View
     public void ShowNewFolder(PackageFolder folder)
     {
         Tree.ShowFolder(folder);
-        Files.Refresh([]);
+        Files.Refresh(replaced: [], removed: []);
     }
 
-    /// <summary>Shows the files that the package has now. Places, selections and previews stay, and search results only lose files.</summary>
-    /// <param name="replaced">New file for each one that the package doesn't have any more.</param>
+    /// <summary>Shows the files and folders that the package has now, also after a rename. The list leaves a removed folder for the closest one that is left.</summary>
+    /// <param name="replaced">New file for each replaced one.</param>
+    /// <param name="removed">Files that were removed without a new one.</param>
     /// <param name="opened">Folder to open in the tree, or null.</param>
-    public void ShowChange(Dictionary<PackageEntry, PackageEntry> replaced, PackageFolder? opened)
+    public void ShowChange(Dictionary<PackageEntry, PackageEntry> replaced, HashSet<PackageEntry> removed, PackageFolder? opened)
     {
         var replacedRows = replaced.ToDictionary(static file => new PackageItem(file.Key), static file => new PackageItem(file.Value));
+        History.FollowChange(replacedRows, removed);
         Tree.ShowChange(replacedRows, opened);
-        Files.Refresh(replacedRows);
-        SearchBar.UpdateExtensions();
+        Files.Refresh(replacedRows, removed);
+        Summary?.FollowChange();
+        SearchBar.FollowChange();
+        Preview.FollowChange(removed);
+        UpdateShownFolder();
+    }
+
+    /// <summary>Starts a running search again, or leaves a removed folder. Then shows the path that the folder has now.</summary>
+    private void UpdateShownFolder()
+    {
+        ShownFolder = ShownFolder.FindClosest();
 
         // The search can have found removed files already
         if (SearchJob is { IsCancelled: false, Ended.IsCompleted: false })
         {
             StartSearch(History.CurrentVisit);
         }
+        else if (Files.Folder is { IsRemoved: true })
+        {
+            SetFolder(History.Add(new PackageVisit(ShownFolder)), ShownFolder, left: null);
+        }
+
+        Path = new PackageItem(ShownFolder).GetPath();
     }
 
     public override void Stop()

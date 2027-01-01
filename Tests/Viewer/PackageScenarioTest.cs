@@ -440,6 +440,81 @@ namespace Tests.Viewer
             await CheckClosed();
         }
 
+        /// <summary>Chooses an item in the menu of a row in the tree.</summary>
+        private void Choose(string rowText, string item)
+        {
+            var tree = TestApp.FindEntry("Folders", Role.Tree);
+            var row = tree.GetRows(0, int.MaxValue).First(row => row.Text == rowText).Index;
+            TestApp.Run(() => Content.Act(tree, ControlAction.Menu, row: row));
+            RunFrames();
+            TestApp.Click(item);
+            WaitForAnswer();
+        }
+
+        private void Rename(string rowText, string name)
+        {
+            Choose(rowText, "Rename");
+            TestApp.Input.TypeText(name);
+            PressKey(SDL_Keycode.SDLK_RETURN);
+            WaitForAnswer();
+        }
+
+        [Test]
+        public async Task EditorRenamesAndRemoves()
+        {
+            OpenPackage();
+            EditPackage();
+            WaitForLoad("Editing test.vpk");
+
+            Rename("a.txt", "b.txt");
+            await Assert.That(Content.TopDialog!.Title).IsEqualTo("Failed to rename");
+            PressKey(SDL_Keycode.SDLK_ESCAPE);
+            Rename("a.txt", "A.TXT");
+            await Check("[Editing test.vpk]: Folders");
+            Rename("a.txt", "Z");
+            await Assert.That(GetRows("Folders", Role.Tree)).EndsWith("/test.vpk >b.txt >z");
+            await Check("[Editing test.vpk*]: Folders");
+
+            // The list stays in the folder while the one around gets another name
+            AddFromDisk("Add existing folder", WriteFolder());
+            TestApp.Run(() => Content.Act(TestApp.FindEntry("Files", Role.Table), ControlAction.Open, row: 0));
+            WaitForAnswer();
+            TestApp.Run(() => Content.Act(TestApp.FindEntry("Files", Role.Table), ControlAction.Open, row: 1));
+            WaitForAnswer();
+            Rename("more", "less");
+            await Assert.That(TestApp.FindEntry("Path", Role.TextField).Value).IsEqualTo("less/sub/");
+            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo(".. less two.txt");
+            await Assert.That(GetRows("Folders", Role.Tree)).EndsWith(">less >>sub >>>two.txt >>one.txt >b.txt >z");
+
+            // Only the second answer merges the folders
+            CreateFolder("new");
+            CreateFolder("old");
+            Rename("old", "new");
+            await Assert.That(Content.TopDialog!.Title).IsEqualTo("Rename folder");
+            PressKey(SDL_Keycode.SDLK_ESCAPE);
+            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo(".. less new old two.txt");
+            Rename("old", "new");
+            PressKey(SDL_Keycode.SDLK_RETURN);
+            WaitForAnswer();
+            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo(".. less new two.txt");
+
+            // Search results keep a file whose new name no longer matches
+            PressCtrl(SDL_Keycode.SDLK_F);
+            TestApp.Input.TypeText("txt");
+            PressKey(SDL_Keycode.SDLK_RETURN);
+            WaitForAnswer();
+            Rename("one.txt", "c.data");
+            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("b.txt c.data two.txt");
+            Choose("less", "Remove this folder");
+            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("b.txt");
+            await Assert.That(TestApp.FindEntry("Path", Role.TextField).Value).IsEmpty();
+            PressKey(SDL_Keycode.SDLK_LEFT, SDL_Keymod.SDL_KMOD_LALT);
+            WaitForAnswer();
+            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("b.txt z");
+            Close("Editing test.vpk*");
+            await CheckClosed();
+        }
+
         [Test]
         public async Task NewPackageOfAFolder()
         {

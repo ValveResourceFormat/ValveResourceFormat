@@ -1,4 +1,5 @@
 using System.Linq;
+using ValvePak;
 using ValveResourceFormat.App.Files;
 using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Controls;
@@ -67,17 +68,18 @@ internal sealed class PackageFiles(JobOwner jobs, bool isEditor) : TableRows<Pac
         }
     }
 
-    /// <summary>Shows the folders and files that the folder has now, without scrolling. Search results only lose the replaced files.</summary>
+    /// <summary>Shows the folders and files that the folder has now, without scrolling. Search results only lose files, and get their new names.</summary>
     /// <param name="replaced">New row for the row of each replaced file.</param>
-    public void Refresh(Dictionary<PackageItem, PackageItem> replaced)
+    /// <param name="removed">Files that the package doesn't have any more, without the replaced ones.</param>
+    public void Refresh(Dictionary<PackageItem, PackageItem> replaced, HashSet<PackageEntry> removed)
     {
         if (Folder != null)
         {
             Set(GetItems(Folder), RowScrolling.None, replaced);
         }
-        else if (replaced.Count > 0)
+        else
         {
-            Set([.. Items.Where(item => !replaced.ContainsKey(item))], RowScrolling.None);
+            Set([.. Items.Where(item => !replaced.ContainsKey(item) && !removed.Contains(item.File!))], RowScrolling.None);
         }
     }
 

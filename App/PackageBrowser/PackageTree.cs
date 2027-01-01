@@ -76,7 +76,10 @@ internal sealed class PackageTree : TreeRows<PackageItem>
         ScrollTo([.. GetPath(folder)]);
     }
 
-    /// <summary>Shows the folders and files that the package has now, without scrolling. The selection stays.</summary>
+    /// <summary>
+    /// Shows the folders and files that the package has now, without scrolling. The selection stays.
+    /// When the selected row is gone, the closest folder around gets selected.
+    /// </summary>
     /// <param name="replaced">New row for the row of each replaced file.</param>
     /// <param name="opened">Folder to open, or null.</param>
     public void ShowChange(Dictionary<PackageItem, PackageItem> replaced, PackageFolder? opened)
@@ -86,7 +89,26 @@ internal sealed class PackageTree : TreeRows<PackageItem>
             Open(new PackageItem(opened));
         }
 
+        var selected = SelectedItem;
         Refresh(replaced);
+
+        if (SelectedItem != default)
+        {
+            return;
+        }
+
+        // A file that moved can be in a closed folder now
+        if (selected.File is { } file && Reveal(file))
+        {
+            return;
+        }
+
+        var folder = selected.Folder?.FindClosest() ?? Root.FindDeepest(selected.File!.GetDirectoryPath()).Folder;
+
+        if (!Select(new PackageItem(folder)))
+        {
+            Reveal(folder, opens: false);
+        }
     }
 
     /// <summary>Lists the folders from the top one to a folder.</summary>

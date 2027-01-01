@@ -322,6 +322,38 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
         return oldRows;
     }
 
+    /// <summary>Finds the new row for each old one.</summary>
+    /// <param name="oldRows">Result of <see cref="FindOldRows"/>.</param>
+    /// <param name="count">Number of old rows.</param>
+    /// <returns>Index of the new row, or of the next one that is left for a removed row. The last row when none follows.</returns>
+    private static int[] FindNewRows(int[] oldRows, int count)
+    {
+        var newRows = new int[count];
+        Array.Fill(newRows, -1);
+
+        for (var row = 0; row < oldRows.Length; row++)
+        {
+            if (oldRows[row] >= 0)
+            {
+                newRows[oldRows[row]] = row;
+            }
+        }
+
+        var next = oldRows.Length - 1;
+
+        for (var row = count - 1; row >= 0; row--)
+        {
+            if (newRows[row] < 0)
+            {
+                newRows[row] = next;
+            }
+
+            next = newRows[row];
+        }
+
+        return newRows;
+    }
+
     /// <summary>Gets the index of the item for each row.</summary>
     private static int[] SortItems(Content content)
     {
@@ -360,7 +392,21 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
         }
         else
         {
+            var newRows = FindNewRows(oldRows, Order.Length);
+            var nextFocused = Focused < 0 ? -1 : newRows[Focused];
+
+            if (hasNewItems && Scrolling == RowScrolling.None)
+            {
+                MoveTopRows(row => newRows[row]);
+            }
+
             Rearrange(oldRows);
+
+            if (Focused < 0 && !isForReading)
+            {
+                // Keys go on at the place of the removed row
+                FocusRow(nextFocused);
+            }
 
             switch (Scrolling)
             {

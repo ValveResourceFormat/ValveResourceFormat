@@ -242,6 +242,29 @@ namespace Tests.Viewer
         }
 
         [Test]
+        public async Task PreviewsFollowAChangeOfThePackage()
+        {
+            Preview(Quick);
+            ClickRow(Slow);
+            TestApp.RunUntil(() => Built.Contains(Slow));
+            var quick = Package.ShownPreview!.Context!.Entry!;
+            var slow = Package.Previews.Last().Context!.Entry!;
+
+            // Remove the file that loads, and rename the other one
+            quick.FileName = "renamed";
+            TestApp.Run(() => Package.ShowChange([], [slow], opened: null));
+            TestApp.RunFrames();
+            await Assert.That(Package.Previews).Count().IsEqualTo(1);
+            await Assert.That(Package.ShownPreview.Title).IsEqualTo("renamed.txt");
+            await Assert.That(TestApp.App.ActiveTab.PanelTitle).Contains("renamed.txt");
+
+            TestApp.Run(() => Package.ShowChange([], [quick], opened: null));
+            TestApp.RunFrames();
+            await Assert.That(Package.Previews).IsEmpty();
+            await Assert.That(Shows("Files")).IsTrue();
+        }
+
+        [Test]
         public async Task HeldKeyCancelsTheLoadOfTheRowItLeaves()
         {
             ClickRow(Map);

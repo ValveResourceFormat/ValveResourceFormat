@@ -23,6 +23,12 @@ internal static class PackageEditorMenu
                 BuildFolderItems(ui, changes, folder);
             }
 
+            // The package itself and the row that leads to the parent stay
+            if (!menu.IsOnEmptySpace && menu.Item is { IsParent: false, Folder: not { IsPackage: true } })
+            {
+                BuildRowItems(ui, changes, menu);
+            }
+
             ui.MenuSeparator();
 
             if (!menu.IsOnEmptySpace && ExportMenu.BuildItems(ui) is { } decompile)
@@ -47,6 +53,30 @@ internal static class PackageEditorMenu
         if (ui.MenuItem("Add existing files", AppIcons.Icons["FileAdd"], accessKey: 'F'))
         {
             changes.AddFiles(folder);
+        }
+    }
+
+    private static void BuildRowItems(Ui ui, PackageChanges changes, RowMenu<PackageItem> menu)
+    {
+        if (menu.Items.Length == 1 && ui.MenuItem("Rename", AppIcons.Icons["VPKRename"], accessKey: 'N'))
+        {
+            changes.Rename(menu.Item);
+        }
+
+        bool isRemoved;
+
+        if (menu.Item.File != null)
+        {
+            isRemoved = ui.MenuItem("Remove this file", AppIcons.Icons["FileRemove"], accessKey: 'R');
+        }
+        else
+        {
+            isRemoved = ui.MenuItem("Remove this folder", AppIcons.Icons["FolderRemove"], accessKey: 'R');
+        }
+
+        if (isRemoved)
+        {
+            changes.Remove(menu.Items);
         }
     }
 }

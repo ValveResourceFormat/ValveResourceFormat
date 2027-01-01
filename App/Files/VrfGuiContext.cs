@@ -41,8 +41,8 @@ internal sealed class VrfGuiContext : GameFileLoader
     /// <summary>Result of <see cref="LoadToolsAssetInfoAsync"/>, or null before the first call.</summary>
     private Task<ToolsAssetInfo.ToolsAssetInfo?>? ToolsAssetInfoLoad;
 
-    /// <summary>Path on disk, or the path of an entry in the package of <see cref="ParentGuiContext"/>.</summary>
-    public string FileName { get; }
+    /// <summary>Path on disk, or the path of an entry in the package of <see cref="ParentGuiContext"/>. Stays when an editor renames the entry, until <see cref="UpdateFileName"/>.</summary>
+    public string FileName { get; private set; }
 
     /// <summary>Entry of the file in the package of <see cref="ParentGuiContext"/>, or null for a file on disk.</summary>
     public PackageEntry? Entry { get; }
@@ -132,6 +132,9 @@ internal sealed class VrfGuiContext : GameFileLoader
     {
         Entry = entry;
     }
+
+    /// <summary>Changes <see cref="FileName"/> to the path that <see cref="Entry"/> has now.</summary>
+    public void UpdateFileName() => FileName = Entry!.GetFullPath();
 
     /// <summary>Creates another context of the same file, which starts without the packages and resources of this one.</summary>
     public VrfGuiContext CreateCopy() => Entry == null ? new(FileName, ParentGuiContext) : new(Entry, ParentGuiContext!);
@@ -288,6 +291,10 @@ internal sealed class VrfGuiContext : GameFileLoader
     /// <inheritdoc/>
     protected internal override IReadOnlyList<PackageEntry> GetEntries(Package package, string extension)
         => package is EditedPackage edited ? edited.ListFiles(extension) : base.GetEntries(package, extension);
+
+    /// <summary>Gets the path and the <see cref="PackageEntry.TypeName"/> of a file in <see cref="CurrentPackage"/>. Any thread can call this, also while an editor renames the file.</summary>
+    public (string Path, string TypeName) GetPathAndType(PackageEntry file)
+        => CurrentPackage is EditedPackage edited ? edited.GetPathAndType(file) : (file.GetFullPath(), file.TypeName);
 
     /// <inheritdoc/>
     /// <remarks>Searches in this context and then in the parents. Only the last one logs a missing file.</remarks>

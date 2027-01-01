@@ -147,6 +147,26 @@ internal sealed class QuickPreview(Tab tab)
         });
     }
 
+    /// <summary>Closes the previews of removed files, and takes over the new names of the others.</summary>
+    /// <param name="removed">Files that the package doesn't have any more.</param>
+    public void FollowChange(HashSet<PackageEntry> removed)
+    {
+        if (Next != null && removed.Contains(Next.Context!.Entry!))
+        {
+            CancelLoad();
+        }
+
+        if (Shown != null && removed.Contains(Shown.Context!.Entry!))
+        {
+            CloseShown();
+        }
+
+        foreach (var preview in Tabs)
+        {
+            preview.UpdateFileName();
+        }
+    }
+
     private void CloseNext()
     {
         if (Next != null)
