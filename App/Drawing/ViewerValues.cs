@@ -27,15 +27,15 @@ internal sealed class ViewerValues(ThreadQueue uiQueue, ThreadQueue viewerQueue)
     /// <summary>Number of the last change that the viewer has applied. Viewer thread only.</summary>
     private long AppliedNumber;
 
-    /// <summary>Number of the last change from <see cref="Send"/>. UI thread only.</summary>
-    private long SentNumber;
+    /// <summary>Number of the last change from <see cref="Send"/>, or 0 before the first one. UI thread only.</summary>
+    public long SentNumber { get; private set; }
 
     /// <summary>Value of <see cref="PublishedNumber"/> in the taken copies. UI thread only.</summary>
     private long TakenNumber;
 
     /// <summary>Adds a value. Call before the viewer starts.</summary>
     /// <inheritdoc cref="ViewerValue{T}" path="/param"/>
-    public ViewerValue<T> Add<T>(Func<T> read, Action<T>? change, Action<bool>? hold)
+    public ViewerValue<T> Add<T>(Func<T> read, Action<T>? change = null, Action<bool>? hold = null)
     {
         var value = new ViewerValue<T>(this, read, change, hold);
         Values.Add(value);

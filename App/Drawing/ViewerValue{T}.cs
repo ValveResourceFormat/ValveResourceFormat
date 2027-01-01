@@ -24,7 +24,9 @@ internal sealed class ViewerValue<T>(ViewerValues owner, Func<T> read, Action<T>
     /// <summary>Number of <see cref="Chosen"/> from <see cref="ViewerValues.Send"/>, or 0 before the first choice.</summary>
     private long ChosenNumber;
 
-    public T Value => owner.IsApplied(ChosenNumber) ? Taken : Chosen;
+    public T Value => IsPending ? Chosen : Taken;
+
+    public bool IsPending => !owner.IsApplied(ChosenNumber);
 
     public void Set(T value)
     {
@@ -33,8 +35,16 @@ internal sealed class ViewerValue<T>(ViewerValues owner, Func<T> read, Action<T>
             throw new InvalidOperationException("The value is read-only.");
         }
 
+        Set(value, () => change(value));
+    }
+
+    /// <summary>Shows a value at once, but changes only a part in the viewer, such as one item of a set.</summary>
+    /// <param name="value">Whole value after the change.</param>
+    /// <param name="changePart">Callback for the viewer thread.</param>
+    public void Set(T value, Action changePart)
+    {
         Chosen = value;
-        ChosenNumber = owner.Send(() => change(value));
+        ChosenNumber = owner.Send(changePart);
     }
 
     public void SetHeld(bool isHeld)

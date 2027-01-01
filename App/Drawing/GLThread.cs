@@ -1,8 +1,6 @@
-using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
-using ValveResourceFormat.App.Configuration;
 using ValveResourceFormat.App.Platform;
 using ValveResourceFormat.Renderer;
 using ValveResourceFormat.UI.Base;
@@ -10,26 +8,19 @@ using ValveResourceFormat.UI.Base;
 namespace ValveResourceFormat.App.Drawing;
 
 /// <summary>
-/// Thread with a separate OpenGL context that loads, draws and frees a viewer.
+/// Thread with a separate OpenGL context that loads, draws and frees a viewer, or decodes textures.
 /// Other threads post their work to <see cref="Queue"/>.
 /// </summary>
 internal abstract class GLThread
 {
-    private const string ThreadName = "RenderLoop";
+    /// <summary>Name of the threads, and of their lines in the log.</summary>
+    protected const string ThreadName = "RenderLoop";
 
     /// <summary>Threads of all viewers. Only one stays idle, because the driver keeps much more memory for a running thread than for an ended one.</summary>
     private static readonly ReusedThreads Threads = new(ThreadName, ThreadPriority.AboveNormal, largestIdleCount: 1);
 
     /// <summary>Threads that cancel loads. A load can fill the thread pool, and a cancel runs callbacks that the UI thread can't wait for.</summary>
     private static readonly ReusedThreads CancelThreads = new("CancelLoading", ThreadPriority.AboveNormal, largestIdleCount: 1);
-
-    /// <summary>Number of started viewers that have not ended yet.</summary>
-    private static int Instances;
-
-    private static int NextNumber;
-
-    /// <summary>Number of the viewer in the log. One of the <see cref="Threads"/> can run several viewers.</summary>
-    private readonly int Number;
 
     private readonly TaskCompletionSource LoadedSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource EndedSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -48,6 +39,12 @@ internal abstract class GLThread
     /// <summary>Error that ended the thread, or null. Set before <see cref="Loaded"/> and <see cref="Ended"/> complete.</summary>
     public Exception? Error { get; private set; }
 
+    /// <summary>Whether an error of posted work ends the thread, set while the work leaves the viewer half done.</summary>
+    protected bool EndsOnError { get; set; }
+
+    /// <summary>Receiver of the errors of posted work, after which the thread goes on. Set before <see cref="Start"/>.</summary>
+    public IProgress<Exception>? FailedWork { get; set; }
+
     protected IPlatform Platform { get; }
 
     protected RendererContext RendererContext { get; }
@@ -58,7 +55,6 @@ internal abstract class GLThread
     {
         Platform = platform;
         RendererContext = rendererContext;
-        Number = Interlocked.Increment(ref NextNumber) - 1;
     }
 
     /// <summary>Starts the thread, unless that has happened already.</summary>
@@ -70,10 +66,6 @@ internal abstract class GLThread
         }
 
         IsStarted = true;
-
-        var instances = Interlocked.Increment(ref Instances);
-        LogDebug($"Registered GL instance, current count: {instances}");
-
         Threads.Run(Run);
     }
 
@@ -82,6 +74,7 @@ internal abstract class GLThread
     public Task CloseAsync()
     {
         Queue.Close();
+        SuspendSound();
         CancelThreads.Run(() => TryStep(RendererContext.CancelLoading));
 
         // Only the thread frees the viewer, also one that was never started
@@ -99,13 +92,37 @@ internal abstract class GLThread
         }
     }
 
+    /// <summary>Logs the start of the thread, before the OpenGL context exists.</summary>
+    protected virtual void LogStart()
+    {
+    }
+
+    /// <summary>Logs the <see cref="Error"/> that ends the thread.</summary>
+    protected virtual void LogFailure() => Log.Error(nameof(GLThread), $"The viewer failed: {Error}");
+
+    /// <summary>Logs the end of the thread, after everything is freed.</summary>
+    protected virtual void LogEnd()
+    {
+    }
+
     /// <summary>Creates everything that the first frame needs. The OpenGL context is already current.</summary>
     protected virtual void Load()
     {
     }
 
     /// <summary>Draws a frame if needed. Runs after <see cref="Load"/> and each time the queue was woken.</summary>
-    protected abstract void Draw();
+    /// <param name="hasRunWork">Whether posted work ran since the last call, which may have changed the picture.</param>
+    protected abstract void Draw(bool hasRunWork);
+
+    /// <summary>Silences the viewer at once, also while its thread waits for the driver. Called on the UI thread, or on the pool when a load is cancelled.</summary>
+    protected virtual void SuspendSound()
+    {
+    }
+
+    /// <summary>Ends the sound when the thread ends, before the wait for the last loads.</summary>
+    protected virtual void StopSound()
+    {
+    }
 
     /// <summary>Deletes the resources of <see cref="Load"/>, also when loading failed halfway.</summary>
     protected virtual void DisposeGraphics()
@@ -114,7 +131,7 @@ internal abstract class GLThread
 
     private void Run()
     {
-        LogDebug($"Thread started (#{Number})");
+        LogStart();
         SynchronizationContext.SetSynchronizationContext(Queue);
 
         PlatformWindow? window = null;
@@ -137,14 +154,14 @@ internal abstract class GLThread
             RendererContext.ShaderLoader.LinkLoadedShaders();
 
             // The first picture already shows the work that was posted during the load
-            RunQueue();
+            var hasRunWork = RunQueue();
 
             while (!Queue.ClosingToken.IsCancellationRequested)
             {
-                Draw();
+                Draw(hasRunWork);
                 LoadedSource.TrySetResult();
                 Queue.Sleep();
-                RunQueue();
+                hasRunWork = RunQueue();
             }
         }
         catch (OperationCanceledException) when (Queue.ClosingToken.IsCancellationRequested)
@@ -156,7 +173,7 @@ internal abstract class GLThread
             Error = e;
 
             // Log before Free, which waits for the last load
-            Log.Error(nameof(GLThread), $"The viewer failed: {e}");
+            LogFailure();
 
             // Cancel the tasks that wait for queued work
             Queue.Close();
@@ -166,29 +183,29 @@ internal abstract class GLThread
         LoadedSource.TrySetResult();
         Free(window, graphicsContext);
 
-        var instances = Interlocked.Decrement(ref Instances);
-        LogDebug($"Unregistered GL instance, current count: {instances}");
-        LogDebug($"Thread quit (#{Number})");
+        LogEnd();
         EndedSource.SetResult();
     }
 
-    /// <summary>Runs the posted work, and reports errors without ending the thread.</summary>
-    private void RunQueue()
+    /// <summary>Runs the posted work, and reports errors to <see cref="FailedWork"/> without ending the thread, unless <see cref="EndsOnError"/> is set.</summary>
+    /// <returns>Whether there was any work.</returns>
+    private bool RunQueue()
     {
         try
         {
-            Queue.RunPending();
+            return Queue.RunPending();
         }
-        catch (Exception e) when (!Queue.ClosingToken.IsCancellationRequested)
+        catch (Exception e) when (!EndsOnError && !Queue.ClosingToken.IsCancellationRequested)
         {
-            Log.Error(nameof(GLThread), $"Work of a viewer failed: {e}");
-            Automation.TryReportError(e.ToString());
+            FailedWork?.Report(e);
+            return true;
         }
     }
 
     /// <summary>Frees everything. Each step runs even when an earlier one failed, or the rest of the viewer would leak.</summary>
     private void Free(PlatformWindow? window, GraphicsContext? graphicsContext)
     {
+        TryStep(StopSound);
         TryStep(RendererContext.CancelLoading);
 
         // Without a limit, because the owner closes the file after Ended.
@@ -218,7 +235,4 @@ internal abstract class GLThread
             Log.Error(nameof(GLThread), $"Failed to free a part of a viewer: {e}");
         }
     }
-
-    [Conditional("DEBUG")]
-    private static void LogDebug(string message) => Log.Debug(ThreadName, message);
 }

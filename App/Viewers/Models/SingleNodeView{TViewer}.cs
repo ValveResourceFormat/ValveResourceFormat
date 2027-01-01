@@ -1,0 +1,29 @@
+using ValveResourceFormat.App.Main;
+using ValveResourceFormat.UI.Controls;
+using ValveResourceFormat.UI.Core;
+
+namespace ValveResourceFormat.App.Viewers;
+
+/// <summary><see cref="SceneView{TViewer}"/> of a single object. Derived views build their groups before the base groups.</summary>
+/// <param name="tab">Tab that owns the view.</param>
+/// <param name="viewer">Viewer that draws the picture, not started yet.</param>
+internal abstract class SingleNodeView<TViewer>(Tab tab, TViewer viewer) : SceneView<TViewer>(tab, viewer)
+    where TViewer : GLSingleNodeViewer
+{
+    protected override void BuildSidebar(Ui ui)
+    {
+        using (ui.Group("Render"))
+        {
+            ui.Checkbox("Show Wireframe", Viewer.IsWireframe);
+        }
+
+        using (ui.Group("Display"))
+        {
+            ui.Checkbox("Light Background", Viewer.Display.IsBackgroundLight);
+            ui.Checkbox("Solid Background", Viewer.Display.IsBackgroundSolid);
+            ui.Checkbox("Show Grid", Viewer.Display.ShowsGrid);
+        }
+
+        BuildDebug(ui);
+    }
+}

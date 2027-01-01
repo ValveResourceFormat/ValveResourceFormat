@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.Threading;
 using OpenTK.Graphics.OpenGL;
@@ -11,7 +12,7 @@ namespace ValveResourceFormat.App.Drawing;
 
 /// <summary>
 /// Pictures that a viewer fills and the UI thread shows, without either thread blocking the other.
-/// The UI thread creates and deletes all pictures.
+/// The UI thread creates and deletes all pictures, and tells the viewer whether the view shows, runs and is heard.
 /// </summary>
 /// <param name="platform">Platform that lets the viewer thread sleep.</param>
 /// <param name="uiQueue">Queue of the UI thread, woken when a picture is finished.</param>
@@ -57,6 +58,33 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
         }
     } = true;
 
+    /// <summary>
+    /// Timestamp since when the view shows in the active window, or 0 while hidden or paused.
+    /// Any thread can read the value.
+    /// </summary>
+    public long RunningSince
+    {
+        get => Volatile.Read(ref field);
+        private set => Volatile.Write(ref field, value);
+    }
+
+    /// <summary>Whether the sound of the view is heard. Any thread can read the value.</summary>
+    public bool IsHeard
+    {
+        get => Volatile.Read(ref field);
+        private set => Volatile.Write(ref field, value);
+    }
+
+    /// <summary>Whether the view shows no picture of its size. Any thread can read the value.</summary>
+    public bool NeedsPicture
+    {
+        get => Volatile.Read(ref field);
+        private set => Volatile.Write(ref field, value);
+    }
+
+    /// <summary>Callback for when the view is no longer heard, called on the UI thread.</summary>
+    public Action? Silenced { get; init; }
+
     /// <summary>Whether <see cref="Delete()"/> was called. A view can still show the viewport, without a picture.</summary>
     private bool IsDeleted;
 
@@ -73,12 +101,41 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
     /// </summary>
     public bool HasVerticalSync { get; set; } = true;
 
-    /// <summary>Shows the newest finished picture, if there is one. Call on the UI thread before a frame.</summary>
+    /// <summary>Tells the viewer whether its time runs. Call on the UI thread in each frame.</summary>
+    /// <param name="isRunning">Whether the view shows in the active window.</param>
+    /// <param name="isHeard">Whether a running view has the focus.</param>
+    public void SetRunning(bool isRunning, bool isHeard)
+    {
+        if (isRunning == (RunningSince != 0) && isHeard == IsHeard)
+        {
+            return;
+        }
+
+        if (!isRunning)
+        {
+            RunningSince = 0;
+        }
+        else if (RunningSince == 0)
+        {
+            RunningSince = Stopwatch.GetTimestamp();
+        }
+
+        IsHeard = isHeard;
+
+        if (!isHeard)
+        {
+            Silenced?.Invoke();
+        }
+
+        viewerQueue.Wake();
+    }
+
+    /// <summary>Shows the newest finished picture, if there is one. Does nothing while a replaced picture waits for <see cref="GiveBack"/>. UI thread only.</summary>
     public void TakeNewest()
     {
         lock (PicturesLock)
         {
-            if (Finished == null)
+            if (Finished == null || Replaced != null)
             {
                 return;
             }
@@ -103,6 +160,7 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
     public void GiveBack(Size viewSize)
     {
         Size = viewSize;
+        NeedsPicture = ((IViewport)this).PictureSize != Size;
         IsHidden = viewSize.IsEmpty;
 
         if (Size.IsEmpty || IsDeleted)

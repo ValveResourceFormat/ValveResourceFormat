@@ -1,11 +1,13 @@
 #if DEBUG
 using System.Collections.Frozen;
+using System.Collections.Immutable;
 using OpenTK.Mathematics;
 using ValveResourceFormat.App.Files;
 using ValveResourceFormat.App.Platform;
 using ValveResourceFormat.IO;
 using ValveResourceFormat.Renderer;
 using ValveResourceFormat.UI.Base;
+using ValveResourceFormat.UI.Controls;
 
 namespace ValveResourceFormat.App.Drawing;
 
@@ -35,6 +37,9 @@ internal sealed class ColorViewer : GLBaseControl
     /// <summary>Index of <see cref="Mode"/>.</summary>
     private int CurrentMode;
 
+    /// <summary>Set of <see cref="CheckedRows"/>.</summary>
+    private ImmutableHashSet<string> CurrentlyChecked = [];
+
     public long PaintedFrames { get; private set; }
 
     /// <summary>Hue in degrees, which stands still while the user drags it.</summary>
@@ -49,6 +54,9 @@ internal sealed class ColorViewer : GLBaseControl
     /// <summary>Index in <see cref="Modes"/>.</summary>
     public ViewerValue<int> Mode { get; }
 
+    /// <summary>Checked rows of all trees and lists beside the viewer, which change nothing in the picture.</summary>
+    public ViewerValue<ImmutableHashSet<string>> CheckedRows { get; }
+
     /// <param name="platform">Platform that creates the hidden window of the OpenGL context.</param>
     /// <param name="uiQueue">Queue of the UI thread.</param>
     /// <param name="firstHue">Hue of the first frame, from 0 to 1.</param>
@@ -56,10 +64,18 @@ internal sealed class ColorViewer : GLBaseControl
         : base(new ViewerSetup(platform, uiQueue, new RendererContext(new GameFileLoader(null, null), new GuiLoggerAdapter(nameof(RendererContext)))))
     {
         CurrentHue = firstHue * 360;
-        Hue = Value(() => CurrentHue, hue => CurrentHue = hue, isHeld => IsHueHeld = isHeld);
+        Hue = Value(() => CurrentHue, hue => CurrentHue = Math.Clamp(hue, 0, 360), isHeld => IsHueHeld = isHeld);
         IsPaused = Value(() => IsCurrentlyPaused, isPaused => IsCurrentlyPaused = isPaused);
         Delay = Value(() => CurrentDelay, delay => CurrentDelay = delay);
         Mode = Value(() => CurrentMode, mode => CurrentMode = mode);
+        CheckedRows = Value(() => CurrentlyChecked, rows => CurrentlyChecked = rows);
+    }
+
+    /// <summary>Checks or unchecks an item of a tree with everything below. The viewer changes only these rows.</summary>
+    public void Check(CheckItems tree, string path, bool isChecked)
+    {
+        var shown = tree.Check(CheckedRows.Value, path, isChecked);
+        CheckedRows.Set(shown, () => CurrentlyChecked = tree.Check(CurrentlyChecked, path, isChecked));
     }
 
     /// <summary>Gets the saturation and value from 0 to 1 for an index in <see cref="Modes"/>.</summary>
