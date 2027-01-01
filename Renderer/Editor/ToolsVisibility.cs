@@ -58,7 +58,7 @@ public sealed class ToolsVisibility : IDrawFilter
                 continue;
             }
 
-            node.IsTranslucentRenderMode = !OpaqueCollision;
+            node.DrawsOpaque = OpaqueCollision;
         }
     }
 

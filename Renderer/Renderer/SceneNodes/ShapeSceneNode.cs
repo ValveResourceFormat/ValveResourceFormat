@@ -12,8 +12,8 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         /// <summary>Gets whether this shape renders with transparency.</summary>
         public virtual bool IsTranslucent { get; } = true;
 
-        /// <summary>Gets or sets whether the current render mode allows translucent rendering.</summary>
-        public bool IsTranslucentRenderMode { get; set; } = true;
+        /// <summary>Gets or sets whether a translucent shape is drawn opaque.</summary>
+        public bool DrawsOpaque { get; set; }
 
         // sphere/capsule constants
         private const int SphereSegments = 8;
@@ -129,12 +129,6 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             LocalBoundingBox = new AABB(center, radius);
 
             Init(verts, inds);
-        }
-
-        /// <inheritdoc/>
-        public override void SetRenderMode(string mode)
-        {
-            IsTranslucentRenderMode = mode is not "Color" and not "Normals" and not "VertexColor";
         }
 
         /// <summary>Makes the shape stand for a tools material, see <see cref="ToolsMaterial"/>.</summary>
@@ -429,7 +423,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         /// <inheritdoc/>
         public override void Render(Scene.RenderContext context)
         {
-            var isTranslucent = IsTranslucent && IsTranslucentRenderMode && context.ReplacementShader == null;
+            var isTranslucent = IsTranslucent && !DrawsOpaque && context.ReplacementShader == null;
             var renderPass = isTranslucent ? RenderPass.Translucent : RenderPass.Opaque;
 
             if (context.RenderPass != renderPass && context.RenderPass != RenderPass.All)

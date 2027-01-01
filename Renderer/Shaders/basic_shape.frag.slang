@@ -198,15 +198,15 @@ void main(void)
 
     if (g_iRenderMode == renderMode_Color)
     {
-        outputColor = vec4(SrgbLinearToGamma(toolTexture), 1.0);
+        outputColor.rgb = SrgbLinearToGamma(toolTexture);
     }
     else if (g_iRenderMode == renderMode_Normals)
     {
-        outputColor = vec4(PackToColor(normalize(vtxNormalWs)), 1.0);
+        outputColor.rgb = PackToColor(normalize(vtxNormalWs));
     }
     else if (g_iRenderMode == renderMode_VertexColor)
     {
-        outputColor = vec4(vtxColor.rgb, 1.0);
+        outputColor.rgb = vtxColor.rgb;
     }
 
 #if (D_OIT == 1)

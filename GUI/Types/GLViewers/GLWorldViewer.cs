@@ -388,11 +388,6 @@ namespace GUI.Types.GLViewers
 
                     CheckBox? occlusionCullingCheckBox = null;
 
-                    if (GLEnvironment.SlowMultiDrawIndirect)
-                    {
-                        Renderer.Settings.EnableIndirectDraws = false;
-                    }
-
                     UiControl.AddCheckBox("GPU Culling", Renderer.Settings.EnableIndirectDraws, v =>
                     {
                         Renderer.Settings.EnableIndirectDraws = v;
@@ -1337,7 +1332,6 @@ namespace GUI.Types.GLViewers
 
             Renderer.EntitySystem.SpawnPlayer(Input.PlayerMovement, Scene);
 
-            ApplyRenderModeToNodes();
             ApplyVisibility();
         }
     }

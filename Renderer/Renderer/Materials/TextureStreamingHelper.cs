@@ -814,7 +814,7 @@ namespace ValveResourceFormat.Renderer.Materials
 
             try
             {
-                if (stream.Texture.Handle == 0 || suspended)
+                if (stream.Texture.Handle == 0 || suspended || rendererContext.CancellationToken.IsCancellationRequested)
                 {
                     return;
                 }

@@ -13,7 +13,8 @@ public class UserInput
     private const float SceneCrossingTime = 8f; // Seconds to fly across the scene at its crossing speed
     private const float MinCrossingSpeed = 8f;
     private const float MaxCrossingSpeed = 4000f;
-    private const float AltMovementSpeed = 10f; // Holding shift or alt movement, at the default move speed
+    private const float PanDistance = 1f / 6f; // World units for each pixel of the mouse with shift, at the default move speed
+    private const float OrbitPanDistance = 1f / 120f; // Part of the orbit distance for each pixel of the mouse
     private const float Acceleration = 15f; // Acceleration multiplier
     private const float Deceleration = 20f; // Deceleration multiplier
 
@@ -24,6 +25,9 @@ public class UserInput
     private int SpeedSteps;
     private int MinSpeedSteps;
     private int MaxSpeedSteps;
+
+    // Turn of the wheel since the last whole notch, in notches
+    private float WheelRest;
 
     /// <summary>Gets the free-flight speed, in world units per second.</summary>
     public float MoveSpeed => StartMoveSpeed * MathF.Pow(SpeedStepFactor, SpeedSteps);
@@ -470,6 +474,9 @@ public class UserInput
 
     private void TransitionCamera(float transitionDuration = 1.5f)
     {
+        // Speed from before the glide would carry the camera past its end
+        Velocity = Vector3.Zero;
+
         if (transitionDuration <= 0f)
         {
             TransitionEndTime = -1f;
@@ -553,8 +560,7 @@ public class UserInput
 
         if ((keyboardState & TrackedKeys.MouseRight) != 0)
         {
-            var speed = deltaTime * OrbitDistance / 2;
-            var panOffset = Camera.Right * speed * -MouseDelta2D.X;
+            var panOffset = Camera.Right * OrbitDistance * OrbitPanDistance * -MouseDelta2D.X;
 
             Camera.Location += panOffset;
             OrbitTarget += panOffset;
@@ -597,7 +603,7 @@ public class UserInput
             OrbitDistance = direction.Length();
         }
 
-        Velocity = deltaTime > 0f ? (Camera.Location - previousCamera.Location) / deltaTime : Vector3.Zero;
+        Velocity = Vector3.Zero;
     }
 
     private (bool Clipped, Vector3 ClipPosition, float ImpactTime) ClipOrbitMovement(Vector3 fromLocation, Vector3 toLocation)
@@ -633,14 +639,14 @@ public class UserInput
         if ((keyboardState & TrackedKeys.Shift) != 0)
         {
             // Camera truck and pedestal movement (blender calls this pan)
-            var speed = AltMovementSpeed * deltaTime * (MoveSpeed / DefaultMoveSpeed);
+            var distance = PanDistance * (MoveSpeed / DefaultMoveSpeed);
             // Cross(worldUp, forward) is the camera's left, and unlike that cross it stays defined when
             // the camera looks straight down
             var screenRight = -Camera.Right;
             var screenUp = Vector3.Cross(Camera.Forward, screenRight);
 
-            Camera.Location -= screenRight * speed * MouseDelta2D.X;
-            Camera.Location -= screenUp * speed * MouseDelta2D.Y;
+            Camera.Location -= screenRight * distance * MouseDelta2D.X;
+            Camera.Location -= screenUp * distance * MouseDelta2D.Y;
             return;
         }
 
@@ -672,18 +678,28 @@ public class UserInput
     /// <summary>
     /// Handles a mouse wheel event, adjusting orbit zoom or free-flight move speed.
     /// </summary>
-    /// <param name="delta">Positive for scroll-up, negative for scroll-down.</param>
+    /// <param name="notches">Notches that the wheel turned, positive away from the user. Parts of a notch add up for the move speed.</param>
     /// <returns>The new orbit distance in orbit mode, or the new <see cref="MoveSpeed"/> in free-flight mode.</returns>
-    public float OnMouseWheel(float delta)
+    public float OnMouseWheel(float notches)
     {
         if (OrbitMode)
         {
-            OrbitZoom(-delta * 0.01f);
+            OrbitZoom(-1.2f * notches);
             return OrbitDistance;
         }
 
-        var step = delta > 0 ? 1 : -1;
-        SpeedSteps = Math.Clamp(SpeedSteps + step, MinSpeedSteps, MaxSpeedSteps);
+        var changedDirection = notches * WheelRest < 0f;
+
+        if (changedDirection)
+        {
+            WheelRest = 0f;
+        }
+
+        WheelRest += notches;
+        var wholeNotches = (int)WheelRest;
+        WheelRest -= wholeNotches;
+
+        SpeedSteps = Math.Clamp(SpeedSteps + wholeNotches, MinSpeedSteps, MaxSpeedSteps);
 
         return MoveSpeed;
     }

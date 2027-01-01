@@ -76,6 +76,8 @@ namespace ValveResourceFormat.Renderer.World
             // Output is WorldNode_t we need to iterate m_sceneObjects inside it
             for (var sceneObjectIndex = 0; sceneObjectIndex < sceneObjects.Count; sceneObjectIndex++)
             {
+                RendererContext.CancellationToken.ThrowIfCancellationRequested();
+
                 var sceneObject = sceneObjects[sceneObjectIndex];
                 var layerIndex = (int)(sceneObjectLayerIndices?[sceneObjectIndex] ?? -1);
 
@@ -181,6 +183,8 @@ namespace ValveResourceFormat.Renderer.World
 
             foreach (var sceneObject in node.AggregateSceneObjects)
             {
+                RendererContext.CancellationToken.ThrowIfCancellationRequested();
+
                 var renderableModel = sceneObject.GetStringProperty("m_renderableModel");
 
                 if (renderableModel != null)
@@ -211,6 +215,8 @@ namespace ValveResourceFormat.Renderer.World
 
             foreach (var clutterData in node.ClutterSceneObjects)
             {
+                RendererContext.CancellationToken.ThrowIfCancellationRequested();
+
                 LoadClutter(scene, new WorldNode.ClutterSceneObject(clutterData), root);
             }
 

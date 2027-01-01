@@ -314,8 +314,8 @@ namespace ValveResourceFormat.Renderer
         /// <param name="camera">Camera providing the viewport dimensions.</param>
         public void AddTextRelative(TextRenderRequest textRenderRequest, Camera camera)
         {
-            textRenderRequest.X = camera.WindowSize.X * MathUtils.Saturate(textRenderRequest.X);
-            textRenderRequest.Y = camera.WindowSize.Y * MathUtils.Saturate(textRenderRequest.Y);
+            textRenderRequest.X *= camera.WindowSize.X;
+            textRenderRequest.Y *= camera.WindowSize.Y;
             TextRenderRequests.Add(textRenderRequest);
         }
 

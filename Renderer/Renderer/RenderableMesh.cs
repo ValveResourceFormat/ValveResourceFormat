@@ -587,13 +587,14 @@ namespace ValveResourceFormat.Renderer
                 var baseVertex = objectDrawCall.GetInt32Property("m_nBaseVertex");
                 var vertexCount = objectDrawCall.GetUInt32Property("m_nVertexCount");
 
+                // Only the base vertex, because in some files m_nVertexCount is the size of the whole vertex buffer
                 foreach (var vertexBuffer in drawCall.VertexBuffers)
                 {
                     var elementCount = vbib.VertexBuffers[vertexBuffer.BufferIndex].ElementCount;
 
-                    if (baseVertex < 0 || baseVertex + vertexCount > elementCount)
+                    if (baseVertex < 0 || baseVertex > elementCount)
                     {
-                        throw new InvalidDataException($"Draw call vertex range {baseVertex}+{vertexCount} exceeds the vertex buffer of {elementCount} elements");
+                        throw new InvalidDataException($"Draw call base vertex {baseVertex} exceeds the vertex buffer of {elementCount} elements");
                     }
                 }
 

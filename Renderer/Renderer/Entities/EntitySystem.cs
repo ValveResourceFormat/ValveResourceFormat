@@ -297,8 +297,11 @@ public sealed class EntitySystem
         }
     }
 
-    private static void Spawn(BaseEntity entity)
+    private void Spawn(BaseEntity entity)
     {
+        // An entity loads the models and effects while spawning
+        RendererContext.CancellationToken.ThrowIfCancellationRequested();
+
         if (entity.IsRemoved)
         {
             return;

@@ -28,7 +28,7 @@ internal class ThumbnailModelRenderer : ThumbnailRenderer
                 foreach (var node in PhysSceneNode.Create(SceneRenderer.Scene, phys, null))
                 {
                     node.Enabled = true;
-                    node.IsTranslucentRenderMode = false;
+                    node.DrawsOpaque = true;
                     SceneRenderer.Scene.Add(node, false);
                 }
             }

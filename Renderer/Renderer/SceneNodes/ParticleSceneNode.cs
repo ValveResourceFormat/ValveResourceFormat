@@ -1050,9 +1050,6 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         public override IEnumerable<string> GetSupportedRenderModes() => particleRenderer.GetSupportedRenderModes();
 
         /// <inheritdoc/>
-        public override void SetRenderMode(string mode) => particleRenderer.SetRenderMode(mode);
-
-        /// <inheritdoc/>
         public override void Delete()
         {
             particleRenderer.Delete();

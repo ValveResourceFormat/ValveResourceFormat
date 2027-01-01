@@ -88,7 +88,6 @@ namespace GUI.Types.GLViewers
         private volatile LayerChoice? layerChoice;
         private readonly ConditionalWeakTable<SceneNode, object?> nodesHiddenByKey = [];
         private volatile bool visibilityDirty;
-        private string? currentRenderMode;
 
         /// <summary>Gets whether the viewer has its own switches for the visibility of tools.</summary>
         protected virtual bool HasToolsVisibilityControls => false;
@@ -309,24 +308,11 @@ namespace GUI.Types.GLViewers
 
         public virtual void PostSceneLoad()
         {
-            foreach (var scene in Renderer.Scenes)
-            {
-                scene.Initialize();
-            }
+            Renderer.InitializeScenes();
 
             Input.PhysicsWorld = Renderer.EntitySystem.PhysicsWorld;
             var sceneBounds = GetSceneBounds();
             Input.SetMoveSpeedRange(sceneBounds.Size.MaxComponent());
-
-            if (Scene.FogInfo.CubeFogActive)
-            {
-                var cubemapTexture = Scene.FogInfo.CubemapFog?.CubemapFogTexture;
-                if (cubemapTexture != null)
-                {
-                    Renderer.Textures.RemoveAll(t => t.Slot == ReservedTextureSlots.FogCubeTexture);
-                    Renderer.Textures.Add(new(ReservedTextureSlots.FogCubeTexture, "g_tFogCubeTexture", cubemapTexture));
-                }
-            }
 
             if (Scene.AllNodes.Any() && this is not GLWorldViewer)
             {
@@ -398,7 +384,8 @@ namespace GUI.Types.GLViewers
                 return;
             }
 
-            Input.OnMouseWheel(delta);
+            // Windows counts 120 for a notch
+            Input.OnMouseWheel(delta / 120f);
 
             if (Input.OrbitMode)
             {
@@ -1326,23 +1313,6 @@ namespace GUI.Types.GLViewers
                 "Irradiance" or "Illumination" => LightingBindingDisplay.LightProbe,
                 _ => LightingBindingDisplay.None,
             };
-
-            currentRenderMode = renderMode;
-            ApplyRenderModeToNodes();
-        }
-
-        /// <summary>Gives every node the chosen render mode, for the nodes added since it was chosen.</summary>
-        protected void ApplyRenderModeToNodes()
-        {
-            if (currentRenderMode is not { } renderMode)
-            {
-                return;
-            }
-
-            foreach (var node in Renderer.Scenes.SelectMany(static scene => scene.AllNodes))
-            {
-                node.SetRenderMode(renderMode);
-            }
         }
 
         protected override void OnKeyDown(Keys keyData)

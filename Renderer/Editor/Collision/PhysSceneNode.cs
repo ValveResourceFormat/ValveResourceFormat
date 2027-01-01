@@ -150,7 +150,7 @@ namespace ValveResourceFormat.Renderer.Editor.Collision
         protected override bool IsDoubleSided => false;
 
         /// <inheritdoc/>
-        internal override bool HasOrderIndependentFill => IsTranslucent && IsTranslucentRenderMode;
+        internal override bool HasOrderIndependentFill => IsTranslucent && !DrawsOpaque;
 
         /// <summary>Gets or sets whether this physics node is individually enabled for rendering.</summary>
         public bool Enabled
