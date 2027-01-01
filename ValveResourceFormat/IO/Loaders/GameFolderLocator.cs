@@ -22,59 +22,47 @@ namespace ValveResourceFormat.IO
         /// <param name="GamePath">Full path to the installation directory of the app. ("C:/Steam/steamapps/common/dota 2 beta")</param>
         public record struct SteamLibraryGameInfo(int AppID, string AppName, string SteamPath, string GamePath);
 
-        private static string? steamPath;
-        private static bool steamPathSearched;
+        // Files that load at the same time wait for the first search
+        private static readonly Lazy<string?> LazySteamPath = new(FindSteamPath);
 
         /// <summary>
         /// Path to the root of Steam installation. <c>null</c> if not found.
         /// </summary>
-        public static string? SteamPath
+        public static string? SteamPath => LazySteamPath.Value;
+
+        private static string? FindSteamPath()
         {
-            get
+            try
             {
-                if (steamPathSearched)
+                string? foundPath = null;
+
+                if (OperatingSystem.IsWindows())
                 {
-                    return steamPath;
+                    foundPath = GetRegistryPath(Registry.CurrentUser, "SOFTWARE\\Valve\\Steam", "SteamPath")
+                        ?? GetRegistryPath(Registry.LocalMachine, "SOFTWARE\\WOW6432Node\\Valve\\Steam", "InstallPath")
+                        ?? GetRegistryPath(Registry.LocalMachine, "SOFTWARE\\Valve\\Steam", "InstallPath")
+                        ?? FindSteamPathUnderWine();
+                }
+                else if (OperatingSystem.IsLinux())
+                {
+                    var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                    var dataHome = Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } xdgDataHome
+                        ? xdgDataHome
+                        : Path.Join(home, ".local", "share");
+
+                    foundPath = FindSteamRoot([.. GetSteamLinks(home), .. GetSteamFolders(home, dataHome)]);
+                }
+                else if (OperatingSystem.IsMacOS())
+                {
+                    var home = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                    foundPath = Path.Join(home, "Steam");
                 }
 
-                steamPathSearched = true;
-
-                try
-                {
-                    string? foundPath = null;
-
-                    if (OperatingSystem.IsWindows())
-                    {
-                        foundPath = GetRegistryPath(Registry.CurrentUser, "SOFTWARE\\Valve\\Steam", "SteamPath")
-                            ?? GetRegistryPath(Registry.LocalMachine, "SOFTWARE\\WOW6432Node\\Valve\\Steam", "InstallPath")
-                            ?? GetRegistryPath(Registry.LocalMachine, "SOFTWARE\\Valve\\Steam", "InstallPath")
-                            ?? FindSteamPathUnderWine();
-                    }
-                    else if (OperatingSystem.IsLinux())
-                    {
-                        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                        var dataHome = Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } xdgDataHome
-                            ? xdgDataHome
-                            : Path.Join(home, ".local", "share");
-
-                        foundPath = FindSteamRoot([.. GetSteamLinks(home), .. GetSteamFolders(home, dataHome)]);
-                    }
-                    else if (OperatingSystem.IsMacOS())
-                    {
-                        var home = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-                        foundPath = Path.Join(home, "Steam");
-                    }
-
-                    if (foundPath != null)
-                    {
-                        steamPath = NormalizeSteamPath(foundPath);
-                    }
-                }
-                catch
-                {
-                }
-
-                return steamPath;
+                return foundPath == null ? null : NormalizeSteamPath(foundPath);
+            }
+            catch
+            {
+                return null;
             }
         }
 

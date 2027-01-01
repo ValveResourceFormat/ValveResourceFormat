@@ -1,4 +1,7 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
+using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
 using ValveResourceFormat;
@@ -30,6 +33,30 @@ namespace Tests.Resources
             var actualHash = Convert.ToHexString(await SHA256.HashDataAsync(sound));
 
             await Assert.That(actualHash).IsEqualTo(BeepSoundWaveHash);
+        }
+
+        [Test]
+        [Arguments(-1, 0, null)]
+        [Arguments(100, 500, "100 to 500")]
+        [Arguments(1000, 0, "1,000 to 12,201")]
+        public async Task TestSoundLoopInfo(int loopStart, int loopEnd, string? expected)
+        {
+            // Bytes from the start of the DATA block
+            const int LoopStartOffset = 4;
+            const int LoopEndOffset = 44;
+
+            var content = await File.ReadAllBytesAsync(TestFixtures.Path("death_taser_m_05.vsnd_c"));
+            using var original = new Resource();
+            original.Read(new MemoryStream(content));
+            var data = content.AsSpan((int)original.DataBlock!.Offset);
+            BinaryPrimitives.WriteInt32LittleEndian(data[LoopStartOffset..], loopStart);
+            BinaryPrimitives.WriteInt32LittleEndian(data[LoopEndOffset..], loopEnd);
+
+            using var resource = new Resource();
+            resource.Read(new MemoryStream(content));
+            var rows = ((Sound)resource.DataBlock!).GetInfoRows();
+
+            await Assert.That(rows.FirstOrDefault(static row => row.Label == "Loop").Value).IsEqualTo(expected);
         }
 
         [Test]

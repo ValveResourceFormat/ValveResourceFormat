@@ -521,9 +521,12 @@ namespace ValveResourceFormat.ResourceTypes
 
             rows.Add(("Samples", SampleCount.ToString("N0", CultureInfo.InvariantCulture)));
 
-            if (LoopStart >= 0 && LoopEnd > LoopStart)
+            // A loop without an end marker repeats up to the last sample
+            var loopEnd = LoopEnd > 0 ? LoopEnd : (long)SampleCount;
+
+            if (LoopStart >= 0 && loopEnd > LoopStart)
             {
-                rows.Add(("Loop", $"{LoopStart.ToString("N0", CultureInfo.InvariantCulture)} to {LoopEnd.ToString("N0", CultureInfo.InvariantCulture)}"));
+                rows.Add(("Loop", $"{LoopStart.ToString("N0", CultureInfo.InvariantCulture)} to {loopEnd.ToString("N0", CultureInfo.InvariantCulture)}"));
             }
 
             rows.Add(("Streaming data", $"{StreamingDataSize.ToString("N0", CultureInfo.InvariantCulture)} bytes"));

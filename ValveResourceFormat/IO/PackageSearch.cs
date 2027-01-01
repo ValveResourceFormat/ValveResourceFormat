@@ -41,7 +41,7 @@ public enum PackageSearchType
 /// <param name="Type">What the text is matched against.</param>
 /// <param name="MatchCase">Whether letter case has to match.</param>
 /// <param name="WholeWord">Whether the match has to be a whole word.</param>
-/// <param name="UseRegex">Whether <paramref name="Text"/> is a regular expression.</param>
+/// <param name="UseRegex">Whether <paramref name="Text"/> is a regular expression, in which <c>^</c> and <c>$</c> match at the start and end of each line.</param>
 /// <param name="AllWords">Whether every whitespace separated word of <paramref name="Text"/> has to match, in any order. Ignored with <paramref name="UseRegex"/>.</param>
 public readonly record struct PackageSearchQuery(string Text, PackageSearchType Type, bool MatchCase = false, bool WholeWord = false, bool UseRegex = false, bool AllWords = false);
 
@@ -186,8 +186,9 @@ public static class PackageSearch
                         }
                     }
                 }
-                catch (Exception e) when (e is RegexMatchTimeoutException or IOException)
+                catch (Exception e) when (e is not OperationCanceledException)
                 {
+                    // A damaged file can throw anything, and must not end the search
                     Interlocked.Increment(ref notSearched);
                 }
 
@@ -277,7 +278,7 @@ public static class PackageSearch
             ? termPatterns[0]
             : string.Concat(@"\A", string.Concat(termPatterns.Select(term => string.Concat(@"(?=[\s\S]*?", term, ")"))));
 
-        var options = RegexOptions.CultureInvariant | RegexOptions.Multiline | (query.MatchCase ? RegexOptions.None : RegexOptions.IgnoreCase);
+        var options = RegexOptions.CultureInvariant | RegexOptions.Multiline | RegexOptions.AnyNewLine | (query.MatchCase ? RegexOptions.None : RegexOptions.IgnoreCase);
 
         return new Regex(pattern, options, matchTimeout);
     }

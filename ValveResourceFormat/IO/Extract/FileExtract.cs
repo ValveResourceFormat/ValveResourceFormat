@@ -574,13 +574,17 @@ namespace ValveResourceFormat.IO
                 {
                     var texture = (Texture)resource.DataBlock!;
 
-                    if (texture.IsRawAnyImage)
+                    if (texture.IsRawAnyImage || !TextureExtract.VtexWritingEnabled)
                     {
                         return TextureExtract.GetImageOutputExtension(texture);
                     }
 
                     return "vtex";
                 }
+
+                // Extracted as the map that contains the world
+                case ResourceType.World:
+                    return "vmap";
 
                 case ResourceType.Sound:
                     if (VMixGraphExtract.GetGraphSound(resource) != null)
@@ -610,7 +614,7 @@ namespace ValveResourceFormat.IO
 
         /// <summary>
         /// Gets the file extension an extracted resource of the given type has, without inspecting its data.
-        /// Textures and sounds report their source extension, use <see cref="GetExtension(Resource)"/> for the decoded one.
+        /// Textures, sounds and worlds report their source extension, use <see cref="GetExtension(Resource)"/> for the decoded one.
         /// </summary>
         public static string GetExtension(ResourceType resourceType)
         {
