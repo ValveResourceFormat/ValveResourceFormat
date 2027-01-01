@@ -90,7 +90,7 @@ internal sealed class MpegFrameWalker : IMpegFrame
         return false;
     }
 
-    /// <summary>Checks the header behind the frame, because the pictures in a tag can contain the bytes of a header.</summary>
+    /// <summary>Checks the header behind the frame, because a picture in a tag can contain the bytes of a header.</summary>
     private bool IsFollowedByFrame()
     {
         var next = frameOffset + FrameLength;

@@ -7,11 +7,11 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- All four are built from the same repository, so update them together -->
-    <PackageReference Include="HarfBuzzSharp" Version="14.4.0.101" />
-    <PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" Version="14.4.0.101" />
-    <PackageReference Include="SkiaSharp" Version="4.156.1" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.156.1" />
-    <PackageReference Include="Svg.Skia" Version="5.2.3" />
+    <PackageReference Include="HarfBuzzSharp" Version="15.0.0.100" />
+    <PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" Version="15.0.0.100" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.159.0" />
+    <PackageReference Include="Svg.Skia" Version="6.0.0" />
   </ItemGroup>
   <ItemGroup>
     <AdditionalFiles Include="..\BannedSymbols.txt" />

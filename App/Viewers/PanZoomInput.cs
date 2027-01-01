@@ -16,7 +16,8 @@ internal sealed class PanZoomInput(ViewerValues values, PanZoom panZoom) : IView
     /// <summary>Speed of a held key in pixels per second. Twice that with Ctrl, and four times with Shift.</summary>
     private const float KeySpeed = 300f;
 
-    private readonly WheelNotchCounter WheelNotches = new();
+    /// <summary>Turn of the wheel since the last whole notch, in notches.</summary>
+    private float WheelRest;
 
     /// <summary>Held keys that move the picture.</summary>
     private readonly HashSet<Key> HeldKeys = [];
@@ -101,7 +102,7 @@ internal sealed class PanZoomInput(ViewerValues values, PanZoom panZoom) : IView
 
     private void TurnWheel(in InputEvent input)
     {
-        var notches = WheelNotches.Count(input.Wheel.Y);
+        var notches = UserInput.CountWheelNotches(ref WheelRest, input.Wheel.Y);
 
         if (notches == 0)
         {

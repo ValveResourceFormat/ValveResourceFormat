@@ -11,7 +11,7 @@ using ValveResourceFormat.App.Platform;
 namespace Tests.Viewer
 {
     /// <summary>Tests of <see cref="LinuxSecondStart"/>, which also work on Windows. On macOS, closing a Unix socket may not end Accept.</summary>
-    [ExcludeOn(OS.MacOs)]
+    [ExcludeOn(OS.MacOS)]
     public sealed class LinuxSecondStartTest : IDisposable
     {
         /// <summary>Time after which an app counts as stuck.</summary>

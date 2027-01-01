@@ -162,7 +162,6 @@ public class PlayerMovement : IPlayerController
     private readonly GameFileLoader FileLoader;
     private readonly Sound Sound;
     private FootstepSoundTable FootstepSounds = new();
-    private readonly List<Audio.SoundHandle> ActiveMovementSounds = [];
 
     /// <summary>
     /// Gets the view punch from landings and weapon fire, as (pitch, yaw) degrees. This is additive on top
@@ -473,8 +472,6 @@ public class PlayerMovement : IPlayerController
         EyePosition = Position + Vector3.UnitZ * BlendedEyeHeight;
         camera.Location = EyePosition;
         camera.Roll = float.DegreesToRadians(Effects.LandingRollDegrees);
-
-        UpdateMovementSounds();
     }
 
     /// <summary>
@@ -697,13 +694,13 @@ public class PlayerMovement : IPlayerController
     {
         // Reaches a step height under the feet, as deep as the ground under a clip can be while it is stood on
         var reach = new Vector3(0, 0, StepSize);
-        var sweep = Physics?.TraceAABB(position, position - reach, halfExtents, Rubikon.FootstepCollisionName) ?? new Rubikon.TraceResult();
+        var sweep = Physics?.TraceAABB(position, position - reach, halfExtents, CollisionGroup.Footstep) ?? new Rubikon.TraceResult();
         Input.EntitySystem?.TraceAABB(position, position - reach, halfExtents, detectStartSolid: false, ref sweep);
 
         // Where surfaces meet under the footprint, the one under the center wins
         var feet = position - new Vector3(0, 0, halfExtents.Z);
-        var center = Physics?.TraceRay(position, feet - reach, Rubikon.FootstepCollisionName) ?? new Rubikon.TraceResult();
-        Input.EntitySystem?.TraceRay(position, feet - reach, Rubikon.FootstepCollisionName, ref center);
+        var center = Physics?.TraceRay(position, feet - reach, CollisionGroup.Footstep) ?? new Rubikon.TraceResult();
+        Input.EntitySystem?.TraceRay(position, feet - reach, CollisionGroup.Footstep, ref center);
 
         var restsOnCenter = center.Hit && center.HitPosition.Z >= sweep.HitPosition.Z - halfExtents.Z - GroundProbeDistance;
         var sounds = FootstepSounds.Find(restsOnCenter ? center.SurfacePropertyHash : sweep.SurfacePropertyHash);
@@ -737,32 +734,14 @@ public class PlayerMovement : IPlayerController
     {
         // Convert from hull center to feet position; the sound event applies its own position offset
         var feetPosition = position - new Vector3(0, 0, halfExtents.Z);
-        var handle = Sound.Play(soundEventName, feetPosition, volume: volume);
 
-        if (handle.IsValid)
+        if (Input.EntitySystem?.Player is { } player)
         {
-            ActiveMovementSounds.Add(handle);
+            Sound.Play(soundEventName, player, volume);
         }
-    }
-
-    /// <summary>
-    /// Tracks the player's position for our movement sounds ("use_entity_position_if_local_player" in the sound
-    /// event data). Left at their emit position they would fall behind at run speed and get louder while receding,
-    /// since the footstep distance-volume curve peaks at ~116 units.
-    /// </summary>
-    private void UpdateMovementSounds()
-    {
-        for (var i = ActiveMovementSounds.Count - 1; i >= 0; i--)
+        else
         {
-            var handle = ActiveMovementSounds[i];
-
-            if (!handle.Playing)
-            {
-                ActiveMovementSounds.RemoveAt(i);
-                continue;
-            }
-
-            handle.Position = Position;
+            Sound.Play(soundEventName, feetPosition, volume: volume);
         }
     }
 
@@ -1133,7 +1112,7 @@ public class PlayerMovement : IPlayerController
         }
 
         return entity.Collider?.TraceRay(
-            position, position - new Vector3(0, 0, halfExtents.Z + GroundProbeDistance), Rubikon.Cs2PlayerCollisionFilter) is { Hit: true };
+            position, position - new Vector3(0, 0, halfExtents.Z + GroundProbeDistance), CollisionGroup.Player) is { Hit: true };
     }
 
     /// <summary>
@@ -1933,7 +1912,7 @@ public class PlayerMovement : IPlayerController
         }
 
         var distance = OnLadder ? 10f : 2f;
-        var pm = Physics.TraceAABB(position, position + (wishdir * distance), halfExtents, Rubikon.LadderCollisionName);
+        var pm = Physics.TraceAABB(position, position + (wishdir * distance), halfExtents, CollisionGroup.Ladder);
 
         if (!IsLadderTrace(pm))
         {
@@ -1951,7 +1930,7 @@ public class PlayerMovement : IPlayerController
             var start = position + new Vector3(0f, 0f, -6f);
             var back = position - (Vector3.Normalize(Velocity) * 24f);
 
-            pm = Physics.TraceAABB(start, back, halfExtents, Rubikon.LadderCollisionName, detectStartSolid: true);
+            pm = Physics.TraceAABB(start, back, halfExtents, CollisionGroup.Ladder, detectStartSolid: true);
 
             if (!IsLadderTrace(pm) || pm.StartSolid)
             {

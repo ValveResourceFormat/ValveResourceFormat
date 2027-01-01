@@ -481,7 +481,7 @@ namespace GUI.Types.Viewers
                 groupBoxName += $" - {classname}";
             }
 
-            if (entity.ParentLump.Resource is { } parentResource)
+            if (entity.ParentLump?.Resource is { } parentResource)
             {
                 groupBoxName += $" - Entity Lump: {parentResource.FileName}";
             }

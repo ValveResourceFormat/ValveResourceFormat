@@ -110,7 +110,9 @@ public sealed partial class AmbientGeneric : BaseEntity
         StopSound();
 
         // Live gain on top of the event's own volume, so the Volume input can change it
-        playing = Sound.Play(SoundName, GetEmitPosition());
+        playing = HasSpawnFlags(SpawnFlag.PlayEverywhere)
+            ? Sound.Play(SoundName)
+            : Sound.Play(SoundName, soundSource ?? this);
         playing.Volume = Volume;
 
         if (fadeInSeconds > 0f)
@@ -194,15 +196,5 @@ public sealed partial class AmbientGeneric : BaseEntity
     {
         playing.FadeOutAndStop(MathF.Max(data.Float(), 0f));
         playing = default;
-    }
-
-    private Vector3? GetEmitPosition()
-    {
-        if (HasSpawnFlags(SpawnFlag.PlayEverywhere))
-        {
-            return null;
-        }
-
-        return soundSource?.Transform.Translation ?? Transform.Translation;
     }
 }

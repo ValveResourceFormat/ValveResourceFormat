@@ -857,12 +857,11 @@ namespace ValveResourceFormat.IO
         private void SaveModel(ModelRoot exportedModel, string filePath, bool isGLB, WriteSettings settings)
         {
             var folder = Path.GetDirectoryName(filePath);
-            // With its extension, because SharpGLTF takes the end of "crate.v2" for one
-            // Escaped, because the callback decodes each name
+
+            // Has its extension, or SharpGLTF would cut ".v2" from "crate.v2". Escaped, because the callback decodes names.
             var name = Uri.EscapeDataString(Path.GetFileName(filePath));
             var isFirst = true;
 
-            // Gets each file as a whole, which takes long to create for a large model
             var context = WriteContext.Create((fileName, data) =>
             {
                 // Keep the files from before a cancelled export, but never write only some of them

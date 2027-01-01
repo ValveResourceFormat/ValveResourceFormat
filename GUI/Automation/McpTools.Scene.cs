@@ -421,7 +421,7 @@ internal sealed partial class McpTools
         Input = connection.InputName,
         Parameter = string.IsNullOrEmpty(connection.OverrideParam) ? null : connection.OverrideParam,
         Delay = connection.Delay == 0f ? (float?)null : connection.Delay,
-        TimesToFire = connection.TimesToFire < 0 ? (int?)null : connection.TimesToFire,
+        TimesToFire = connection.TimesToFire <= 0 ? (int?)null : connection.TimesToFire,
     };
 
     /// <summary>A node of the viewer's scenes by an id from <see cref="NodeIds"/>. Call between frames.</summary>
@@ -663,13 +663,13 @@ internal sealed partial class McpTools
 
         if (sweepsBox)
         {
-            hit = entities.PhysicsWorld.TraceAABB(start, end, extents, Rubikon.Cs2PlayerCollisionFilter, detectStartSolid: true);
+            hit = entities.PhysicsWorld.TraceAABB(start, end, extents, CollisionGroup.Player, detectStartSolid: true);
             entities.TraceAABB(start, end, extents, detectStartSolid: true, ref hit);
         }
         else
         {
-            hit = entities.PhysicsWorld.TraceRay(start, end, Rubikon.Cs2PlayerCollisionFilter);
-            entities.TraceRay(start, end, Rubikon.Cs2PlayerCollisionFilter, ref hit);
+            hit = entities.PhysicsWorld.TraceRay(start, end, CollisionGroup.Player);
+            entities.TraceRay(start, end, CollisionGroup.Player, ref hit);
         }
 
         if (triggers)
@@ -678,7 +678,7 @@ internal sealed partial class McpTools
             {
                 if (trigger is { IsEnabled: true, IsRemoved: false, Collider: { IsEmpty: false } collider })
                 {
-                    var triggerHit = sweepsBox ? collider.TraceAABB(start, end, extents, detectStartSolid: true) : collider.TraceRay(start, end, Rubikon.Cs2PlayerCollisionFilter);
+                    var triggerHit = sweepsBox ? collider.TraceAABB(start, end, extents, detectStartSolid: true) : collider.TraceRay(start, end, CollisionGroup.Player);
                     triggerHit.HitEntity = trigger;
                     hit.MinimizeWith(triggerHit);
                 }

@@ -214,21 +214,24 @@ namespace ValveResourceFormat.Renderer.Materials
         /// caller is about to dispose. Makes no GL calls. Never call this on the UI thread.
         /// </summary>
         /// <param name="timeout">Longest wait, or <see cref="Timeout.InfiniteTimeSpan"/> to wait without a limit.</param>
-        /// <returns>Whether all loads have landed.</returns>
-        public bool DrainPendingLoads(TimeSpan timeout)
+        public void DrainPendingLoads(TimeSpan timeout)
         {
-            var hasDrained = SpinWait.SpinUntil(() =>
+            var backoff = new SpinWait();
+            var started = Stopwatch.GetTimestamp();
+
+            while (Interlocked.Read(ref bitsInFlight) > 0)
             {
                 DiscardLoadedMipBits();
-                return Interlocked.Read(ref bitsInFlight) <= 0;
-            }, timeout);
 
-            if (!hasDrained)
-            {
-                rendererContext.Logger.LogError("Gave up waiting on {Bytes} streaming bytes", Interlocked.Read(ref bitsInFlight));
+                if (timeout != Timeout.InfiniteTimeSpan && Stopwatch.GetElapsedTime(started) >= timeout)
+                {
+                    // Only reachable if the in-flight count stopped balancing. Give up so teardown is not blocked.
+                    rendererContext.Logger.LogError("Gave up waiting on {Bytes} streaming bytes", Interlocked.Read(ref bitsInFlight));
+                    break;
+                }
+
+                backoff.SpinOnce();
             }
-
-            return hasDrained;
         }
 
         /// <summary>
@@ -665,7 +668,7 @@ namespace ValveResourceFormat.Renderer.Materials
             }
             finally
             {
-                // Bytes that stay counted would block DrainPendingLoads forever
+                // DrainPendingLoads waits for bytes that stay counted
                 ReleaseInFlight(bits.Stream, bits.ByteSize, uploaded: true);
             }
         }

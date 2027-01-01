@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using ValveResourceFormat.Renderer.Audio.SampleProviders;
+using ValveResourceFormat.Renderer.Entities;
 using ValveResourceFormat.Serialization.KeyValues;
 
 namespace ValveResourceFormat.Renderer.Audio;
@@ -46,6 +47,12 @@ public abstract class SoundEvent
     /// Can be updated while the sound is playing to move it.
     /// </summary>
     public Vector3? Position { get; set; }
+
+    /// <summary>
+    /// Gets the entity that makes the sound, or null when it was played without one or has stopped.
+    /// It moves <see cref="Position"/> along unless the event stays where it started.
+    /// </summary>
+    public BaseEntity? Emitter { get; internal set; }
 
     /// <summary>
     /// Gets or sets the offset added to <see cref="Position"/> ("position_offset" in the event data,
@@ -320,6 +327,9 @@ public abstract class SoundEvent
     /// </summary>
     public void Stop()
     {
+        // Before the event goes back to its pool, where another play can take it
+        Emitter = null;
+
         if (Playing)
         {
             OnFinished();
@@ -349,6 +359,7 @@ public abstract class SoundEvent
         if (Definition.SetChildPosition || !childSoundEvent.Definition.Position.HasValue)
         {
             childSoundEvent.Position = Position;
+            childSoundEvent.Emitter = Emitter;
         }
 
         // A trim applied to this event applies to everything it plays through its children too
@@ -715,6 +726,8 @@ public abstract class SoundEvent
             OnFinished();
         }
 
+        FollowEmitter();
+
         if (Started && !FadingOut && waitingForRetrigger && Stopwatch.GetTimestamp() >= retriggerTimestamp)
         {
             waitingForRetrigger = false;
@@ -773,6 +786,16 @@ public abstract class SoundEvent
         }
 
         return anyPlaying;
+    }
+
+    // Once the entity is removed, the sound stays where it was last
+    private void FollowEmitter()
+    {
+        if (Emitter is { IsRemoved: false } emitter
+            && (!Definition.UseWorldPosition || (Definition.FollowsLocalPlayer && emitter == emitter.EntitySystem.Player)))
+        {
+            Position = emitter.SoundOrigin;
+        }
     }
 
     /// <summary>

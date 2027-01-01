@@ -1124,7 +1124,8 @@ namespace ValveResourceFormat.Particles
             return true;
         }
 
-        private bool HasParticlesInTree()
+        /// <summary>Whether the system or any of its children holds a particle.</summary>
+        internal bool HasParticlesInTree()
             => particleCollection.Count > 0 || childSimulations.Exists(static child => child.HasParticlesInTree());
 
         private bool boundsComputed;

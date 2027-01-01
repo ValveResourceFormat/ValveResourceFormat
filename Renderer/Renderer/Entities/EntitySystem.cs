@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using Microsoft.Extensions.Logging;
 using ValveResourceFormat.IO;
@@ -139,7 +140,6 @@ public sealed class EntitySystem
 
     private readonly PriorityQueue<QueuedInput, (float FireTime, long Sequence)> inputQueue = new();
     private bool warnedAboutRunawayInputs;
-    private readonly Dictionary<EntityLump.Connection, int> firedCounts = [];
     private readonly HashSet<BaseEntity> playerImpacts = [];
     private long sequence;
     private float tickAccumulator;
@@ -149,11 +149,13 @@ public sealed class EntitySystem
     /// Initializes an entity world. Prefer <see cref="Renderer.EntitySystem"/> over constructing one.
     /// </summary>
     /// <param name="context">The shared renderer context entities load and log through.</param>
-    public EntitySystem(RendererContext context)
+    /// <param name="mainScene">The scene for entities spawned while no map is loaded.</param>
+    public EntitySystem(RendererContext context, Scene? mainScene = null)
     {
         ArgumentNullException.ThrowIfNull(context);
 
         RendererContext = context;
+        MainScene = mainScene;
         TempEntities = new TempEntities(this);
         SpawnGroupManager = new SpawnGroupManager(this);
     }
@@ -163,6 +165,9 @@ public sealed class EntitySystem
 
     /// <summary>Gets the manager that loads, spawns and unloads the spawn groups the entities come from.</summary>
     public SpawnGroupManager SpawnGroupManager { get; }
+
+    // The scene of the default spawn group
+    internal Scene? MainScene { get; }
 
     /// <summary>
     /// Gets the active spawn group, set by <see cref="SpawnGroupManager.PerformActivateSpawnGroup"/>. A
@@ -193,6 +198,57 @@ public sealed class EntitySystem
         if (entity != null)
         {
             Add(entity);
+        }
+
+        return entity;
+    }
+
+    /// <summary>
+    /// Creates an entity from keyvalues, then spawns and activates it at once in a loaded spawn group. The entity
+    /// is removed with the group. The origin and angles are in the world, while the entities of a map are moved by the
+    /// placement of their group.
+    /// </summary>
+    /// <param name="data">The entity's keyvalues.</param>
+    /// <param name="spawnGroup">
+    /// The spawn group the entity joins, or <see langword="null"/> for the active one. While no group is active,
+    /// that is a default group in the main scene.
+    /// </param>
+    /// <returns>
+    /// The entity, or <see langword="null"/> if the keyvalues name no classname or a <c>worldspawn</c>.
+    /// </returns>
+    public BaseEntity? SpawnEntity(Entity data, SpawnGroup? spawnGroup = null)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+
+        spawnGroup ??= SpawnGroupManager.GetActiveOrDefaultGroup();
+
+        var owner = spawnGroup.Owner ?? spawnGroup;
+        SpawnGroupManager.ThrowIfNotLoaded(owner);
+
+        SpawnWorld(MainScene ?? owner.Scene);
+
+        var unplaced = new SpawnGroup(spawnGroup.MapName, spawnGroup.Scene, Matrix4x4.Identity)
+        {
+            Owner = owner,
+            NameFixup = spawnGroup.NameFixup,
+            Layers = spawnGroup.Layers,
+        };
+
+        var entity = CreateEntity(data, unplaced);
+
+        if (entity == null)
+        {
+            return null;
+        }
+
+        try
+        {
+            SpawnEntities([entity]);
+        }
+        catch
+        {
+            Remove(entity);
+            throw;
         }
 
         return entity;
@@ -305,7 +361,7 @@ public sealed class EntitySystem
         }
     }
 
-    // Created on the first map load, before any of its entities so it owns them all. Stays until Clear.
+    // Created before the first entity, so it owns them all. Stays until Clear.
     internal void SpawnWorld(Scene scene)
     {
         if (World != null)
@@ -317,6 +373,25 @@ public sealed class EntitySystem
         World.Spawn();
         Add(World);
     }
+
+    private readonly Dictionary<string, EntityCreator> registeredCreators = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Adds an entity class of the application to this world, or replaces the renderer's own of that classname.
+    /// Register before the map that uses it loads.
+    /// </summary>
+    /// <param name="classname">The classname in the keyvalues.</param>
+    /// <param name="creator">Constructs the entity.</param>
+    public void RegisterEntity(string classname, EntityCreator creator)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(classname);
+        ArgumentNullException.ThrowIfNull(creator);
+
+        registeredCreators[classname] = creator;
+    }
+
+    internal bool TryGetRegisteredCreator(string classname, [NotNullWhen(true)] out EntityCreator? creator)
+        => registeredCreators.TryGetValue(classname, out creator);
 
     /// <summary>Adds an entity built in code rather than from map keyvalues.</summary>
     public void AddEntity(BaseEntity entity) => Add(entity);
@@ -491,7 +566,6 @@ public sealed class EntitySystem
         ActiveSkyboxReference = null;
         SpawnGroupManager.Clear();
         inputQueue.Clear();
-        firedCounts.Clear();
         playerImpacts.Clear();
         TempEntities.Clear();
         hasRemovedEntities = false;
@@ -678,7 +752,7 @@ public sealed class EntitySystem
     /// Traces a ray against every solid entity, narrowing <paramref name="result"/> to the nearest hit.
     /// </summary>
     /// <returns><see langword="true"/> when an entity produced the nearest hit.</returns>
-    public bool TraceRay(Vector3 from, Vector3 to, string collisionName, ref Rubikon.TraceResult result)
+    public bool TraceRay(Vector3 from, Vector3 to, CollisionGroup group, ref Rubikon.TraceResult result)
     {
         var hitEntity = false;
 
@@ -689,7 +763,7 @@ public sealed class EntitySystem
                 continue;
             }
 
-            var entityTrace = entity.Collider!.TraceRay(from, to, collisionName);
+            var entityTrace = entity.Collider!.TraceRay(from, to, group);
             entityTrace.HitEntity = entity;
 
             hitEntity |= result.MinimizeWith(entityTrace);
@@ -750,8 +824,8 @@ public sealed class EntitySystem
         // Not every water volume is tagged as water; some are plain untagged geometry
         static Rubikon.TraceResult TraceWater(EntityCollider collider, Vector3 from, Vector3 to)
         {
-            var trace = collider.TraceRay(from, to, Rubikon.WaterCollisionName);
-            trace.MinimizeWith(collider.TraceRay(from, to, Rubikon.DefaultGeometry));
+            var trace = collider.TraceRay(from, to, CollisionGroup.Water);
+            trace.MinimizeWith(collider.TraceRay(from, to, CollisionGroup.Default));
 
             return trace;
         }
@@ -813,7 +887,7 @@ public sealed class EntitySystem
     public BaseEntity? FindUseTarget(Vector3 from, Vector3 to)
     {
         // Seeded with the world, so a wall between the player and a button wins the trace
-        var nearest = PhysicsWorld.TraceRay(from, to, Rubikon.Cs2PlayerCollisionFilter);
+        var nearest = PhysicsWorld.TraceRay(from, to, CollisionGroup.Player);
         BaseEntity? target = null;
 
         foreach (var entity in entities)
@@ -826,7 +900,7 @@ public sealed class EntitySystem
                 continue;
             }
 
-            if (nearest.MinimizeWith(collider.TraceRay(from, to, Rubikon.Cs2PlayerCollisionFilter)))
+            if (nearest.MinimizeWith(collider.TraceRay(from, to, CollisionGroup.Player)))
             {
                 target = entity;
             }
@@ -919,10 +993,7 @@ public sealed class EntitySystem
                 connection.InputName, ConnectionParameter(connection, source.NameFixup, value), activator, caller ?? source, connection.Delay);
 
             // Used up when queued, so an input that is cancelled or still waiting on its delay counts too
-            if (connection.TimesToFire >= 0)
-            {
-                firedCounts[connection] = FiredCount(connection) + 1;
-            }
+            source.CountFired(connection);
         }
     }
 
@@ -930,7 +1001,7 @@ public sealed class EntitySystem
     /// The connections of an output that can still fire, leaving out the ones whose limited count
     /// (Hammer's "fire once only") is used up.
     /// </summary>
-    internal IEnumerable<EntityLump.Connection> GetLiveConnections(BaseEntity source, string outputName)
+    internal static IEnumerable<EntityLump.Connection> GetLiveConnections(BaseEntity source, string outputName)
     {
         if (source.Data?.Connections == null)
         {
@@ -942,8 +1013,7 @@ public sealed class EntitySystem
         {
             var connection = source.Data.Connections[i];
 
-            if (connection.OutputName.Equals(outputName, StringComparison.OrdinalIgnoreCase)
-                && (connection.TimesToFire < 0 || FiredCount(connection) < connection.TimesToFire))
+            if (connection.OutputName.Equals(outputName, StringComparison.OrdinalIgnoreCase) && source.CanFire(connection))
             {
                 yield return connection;
             }
@@ -1151,9 +1221,6 @@ public sealed class EntitySystem
 
     private static bool IsProceduralName(string targetName, string proceduralName)
         => targetName.Equals(proceduralName, StringComparison.OrdinalIgnoreCase);
-
-    private int FiredCount(EntityLump.Connection connection)
-        => firedCounts.TryGetValue(connection, out var count) ? count : 0;
 
     /// <summary>
     /// Resolves the target of an authored connection: <c>!</c> names for an entity in the firing chain,

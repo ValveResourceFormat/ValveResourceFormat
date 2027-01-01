@@ -64,7 +64,7 @@ namespace ValveResourceFormat.Renderer.Shaders
                 throw new InvalidOperationException($"No shaders matched filter '{filter}'.");
             }
 
-            GLEnvironment.Initialize(logger);
+            GLEnvironment.Initialize(renderContext.Logger);
             GLEnvironment.EnableParallelShaderCompile();
 
             var validatedCount = 0;

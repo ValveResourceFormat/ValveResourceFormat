@@ -556,7 +556,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
             foreach (var anim in animations)
             {
                 Animations[anim.Name] = anim;
-                AnimationPlayer.PrewarmAnimationSounds(anim, AnimationController.TaggedSounds, Scene.RendererContext.Sound);
+                AnimationController.PrewarmAnimationSounds(anim);
             }
         }
 
@@ -567,7 +567,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
         {
             var anim = new ClipAnimation(clip);
             Animations[anim.Name] = anim;
-            AnimationPlayer.PrewarmAnimationSounds(anim, AnimationController.TaggedSounds, Scene.RendererContext.Sound);
+            AnimationController.PrewarmAnimationSounds(anim);
             SetupSkinning();
         }
 

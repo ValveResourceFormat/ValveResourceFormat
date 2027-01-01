@@ -185,13 +185,13 @@ namespace ValveResourceFormat.Renderer
         }
 
         /// <summary>Pre-decodes every sound the animation's events can play. Call when the animation is loaded.</summary>
-        public static void PrewarmAnimationSounds(AnimationBase animation, IReadOnlyDictionary<string, string>? taggedSounds, Sound sound)
+        public void PrewarmAnimationSounds(AnimationBase animation)
         {
-            PrewarmClipSounds(animation, taggedSounds, sound);
-            PrewarmLegacyAnimationEventSounds(animation, sound);
+            PrewarmClipSounds(animation);
+            PrewarmLegacyAnimationEventSounds(animation);
         }
 
-        private static void PrewarmClipSounds(AnimationBase animation, IReadOnlyDictionary<string, string>? taggedSounds, Sound sound)
+        private void PrewarmClipSounds(AnimationBase animation)
         {
             if (animation is not ClipAnimation clipAnimation)
             {
@@ -205,16 +205,16 @@ namespace ValveResourceFormat.Renderer
                     continue;
                 }
 
-                var soundName = ResolveSoundName(soundEvent, taggedSounds);
+                var soundName = ResolveSoundName(soundEvent, TaggedSounds);
 
                 if (soundName != null)
                 {
-                    sound.Cache(soundName);
+                    Sound.Cache(soundName);
                 }
             }
         }
 
-        private static void PrewarmLegacyAnimationEventSounds(AnimationBase animation, Sound sound)
+        private void PrewarmLegacyAnimationEventSounds(AnimationBase animation)
         {
             if (animation is not SequenceAnimation sequence)
             {
@@ -232,7 +232,7 @@ namespace ValveResourceFormat.Renderer
 
                 if (!string.IsNullOrEmpty(soundName))
                 {
-                    sound.Cache(soundName);
+                    Sound.Cache(soundName);
                 }
             }
         }

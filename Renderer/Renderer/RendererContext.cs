@@ -119,10 +119,7 @@ public class RendererContext : IDisposable
         MorphAtlas = new MorphCompositeAtlas(this);
     }
 
-    /// <summary>
-    /// Releases the context and deletes all of its GPU objects. Call it before the GL context goes away, because it waits
-    /// for texture streaming reads that write to GPU mapped memory.
-    /// </summary>
+    /// <summary>Releases the context and deletes all of its GPU objects. Call it, or <see cref="CancelLoading"/>, before the GL context goes away.</summary>
     public void Dispose()
     {
         Dispose(disposing: true);
@@ -144,7 +141,6 @@ public class RendererContext : IDisposable
 
         disposed = true;
 
-        TextureStreaming.CancelReads();
         TextureStreaming.CancelAllStreaming();
 
         if (GraphicsContext.CurrentOrNull != null)
@@ -168,13 +164,15 @@ public class RendererContext : IDisposable
     private readonly Lock loadLock = new();
     private int loadsInFlight;
 
+    private static readonly TimeSpan LoadStopTimeout = TimeSpan.FromSeconds(1);
+
     /// <summary>Cancels loading on this context.</summary>
     public CancellationToken CancellationToken => loadCancellation.Token;
 
     /// <summary>Marks loading in progress until the returned scope is disposed.</summary>
     /// <remarks>
     /// Don't hold the scope over an <see langword="await"/> on the thread of a viewer without <c>ConfigureAwait(false)</c>.
-    /// The code after it never runs once the viewer closes, and <see cref="WaitForLoadingToStop"/> would wait forever.
+    /// The code after it never runs once the viewer closes, and <see cref="WaitForLoadingToStop"/> would wait for it.
     /// </remarks>
     public IDisposable BeginLoading()
     {
@@ -191,23 +189,34 @@ public class RendererContext : IDisposable
         return new LoadScope(this);
     }
 
-    /// <summary>Stops loading for good, without waiting for the reads under way. Any thread can call it, also after <see cref="Dispose()"/>.</summary>
-    public void CancelLoading() => loadCancellation.Cancel();
-
-    /// <summary>Waits for everything reading resources to stop, returning whether it did. Call it after <see cref="CancelLoading"/>.</summary>
-    /// <param name="timeout">Longest wait for the loads, and again for the texture streaming reads, or <see cref="Timeout.InfiniteTimeSpan"/> to wait without a limit.</param>
-    public bool WaitForLoadingToStop(TimeSpan timeout)
+    /// <summary>Stops loading for good, waiting only for texture streaming reads already writing to GPU mapped memory.</summary>
+    public void CancelLoading()
     {
-        var stopped = loadIdle.Wait(timeout);
+        if (!disposed)
+        {
+            loadCancellation.Cancel();
+            TextureStreaming.CancelReads();
+        }
+    }
+
+    /// <summary>Waits for everything reading resources to stop, returning whether it did.</summary>
+    /// <param name="timeout">
+    /// Longest wait for the loads, and again for the texture streaming reads. One second when <see langword="null"/>,
+    /// without a limit for <see cref="Timeout.InfiniteTimeSpan"/>.
+    /// </param>
+    public bool WaitForLoadingToStop(TimeSpan? timeout = null)
+    {
+        var longestWait = timeout ?? LoadStopTimeout;
+        var stopped = loadIdle.Wait(longestWait);
 
         if (!stopped)
         {
-            Logger.LogWarning("Loading did not stop within {Timeout}, carrying on without it", timeout);
+            Logger.LogWarning("Loading did not stop within {Timeout}, carrying on without it", longestWait);
         }
 
-        var drained = TextureStreaming.DrainPendingLoads(timeout);
+        TextureStreaming.DrainPendingLoads(longestWait);
 
-        return stopped && drained;
+        return stopped;
     }
 
     private sealed class LoadScope(RendererContext context) : IDisposable

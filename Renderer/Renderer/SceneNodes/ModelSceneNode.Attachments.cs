@@ -135,8 +135,7 @@ namespace ValveResourceFormat.Renderer.SceneNodes
                 switch (element.AttachmentType)
                 {
                     case ModelConfigAttachmentType.Bonemerge:
-                        node.SetParent(parent, localTransform: scaleTransform);
-                        node.BoneMerge(parent);
+                        node.BoneMerge(parent, scaleTransform);
                         break;
 
                     case ModelConfigAttachmentType.BoneOrAttachment when element.AttachmentName.Length > 0:

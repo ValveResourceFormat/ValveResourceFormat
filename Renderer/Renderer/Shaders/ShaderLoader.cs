@@ -245,7 +245,7 @@ namespace ValveResourceFormat.Renderer.Shaders
         /// <param name="changedFiles">
         /// Shader files relative to the shader directory, using forward slashes, whose sources to drop. All when <see langword="null"/>.
         /// </param>
-        public static void InvalidateParsedShaders(IReadOnlySet<string>? changedFiles = null)
+        internal static void InvalidateParsedShaders(IReadOnlySet<string>? changedFiles = null)
         {
             using var _ = ParserLock.EnterScope();
 

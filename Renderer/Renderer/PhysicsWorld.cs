@@ -43,8 +43,8 @@ public sealed class PhysicsWorld
     /// </summary>
     public float? GroundPlane { get; set; }
 
-    private float? GetGroundPlane(string collisionName)
-        => Rubikon.SkipsCollision(collisionName, [], []) ? null : GroundPlane;
+    private float? GetGroundPlane(CollisionGroup group)
+        => group.Collides(default) ? GroundPlane : null;
 
     /// <summary>Adds a shape, placed by a rigid transform.</summary>
     /// <param name="owner">The scene of the spawn group the shape belongs to, for <see cref="Remove"/>.</param>
@@ -71,7 +71,7 @@ public sealed class PhysicsWorld
     public void Clear() => bodies.Clear();
 
     /// <inheritdoc cref="Rubikon.TraceRay"/>
-    public Rubikon.TraceResult TraceRay(Vector3 from, Vector3 to, string collisionName)
+    public Rubikon.TraceResult TraceRay(Vector3 from, Vector3 to, CollisionGroup group)
     {
         if (Rubikon.IsInvalidRay(from, to))
         {
@@ -82,11 +82,11 @@ public sealed class PhysicsWorld
 
         foreach (var body in bodies)
         {
-            closest.MinimizeWith(body.ToWorld(body.Shape.TraceRay(body.ToLocal(from), body.ToLocal(to), collisionName)));
+            closest.MinimizeWith(body.ToWorld(body.Shape.TraceRay(body.ToLocal(from), body.ToLocal(to), group)));
         }
 
         // A ray starting under the ground plane passes through it
-        if (GetGroundPlane(collisionName) is { } height && from.Z >= height)
+        if (GetGroundPlane(group) is { } height && from.Z >= height)
         {
             closest.MinimizeWith(TracePlane(from, to, Vector3.Zero, Vector3.UnitZ, height));
         }
@@ -97,14 +97,14 @@ public sealed class PhysicsWorld
     /// <summary>Traces a ray, returning the hit as a fraction along the ray.</summary>
     /// <param name="from">Start of the ray.</param>
     /// <param name="to">End of the ray.</param>
-    /// <param name="collisionName">Collision interaction name used to filter shapes.</param>
+    /// <param name="group">What to collide with.</param>
     /// <param name="position">The nearest hit point, or <paramref name="to"/> on a miss.</param>
     /// <param name="normal">The surface normal at the hit point, or zero on a miss.</param>
     /// <param name="fraction">Fraction along the ray of the hit, from 0 at the start to 1 at the end. 1 on a miss.</param>
     /// <returns>Whether the ray hit anything.</returns>
-    public bool TraceRay(Vector3 from, Vector3 to, string collisionName, out Vector3 position, out Vector3 normal, out float fraction)
+    public bool TraceRay(Vector3 from, Vector3 to, CollisionGroup group, out Vector3 position, out Vector3 normal, out float fraction)
     {
-        var result = TraceRay(from, to, collisionName);
+        var result = TraceRay(from, to, group);
 
         if (!result.Hit)
         {
@@ -120,8 +120,8 @@ public sealed class PhysicsWorld
         return true;
     }
 
-    /// <inheritdoc cref="Rubikon.TraceAABB(Vector3, Vector3, Vector3, string, bool, bool)"/>
-    public Rubikon.TraceResult TraceAABB(Vector3 from, Vector3 to, Vector3 halfExtents, string collisionName, bool detectStartSolid = false, bool computeContactPoint = false)
+    /// <inheritdoc cref="Rubikon.TraceAABB(Vector3, Vector3, Vector3, CollisionGroup, bool, bool)"/>
+    public Rubikon.TraceResult TraceAABB(Vector3 from, Vector3 to, Vector3 halfExtents, CollisionGroup group, bool detectStartSolid = false, bool computeContactPoint = false)
     {
         if (Rubikon.IsInvalidRay(from, to))
         {
@@ -132,7 +132,7 @@ public sealed class PhysicsWorld
 
         foreach (var body in bodies)
         {
-            var result = body.Shape.TraceAABB(body.ToLocal(from), body.ToLocal(to), halfExtents, collisionName, detectStartSolid, computeContactPoint);
+            var result = body.Shape.TraceAABB(body.ToLocal(from), body.ToLocal(to), halfExtents, group, detectStartSolid, computeContactPoint);
 
             // A start-solid overlap outranks a touch at the same distance, as it does within one shape
             if (!result.Hit || result.Distance > closest.Distance
@@ -149,7 +149,7 @@ public sealed class PhysicsWorld
             }
         }
 
-        if (GetGroundPlane(collisionName) is { } height)
+        if (GetGroundPlane(group) is { } height)
         {
             closest.MinimizeWith(TracePlane(from, to, halfExtents, Vector3.UnitZ, height, detectStartSolid));
         }
@@ -158,17 +158,17 @@ public sealed class PhysicsWorld
     }
 
     /// <inheritdoc cref="Rubikon.IntersectsAABB"/>
-    public bool IntersectsAABB(Vector3 center, Vector3 halfExtents, string collisionName)
+    public bool IntersectsAABB(Vector3 center, Vector3 halfExtents, CollisionGroup group)
     {
         foreach (var body in bodies)
         {
-            if (body.Shape.IntersectsAABB(body.ToLocal(center), halfExtents, collisionName))
+            if (body.Shape.IntersectsAABB(body.ToLocal(center), halfExtents, group))
             {
                 return true;
             }
         }
 
-        return GetGroundPlane(collisionName) is { } height && center.Z - halfExtents.Z < height;
+        return GetGroundPlane(group) is { } height && center.Z - halfExtents.Z < height;
     }
 
     /// <summary>

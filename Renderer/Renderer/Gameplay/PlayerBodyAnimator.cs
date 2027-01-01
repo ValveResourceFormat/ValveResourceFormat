@@ -49,8 +49,8 @@ internal sealed class PlayerBodyAnimator
         public Vector3 LadderNormal;
     }
 
-    // Traces a ray from one point to another against the collision named collisionName.
-    public delegate Rubikon.TraceResult WorldTrace(Vector3 from, Vector3 to, string collisionName);
+    // Traces a ray from one point to another against a collision group.
+    public delegate Rubikon.TraceResult WorldTrace(Vector3 from, Vector3 to, CollisionGroup group);
 
     // Animation graph id of each state of the body, indexed by the enum value
     private static readonly string[] MoveTypeNames = ["", "move_type_ground", "move_type_air", "move_type_ladder"];
@@ -82,7 +82,7 @@ internal sealed class PlayerBodyAnimator
     public PlayerBodyAnimator(AnimationGraph graph)
     {
         Graph = graph;
-        InputTrace = (from, to, collisionName) => ViewmodelSceneNode.TraceWorldAndEntities(TraceInput!, from, to, collisionName);
+        InputTrace = (from, to, group) => ViewmodelSceneNode.TraceWorldAndEntities(TraceInput!, from, to, group);
     }
 
     public void Update(UserInput input, in WeaponState weapon, float deltaTime)
@@ -181,7 +181,7 @@ internal sealed class PlayerBodyAnimator
                 break;
 
             case PlayerAnimationState.MoveType.Air:
-                var ground = Trace!(feet, feet - new Vector3(0f, 0f, MaxHeightAboveGround), Rubikon.DecalGeometry);
+                var ground = Trace!(feet, feet - new Vector3(0f, 0f, MaxHeightAboveGround), CollisionGroup.Decal);
                 heightAboveGround = ground.Hit ? feet.Z - ground.HitPosition.Z : MaxHeightAboveGround;
                 break;
 

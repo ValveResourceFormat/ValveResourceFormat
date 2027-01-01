@@ -1360,7 +1360,7 @@ namespace ValveResourceFormat.ResourceTypes
             var image = buffer.Span[..read];
             var info = SKBitmap.DecodeBounds(image);
 
-            // A gray image would get a single channel
+            // A gray image decodes to a single channel by default
             info.ColorType = DefaultBitmapColorType;
             info.AlphaType = info.IsOpaque ? SKAlphaType.Opaque : SKAlphaType.Premul;
 

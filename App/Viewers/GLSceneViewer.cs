@@ -59,6 +59,9 @@ internal abstract class GLSceneViewer : GLBaseControl
     /// <summary>Input of the current frame, or empty while the time stands still.</summary>
     private FrameInput FrameInput;
 
+    /// <summary>Turn of the wheel since the last whole notch while walking, in notches.</summary>
+    private float WalkWheelRest;
+
     /// <summary>Whether the scene has the light of <see cref="LoadDefaultLighting"/>, which the user can turn.</summary>
     private bool HasDefaultLighting;
 
@@ -442,7 +445,7 @@ internal abstract class GLSceneViewer : GLBaseControl
     {
         if (Input.WalkMode)
         {
-            if (Input.WheelNotches.Count(notches) != 0)
+            if (UserInput.CountWheelNotches(ref WalkWheelRest, notches) != 0)
             {
                 FrameInput.Keys |= TrackedKeys.MouseWheelUp;
             }

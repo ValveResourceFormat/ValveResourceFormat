@@ -120,6 +120,9 @@ namespace ValveResourceFormat.Renderer
             }
         }
 
+        /// <inheritdoc cref="AnimationPlayer.PrewarmAnimationSounds"/>
+        public void PrewarmAnimationSounds(AnimationBase animation) => modelPlayer.PrewarmAnimationSounds(animation);
+
         /// <summary>Gets or sets whether animations should loop when reaching the end.</summary>
         public bool Looping { get; set; } = true;
 

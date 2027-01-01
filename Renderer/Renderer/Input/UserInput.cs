@@ -26,8 +26,8 @@ public class UserInput
     private int MinSpeedSteps;
     private int MaxSpeedSteps;
 
-    /// <summary>Counter for the move speed, and for jumping with the wheel.</summary>
-    internal WheelNotchCounter WheelNotches { get; } = new();
+    // Turn of the wheel since the last whole notch, in notches
+    private float WheelRest;
 
     /// <summary>Gets the free-flight speed, in world units per second.</summary>
     public float MoveSpeed => StartMoveSpeed * MathF.Pow(SpeedStepFactor, SpeedSteps);
@@ -99,8 +99,8 @@ public class UserInput
     /// <summary>Gets a value indicating whether the camera is in noclip (free-flight) mode rather than FPS movement mode.</summary>
     public bool NoClip => !WalkMode;
 
-    /// <summary>Gets or sets whether the mouse turns the camera without a button held. Toggled with Z while no mouse button is held, off with escape.</summary>
-    public bool MouseLook { get; set; }
+    /// <summary>Gets whether the mouse turns the camera without a button held. Toggled with Z while no mouse button is held, off with escape.</summary>
+    public bool MouseLook { get; internal set; }
 
     /// <summary>
     /// Gets whether to draw the walk mode crosshair. The viewmodel hides itself outside walk mode and while
@@ -244,7 +244,7 @@ public class UserInput
             {
                 OrbitTarget = null;
 
-                var traceResult = PhysicsWorld?.TraceRay(Camera.Location, Camera.Location + Camera.Forward * 10000f, Rubikon.DefaultGeometry);
+                var traceResult = PhysicsWorld?.TraceRay(Camera.Location, Camera.Location + Camera.Forward * 10000f, CollisionGroup.Default);
                 if (traceResult is { Hit: true, HitPosition: var hitPosition })
                 {
                     OrbitTarget = hitPosition;
@@ -623,7 +623,7 @@ public class UserInput
                 var extendedRay = toLocation + direction * minDistance;
                 var extendedDistance = movementDistance + minDistance;
 
-                var traceResult = PhysicsWorld.TraceRay(fromLocation, extendedRay, Rubikon.DefaultGeometry);
+                var traceResult = PhysicsWorld.TraceRay(fromLocation, extendedRay, CollisionGroup.Default);
                 if (traceResult is { Hit: true, HitPosition: var hitPosition, Distance: var distance })
                 {
                     return (true, hitPosition - (direction * (minDistance + margin)), distance / extendedDistance);
@@ -688,9 +688,29 @@ public class UserInput
             return OrbitDistance;
         }
 
-        SpeedSteps = Math.Clamp(SpeedSteps + WheelNotches.Count(notches), MinSpeedSteps, MaxSpeedSteps);
+        SpeedSteps = Math.Clamp(SpeedSteps + CountWheelNotches(ref WheelRest, notches), MinSpeedSteps, MaxSpeedSteps);
 
         return MoveSpeed;
+    }
+
+    /// <summary>Adds up the small turns of a touchpad or fine wheel to whole notches.</summary>
+    /// <param name="rest">Turn of the wheel since the last whole notch. Dropped when the wheel turns the other way.</param>
+    /// <param name="notches">Notches that the wheel turned, positive away from the user.</param>
+    /// <returns>Number of whole notches since the last one, negative towards the user.</returns>
+    internal static int CountWheelNotches(ref float rest, float notches)
+    {
+        var changedDirection = notches * rest < 0f;
+
+        if (changedDirection)
+        {
+            rest = 0f;
+        }
+
+        rest += notches;
+        var wholeNotches = (int)rest;
+        rest -= wholeNotches;
+
+        return wholeNotches;
     }
 
     /// <summary>

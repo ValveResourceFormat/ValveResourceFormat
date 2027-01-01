@@ -166,15 +166,14 @@ public static class PackageSearch
             }
         }
 
-        entries.Sort(CompareByPlace);
+        entries.Sort((a, b) => a.ArchiveIndex != b.ArchiveIndex ? a.ArchiveIndex.CompareTo(b.ArchiveIndex) : a.Offset.CompareTo(b.Offset));
 
         var done = candidates.Count - entries.Count;
         progress?.Report(done);
 
         var options = new ParallelOptions
         {
-            // Leave one processor, or other work waits long for the thread pool
-            MaxDegreeOfParallelism = usesRegex ? 3 : Math.Max(Environment.ProcessorCount - 1, 1),
+            MaxDegreeOfParallelism = usesRegex ? 3 : Environment.ProcessorCount,
             CancellationToken = cancellationToken,
         };
 
@@ -205,14 +204,8 @@ public static class PackageSearch
         {
         }
 
-        // The threads add them in any order
-        matches.Sort(CompareByPlace);
-
         return (matches, notSearched);
     }
-
-    private static int CompareByPlace(PackageEntry first, PackageEntry second)
-        => first.ArchiveIndex != second.ArchiveIndex ? first.ArchiveIndex.CompareTo(second.ArchiveIndex) : first.Offset.CompareTo(second.Offset);
 
     private static bool IsMatch(Package package, PackageEntry entry, bool decompress, Func<ReadOnlySpan<byte>, bool> match)
     {

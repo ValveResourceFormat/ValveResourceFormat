@@ -77,7 +77,7 @@ internal sealed class EntityView : View
             title += $" - {name}";
         }
 
-        if (entity.ParentLump.Resource?.FileName is { } fileName)
+        if (entity.ParentLump?.Resource?.FileName is { } fileName)
         {
             title += $" - Entity Lump: {fileName}";
         }

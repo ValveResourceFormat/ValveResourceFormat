@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 using ValveResourceFormat.Blocks;
 using ValveResourceFormat.Renderer.SceneNodes;
@@ -32,13 +33,17 @@ public abstract partial class BaseEntity
     /// <summary>Gets the scene that holds the nodes of this entity.</summary>
     public Scene Scene { get; }
 
-    private protected Sound Sound => Scene.RendererContext.Sound;
+    /// <summary>Gets the sound playback of the scene this entity is in.</summary>
+    protected Sound Sound => Scene.RendererContext.Sound;
 
     /// <summary>Gets the node this entity is drawn as, from <see cref="CreateRootNode"/>.</summary>
     public SceneNode? RootNode { get; private set; }
 
     /// <summary>Gets the world transform the entity is drawn at, interpolated between ticks.</summary>
     public Matrix4x4 Transform { get; private set; } = Matrix4x4.Identity;
+
+    /// <summary>Gets where the sounds of this entity come from.</summary>
+    public virtual Vector3 SoundOrigin => Transform.Translation;
 
     /// <summary>
     /// Gets the world transform at the current tick, without <see cref="EntityScale"/>, for anything the
@@ -379,6 +384,24 @@ public abstract partial class BaseEntity
     public IReadOnlyCollection<BaseEntity> TouchingEntities => touching;
 
     private readonly HashSet<BaseEntity> touching = [];
+
+    // Per entity, as several entities may spawn from the same keyvalues
+    private Dictionary<EntityLump.Connection, int>? firedCounts;
+
+    internal bool CanFire(EntityLump.Connection connection)
+        => connection.TimesToFire <= 0 || (firedCounts?.GetValueOrDefault(connection) ?? 0) < connection.TimesToFire;
+
+    internal void CountFired(EntityLump.Connection connection)
+    {
+        if (connection.TimesToFire <= 0)
+        {
+            return;
+        }
+
+        firedCounts ??= [];
+        CollectionsMarshal.GetValueRefOrAddDefault(firedCounts, connection, out _)++;
+    }
+
     private readonly List<SceneNode> ownedNodes = [];
 
     // The owned nodes the entity also places; the rest are placed by something else

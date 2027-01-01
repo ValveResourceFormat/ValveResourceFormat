@@ -5,8 +5,8 @@ namespace ValveResourceFormat.Renderer.Audio.Decoders;
 /// <summary>
 /// MP3 decoder built on NLayer's frame decoder (fully managed), fed by a <see cref="MpegFrameWalker"/>
 /// straight over the file bytes. The frame decoder and the walker are kept per decode thread, so
-/// steady-state decodes of files with one sample rate allocate nothing. Each frame decoder instance holds its own synthesis and
-/// reservoir buffers (layer-III lookup tables are shared statics).
+/// steady-state decodes of files with one sample rate allocate nothing. Each frame decoder instance
+/// holds its own synthesis and reservoir buffers (layer-III lookup tables are shared statics).
 /// Honors Xing/LAME gapless info: leading encoder delay and trailing padding are trimmed.
 /// </summary>
 internal static class Mp3Decoder
@@ -37,23 +37,10 @@ internal static class Mp3Decoder
     /// <param name="truncated">Set when the decode hit damaged frames and may be missing samples.</param>
     public static bool Decode(byte[] data, int dataLength, IPcm16Sink sink, out bool truncated)
     {
+        truncated = false;
+
         var walker = cachedWalker ??= new MpegFrameWalker();
         walker.SetData(data, dataLength);
-
-        try
-        {
-            return DecodeFrames(walker, sink, out truncated);
-        }
-        finally
-        {
-            // Release the file, because the walker lives as long as the thread
-            walker.SetData([], 0);
-        }
-    }
-
-    private static bool DecodeFrames(MpegFrameWalker walker, IPcm16Sink sink, out bool truncated)
-    {
-        truncated = false;
 
         if (!walker.TryNextFrame())
         {
