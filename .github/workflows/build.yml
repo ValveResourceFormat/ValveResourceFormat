@@ -45,6 +45,13 @@ jobs:
     - uses: actions/checkout@v7
     - uses: ./.github/actions/setup-dotnet-cache
 
+    # Skia of App finds the fonts of the system with fontconfig, and a test needs one with Japanese characters
+    - name: Install fonts
+      if: runner.os == 'Linux'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libfontconfig1 fonts-droid-fallback
+
     - name: Run tests
       run: dotnet test --project ./Tests/Tests.csproj --configuration Release --minimum-expected-tests 400 ${{ env.SKIP_ANALYSIS }} ${{ matrix.coverage }}
       env:
@@ -82,6 +89,10 @@ jobs:
     - name: Publish CLI (macOS arm64)
       if: matrix.os == 'macos-latest'
       run: dotnet publish --configuration Release --self-contained --runtime osx-arm64 ${{ env.SKIP_ANALYSIS }} ${{ env.PUBLISH_ARGS }} CLI/CLI.csproj
+
+    - name: Publish App (Linux x64)
+      if: matrix.os == 'ubuntu-latest'
+      run: dotnet publish --configuration Release --self-contained --runtime linux-x64 ${{ env.SKIP_ANALYSIS }} ${{ env.PUBLISH_ARGS }} App/App.csproj
 
     - name: Build misc projects
       if: matrix.os == 'ubuntu-24.04-arm'
@@ -149,6 +160,14 @@ jobs:
           !**/*.pdb
           !**/*.dSYM/**
 
+    # The artifact loses the right to run, so a downloaded file needs chmod +x
+    - name: Upload App (Linux x64)
+      uses: actions/upload-artifact@v7
+      if: matrix.os == 'ubuntu-latest'
+      with:
+        name: app-linux-x64
+        path: App/bin/Release/linux-x64/publish/Source2Viewer
+
     - name: Upload test coverage
       uses: codecov/codecov-action@v7
       if: github.repository == 'ValveResourceFormat/ValveResourceFormat' && matrix.os == 'ubuntu-latest' && github.ref == 'refs/heads/master'
@@ -184,7 +203,7 @@ jobs:
     - uses: actions/checkout@v7
     - uses: ./.github/actions/setup-dotnet-cache
 
-    - name: Publish
+    - name: Publish GUI
       run: dotnet publish --configuration Release --self-contained --runtime win-x64 ${{ env.SKIP_ANALYSIS }} ${{ env.PUBLISH_ARGS }} GUI/GUI.csproj
 
     - name: Attest build provenance
@@ -193,7 +212,7 @@ jobs:
       with:
         subject-path: GUI/bin/Release/win-x64/publish/Source2Viewer.exe
 
-    - name: Upload
+    - name: Upload GUI
       id: upload
       uses: actions/upload-artifact@v7
       with:
@@ -202,23 +221,15 @@ jobs:
         archive: false
         path: 'GUI/bin/Release/win-x64/publish/Source2Viewer.exe'
 
-  app:
-    name: App without GUI
-    runs-on: windows-latest
+    # Without a build number the app never checks for updates, because the server only has builds of GUI
+    - name: Publish App
+      run: dotnet publish --configuration Release --self-contained --runtime win-x64 ${{ env.SKIP_ANALYSIS }} ${{ env.PUBLISH_ARGS }} -p:GITHUB_RUN_NUMBER= App/App.csproj
 
-    steps:
-    - uses: actions/checkout@v7
-    - uses: ./.github/actions/setup-dotnet-cache
-
-    # App has to go on building once GUI is deleted
-    - name: Delete GUI
-      run: Remove-Item -Recurse GUI
-
-    - name: Publish
-      run: dotnet publish --configuration Release --self-contained --runtime win-x64 ${{ env.SKIP_ANALYSIS }} ${{ env.PUBLISH_ARGS }} App/App.csproj
-
-    - name: Build tests
-      run: dotnet build --configuration Release ${{ env.SKIP_ANALYSIS }} Tests/Tests.csproj
+    - name: Upload App
+      uses: actions/upload-artifact@v7
+      with:
+        name: app-windows-x64
+        path: 'App/bin/Release/win-x64/publish/Source2Viewer.exe'
 
   publish-dev:
     name: Publish dev build

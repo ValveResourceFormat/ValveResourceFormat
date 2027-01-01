@@ -13,6 +13,8 @@
     <NoWarn>$(NoWarn);CS8002</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Excludes the libSkiaSharp.so of the library, which finds no fonts of the system -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.156.1" ExcludeAssets="all" />
     <PackageReference Include="TUnit" Version="1.86.0" />
   </ItemGroup>
   <ItemGroup>

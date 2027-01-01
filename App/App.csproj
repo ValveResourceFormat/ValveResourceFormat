@@ -8,7 +8,7 @@
     <Description>Source 2 resource viewer</Description>
     <ApplicationIcon>Icons\source2viewer.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseCurrentRuntimeIdentifier>true</UseCurrentRuntimeIdentifier>
     <!-- Only the executable is for one processor, the tests load the assembly on all of them -->
     <PlatformTarget>AnyCPU</PlatformTarget>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
@@ -30,9 +30,10 @@
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
-    <PackageReference Include="NAudio.Core" Version="3.3.0" />
-    <PackageReference Include="NLayer.NAudioSupport" Version="3.0.1" />
     <PackageReference Include="ppy.SDL3-CS" Version="[2026.1217.0]" />
+    <PackageReference Include="Sigstore" Version="1.1.1" />
+    <!-- Excludes the libSkiaSharp.so of the library, which finds no fonts of the system -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.156.1" ExcludeAssets="all" />
   </ItemGroup>
   <ItemGroup Condition="'$(Configuration)' == 'Debug'">
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
@@ -44,6 +45,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Icons\**\*.svg" />
     <EmbeddedResource Include="Icons\AssetTypes\aliases.txt" />
+    <EmbeddedResource Include="Icons\vpk.ico" />
     <EmbeddedResource Include="..\THIRD_PARTY_NOTICES.txt" Link="THIRD_PARTY_NOTICES.txt" />
     <EmbeddedResource Include="Viewers\industrial_sunset_puresky.vtex_c" />
   </ItemGroup>

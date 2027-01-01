@@ -110,7 +110,7 @@ Microsoft.Windows.CsWin32 (GUI and App only)
   Copyright (c) .NET Foundation and Contributors
   https://github.com/dotnet/runtime
 
-NAudio (GUI and App only)
+NAudio (GUI only)
   License: MIT
   Copyright 2020 Mark Heath
   https://github.com/naudio/NAudio
@@ -159,6 +159,11 @@ SharpGLTF
   License: MIT
   Copyright (c) 2019 Vicente Penades
   https://github.com/vpenades/SharpGLTF
+
+Sigstore (GUI and App only)
+  License: MIT
+  Copyright (c) 2026 Mitch Denny
+  https://github.com/mitchdenny/sigstore-dotnet
 
 Skia
   License: BSD-3-Clause
