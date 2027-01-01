@@ -42,12 +42,25 @@ internal static class ExportFile
             return;
         }
 
-        // Still the link that was opened, while the tab searches for the file
+        // Until the tab has found the file, the context has the link that was opened
         var path = file.FileName;
+        var isFound = tab.View != null;
 
         tab.Jobs.Start("Export file", async job =>
         {
-            var context = await LinkedFile.FindAsync(path, job);
+            VrfGuiContext context;
+
+            try
+            {
+                context = isFound ? new VrfGuiContext(path, null) : await LinkedFile.FindAsync(path, job);
+            }
+            catch (FileNotFoundException e) when (!job.IsCancelled)
+            {
+                // The message names the file already
+                ErrorReport.ShowError(tab.App, e, tab.Jobs);
+                return;
+            }
+
             await ExportAsync(tab, job, context, decompile);
         });
     }
@@ -78,8 +91,10 @@ internal static class ExportFile
             }
             catch (Exception e) when (!job.IsCancelled)
             {
-                // The tab would name the package and not the file
-                ErrorReport.ShowError(tab.App, e, tab.Jobs, context.DisplayPath);
+                // The tab would name the package and not the file. The system names a file on disk already.
+                var isNamed = context.Entry == null && e.Message.Contains(context.FileName, StringComparison.Ordinal);
+                var path = isNamed ? null : context.DisplayPath;
+                ErrorReport.ShowError(tab.App, e, tab.Jobs, path);
             }
         }
     }
@@ -107,7 +122,7 @@ internal static class ExportFile
             }
 
             var exporter = new PackageExporter(task, Path.GetDirectoryName(file.OutputPath)!, isFlat: true);
-            await exporter.RunAsync([file]);
+            await exporter.RunAsync([file], count: 1);
 
             if (file.Format == ExportFormat.AsIs && task.Errors.Count == 0)
             {
@@ -229,6 +244,18 @@ internal static class ExportFile
         };
 
         resource.Read(stream);
+
+        if (resource.ResourceType == ResourceType.Texture)
+        {
+            using var content = new TextureExtract(resource).ToContentFile();
+
+            if (content is { Data: null, SubFiles: [var first, ..] })
+            {
+                // The sheet of the sprites, or the first image
+                var imageExtension = Path.GetExtension(first.FileName)[1..];
+                return new Offer(first.FileName, [new($"{imageExtension} file", imageExtension)], ExportFormat.Decompiled);
+            }
+        }
 
         var extension = FileExtract.GetExtension(resource);
         FileType[] types = [new($"{extension} file", extension)];

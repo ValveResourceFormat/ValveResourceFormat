@@ -33,7 +33,11 @@ namespace Tests.Viewer
             AddFile(root, " ", "v", "txt", 1);
             root.Sort();
             TestApp.ShowMainPage();
-            var tab = new Tab(TestApp.App, "Package", AppIcons.Icons["File"], (tab, _) => Task.FromResult<View>(new PackageView(tab, root)));
+            var tab = new Tab(TestApp.App, "Package", AppIcons.Icons["File"], (tab, _) => Task.FromResult<View>(new PackageView(tab, root)))
+            {
+                Context = new VrfGuiContext("test.vpk", null),
+            };
+
             TestApp.Post(() => TestApp.App.ActiveTabs.Add(tab));
             TestApp.RunUntil(() => tab.View != null);
             Wait();
@@ -56,7 +60,7 @@ namespace Tests.Viewer
         private void Wait()
         {
             TestApp.RunFrame();
-            TestApp.RunUntil(() => TestApp.App.ActiveTab!.Jobs.IsIdle);
+            TestApp.RunUntil(() => TestApp.App.ActiveTab.Jobs.IsIdle);
             TestApp.RunFrame();
         }
 
@@ -102,12 +106,37 @@ namespace Tests.Viewer
             await Assert.That(Shown).IsEqualTo("x: .. a Y.vmdl_c *[x] z.txt");
             Click(Tree, "c", SDLButton.SDL_BUTTON_RIGHT);
             await Assert.That(Shown).IsEqualTo("c: .. a Y.vmdl_c *[x] z.txt");
+
+            // A click outside of the open menu would only close it
+            PressKey(SDL_Keycode.SDLK_ESCAPE);
             Click(Tree, "c");
             await Assert.That(Shown).IsEqualTo("c: *.. a w.txt");
 
             // The folder that was left has the focus
             Click(Files, ".. a", count: 2);
             await Assert.That(Shown).IsEqualTo("a: .. b *c");
+        }
+
+        /// <summary>The list can show rows of files and folders that are gone, until they are sorted again.</summary>
+        [Test]
+        public async Task TreeKeepsTheSelectionWhenAnItemIsGone()
+        {
+            var root = new PackageFolder("test.vpk", null);
+            AddFile(root, "a", "w", "txt", 5);
+            AddFile(root, " ", "v", "txt", 1);
+            root.Sort();
+            var tree = new PackageTree(root);
+            var selected = tree.SelectedRow;
+            var folder = root.Folders["a"];
+            var file = root.Files[0];
+
+            root.Folders.Remove("a");
+            root.ChangeFiles([file], []);
+            tree.ShowChange(opened: null);
+            tree.Reveal(folder, opens: true);
+
+            await Assert.That(tree.Reveal(file)).IsFalse();
+            await Assert.That(tree.SelectedRow).IsEqualTo(selected);
         }
 
         [Test]

@@ -22,10 +22,20 @@ internal static class AudioControls
     /// <summary>Largest width of the volume slider, in pixels at 100% scale.</summary>
     private const int VolumeWidth = 140;
 
+    public static KeyHint[] KeyHints { get; } =
+    [
+        new("Space", "Play/Pause", AppIcons.Icons["Keys.Space"]),
+        new("←→", "Seek ±5s", AppIcons.Icons["Keys.ArrowsHorizontal"]),
+        new("↑↓", "Volume", AppIcons.Icons["Keys.ArrowsVertical"]),
+        new("Home/End", "Jump", AppIcons.Icons["Keys.Home"], AppIcons.Icons["Keys.End"]),
+        new("L", "Loop", AppIcons.Icons["Keys.L"]),
+    ];
+
     /// <summary>Builds the player into all free space. The position is the main control of the page.</summary>
     /// <param name="ui">Builder of the content.</param>
     /// <param name="player">Player to control.</param>
-    public static void AudioPlayer(this Ui ui, AudioPlayer player)
+    /// <param name="facts">Texts about the sound above the waveform, or null for none.</param>
+    public static void AudioPlayer(this Ui ui, AudioPlayer player, string[]? facts = null)
     {
         if (player.IsPlaying)
         {
@@ -34,6 +44,11 @@ internal static class AudioControls
 
         using (ui.Column(hasSpacing: true))
         {
+            if (facts != null)
+            {
+                ui.Labels(facts);
+            }
+
             var position = player.Position;
             var isMoved = ui.Waveform("Waveform", player.Peaks, ref position, player.Length);
 

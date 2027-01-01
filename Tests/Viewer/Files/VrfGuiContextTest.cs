@@ -128,6 +128,58 @@ namespace Tests.Viewer
         }
 
         [Test]
+        public async Task FoundFileKeepsOnlyThePackageOpenThatHasIt()
+        {
+            var mountedPath = Path.Combine(Folder, "mounted.vpk");
+            await File.WriteAllBytesAsync(mountedPath, TestPackage.Create("b.txt", "mounted"u8.ToArray()));
+            var package = await OpenPackage();
+            package.AddPackageToSearch(mountedPath);
+            var inner = await OpenInnerPackage(package);
+            var model = await Open("model.vmdl_c", inner);
+
+            var own = await UiThread.Queue.Run(() => VrfGuiContext.Create(model.FindFileWithContext("a.txt")!));
+            var mounted = await UiThread.Queue.Run(() => VrfGuiContext.Create(model.FindFileWithContext("b.txt")!));
+            await Assert.That(own.ParentGuiContext).IsSameReferenceAs(inner);
+            await Assert.That(mounted.ParentGuiContext!.FileName).IsEqualTo(mountedPath);
+            await Assert.That(mounted.ParentGuiContext.ParentGuiContext).IsSameReferenceAs(package);
+
+            await Do(model.Dispose);
+            await Do(inner.Dispose);
+            await Do(own.Dispose);
+            await inner.DisposalCompleted.WaitAsync(Timeout);
+            await Do(package.Dispose);
+            await WaitForEarlyClosing();
+
+            await using (var stream = mounted.OpenFile())
+            {
+                using var reader = new StreamReader(stream);
+                await Assert.That(await reader.ReadToEndAsync()).IsEqualTo("mounted");
+            }
+
+            await Do(mounted.Dispose);
+            await package.DisposalCompleted.WaitAsync(Timeout);
+            await Assert.That(FileCheck.IsOpen(mountedPath)).IsFalse();
+        }
+
+        [Test]
+        [Arguments(@"\\server\share\a.vmdl_c")]
+        [Arguments("//server/share/a.vmdl_c")]
+        [Arguments(@"\\?\UNC\server\share\a.vmdl_c")]
+        [Arguments(@"\??\UNC\server\share\a.vmdl_c")]
+        public async Task PathOnTheNetworkIsRefused(string path)
+        {
+            var context = await Open(Path.Combine(Folder, "model.vmdl_c"));
+            var first = Log.Count;
+            var found = context.FindFileWithContext(path);
+            await Do(context.Dispose);
+
+            await Assert.That(found).IsNull();
+
+            // Any other missing file has no such line
+            await Assert.That(Log.ReadFrom(first).Any(line => line.Message.Contains($"\"{path}\"", StringComparison.Ordinal))).IsTrue();
+        }
+
+        [Test]
         [NotInParallel(nameof(Settings))]
         public async Task BadSearchPathLeavesTheOthersAndAllPackagesClose()
         {
@@ -193,6 +245,22 @@ namespace Tests.Viewer
             await Assert.That(found).IsNotNull();
             await Assert.That(FileCheck.IsOpen(damaged)).IsFalse();
             await Assert.That(FileCheck.IsOpen(damagedDependency)).IsFalse();
+        }
+
+        [Test]
+        public async Task DamagedShaderPackageLeavesTheOneBeside()
+        {
+            await File.WriteAllTextAsync(Path.Combine(Folder, "shaders_vulkan_dir.vpk"), "no package");
+            await File.WriteAllBytesAsync(Path.Combine(Folder, "shaders_pc_dir.vpk"), TestPackage.Create("a.txt", "in the package"u8.ToArray()));
+
+            var context = await Open("model.vmdl_c");
+            context.AddDiskPathToSearch(Folder);
+            context.LoadShader("any.vfx");
+            var found = context.FindFile("a.txt").PackageEntry;
+            await Do(context.Dispose);
+            await context.DisposalCompleted.WaitAsync(Timeout);
+
+            await Assert.That(found).IsNotNull();
         }
 
         [Test]

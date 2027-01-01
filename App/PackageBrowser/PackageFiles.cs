@@ -1,3 +1,5 @@
+using System.Linq;
+using ValvePak;
 using ValveResourceFormat.App.Files;
 using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Controls;
@@ -7,7 +9,8 @@ namespace ValveResourceFormat.App.PackageBrowser;
 
 /// <summary>Folders and files that are directly in a folder of a package, below a row that leads to the parent. Or the files that a search has found.</summary>
 /// <param name="jobs">Owner of the sorting.</param>
-internal sealed class PackageFiles(JobOwner jobs) : TableRows<PackageItem>(jobs, Columns, sortedBy: Columns[0])
+/// <param name="isEditor">Whether the package is edited, and empty space has the context menu of the shown folder.</param>
+internal sealed class PackageFiles(JobOwner jobs, bool isEditor) : TableRows<PackageItem>(jobs, Columns, sortedBy: Columns[0])
 {
     private static readonly TableColumn<PackageItem>[] Columns =
     [
@@ -25,38 +28,91 @@ internal sealed class PackageFiles(JobOwner jobs) : TableRows<PackageItem>(jobs,
         },
         new("Type", static (item, ref text) => text.AppendLiteral(item.Type))
         {
-            UsualText = "vsndevts_c",
+            UsualText = "vcompmat_c",
             HideOrder = 1,
             GroupComparison = CompareParent,
         },
     ];
 
-    /// <summary>Folder that shows, or will show once the rows are sorted. Null before the first one, and for the results of a search.</summary>
-    public PackageFolder? Folder { get; private set; }
+    /// <summary>Columns for the results of a search, which are only files.</summary>
+    private static readonly TableColumn<PackageItem>[] ResultColumns =
+    [
+        .. Columns,
+        new("Folder", static (item, ref text) => text.AppendLiteral(item.File!.GetDirectoryPath()))
+        {
+            CutsMiddle = true,
+        },
+    ];
+
+    /// <summary>Step whose files show, or will show once the rows are sorted. Null before the first one.</summary>
+    public PackageVisit? Visit { get; private set; }
+
+    /// <summary>Folder of <see cref="Visit"/>. Null for the results of a search.</summary>
+    public PackageFolder? Folder => Visit?.Folder;
 
     public override string? EmptyText => Folder == null ? "No results" : null;
 
-    /// <summary>Shows a folder from the start.</summary>
+    /// <summary>Shows a folder at the place of a step. Leaves the list as it is when the folder shows already.</summary>
+    /// <param name="visit">Step of the folder.</param>
     /// <param name="folder">Folder to show.</param>
-    /// <param name="focused">Folder inside whose row gets the focus, or null for the first row.</param>
-    public void Show(PackageFolder folder, PackageFolder? focused = null)
+    /// <param name="focused">Folder whose row gets the focus. Null, or a folder without a row, for the row of the place.</param>
+    public void Show(PackageVisit visit, PackageFolder folder, PackageFolder? focused)
     {
-        Folder = folder;
-        PackageItem[] items = folder.Parent == null ? folder.SortedItems : [new(folder.Parent, isParent: true), .. folder.SortedItems];
-        PackageItem focusedItem = focused == null ? default : new(focused);
-        Show(items, focusedItem);
+        var isOther = folder != Folder;
+        var place = Enter(visit);
+
+        if (isOther)
+        {
+            PackageItem focusedItem = focused == null ? default : new(focused);
+            Show(GetItems(folder), focusedItem, place, Columns);
+        }
     }
 
-    /// <summary>Shows the files that a search has found.</summary>
-    public void ShowResults(PackageItem[] files)
+    /// <summary>Shows the folders and files that the folder has now, without scrolling. Search results only lose files.</summary>
+    /// <param name="removed">Files that the package doesn't have any more.</param>
+    public void Refresh(HashSet<PackageEntry> removed)
     {
-        Folder = null;
-        Show(files);
+        if (Folder != null)
+        {
+            Set(GetItems(Folder), RowScrolling.None);
+        }
+        else if (removed.Count > 0)
+        {
+            Set([.. Items.Where(item => !removed.Contains(item.File!))], RowScrolling.None);
+        }
+    }
+
+    private static PackageItem[] GetItems(PackageFolder folder)
+        => folder.Parent == null ? folder.SortedItems : [new(folder.Parent, isParent: true), .. folder.SortedItems];
+
+    /// <summary>Shows the files that a search has found, with their folders.</summary>
+    /// <param name="visit">Step of the search.</param>
+    /// <param name="files">Files to show.</param>
+    public void ShowResults(PackageVisit visit, PackageItem[] files) => Show(files, place: Enter(visit), columns: ResultColumns);
+
+    /// <summary>Changes <see cref="Visit"/>, and remembers the place in the step that the user leaves.</summary>
+    /// <returns>Place for the new step.</returns>
+    private TablePlace<PackageItem> Enter(PackageVisit visit)
+    {
+        var place = visit.Place;
+        Visit?.Place = Place;
+        Visit = visit;
+        return place;
     }
 
     protected override Icon GetItemIcon(PackageItem item) => item.Icon;
 
-    protected override bool HasMenu(PackageItem item) => PackageMenu.HasItems(item);
+    protected override bool HasMenu(PackageItem item) => true;
+
+    protected override PackageItem GetEmptySpaceItem() => isEditor && Folder != null ? new(Folder) : default;
+
+    /// <inheritdoc/>
+    /// <remarks>Leaves out the row to the parent when other rows are selected, so that Ctrl+A never means the parent folder.</remarks>
+    protected override PackageItem[] GetMenuItems()
+    {
+        var items = GetSelectedItems();
+        return items is [{ IsParent: true }, _, ..] ? items[1..] : items;
+    }
 
     /// <summary>Puts the row to the parent first, then folders and then files.</summary>
     private static int CompareKinds(PackageItem first, PackageItem second)

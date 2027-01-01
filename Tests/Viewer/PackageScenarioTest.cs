@@ -8,9 +8,12 @@ using System.Threading.Tasks;
 using SDL;
 using ValvePak;
 using ValveResourceFormat.App.Configuration;
+using ValveResourceFormat.App.Export;
 using ValveResourceFormat.App.Files;
 using ValveResourceFormat.App.FileTypes;
 using ValveResourceFormat.App.Main;
+using ValveResourceFormat.App.PackageBrowser;
+using ValveResourceFormat.App.Platform;
 using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Core;
 
@@ -102,7 +105,7 @@ namespace Tests.Viewer
 
         private void WaitForLoad(string title)
         {
-            TestApp.RunUntil(() => Tabs.Tabs.Single(tab => tab.Title == title) is not { View: null, Error: null });
+            TestApp.RunUntil(() => Tabs.Tabs.Any(tab => tab.Title == title && (tab.View != null || tab.Error != null)));
             RunFrames();
         }
 
@@ -178,7 +181,7 @@ namespace Tests.Viewer
             await Assert.That(Platform.CopiedText).IsEqualTo(LongText);
 
             var held = Hold("a.txt");
-            PressCtrl(SDL_Keycode.SDLK_1);
+            PressCtrl(SDL_Keycode.SDLK_2);
             await Check("[test.vpk] b.txt: Folders");
             OpenWithKeys("a.txt");
             await Check("test.vpk [a.txt] b.txt: ");
@@ -186,7 +189,7 @@ namespace Tests.Viewer
             RepeatedFrame.AllocatesNothing(() => Content.Build(new Size(500, 400), 1, Time += TimeSpan.FromMilliseconds(16)));
 
             // The cancelled load still reads the package afterwards
-            var context = App.ActiveTab!.Context!;
+            var context = App.ActiveTab.Context!;
             PressCtrl(SDL_Keycode.SDLK_W);
             await Check("[test.vpk] b.txt: Folders");
             var package = ClosePackage();
@@ -200,7 +203,7 @@ namespace Tests.Viewer
             await Assert.That(package.IsAlive).IsFalse();
 
             PressCtrl(SDL_Keycode.SDLK_W);
-            await Assert.That(Shown).IsEqualTo(": ");
+            await Assert.That(Shown).IsEqualTo(": Text");
             await CheckClosed();
 
             [MethodImpl(MethodImplOptions.NoInlining)]
@@ -210,6 +213,250 @@ namespace Tests.Viewer
                 PressCtrl(SDL_Keycode.SDLK_W);
                 return tab;
             }
+        }
+
+        [Test]
+        public async Task ExportFromTheMenuOutlivesThePackage()
+        {
+            var otherPath = Path.Combine(Folder, "other.txt");
+            var output = Path.Combine(Folder, "copy.txt");
+            await File.WriteAllTextAsync(otherPath, "Other text");
+            OpenPackage();
+
+            // The export waits as long as others take all slots
+            var slots = 0;
+
+            while (await PackageExporter.Slots.WaitAsync(TimeSpan.Zero))
+            {
+                slots++;
+            }
+
+            try
+            {
+                Platform.SavedFile = new ChosenFile(output, TypeIndex: 0);
+                TestApp.Input.TypeText("b");
+                PressKey(SDL_Keycode.SDLK_APPLICATION);
+                await Check("[test.vpk]: Folders");
+                PressKey(SDL_Keycode.SDLK_E);
+                TestApp.RunUntil(() => App.Tasks.Count == 1);
+                RunFrames();
+                var export = App.Tasks[0];
+                await Check("[test.vpk]: Folders");
+                await Assert.That(TestApp.FindEntry("Path", Role.Label).Value).IsEqualTo(output);
+
+                PressCtrl(SDL_Keycode.SDLK_W);
+                await Check(": Text");
+                await Assert.That(export.HasEnded).IsFalse();
+
+                TestApp.Input.Click(TestApp.Find("Cancel"));
+                TestApp.RunUntil(() => export.HasEnded);
+                RunFrames();
+                await Assert.That(TestApp.FindEntry("Step", Role.Label).Value).IsEqualTo(export.Result);
+                await CheckClosed();
+
+                TestApp.Post(() => App.OpenFiles([otherPath]));
+                RunFrames();
+                WaitForLoad("other.txt");
+                await Assert.That(Shown).IsEqualTo("[other.txt]: Text");
+                await Assert.That(File.Exists(output)).IsFalse();
+            }
+            finally
+            {
+                PackageExporter.Slots.Release(slots);
+            }
+        }
+
+        /// <summary>Texts of the rows in a tree or table, with one ">" for each parent.</summary>
+        private string GetRows(string name, Role role)
+            => string.Join(' ', TestApp.FindEntry(name, role).GetRows(0, int.MaxValue).Select(static row => new string('>', row.Depth) + row.Text));
+
+        /// <summary>Chooses "Edit this VPK" in the menu of the top row.</summary>
+        private void EditPackage()
+        {
+            TestApp.Run(() => Content.Act(TestApp.FindEntry("Folders", Role.Tree), ControlAction.Menu, row: 0));
+            RunFrames();
+            TestApp.Click("Edit this VPK");
+            RunFrames();
+        }
+
+        /// <summary>Opens the menu of empty space in the list, and creates a folder with the keys.</summary>
+        /// <param name="name">Name to type.</param>
+        /// <param name="opensByKey">Whether the menu key opens the menu, and not the right button.</param>
+        private void CreateFolder(string name, bool opensByKey = false)
+        {
+            var list = TestApp.FindEntry("Files", Role.Table);
+
+            if (opensByKey)
+            {
+                TestApp.Run(() => Content.Act(list, ControlAction.Focus));
+                PressKey(SDL_Keycode.SDLK_APPLICATION);
+            }
+            else
+            {
+                var place = list.Control.Place;
+                TestApp.Input.Click(new Point(place.X + place.Width / 2, place.Bottom - 20), SDLButton.SDL_BUTTON_RIGHT);
+                RunFrames();
+            }
+
+            TestApp.Click("Create folder");
+            TestApp.RunUntil(() => Content.TopDialog != null);
+            RunFrames();
+            TestApp.Input.TypeText(name);
+            PressKey(SDL_Keycode.SDLK_RETURN);
+            TestApp.RunUntil(() => App.ActiveTab.Jobs.IsIdle || Content.TopDialog is MessageDialog);
+            RunFrames();
+        }
+
+        [Test]
+        public async Task EditorTakesThePlaceOfThePackageAndItsFiles()
+        {
+            OpenPackage();
+            DoubleClick("a.txt");
+            WaitForLoad("a.txt");
+            PressCtrl(SDL_Keycode.SDLK_2);
+            EditPackage();
+            TestApp.RunUntil(() => App.ActiveTab.IsEditor);
+            WaitForLoad("Editing test.vpk");
+            await Check("[Editing test.vpk]: Folders");
+
+            CreateFolder("one/two");
+            CreateFolder("one");
+            await Assert.That(GetRows("Folders", Role.Tree)).EndsWith("/test.vpk >one >>two >a.txt >b.txt");
+            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("one a.txt b.txt");
+
+            // The menu key keeps selected rows beside a focused one that isn't
+            TestApp.Run(() => Content.Act(TestApp.FindEntry("Files", Role.Table), ControlAction.Focus));
+            PressCtrl(SDL_Keycode.SDLK_A);
+            PressCtrl(SDL_Keycode.SDLK_SPACE);
+            PressKey(SDL_Keycode.SDLK_APPLICATION);
+            await Assert.That(TestApp.FindEntry("Files", Role.Table).GetRows(0, 3).Count(static row => row.IsSelected)).IsEqualTo(2);
+
+            CreateFolder("..");
+            await Assert.That(Content.TopDialog).IsTypeOf<MessageDialog>();
+            PressKey(SDL_Keycode.SDLK_ESCAPE);
+
+            var view = App.ActiveTab.View;
+            PressKey(SDL_Keycode.SDLK_F5);
+            await Assert.That(App.ActiveTab.View).IsEqualTo(view);
+
+            // Another tab of the package finds the editor
+            OpenPackage();
+            await Assert.That(TestApp.Titles).IsEqualTo("Editing test.vpk [test.vpk]");
+            EditPackage();
+            await Assert.That(TestApp.Titles).IsEqualTo("[Editing test.vpk] test.vpk");
+
+            Close("test.vpk");
+            Close("Editing test.vpk");
+            await CheckClosed();
+        }
+
+        [Test]
+        public async Task NewPackageGetsFoldersWithoutAnyRows()
+        {
+            TestApp.Post(() => PackageEditor.OpenNew(App));
+            RunFrames();
+            WaitForLoad("New VPK");
+            CreateFolder(@"\One//two/", opensByKey: true);
+
+            await Assert.That(GetRows("Folders", Role.Tree)).IsEqualTo("new.vpk >one >>two");
+            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("one");
+        }
+
+        /// <summary>Writes a folder with two files and a hidden one.</summary>
+        private string WriteFolder()
+        {
+            var folder = Path.Combine(Folder, "More");
+            Directory.CreateDirectory(Path.Combine(folder, "sub"));
+            Directory.CreateDirectory(Path.Combine(folder, ".git"));
+            File.WriteAllText(Path.Combine(folder, "One.txt"), "one");
+            File.WriteAllText(Path.Combine(folder, "sub", "two.txt"), "two");
+            File.WriteAllText(Path.Combine(folder, ".git", "config"), "hidden");
+            return folder;
+        }
+
+        /// <summary>Chooses an item in the menu of the package, and then paths in the dialog.</summary>
+        private void AddFromDisk(string item, params string[] paths)
+        {
+            Platform.ChooseFiles = () => Task.FromResult<IReadOnlyList<string>>(paths);
+            TestApp.Run(() => Content.Act(TestApp.FindEntry("Folders", Role.Tree), ControlAction.Menu, row: 0));
+            RunFrames();
+            TestApp.Click(item);
+            WaitForAnswer();
+        }
+
+        private void WaitForAnswer()
+        {
+            TestApp.RunUntil(() => App.ActiveTab.Jobs.IsIdle || Content.TopDialog != null);
+            RunFrames();
+        }
+
+        [Test]
+        public async Task EditorAddsFoldersAndFiles()
+        {
+            OpenPackage();
+            EditPackage();
+            WaitForLoad("Editing test.vpk");
+            AddFromDisk("Add existing folder", WriteFolder());
+            await Assert.That(GetRows("Folders", Role.Tree)).EndsWith("/test.vpk >more >a.txt >b.txt");
+            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("more a.txt b.txt");
+            await Check("[Editing test.vpk*]: Folders");
+            await Assert.That(Platform.WindowTitle).EndsWith("test.vpk");
+
+            PressCtrl(SDL_Keycode.SDLK_F);
+            TestApp.Input.TypeText("txt");
+            PressKey(SDL_Keycode.SDLK_RETURN);
+            WaitForAnswer();
+            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("a.txt b.txt one.txt two.txt");
+
+            // Enter skips the file that exists, and the results don't get the new one
+            var file = Path.Combine(Folder, "A.txt");
+            var other = Path.Combine(Folder, "c.txt");
+            await File.WriteAllTextAsync(file, "New text");
+            await File.WriteAllTextAsync(other, "Text c");
+            AddFromDisk("Add existing files", file, other);
+            PressKey(SDL_Keycode.SDLK_RETURN);
+            WaitForAnswer();
+            await Assert.That(GetRows("Folders", Role.Tree)).EndsWith(">more >a.txt >b.txt >c.txt");
+            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("a.txt b.txt one.txt two.txt");
+
+            AddFromDisk("Add existing files", file);
+            PressKey(SDL_Keycode.SDLK_ESCAPE);
+            WaitForAnswer();
+            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("a.txt b.txt one.txt two.txt");
+
+            AddFromDisk("Add existing files", file);
+            TestApp.Click("Replace");
+            WaitForAnswer();
+            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("b.txt one.txt two.txt");
+            await Check("[Editing test.vpk*]: Search text");
+
+            DoubleClick("a.txt");
+            WaitForLoad("a.txt");
+            PressCtrl(SDL_Keycode.SDLK_A);
+            PressCtrl(SDL_Keycode.SDLK_C);
+            await Assert.That(Platform.CopiedText).IsEqualTo("New text");
+            Close("a.txt");
+            Close("Editing test.vpk*");
+            await CheckClosed();
+        }
+
+        [Test]
+        public async Task NewPackageOfAFolder()
+        {
+            var folder = WriteFolder();
+            Platform.ChooseFiles = () => Task.FromResult<IReadOnlyList<string>>([folder]);
+            TestApp.Click("File");
+            TestApp.Click("Create VPK from folder");
+            TestApp.RunUntil(() => TestApp.Titles == "[New VPK*]" && App.ActiveTab.Jobs.IsIdle);
+            RunFrames();
+
+            await Assert.That(GetRows("Folders", Role.Tree)).IsEqualTo("More.vpk >sub >one.txt");
+            await Assert.That(GetRows("Files", Role.Table)).IsEqualTo("sub one.txt");
+            await Assert.That(Platform.WindowTitle).EndsWith(folder);
+
+            // An empty folder has no files to add
+            AddFromDisk("Add existing folder", Directory.CreateDirectory(Path.Combine(Folder, "empty")).FullName);
+            await Assert.That(Content.TopDialog!.Title).IsEqualTo("No files added");
         }
 
         [Test]
@@ -232,7 +479,7 @@ namespace Tests.Viewer
             var b = Hold("b.txt");
             OpenPackage();
             OpenWithKeys("a.txt");
-            PressCtrl(SDL_Keycode.SDLK_1);
+            PressCtrl(SDL_Keycode.SDLK_2);
             OpenWithKeys("b.txt");
             await Check("test.vpk [b.txt] a.txt: ");
             Close("a.txt");
@@ -243,7 +490,7 @@ namespace Tests.Viewer
 
             // The app closes while the closed file is still read, and another one loads
             b = Hold("b.txt");
-            PressCtrl(SDL_Keycode.SDLK_1);
+            PressCtrl(SDL_Keycode.SDLK_2);
             OpenWithKeys("b.txt");
             TestApp.Post(App.Closing.RequestClose);
             TestApp.RunUntil(() => App.Closing.IsClosed);

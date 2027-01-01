@@ -4,9 +4,11 @@ using System.Threading;
 using System.Threading.Tasks;
 using ValveKeyValue;
 using ValveResourceFormat.App.Files;
+using ValveResourceFormat.App.Graphs;
 using ValveResourceFormat.App.Main;
 using ValveResourceFormat.App.Viewers;
 using ValveResourceFormat.Blocks;
+using ValveResourceFormat.IO;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Syntax;
@@ -19,8 +21,14 @@ namespace ValveResourceFormat.App.FileTypes;
 /// <param name="file">Content of the file, which stays open, because some blocks are read when they first show.</param>
 internal sealed class Resource(VrfGuiContext vrfGuiContext, ValveResourceFormat.Resource file) : IViewer
 {
+    /// <summary>Content of the file, also for scripts of <c>eval</c>.</summary>
+    private readonly ValveResourceFormat.Resource File = file;
+
     /// <summary>Blocks of each type, at the place of the first one. Reads the blocks that are left, before the UI thread needs them.</summary>
     private readonly IGrouping<BlockType, Block>[] BlocksByType = [.. file.Blocks.GroupBy(static block => block.Type)];
+
+    /// <summary>Shader that the file belongs to, or null for any other file and before the load.</summary>
+    private CompiledShader? Shader;
 
     public static bool IsAccepted(ushort magicResourceVersion)
     {
@@ -55,30 +63,109 @@ internal sealed class Resource(VrfGuiContext vrfGuiContext, ValveResourceFormat.
     {
         var view = new InnerTabsView(tab);
 
-        AddViewerTab(tab, view);
+        if (!tab.IsWithoutViewer)
+        {
+            AddViewerTab(tab, view);
+        }
 
-        // TODO: Add the reconstructed files behind the blocks
-        AddBlockTabs(view);
+        AddBlockTabs(tab, view);
+        AddReconstructedTabs(tab, view);
         return view;
     }
 
     private void AddViewerTab(Tab tab, InnerTabsView view)
     {
         // TODO: Add the viewers for the other types of files
-        if (file.ResourceType == ResourceType.Map || file.DataBlock is World)
+        if (File.ResourceType == ResourceType.Map || File.DataBlock is World)
         {
-            view.AddViewer("MAP", () => new WorldView(tab, new GLWorldViewer(tab.CreateViewerSetup(), file)));
+            view.AddViewer("MAP", () => new WorldView(tab, CreateWorldViewer(tab), map => AddMapTabs(tab, view, map)));
         }
-        else if (file.DataBlock is WorldNode)
+        else if (File.DataBlock is WorldNode)
         {
-            view.AddViewer("WORLD NODE", () => new WorldView(tab, new GLWorldViewer(tab.CreateViewerSetup(), file)));
+            view.AddViewer("WORLD NODE", () => new WorldView(tab, CreateWorldViewer(tab)));
+        }
+        else if (File.DataBlock is Model)
+        {
+            view.AddViewer("MODEL", () => new ModelView(tab, CreateModelViewer(tab)));
+        }
+        else if (File.DataBlock is PhysAggregateData)
+        {
+            view.AddViewer("PHYSICS", () => new ModelView(tab, CreateModelViewer(tab)));
+        }
+        else if (File.ResourceType is ResourceType.Texture or ResourceType.PanoramaVectorGraphic)
+        {
+            view.AddViewer("TEXTURE", () => new TextureView(tab, new GLTextureViewer(tab.CreateViewerSetup(), File)));
+        }
+        else if (File.DataBlock is PostProcessing postProcessing && postProcessing.Data.ContainsKey("m_colorCorrectionVolumeData"))
+        {
+            view.AddViewer("LUT", () => new TextureView(tab, new GLTextureViewer(tab.CreateViewerSetup(), File)));
+        }
+        else if (File.DataBlock is EntityLump lump)
+        {
+            view.Add("Entity List", async job => new EntityView(tab, await job.RunLong(lump.GetEntities)), isMain: true);
+            AddEntityGraph(tab, view, () => EntityIOGraphViewer.CollectEntities(vrfGuiContext, lump));
+        }
+        else if (File.DataBlock is Sound { StreamingDataSize: > 0 } sound)
+        {
+            view.Add("SOUND", job => ResourceSound.OpenAsync(tab, sound, job), isMain: true);
+        }
+        else if (File.DataBlock is ChoreoSceneFileData sceneList)
+        {
+            view.Add("VCDLIST", _ => Task.FromResult<View>(new ChoreoView(tab, sceneList)), isMain: true);
+        }
+        else if (File.ResourceType == ResourceType.Shader)
+        {
+            view.Add("SHADER", async job =>
+            {
+                Shader = await job.RunLong(() => CompiledShader.Load(vrfGuiContext, job.Token));
+                return Shader.CreateView(tab);
+            }, isMain: true);
+        }
+        else if (File.ResourceType == ResourceType.Panorama && File.DataBlock is Panorama { Images.Count: > 0 } panorama)
+        {
+            view.AddContent("PANORAMA IMAGES", _ => new ViewerContent.Table<Panorama.ImageEntry>([.. panorama.Images], BlockColumns.Images));
         }
     }
 
-    private void AddBlockTabs(InnerTabsView view)
+    private GLWorldViewer CreateWorldViewer(Tab tab) => new(tab.CreateViewerSetup(), File) { ViewerStart = tab.ViewerStart };
+
+    private GLModelViewer CreateModelViewer(Tab tab) => new(tab.CreateViewerSetup(), File) { ViewerStart = tab.ViewerStart };
+
+    /// <summary>Adds the tabs with the data of a loaded map behind the one with the picture.</summary>
+    private void AddMapTabs(Tab tab, InnerTabsView view, LoadedMap map)
     {
-        // The viewer shows first, also with an error
-        var hasViewer = view.Selected != null;
+        var last = view.ViewerTab;
+
+        // A world has the same text as "DATA"
+        if (File.ResourceType == ResourceType.Map)
+        {
+            last = view.AddContent("World Data", cancellationToken => GetTextContent(map.World, cancellationToken), after: last);
+        }
+
+        if (map.FirstNode is { } node)
+        {
+            last = view.AddContent("Node Data", cancellationToken => GetTextContent(node, cancellationToken), after: last);
+        }
+
+        last = view.Add("Entity List", _ => Task.FromResult<View>(new EntityView(tab, map.Entities)), after: last);
+
+        if (map.Entities.Any(static entity => entity.Connections is { Count: > 0 }))
+        {
+            AddEntityGraph(tab, view, () => map.Entities, after: last);
+        }
+    }
+
+    private static void AddEntityGraph(Tab tab, InnerTabsView view, Func<IReadOnlyList<EntityLump.Entity>> getEntities, TabContent? after = null)
+        => view.Add("ENTITY I/O GRAPH", async job =>
+        {
+            var entities = await job.RunLong(getEntities);
+            return new GraphView(tab, new EntityIOGraphViewer(tab.CreateViewerSetup(), entities));
+        }, after);
+
+    private void AddBlockTabs(Tab tab, InnerTabsView view)
+    {
+        // The viewer shows first, also with an error. Without it, an entity lump starts with the first block.
+        var selectsData = view.MainTab == null && File.DataBlock is not EntityLump;
 
         foreach (var blocks in BlocksByType)
         {
@@ -88,30 +175,100 @@ internal sealed class Resource(VrfGuiContext vrfGuiContext, ValveResourceFormat.
             // Models repeat their per mesh blocks, so these get a single tab listing them all
             if (count > 1)
             {
-                // TODO: List the blocks beside the selected one
-                view.AddContent($"{block.Type} ({count})", static _ => throw CreateMissingError());
+                view.Add($"{block.Type} ({count})", async job =>
+                {
+                    var items = await job.RunLong(() => BlockItem.FindAll(File, block.Type));
+                    return new RepeatedBlocksView(tab, items, GetBlockContent);
+                });
                 continue;
             }
 
-            if (block.Type == BlockType.RERL)
+            if (block is ResourceExtRefList references)
             {
-                // TODO: Show the references as a tree
-                view.AddContent("References", static _ => throw CreateMissingError());
+                var paths = references.ResourceRefInfoList.Select(static reference => reference.Name);
+                view.Add("References", async job => new ReferencesView(tab, vrfGuiContext, await job.Run(() => new ReferenceTree(paths))));
                 continue;
             }
 
-            // TODO: Show the structs and enums of NTRO as tables in tabs before the block
+            if (block is ResourceIntrospectionManifest manifest)
+            {
+                AddManifestTabs(view, manifest);
+            }
+
             var blockTab = view.AddContent(block.Type.ToString(), cancellationToken => GetBlockContent(block, cancellationToken));
 
-            if (block.Type == BlockType.DATA && !hasViewer)
+            if (block.Type == BlockType.DATA && selectsData)
             {
                 view.Select(blockTab, movesFocus: false);
             }
         }
     }
 
-    /// <summary>Creates the error of a tab whose content has no control yet.</summary>
-    private static NotSupportedException CreateMissingError() => new("This part of the file can't be shown yet.");
+    /// <summary>Adds a tab with a table for each list of a manifest that isn't empty.</summary>
+    private static void AddManifestTabs(InnerTabsView view, ResourceIntrospectionManifest manifest)
+    {
+        if (manifest.ReferencedStructs.Count > 0)
+        {
+            view.AddContent("Introspection Manifest: Structs", _ => new ViewerContent.Table<ResourceIntrospectionManifest.ResourceDiskStruct>([.. manifest.ReferencedStructs], BlockColumns.Structs));
+        }
+
+        if (manifest.ReferencedEnums.Count > 0)
+        {
+            view.AddContent("Introspection Manifest: Enums", _ => new ViewerContent.Table<ResourceIntrospectionManifest.ResourceDiskEnum>([.. manifest.ReferencedEnums], BlockColumns.Enums));
+        }
+    }
+
+    /// <summary>Adds a tab for each source file that can be made from the resource.</summary>
+    private void AddReconstructedTabs(Tab tab, InnerTabsView view)
+    {
+        switch (File.ResourceType)
+        {
+            case ResourceType.Sound when File.DataBlock is Sound { Sentence: { } sentence }:
+                AddReconstructedTab(view, "Reconstructed phonemes", sentence.ToValveSentence);
+                break;
+
+            case ResourceType.Material:
+                view.Add("Reconstructed vmat", job => OpenMaterialAsync(tab, job));
+                break;
+
+            case ResourceType.EntityLump when File.DataBlock is EntityLump lump:
+                AddReconstructedTab(view, "FGD", lump.ToForgeGameData);
+                AddReconstructedTab(view, "Entities-Text", lump.ToEntityDumpString);
+                break;
+
+            case ResourceType.PostProcessing when File.DataBlock is PostProcessing postProcessing:
+                AddReconstructedTab(view, "Reconstructed vpost", () => postProcessing.ToValvePostProcessing());
+                break;
+
+            case ResourceType.Texture:
+                AddReconstructedTab(view, "Reconstructed vtex", () => new TextureExtract(File).ToValveTexture());
+
+                if (File.DataBlock is Texture texture && texture.ExtraData.ContainsKey(VTexExtraData.SHEET))
+                {
+                    AddReconstructedTab(view, "Reconstructed mks", () =>
+                    {
+                        new TextureExtract(File).TryGetMksData(out _, out var mks);
+                        return mks;
+                    });
+                }
+
+                break;
+
+            case ResourceType.ParticleSnapshot when !FileExtract.IsChildResource(File):
+                AddReconstructedTab(view, "Reconstructed vsnap", () => new SnapshotExtract(File).ToValveSnap());
+                break;
+        }
+    }
+
+    private static void AddReconstructedTab(InnerTabsView view, string title, Func<string> getText)
+        => view.AddContent(title, cancellationToken => KeyValuesText.Create(getText().AsMemory(), cancellationToken));
+
+    private async Task<View> OpenMaterialAsync(Tab tab, Job job)
+    {
+        // ToValveMaterial disposes the textures, which other views can share through vrfGuiContext
+        using var textureContext = new VrfGuiContext(vrfGuiContext.FileName, vrfGuiContext);
+        return await ViewerContent.OpenAsync(tab, job, token => KeyValuesText.Create(new MaterialExtract(File, textureContext).ToValveMaterial().AsMemory(), token));
+    }
 
     private ViewerContent GetBlockContent(Block block, CancellationToken cancellationToken)
     {
@@ -123,7 +280,7 @@ internal sealed class Resource(VrfGuiContext vrfGuiContext, ValveResourceFormat.
 
         try
         {
-            return new ViewerContent.Text(new TextDocument(CreateText(block, cancellationToken)));
+            return GetTextContent(block, cancellationToken);
         }
         catch (Exception e) when (!cancellationToken.IsCancellationRequested)
         {
@@ -135,14 +292,14 @@ internal sealed class Resource(VrfGuiContext vrfGuiContext, ValveResourceFormat.
     /// <summary>Reads the bytes of a block, and decodes bytes that count as text.</summary>
     private ViewerContent GetBytesContent(Block block, CancellationToken cancellationToken)
     {
-        Debug.Assert(file.Reader != null);
+        Debug.Assert(File.Reader != null);
 
         byte[] input;
 
-        lock (file.ReaderLock)
+        lock (File.ReaderLock)
         {
-            file.Reader.BaseStream.Position = block.Offset;
-            input = file.Reader.ReadBytes((int)block.Size);
+            File.Reader.BaseStream.Position = block.Offset;
+            input = File.Reader.ReadBytes((int)block.Size);
         }
 
         if (TextDecoder.CreateDocument(input, cancellationToken) is { } document)
@@ -153,15 +310,31 @@ internal sealed class Resource(VrfGuiContext vrfGuiContext, ValveResourceFormat.
         return new ViewerContent.HexDump(input);
     }
 
-    private static TextBlock CreateText(Block block, CancellationToken cancellationToken)
+    private ViewerContent.Text GetTextContent(Block block, CancellationToken cancellationToken)
     {
-        if (GetKeyValues(block) is { } document)
+        if (GetKeyValues(block) is { } data)
         {
-            var (text, sourceMap) = KVSerializer.Create(KVSerializationFormat.KeyValues3Text).SerializeWithSourceMap(document);
-            return new TextBlock(text.AsMemory(), KeyValuesTokens.Create(sourceMap), SyntaxLanguage.KeyValues, cancellationToken);
+            return KeyValuesText.Create(data, KVSerializationFormat.KeyValues3Text, cancellationToken);
         }
 
-        return new TextBlock(block.ToString().AsMemory(), SyntaxLanguage.KeyValues, cancellationToken);
+        return new(new TextDocument(new TextBlock(block.ToString().AsMemory(), GetLanguage(block), cancellationToken)));
+    }
+
+    /// <summary>Gets the language of a block without key values.</summary>
+    private SyntaxLanguage GetLanguage(Block block)
+    {
+        if (block.Type != BlockType.DATA)
+        {
+            return SyntaxLanguage.KeyValues;
+        }
+
+        return File.ResourceType switch
+        {
+            ResourceType.PanoramaLayout or ResourceType.PanoramaVectorGraphic => SyntaxLanguage.Xml,
+            ResourceType.PanoramaStyle => SyntaxLanguage.Css,
+            ResourceType.PanoramaScript or ResourceType.PanoramaTypescript => SyntaxLanguage.Script,
+            _ => SyntaxLanguage.KeyValues,
+        };
     }
 
     private static KVDocument? GetKeyValues(Block block) => block switch
@@ -173,9 +346,13 @@ internal sealed class Resource(VrfGuiContext vrfGuiContext, ValveResourceFormat.
         _ => null,
     };
 
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
-        file.Dispose();
-        return ValueTask.CompletedTask;
+        if (Shader != null)
+        {
+            await Shader.DisposeAsync();
+        }
+
+        File.Dispose();
     }
 }

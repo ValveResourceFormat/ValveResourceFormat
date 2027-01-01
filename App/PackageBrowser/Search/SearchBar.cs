@@ -1,6 +1,6 @@
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
-using ValveResourceFormat.App.Files;
 using ValveResourceFormat.App.Main;
 using ValveResourceFormat.IO;
 using ValveResourceFormat.UI.Base;
@@ -11,21 +11,21 @@ namespace ValveResourceFormat.App.PackageBrowser;
 
 /// <summary>Controls for a search in a package, above the list of files.</summary>
 /// <param name="tab">Tab of the package.</param>
-/// <param name="root">Top folder of the package.</param>
-internal sealed class SearchBar(Tab tab, PackageFolder root)
+/// <param name="tree">Tree of the package.</param>
+internal sealed class SearchBar(Tab tab, PackageTree tree)
 {
     /// <summary>Largest width of the search type, in pixels at 100% scale. The text gets the rest.</summary>
     private const int TypeWidth = 190;
 
     /// <summary>Names in the order of <see cref="PackageSearchType"/>.</summary>
-    private static readonly string[] SearchTypeNames = ["File name", "Full path", "File contents", "File contents hex bytes"];
+    public static readonly string[] SearchTypeNames = ["File name", "Full path", "File contents", "File contents hex bytes"];
 
     private const string NoFolderText = "Search only in: no folder selected";
 
     private static readonly string[] LoadingItems = ["Loading asset info\u2026"];
     private static readonly string[] NoAssetInfoItems = ["No asset info"];
 
-    private readonly string Placeholder = $"Search in {tab.Title}";
+    private readonly string Placeholder = $"Search in {Path.GetFileName(tab.Context!.FileName)}";
 
     /// <summary>Page around the controls, for the focus and for Enter and Escape.</summary>
     private readonly Page Page = new();
@@ -63,7 +63,13 @@ internal sealed class SearchBar(Tab tab, PackageFolder root)
     /// <summary>Values that the controls show.</summary>
     public SearchRequest Request { get; private set; } = new(new PackageSearchQuery(string.Empty, PackageSearchType.FileName));
 
+    /// <summary>Folder of the selected row in the tree, or null for a top folder.</summary>
+    private PackageFolder? TreeFolder => GetSearchable(TreeItem.Folder ?? tree.FindFolder(TreeItem.File!));
+
     private bool CanSearch => Error == null && Request.HasLimit;
+
+    /// <summary>Whether a control of the bar has the focus.</summary>
+    public bool HasFocus => tab.App.Windows[0].Content.HasFocusIn(Page);
 
     /// <summary>Changes <see cref="Request"/> and the texts that depend on it.</summary>
     private void Set(SearchRequest request)
@@ -78,61 +84,72 @@ internal sealed class SearchBar(Tab tab, PackageFolder root)
 
     private void Set(PackageSearchQuery query) => Set(Request with { Query = query });
 
-    /// <summary>Offers the folder of the selected row of the tree, once after each change. Call in each build.</summary>
-    public void FollowTree(PackageItem item)
+    /// <summary>Offers the folder of the selected row of the tree, once after each change and each click. Call in each build.</summary>
+    /// <param name="item">Item of the selected row.</param>
+    /// <param name="isClicked">Whether the user has just chosen the row, also when it was selected before.</param>
+    public void FollowTree(PackageItem item, bool isClicked)
     {
-        if (item == TreeItem)
+        if (item == TreeItem && !isClicked)
         {
             return;
         }
 
         TreeItem = item;
-        var selected = item.Folder ?? root.FindFolder(item.File!);
-        var folder = selected == root ? null : selected;
-        Set(Request with { Folder = folder });
+        Set(Request with { Folder = TreeFolder });
+    }
+
+    /// <summary>Keeps the folder of <see cref="Request"/>, although the tree goes to the row of a file from the list.</summary>
+    public void IgnoreTree(PackageItem item) => TreeItem = item;
+
+    /// <summary>Shows the values of an earlier search again.</summary>
+    public void Restore(SearchRequest request)
+    {
+        // The filter goes on with the folder of the tree when the search has none
+        Set(request with { Folder = request.Folder ?? TreeFolder });
     }
 
     /// <summary>Moves the focus into the search text, and selects the text.</summary>
     public void FocusText() => Page.FocusMain();
 
-    /// <summary>Limits the next search to a folder, and moves the focus into the search text.</summary>
+    /// <summary>Limits the next search to a folder, and moves the focus into the search text. A top folder limits nothing.</summary>
     public void SearchInFolder(PackageFolder folder)
     {
-        Set(Request with { Folder = folder, IsOnlyInFolder = true });
+        Set(Request with { Folder = GetSearchable(folder), IsOnlyInFolder = true });
         ShowsFilters = true;
         OpenFilters();
         FocusText();
     }
 
-    /// <summary>Lists the extensions that the package has now, and starts to load the asset info.</summary>
+    /// <summary>Prepares the items of the filters, and starts to load the asset info.</summary>
     private void OpenFilters()
     {
-        var context = tab.Context!;
-        var extensions = context.CurrentPackage!.Entries?.Keys ?? Enumerable.Empty<string>();
-
-        Extensions = ["Any extension", .. extensions.Order(PackageAssetInfo.NumericComparer)];
-        AssetInfoLoad ??= LoadAssetInfoAsync(context, tab.App.Jobs);
+        UpdateExtensions();
+        AssetInfoLoad ??= LoadAssetInfoAsync();
     }
 
-    /// <summary>Reads the asset info beside a package in the background. Goes on after the tab has closed.</summary>
-    /// <param name="context">Context of the package.</param>
-    /// <param name="jobs">Owner of the job, which must not belong to a tab.</param>
-    /// <returns>Task that ends with the asset info, or with null for none or a file that can't be read.</returns>
-    private static async Task<PackageAssetInfo?> LoadAssetInfoAsync(VrfGuiContext context, JobOwner jobs)
+    /// <summary>Lists the extensions that the package has now. Call after each change of the package.</summary>
+    public void UpdateExtensions()
+    {
+        // Without a lock, because a cover blocks the tab while another thread changes the package
+        var extensions = tab.Context!.CurrentPackage!.Entries?.Keys ?? Enumerable.Empty<string>();
+        Extensions = ["Any extension", .. extensions.Order(PackageAssetInfo.NumericComparer)];
+    }
+
+    /// <summary>Collects the searchable values from the asset info of the package.</summary>
+    /// <returns>Task that ends with null for no values, and for a file that can't be read.</returns>
+    private async Task<PackageAssetInfo?> LoadAssetInfoAsync()
     {
         PackageAssetInfo? assetInfo = null;
+        var context = tab.Context!;
 
-        // The asset info of a game doesn't list the files of a map package inside of another one
-        if (context.CurrentPackage is NestedPackage)
-        {
-            return null;
-        }
-
-        await jobs.Start("Load asset info", async job =>
+        await tab.Jobs.Start("Load asset info", async job =>
         {
             try
             {
-                assetInfo = await job.RunLong(() => PackageAssetInfo.Read(context.FileName));
+                if (await job.Wait(context.LoadToolsAssetInfoAsync(tab.App.Jobs)) is { } toolsAssetInfo)
+                {
+                    assetInfo = await job.RunLong(() => PackageAssetInfo.Create(toolsAssetInfo));
+                }
             }
             catch (Exception e) when (!job.IsCancelled)
             {
@@ -327,6 +344,9 @@ internal sealed class SearchBar(Tab tab, PackageFolder root)
             Set(Request with { AssetInfoValue = GetItem(ValueItems, value) });
         }
     }
+
+    /// <summary>Returns the folder, or null for a top folder, which no search is limited to.</summary>
+    private static PackageFolder? GetSearchable(PackageFolder? folder) => folder?.Parent == null ? null : folder;
 
     /// <summary>Finds the index of a value among the items of a dropdown. Null is the first item.</summary>
     private static int FindItem(string[] items, string? value) => value == null ? 0 : Array.IndexOf(items, value, 1);

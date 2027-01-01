@@ -9,34 +9,137 @@ using ValveResourceFormat.UI.Core;
 
 namespace ValveResourceFormat.App.PackageBrowser;
 
-/// <summary>Content of a package, with the folders on the left. On the right are the files of one of them, or of a search.</summary>
-internal sealed class PackageView(Tab tab, PackageFolder root) : View(tab)
+/// <summary>Content of a package, with the folders on the left. On the right are the files of one of them or of a search, or the preview of a file.</summary>
+internal sealed class PackageView : View
 {
-    private readonly PackageTree Tree = new(root);
-    private readonly PackageFiles Files = new(tab.Jobs);
+    /// <summary>Smallest width of the right side in pixels at 100% scale, which the three columns of the list need.</summary>
+    private const int SmallestListWidth = 190;
+
+    /// <summary>Place of the user in the package.</summary>
+    /// <param name="MoveCount">Value of <see cref="MoveCount"/>.</param>
+    /// <param name="Path">Text of the path box.</param>
+    /// <param name="TreeRow">Selected row of the tree.</param>
+    /// <param name="ListRow">Focused row of the list, or the default value for none. A held key changes the row before <see cref="MoveCount"/>.</param>
+    private readonly record struct UserPlace(int MoveCount, string Path, PackageItem TreeRow, PackageItem ListRow);
+
+    /// <summary>Top folder of the package.</summary>
+    private readonly PackageFolder Root;
+
+    private readonly PackageTree Tree;
+    private readonly PackageFiles Files;
+
+    /// <summary>Page around <see cref="Tree"/>, to know whether the tree has the focus.</summary>
+    private readonly Page TreePage;
+
+    /// <summary>Page around <see cref="Files"/>. The tree gets the focus of the list when a preview replaces the page.</summary>
+    private readonly Page FilesPage;
+
+    private readonly QuickPreview Preview;
+
+    private readonly PackageMenu Menu;
+
+    private readonly PackageHistory History = new();
+
+    /// <summary>Summary of the results in the list, or null for a folder.</summary>
+    private SearchSummary? Summary;
+
+    /// <summary>Text of the path box: the folder that was shown last, or what the user types.</summary>
+    private string Path = string.Empty;
 
     private Job? SearchJob;
 
-    /// <summary>Width of the tree in pixels at 100% scale.</summary>
-    private float TreeWidth = tab.App.PackageTreeWidth;
+    /// <summary>Last scan for deleted files, or null.</summary>
+    private AppTask? Recovery;
 
-    public SearchBar SearchBar { get; } = new(tab, root);
+    /// <summary>Width of the tree in pixels at 100% scale.</summary>
+    private float TreeWidth;
+
+    /// <summary>Number of steps, searches and selections in the list so far.</summary>
+    private int MoveCount;
+
+    private UserPlace CurrentPlace => new(MoveCount, Path, Tree.SelectedRow, Files.Place.Focused);
+
+    public SearchBar SearchBar { get; }
+
+    /// <summary>Commands that change the package, or null without an editor.</summary>
+    public PackageChanges? Changes { get; }
+
+    /// <summary>Quick preview in place of the list, or null.</summary>
+    public Tab? ShownPreview => Preview.Shown;
+
+    public override IEnumerable<Tab> Previews => Preview.Tabs;
+
+    public override View? ShownView => Preview.Shown == null ? this : Preview.Shown.ShownView;
+
+    public override TabLabel? TitleLabel => Preview.TitleLabel;
+
+    public override IValue<bool>? IsMuted => Preview.Shown?.View?.IsMuted;
+
+    public override KeyHint[] KeyHints
+    {
+        get
+        {
+            if (Preview.Shown is { } shown && Tab.App.Windows[0].Content.HasFocusIn(shown.Page))
+            {
+                return shown.KeyHints;
+            }
+
+            return base.KeyHints;
+        }
+    }
+
+    /// <summary>Whether the package can have deleted files, and no scan has added their row yet.</summary>
+    public bool CanRecoverFiles => Tab.Context!.CurrentPackage!.HasChunkFiles && !Tree.HasRecoveredFiles;
+
+    /// <summary>Whether a scan for deleted files still runs.</summary>
+    public bool IsRecovering => Recovery is { HasEnded: false };
+
+    /// <param name="tab">Tab of the package.</param>
+    /// <param name="root">Top folder of the package, sorted already.</param>
+    public PackageView(Tab tab, PackageFolder root) : base(tab)
+    {
+        Root = root;
+        Tree = new PackageTree(root);
+        TreePage = new Page(jobs: tab.Jobs);
+        FilesPage = new Page(jobs: tab.Jobs);
+        Preview = new QuickPreview(tab);
+        Files = new PackageFiles(tab.Jobs, tab.IsEditor);
+        Menu = new PackageMenu(tab);
+        SearchBar = new SearchBar(tab, Tree);
+        TreeWidth = tab.App.PackageTreeWidth;
+
+        if (tab.IsEditor)
+        {
+            Changes = new PackageChanges(tab, root, this);
+        }
+    }
 
     public override Task LoadAsync(Job job)
     {
-        ShowFolder(root);
+        GoTo(Root);
         return job.Wait(Files.Sorted);
     }
 
     public override void Build(Ui ui)
     {
-        using (ui.Split())
+        if (IsFullscreen)
+        {
+            BuildContent(ui);
+            return;
+        }
+
+        using (ui.Split(SmallestListWidth))
         {
             var lastWidth = TreeWidth;
 
             using (ui.Panel("Folders", ref TreeWidth))
             {
-                BuildTree(ui);
+                ui.NextIsMain();
+
+                using (ui.Page(TreePage))
+                {
+                    BuildTree(ui);
+                }
             }
 
             if (TreeWidth != lastWidth)
@@ -48,21 +151,34 @@ internal sealed class PackageView(Tab tab, PackageFolder root) : View(tab)
             {
                 using (ui.Bar("Search"))
                 {
+                    BuildPath(ui);
+
                     if (SearchBar.Build(ui))
                     {
                         Search();
                     }
+
+                    if (Preview.Shown == null)
+                    {
+                        Summary?.Build(ui, Files.ItemCount);
+                    }
                 }
 
-                BuildFiles(ui);
+                BuildContent(ui);
             }
         }
 
-        if (ui.Shortcut(new(Key.F, Ctrl: true)))
-        {
-            SearchBar.FocusText();
-        }
+        HandleFind(ui);
 
+        if (Preview.Shown == null)
+        {
+            HandleGoUp(ui);
+        }
+    }
+
+    /// <summary>Handles the keys that go from the folder of the list to the one around.</summary>
+    private void HandleGoUp(Ui ui)
+    {
         var isBackspace = ui.Shortcut(new(Key.Backspace));
         var isAltUp = ui.Shortcut(new(Key.Up, Alt: true));
 
@@ -72,32 +188,132 @@ internal sealed class PackageView(Tab tab, PackageFolder root) : View(tab)
         }
     }
 
+    /// <summary>Handles the key for the search of the package. A previewed text gets the key, unless the tree or the search bar has the focus.</summary>
+    private void HandleFind(Ui ui)
+    {
+        var find = new Shortcut(Key.F, Ctrl: true);
+        var hasText = Preview.Shown is { } shown && ui.HasShortcut(shown.Page, find);
+        var hasFocus = SearchBar.HasFocus || Tab.App.Windows[0].Content.HasFocusIn(TreePage);
+
+        if ((!hasText || hasFocus) && ui.Shortcut(find))
+        {
+            SearchBar.FocusText();
+        }
+    }
+
+    /// <summary>Builds the preview or the list, with the next preview behind.</summary>
+    private void BuildContent(Ui ui)
+    {
+        using (ui.Stack())
+        {
+            Preview.BuildNext(ui);
+
+            if (Preview.Shown == null)
+            {
+                using (ui.Page(FilesPage))
+                {
+                    BuildFiles(ui);
+                }
+            }
+            else
+            {
+                ui.BuildPage(Preview.Shown.Page);
+            }
+
+            Preview.BuildLoadingBar(ui);
+        }
+    }
+
+    /// <summary>Builds Back, Forward and the path box in a row.</summary>
+    private void BuildPath(Ui ui)
+    {
+        using (ui.Row(hasSpacing: true))
+        {
+            using (ui.Disable(!History.CanGoBack))
+            {
+                var isPressed = ui.IconButton("Back", AppIcons.Icons["NavigateBack"]);
+                var isKey = ui.Shortcut(new(Key.Back));
+                var isAltLeft = ui.Shortcut(new(Key.Left, Alt: true));
+
+                if (isPressed || isKey || isAltLeft)
+                {
+                    ShowVisit(History.GoBack());
+                }
+            }
+
+            using (ui.Disable(!History.CanGoForward))
+            {
+                var isPressed = ui.IconButton("Forward", AppIcons.Icons["NavigateForward"]);
+                var isKey = ui.Shortcut(new(Key.Forward));
+                var isAltRight = ui.Shortcut(new(Key.Right, Alt: true));
+
+                if (isPressed || isKey || isAltRight)
+                {
+                    ShowVisit(History.GoForward());
+                }
+            }
+
+            ui.TextField("Path", ref Path, out var isSubmitted, placeholder: "Path");
+
+            if (isSubmitted)
+            {
+                EnterPath(Path);
+            }
+        }
+    }
+
     private void BuildTree(Ui ui)
     {
         ui.NextIsMain();
         var result = ui.Tree("Folders", Tree);
-        SearchBar.FollowTree(result.Item);
+        SearchBar.FollowTree(result.Item, isClicked: result.Action == RowAction.Selected);
+        Preview.FollowSelection(result.Item.File);
 
         if (result is { Action: RowAction.Opened, Item.File: { } file })
         {
+            Preview.Close();
             OpenFile(file);
         }
 
         // The right button only selects the row for its commands
-        if (result is { Action: RowAction.Selected, Button: not MouseButton.Right, Item.Folder: { } folder })
+        if (result is { Action: RowAction.Selected, Button: not MouseButton.Right })
         {
-            ShowFolder(folder);
+            Show(result.Item);
         }
 
         if (result.Menu is { } menu)
         {
-            PackageMenu.Build(ui, Tab, menu.Item);
+            BuildMenu(ui, menu);
+        }
+    }
+
+    /// <summary>Shows the folder or the preview of a file that the user has selected in the tree.</summary>
+    private void Show(PackageItem item)
+    {
+        if (item.Folder != null)
+        {
+            GoTo(item.Folder);
+        }
+        else if (QuickPreview.CanPreview(item.File!))
+        {
+            // The load of the same file goes on
+            SearchJob?.Cancel();
+            Preview.Load(item.File!);
+        }
+        else
+        {
+            Preview.Close();
         }
     }
 
     private void BuildFiles(Ui ui)
     {
         var result = ui.Table("Files", Files);
+
+        if (result.Action == RowAction.Selected)
+        {
+            MoveCount++;
+        }
 
         if (result.Action == RowAction.Opened)
         {
@@ -119,7 +335,19 @@ internal sealed class PackageView(Tab tab, PackageFolder root) : View(tab)
 
         if (result.Menu is { } menu)
         {
-            PackageMenu.Build(ui, Tab, menu.Item);
+            BuildMenu(ui, menu);
+        }
+    }
+
+    private void BuildMenu(Ui ui, RowMenu<PackageItem> menu)
+    {
+        if (Changes != null)
+        {
+            PackageEditorMenu.Build(ui, Tab, Changes, menu);
+        }
+        else
+        {
+            Menu.Build(ui, this, menu);
         }
     }
 
@@ -132,33 +360,78 @@ internal sealed class PackageView(Tab tab, PackageFolder root) : View(tab)
         {
             Tree.Reveal(item.Folder, opens: false);
         }
-        else if (item.File != null && button == MouseButton.Right)
+        else if (item.File != null && button == MouseButton.Right && Tree.Reveal(item.File))
         {
-            Tree.Reveal(root.FindFolder(item.File), item);
+            SearchBar.IgnoreTree(item);
         }
     }
 
-    /// <summary>Shows a folder on the right side, unless it shows already. Drops a search that still runs.</summary>
-    /// <param name="folder">Folder to show.</param>
-    /// <param name="focused">Folder inside whose row gets the focus, or null for the first row.</param>
-    private void ShowFolder(PackageFolder folder, PackageFolder? focused = null)
+    /// <summary>Shows a folder as a new step of the history, from the start.</summary>
+    private void GoTo(PackageFolder folder)
+    {
+        MoveCount++;
+        ShowFolder(History.Add(new PackageVisit(folder)), folder);
+    }
+
+    /// <summary>Cancels the search and the preview that load. The content stays.</summary>
+    private void CancelLoads()
     {
         SearchJob?.Cancel();
+        Preview.CancelLoad();
+    }
 
-        if (folder != Files.Folder)
+    /// <summary>Shows a folder at the place of a step, in place of a preview or a search that still runs.</summary>
+    /// <param name="visit">Current step of the history.</param>
+    /// <param name="folder">Folder of the step.</param>
+    /// <param name="left">Folder that gets the focus when the list has a row for it, or null.</param>
+    private void ShowFolder(PackageVisit visit, PackageFolder folder, PackageFolder? left = null)
+    {
+        CancelLoads();
+        Files.Show(visit, folder, left);
+        Preview.CloseAfter(Files.Sorted);
+        Path = new PackageItem(folder).GetPath();
+        Summary = null;
+    }
+
+    /// <summary>Shows a step at the place where the list was, with the focus on the folder that the user leaves. Opens a folder in the tree too.</summary>
+    /// <param name="visit">Current step of the history.</param>
+    private void ShowVisit(PackageVisit visit)
+    {
+        MoveCount++;
+
+        if (visit.Folder is { } folder)
         {
-            Files.Show(folder, focused);
+            ShowFolder(visit, folder, left: Files.Folder);
+            Tree.Reveal(folder, opens: true);
+            return;
+        }
+
+        SearchBar.Restore(visit.Search!);
+
+        if (visit == Files.Visit)
+        {
+            // The list still has the results, because a newer search has not ended
+            CancelLoads();
+            Preview.Close();
+        }
+        else
+        {
+            StartSearch(visit);
         }
     }
 
-    /// <summary>Shows a folder from the list, and opens it in the tree. On the way up, the folder that was left gets the focus.</summary>
+    /// <summary>Goes to a folder from the list. The way up leads to the place of the last visit.</summary>
     private void EnterFolder(PackageFolder folder)
     {
-        // Null while the rows of a folder still show, but the results of a search are being sorted
-        var left = Files.Folder;
-        var focused = left?.Parent == folder ? left : null;
-        ShowFolder(folder, focused);
-        Tree.Reveal(folder, opens: true);
+        var visit = new PackageVisit(folder);
+
+        // Files.Folder is null while search results are sorted, though the rows of a folder still show
+        if (Files.Folder?.Parent == folder && History.FindLast(folder) is { } last)
+        {
+            visit.Place = last.Place;
+        }
+
+        ShowVisit(History.Add(visit));
     }
 
     private void GoUp()
@@ -169,24 +442,147 @@ internal sealed class PackageView(Tab tab, PackageFolder root) : View(tab)
         }
     }
 
-    private void Search()
+    /// <summary>Goes to the deepest folder of a path that exists. A file at the end is only selected in the tree. The text stays as typed.</summary>
+    private void EnterPath(string path)
     {
-        var request = SearchBar.Request;
-        Tab.Jobs.Restart(ref SearchJob, "Search", job => SearchAsync(request, job));
+        var (folder, file) = Root.FindDeepest(path);
+        GoTo(folder);
+        Path = path;
+
+        if (file == null)
+        {
+            Tree.Reveal(folder, opens: true);
+        }
+        else
+        {
+            Tree.Reveal(file);
+        }
     }
 
-    private async Task SearchAsync(SearchRequest request, Job job)
+    private void Search()
     {
+        // A folder that doesn't limit the search makes no other step of the history
+        var folder = SearchBar.Request.SearchedFolder;
+        var request = SearchBar.Request with { Folder = folder, IsOnlyInFolder = folder != null };
+        var visit = History.Add(new PackageVisit(request));
+
+        // The same search again also shows from the start
+        visit.Place = default;
+        MoveCount++;
+        StartSearch(visit);
+    }
+
+    private void StartSearch(PackageVisit visit)
+    {
+        CancelLoads();
+        Tab.Jobs.Restart(ref SearchJob, "Search", job => SearchAsync(visit, job));
+    }
+
+    private async Task SearchAsync(PackageVisit visit, Job job)
+    {
+        var request = visit.Search!;
         var package = Tab.Context!.CurrentPackage!;
         var assetInfo = SearchBar.AssetInfo;
 
-        var files = await job.RunLong(() =>
-        {
-            var found = request.Find(root, package, assetInfo, job.Token);
-            return found.Select(static file => new PackageItem(file)).ToArray();
-        });
+        using var cover = request.ReadsContents ? new TabCover(Tab, "Searching file contents…", job) : null;
 
-        Files.ShowResults(files);
+        try
+        {
+            var (files, notSearched) = await job.RunLong(() =>
+            {
+                var (matches, notSearched) = request.Find(Root, package, assetInfo, cover?.Progress, cover?.Token ?? job.Token);
+
+                // Rows with the same type or folder keep this order
+                var sorted = matches.OrderBy(static file => file.GetFileName(), StringComparer.Ordinal);
+                return (sorted.Select(static file => new PackageItem(file)).ToArray(), notSearched);
+            });
+
+            ShowResults(visit, files, new SearchSummary(request, notSearched, cover is { IsCancelled: true }));
+        }
+        catch (Exception) when (!job.IsCancelled)
+        {
+            // Behind the dialog with the error
+            ShowResults(visit, files: [], new SearchSummary(request, notSearched: 0, isCancelled: false));
+            throw;
+        }
+    }
+
+    private void ShowResults(PackageVisit visit, PackageItem[] files, SearchSummary summary)
+    {
+        Files.ShowResults(visit, files);
+        Preview.CloseAfter(Files.Sorted);
+        Summary = summary;
+    }
+
+    /// <summary>Starts a task that scans for deleted files, and adds their row to the tree at the end.</summary>
+    public void RecoverFiles()
+    {
+        var place = CurrentPlace;
+
+        Recovery = Tab.App.StartTask("Scanning for deleted files…", path: null, Tab.Context, async (task, job) =>
+        {
+            task.Progress.Report("Scanning for deleted files. This may take a while…");
+
+            var scan = new DeletedFileScan(task.Context!.CurrentPackage!, task.Progress, job.Token);
+            var folder = await job.RunLong(() => DeletedFileScan.CreateFolder(scan.Run()));
+
+            task.Result = scan.Summary;
+            ShowRecoveredFiles(folder, place);
+        });
+    }
+
+    /// <summary>Adds the row for the recovered files, and shows them unless the user has gone somewhere else.</summary>
+    /// <param name="folder">Top folder of the recovered files.</param>
+    /// <param name="place">Place of the user at the start of the scan.</param>
+    private void ShowRecoveredFiles(PackageFolder folder, UserPlace place)
+    {
+        var hasStayed = Tab.App.ActiveTab == Tab && CurrentPlace == place;
+        Tree.AddRecoveredFiles(folder);
+
+        if (hasStayed && folder.SortedItems.Length > 0)
+        {
+            GoTo(folder);
+            Tree.Reveal(folder, opens: true);
+        }
+    }
+
+    /// <summary>Shows a folder that was created, and scrolls the tree there without selecting it.</summary>
+    public void ShowNewFolder(PackageFolder folder)
+    {
+        Tree.ShowFolder(folder);
+        Files.Refresh([]);
+    }
+
+    /// <summary>Shows the files that the package has now. Places, selections and previews stay, and search results only lose files.</summary>
+    /// <param name="removed">Files that the package doesn't have any more.</param>
+    /// <param name="opened">Folder to open in the tree, or null.</param>
+    public void ShowChange(HashSet<PackageEntry> removed, PackageFolder? opened)
+    {
+        Tree.ShowChange(opened);
+        Files.Refresh(removed);
+        SearchBar.UpdateExtensions();
+
+        // The search can have found removed files already
+        if (SearchJob is { IsCancelled: false, Ended.IsCompleted: false })
+        {
+            StartSearch(History.CurrentVisit);
+        }
+    }
+
+    public override void Stop()
+    {
+        foreach (var preview in Previews)
+        {
+            preview.View?.Stop();
+        }
+    }
+
+    /// <summary>Closes the previews, and cancels the scan for deleted files, whose result has no place any more.</summary>
+    public override async ValueTask DisposeAsync()
+    {
+        Recovery?.Job.Cancel();
+        await Preview.CloseAsync();
+        await base.DisposeAsync();
     }
 
     private void OpenFile(PackageEntry file) => Tab.App.Open(new VrfGuiContext(file, Tab.Context!), openedFrom: Tab);

@@ -113,7 +113,8 @@ internal static class LinkedFile
         return (pathOnDisk, string.Join(':', [.. packagePaths.Skip(1), filePath]));
     }
 
-    private static bool IsNetworkOrDevicePath(string path)
+    /// <summary>Whether a path leads to a network share or a device. Only looks at the text, because any access to such a path connects.</summary>
+    public static bool IsNetworkOrDevicePath(string path)
     {
         var normalized = path.Replace('\\', '/');
 
@@ -158,7 +159,11 @@ internal static class LinkedFile
 
                 context = OpenChild(nestedEntry, context);
 
-                await job.RunLong(context.OpenPackage);
+                // Without a result, which a cancelled job would dispose although the context owns the package
+                await job.RunLong(() =>
+                {
+                    context.OpenPackage();
+                });
             }
 
             var entry = context.CurrentPackage!.FindEntry(filePath)

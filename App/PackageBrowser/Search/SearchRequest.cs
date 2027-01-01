@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using ValvePak;
+using ValveResourceFormat.App.Main;
 using ValveResourceFormat.IO;
 
 namespace ValveResourceFormat.App.PackageBrowser;
@@ -26,6 +28,9 @@ internal sealed record SearchRequest(
     /// <summary>Whether anything limits the search. The options of a query without a text don't.</summary>
     public bool HasLimit => Query.Text.Length > 0 || SearchedFolder != null || Extension != null || AssetInfoKey != null;
 
+    /// <summary>Whether the search has to read the files, which can take minutes.</summary>
+    public bool ReadsContents => Query is { Text.Length: > 0, Type: PackageSearchType.FileContents or PackageSearchType.FileContentsHex };
+
     /// <summary>Number of options and filters that are set, also of those that have no effect at the moment.</summary>
     public int FilterCount => Convert.ToInt32(Query.MatchCase)
         + Convert.ToInt32(Query.WholeWord)
@@ -39,10 +44,12 @@ internal sealed record SearchRequest(
     /// <param name="root">Top folder of the package.</param>
     /// <param name="package">Package with the files.</param>
     /// <param name="assetInfo">Asset info of the package, needed with <see cref="AssetInfoKey"/>.</param>
-    /// <param name="cancellationToken">Token that stops a search in contents.</param>
-    public List<PackageEntry> Find(PackageFolder root, Package package, PackageAssetInfo? assetInfo, CancellationToken cancellationToken)
+    /// <param name="progress">Progress of a search in contents, or null.</param>
+    /// <param name="cancellationToken">Token that stops the search, which then returns the files found so far.</param>
+    /// <returns>The files, and how many could not be searched.</returns>
+    public (List<PackageEntry> Matches, int NotSearched) Find(PackageFolder root, Package package, PackageAssetInfo? assetInfo, WorkProgress? progress, CancellationToken cancellationToken)
     {
-        var files = (SearchedFolder ?? root).EnumerateFiles();
+        var files = (SearchedFolder ?? root).EnumerateFiles().TakeWhile(_ => !cancellationToken.IsCancellationRequested);
 
         if (Extension != null)
         {
@@ -54,6 +61,10 @@ internal sealed record SearchRequest(
             files = files.Where(file => assetInfo!.IsMatch(file, AssetInfoKey, AssetInfoValue));
         }
 
-        return PackageSearch.Find(package, [.. files], Query, cancellationToken: cancellationToken).Matches;
+        PackageEntry[] candidates = [.. files];
+        progress?.SetTotal(candidates.Length);
+        progress?.Report(string.Create(CultureInfo.InvariantCulture, $"Searching {candidates.Length:N0} files"));
+
+        return PackageSearch.Find(package, candidates, Query, progress, cancellationToken);
     }
 }

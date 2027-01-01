@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.IO;
 using System.Linq;
 using ValvePak;
 using ValveResourceFormat.IO;
@@ -9,8 +8,6 @@ namespace ValveResourceFormat.App.PackageBrowser;
 /// <summary>Searchable values of files, such as the surface of a material, from the asset info of a game.</summary>
 internal sealed class PackageAssetInfo
 {
-    private const string FileName = "readonly_tools_asset_info.bin";
-
     /// <summary>Largest number of values in <see cref="GetValues"/>, which are the first ones in the file.</summary>
     private const int LargestValueCount = 100;
 
@@ -62,27 +59,11 @@ internal sealed class PackageAssetInfo
         }
     }
 
-    /// <summary>Reads the asset info in the folder of a package, or in the one above. Slow for a large game, so call in the background.</summary>
-    /// <param name="packagePath">Path of the package on disk.</param>
-    /// <returns>Null without a file or without searchable values.</returns>
-    public static PackageAssetInfo? Read(string packagePath)
+    /// <summary>Collects the searchable values of a game. Slow for a large one, so call in the background.</summary>
+    /// <returns>Null without any values.</returns>
+    public static PackageAssetInfo? Create(ToolsAssetInfo.ToolsAssetInfo toolsAssetInfo)
     {
-        var folder = Path.GetDirectoryName(packagePath);
-        var path = Path.Join(folder, FileName);
-
-        if (!File.Exists(path))
-        {
-            path = Path.Join(Path.GetDirectoryName(folder), FileName);
-        }
-
-        if (!File.Exists(path))
-        {
-            return null;
-        }
-
-        var file = new ToolsAssetInfo.ToolsAssetInfo();
-        file.Read(path);
-        var assetInfo = new PackageAssetInfo(file);
+        var assetInfo = new PackageAssetInfo(toolsAssetInfo);
         return assetInfo.Keys.Length > 0 ? assetInfo : null;
     }
 

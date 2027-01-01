@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using ValveResourceFormat.App.Files;
 using ValveResourceFormat.App.Main;
 using ValveResourceFormat.IO;
+using ValveResourceFormat.UI.Base;
 
 namespace ValveResourceFormat.App.Export;
 
@@ -25,7 +26,8 @@ internal sealed class PackageExporter(AppTask task, string outputFolder, bool is
     /// <summary>Size of the buffer of a copy in bytes, below the limit of the large object heap.</summary>
     private const int CopyBufferSize = 80 * 1024;
 
-    private static readonly SemaphoreSlim Slots = new(LargestCount);
+    /// <summary>Slots for the exporters that write at the same time. Other exporters wait for a free one.</summary>
+    internal static readonly SemaphoreSlim Slots = new(LargestCount);
 
     private readonly VrfGuiContext Context = task.Context!;
     private readonly CancellationToken CancellationToken = task.Job.Token;
@@ -36,14 +38,16 @@ internal sealed class PackageExporter(AppTask task, string outputFolder, bool is
     private string? LastCreatedFolder;
 
     /// <summary>Writes the files once less than <see cref="LargestCount"/> exporters work. Throws after a cancel, when the work has stopped.</summary>
-    public async Task RunAsync(IReadOnlyList<FileToExport> files)
+    /// <param name="files">Files in the order of the export, listed on a separate thread. Null for a file to skip, which still counts for the progress.</param>
+    /// <param name="count">Number of files, for the progress.</param>
+    public async Task RunAsync(IEnumerable<FileToExport?> files, int count)
     {
         // Without job.Wait, which throws after a cancel also when it got the slot
         await Slots.WaitAsync(CancellationToken);
 
         try
         {
-            await task.Job.RunLong(() => ExportFiles(files));
+            await task.Job.RunLong(() => ExportFiles(files, count));
         }
         finally
         {
@@ -51,30 +55,54 @@ internal sealed class PackageExporter(AppTask task, string outputFolder, bool is
         }
     }
 
-    private void ExportFiles(IReadOnlyList<FileToExport> files)
+    private void ExportFiles(IEnumerable<FileToExport?> files, int count)
     {
+        var done = 0;
+        task.Progress.SetTotal(count);
+
         foreach (var file in files)
         {
             CancellationToken.ThrowIfCancellationRequested();
 
-            if (ExportedFiles.Contains(file.Path))
+            if (file != null && !ExportedFiles.Contains(file.Path))
             {
-                continue;
+                TryExportFile(file);
             }
 
-            try
-            {
-                ExportFile(file);
-            }
-            catch (Exception e) when (!CancellationToken.IsCancellationRequested)
-            {
-                task.AddError(e, file.Path, file.DisplayPath);
-            }
+            done++;
+            task.Progress.Report(done);
         }
+    }
+
+    private void TryExportFile(FileToExport file)
+    {
+        try
+        {
+            ExportFile(file);
+        }
+        catch (Exception e) when (!CancellationToken.IsCancellationRequested)
+        {
+            ReportFailure(e, file.Path, file);
+        }
+    }
+
+    /// <summary>Logs the error of a file or of a part of one, and adds the error to the task.</summary>
+    /// <param name="error">Error of the file.</param>
+    /// <param name="path">Path of the file or part.</param>
+    /// <param name="file">File that is exported.</param>
+    private void ReportFailure(Exception error, string path, FileToExport file)
+    {
+        Log.Error(nameof(PackageExporter), $"Failed to extract '{path}': {error}");
+        task.AddError(error, path, file.DisplayPath);
     }
 
     private void ExportFile(FileToExport file)
     {
+        if (!isFlat)
+        {
+            task.Progress.Report(file.Path);
+        }
+
         CreateFolder(file.OutputPath);
 
         if (file.Content != null)
@@ -150,18 +178,21 @@ internal sealed class PackageExporter(AppTask task, string outputFolder, bool is
     {
         // The paths in a map only match files that keep their folders
         var isFlatFile = isFlat && resource.ResourceType is not (ResourceType.Map or ResourceType.World);
+        var isMedia = file.Format == ExportFormat.Media;
 
-        using var contentFile = FileExtract.Extract(resource, Context, task.Progress);
+        using var contentFile = isMedia && resource.ResourceType == ResourceType.Texture
+            ? new TextureExtract(resource) { IgnoreVtexFile = true }.ToContentFile()
+            : FileExtract.Extract(resource, Context, task.Progress);
 
         if (contentFile.Data != null)
         {
-            WriteFile(file.OutputPath, contentFile.Data);
+            var outputPath = isMedia ? Path.ChangeExtension(file.OutputPath, FileExtract.GetExtension(resource)) : file.OutputPath;
+            WriteFile(outputPath, contentFile.Data);
         }
-        else if (contentFile.SubFiles is [var onlyImage])
+        else if (isFlat && contentFile.SubFiles is [var first, ..])
         {
-            WriteFile(file.OutputPath, onlyImage.Extract!());
-            ExportedFiles.Add(file.Path);
-            return;
+            // The user has picked the name of the first image or sheet, and the others keep theirs
+            first.FileName = Path.GetFileName(file.OutputPath);
         }
 
         ExportAdditionalFiles(contentFile, file, isFlatFile);
@@ -220,7 +251,7 @@ internal sealed class PackageExporter(AppTask task, string outputFolder, bool is
             }
             catch (Exception e) when (!CancellationToken.IsCancellationRequested)
             {
-                task.AddError(e, subFile.FileName, file.DisplayPath);
+                ReportFailure(e, subFile.FileName, file);
                 continue;
             }
 

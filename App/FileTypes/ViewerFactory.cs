@@ -35,6 +35,42 @@ internal static class ViewerFactory
             return PackageViewer.Load(vrfGuiContext, cancellationToken);
         }
 
+        if (CompiledShader.IsAccepted(magic))
+        {
+            return CompiledShader.Load(vrfGuiContext, cancellationToken);
+        }
+
+        if (ClosedCaptions.IsAccepted(magic))
+        {
+            return ClosedCaptions.Load(vrfGuiContext);
+        }
+
+        if (ToolsAssetInfo.IsAccepted(magic))
+        {
+            return ToolsAssetInfo.Load(vrfGuiContext, cancellationToken);
+        }
+
+        if (FlexSceneFile.IsAccepted(magic))
+        {
+            return FlexSceneFile.Load(vrfGuiContext, cancellationToken);
+        }
+
+        // TODO: Add the viewers for navigation meshes and navigation spaces
+        if (BinaryKeyValues3.IsAccepted(magic))
+        {
+            return BinaryKeyValues3.Load(vrfGuiContext, cancellationToken);
+        }
+
+        if (BinaryKeyValues2.IsAccepted(magic, vrfGuiContext.FileName))
+        {
+            return BinaryKeyValues2.Load(vrfGuiContext, cancellationToken);
+        }
+
+        if (BinaryKeyValues1.IsAccepted(magic))
+        {
+            return BinaryKeyValues1.Load(vrfGuiContext, cancellationToken);
+        }
+
         // Before resources, which are known only by a number that a sound can have in the same place
         if (AudioViewer.IsAccepted(magic, vrfGuiContext.FileName))
         {
@@ -44,6 +80,26 @@ internal static class ViewerFactory
         if (Resource.IsAccepted(magicResourceVersion))
         {
             return Resource.Load(vrfGuiContext, cancellationToken);
+        }
+
+        if (Image.IsAccepted(magic))
+        {
+            return Image.Load(vrfGuiContext);
+        }
+
+        if (ImageVector.IsAccepted(vrfGuiContext.FileName))
+        {
+            return ImageVector.Load(vrfGuiContext);
+        }
+
+        if (SpirvBinary.IsAccepted(magic))
+        {
+            return SpirvBinary.Load(vrfGuiContext, cancellationToken);
+        }
+
+        if (TextKeyValues3.IsAccepted(magic, magicResourceVersion))
+        {
+            return TextKeyValues3.Load(vrfGuiContext, cancellationToken);
         }
 
         return ByteViewer.Load(vrfGuiContext, cancellationToken);

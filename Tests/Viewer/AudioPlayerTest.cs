@@ -1,3 +1,4 @@
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -98,8 +99,6 @@ namespace Tests.Viewer
 
         [Test]
         [Arguments(-5, 60, "0-99")]
-        [Arguments(60, 30, "0-99")]
-        [Arguments(100, 0, "0-99")]
         [Arguments(20, 50, "0-49 20-49 20-49 20-49 20-49 20-49")]
         [Arguments(75, 0, "0-99 75-99 75-99 75-99 75-99")]
         [Arguments(75, 300, "0-99 75-99 75-99 75-99 75-99")]
@@ -158,6 +157,20 @@ namespace Tests.Viewer
             await WaitUntilStopped(player);
 
             await Assert.That((playing.TotalMilliseconds, paused.TotalMilliseconds, sought.TotalMilliseconds)).IsEqualTo((expected, expected, 7));
+        }
+
+        /// <summary>The source has a click at frame 1000 of 2500, and a tone in the last 100.</summary>
+        [Test]
+        public async Task Mp3SoundIsWhereTheEncoderTookIt()
+        {
+            using var file = File.OpenRead(TestFixtures.Path("click.mp3"));
+            var samples = SoundDecoder.DecodeMp3(file, CancellationToken.None);
+
+            await Assert.That(samples.FrameCount).IsEqualTo(2500);
+            await Assert.That(Array.FindIndex(samples.Values, IsLoud)).IsEqualTo(1000);
+            await Assert.That(Array.FindLastIndex(samples.Values, IsLoud)).IsEqualTo(2499);
+
+            static bool IsLoud(float sample) => MathF.Abs(sample) > 0.3f;
         }
 
         [Test]

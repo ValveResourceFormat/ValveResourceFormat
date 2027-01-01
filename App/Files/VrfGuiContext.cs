@@ -20,6 +20,9 @@ namespace ValveResourceFormat.App.Files;
 /// </summary>
 internal sealed class VrfGuiContext : GameFileLoader
 {
+    /// <summary>Name of the asset info file of a game.</summary>
+    private const string ToolsAssetInfoName = "readonly_tools_asset_info.bin";
+
     private static readonly GuiLoggerAdapter FileLoaderLogger = new(nameof(GameFileLoader));
 
     private readonly TaskCompletionSource DisposalCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -31,7 +34,12 @@ internal sealed class VrfGuiContext : GameFileLoader
     private int Children;
 
     private bool WantsToBeDisposed;
-    private bool Disposed;
+
+    /// <summary>Whether another context closes the package of this one.</summary>
+    private bool KeepsPackageOpen;
+
+    /// <summary>Result of <see cref="LoadToolsAssetInfoAsync"/>, or null before the first call.</summary>
+    private Task<ToolsAssetInfo.ToolsAssetInfo?>? ToolsAssetInfoLoad;
 
     /// <summary>Path on disk, or the path of an entry in the package of <see cref="ParentGuiContext"/>.</summary>
     public string FileName { get; }
@@ -41,6 +49,9 @@ internal sealed class VrfGuiContext : GameFileLoader
 
     /// <summary>Context of the package or file that this file was opened from.</summary>
     public VrfGuiContext? ParentGuiContext { get; }
+
+    /// <summary>Outermost context that the file was opened from, or this one without a parent.</summary>
+    public VrfGuiContext RootContext => ParentGuiContext?.RootContext ?? this;
 
     /// <summary>Package of this context, or of the closest parent that has one.</summary>
     public new Package? CurrentPackage
@@ -68,6 +79,17 @@ internal sealed class VrfGuiContext : GameFileLoader
     public string GetVpkLink() => VpkLink.Create(GetPackageChain());
 
     /// <summary>
+    /// Builds the <c>vpk:</c> link to the package of this context for bookmarks.
+    /// Starts with the full path on disk in place of a <c>steam:</c> path.
+    /// </summary>
+    /// <returns>Null when the package isn't on disk.</returns>
+    public string? GetLocalVpkLink()
+    {
+        var chain = GetPackageChain(isPortable: false);
+        return Path.IsPathRooted(chain[0]) ? VpkLink.Create(chain) : null;
+    }
+
+    /// <summary>
     /// File name followed by the chain of parent files it was opened from,
     /// with paths on disk made relative to their Steam app when they are inside of one.
     /// </summary>
@@ -88,6 +110,9 @@ internal sealed class VrfGuiContext : GameFileLoader
 
     /// <summary>Task that ends when the package of the context is closed. Closing waits for all child contexts.</summary>
     public Task DisposalCompleted => DisposalCompletion.Task;
+
+    /// <summary>Whether the context closes or has closed, and can't get a child any more.</summary>
+    public bool IsClosed { get; private set; }
 
     /// <summary>Creates the context of a file on disk, without reading files. <see cref="MountGameAndSearchPaths"/> finds the game later, while the file loads.</summary>
     /// <param name="fileName">Path on disk, or a path or link that <see cref="LinkedFile.FindAsync"/> takes.</param>
@@ -187,6 +212,64 @@ internal sealed class VrfGuiContext : GameFileLoader
         static bool IsGameInfo(string path) => path.EndsWith("gameinfo.gi", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// Reads the asset info of the game in the folder of this package, or in the one above. The first call starts the read, and all get the same task.
+    /// The read goes on when a caller stops waiting, and doesn't keep the package open.
+    /// </summary>
+    /// <param name="jobs">Owner of the job, which must not belong to a tab.</param>
+    /// <returns>Task that ends with null without such a file, and with the error of a file that can't be read.</returns>
+    public Task<ToolsAssetInfo.ToolsAssetInfo?> LoadToolsAssetInfoAsync(JobOwner jobs)
+    {
+        if (ToolsAssetInfoLoad != null)
+        {
+            return ToolsAssetInfoLoad;
+        }
+
+        var completion = new TaskCompletionSource<ToolsAssetInfo.ToolsAssetInfo?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ToolsAssetInfoLoad = completion.Task;
+
+        // The asset info of a game doesn't list the files of a map package inside of another one. A new package is in no folder.
+        if (CurrentPackage is NestedPackage || !Path.IsPathRooted(FileName))
+        {
+            completion.SetResult(null);
+            return completion.Task;
+        }
+
+        jobs.Start("Load asset info", async job =>
+        {
+            try
+            {
+                completion.SetResult(await job.RunLong(ReadToolsAssetInfo));
+            }
+            catch (Exception e) when (!job.IsCancelled)
+            {
+                completion.SetException(e);
+            }
+        });
+
+        return completion.Task;
+    }
+
+    private ToolsAssetInfo.ToolsAssetInfo? ReadToolsAssetInfo()
+    {
+        var folder = Path.GetDirectoryName(FileName);
+        var path = Path.Join(folder, ToolsAssetInfoName);
+
+        if (!File.Exists(path))
+        {
+            path = Path.Join(Path.GetDirectoryName(folder), ToolsAssetInfoName);
+        }
+
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        var assetInfo = new ToolsAssetInfo.ToolsAssetInfo();
+        assetInfo.Read(path);
+        return assetInfo;
+    }
+
     /// <summary>Creates a renderer context with the current settings, for a viewer that closes before this context.</summary>
     public RendererContext CreateRendererContext() => new(this, new GuiLoggerAdapter(nameof(RendererContext)))
     {
@@ -194,6 +277,14 @@ internal sealed class VrfGuiContext : GameFileLoader
         ViewmodelFieldOfView = Settings.Config.ViewmodelFieldOfView,
         MaxTextureSize = Settings.Config.MaxTextureSize,
     };
+
+    /// <inheritdoc/>
+    protected internal override PackageEntry? FindEntry(Package package, string file)
+        => package is EditedPackage edited ? edited.Find(file) : base.FindEntry(package, file);
+
+    /// <inheritdoc/>
+    protected internal override IReadOnlyList<PackageEntry> GetEntries(Package package, string extension)
+        => package is EditedPackage edited ? edited.ListFiles(extension) : base.GetEntries(package, extension);
 
     /// <inheritdoc/>
     /// <remarks>Searches in this context and then in the parents. Only the last one logs a missing file.</remarks>
@@ -207,6 +298,78 @@ internal sealed class VrfGuiContext : GameFileLoader
         }
 
         return ParentGuiContext.FindFile(file, logNotFound);
+    }
+
+    /// <summary>
+    /// Finds a file that the content of another file names, here and then in the parents.
+    /// A full path is only looked for on disk. Any thread can call this.
+    /// </summary>
+    /// <param name="file">Path of the file, tried with <c>_c</c> at the end first, and then as it is.</param>
+    /// <returns>Null for a missing file, and for a path on the network.</returns>
+    public FoundFile? FindFileWithContext(string file)
+    {
+        if (LinkedFile.IsNetworkOrDevicePath(file))
+        {
+            Log.Warn(nameof(VrfGuiContext), $"Refusing to open the network or device path \"{file}\".");
+            return null;
+        }
+
+        return FindExactFile(file + CompiledFileSuffix) ?? FindExactFile(file);
+    }
+
+    /// <summary>Finds a file under only one name, here and then in the parents.</summary>
+    private FoundFile? FindExactFile(string file)
+    {
+        if (Path.IsPathRooted(file))
+        {
+            return File.Exists(file) ? new FoundFile(this, file, null, null) : null;
+        }
+
+        var (pathOnDisk, package, entry) = base.FindFile(file);
+
+        if (pathOnDisk != null || entry != null)
+        {
+            return new FoundFile(this, pathOnDisk, package, entry);
+        }
+
+        return ParentGuiContext?.FindExactFile(file);
+    }
+
+    /// <summary>Creates the context of a found file. A file in a package gets a parent for that package, and one on disk stands alone.</summary>
+    /// <param name="found">Result of <see cref="FindFileWithContext"/>, whose context must not have closed yet.</param>
+    public static VrfGuiContext Create(FoundFile found)
+    {
+        if (found.PathOnDisk != null)
+        {
+            return new VrfGuiContext(found.PathOnDisk, null);
+        }
+
+#pragma warning disable CA2000 // The context of the package closes with its last child
+        return new VrfGuiContext(found.Entry!, GetPackageContext(found.Package!, found.Context));
+#pragma warning restore CA2000
+    }
+
+    /// <summary>
+    /// Gets the context of a package that another context has opened or mounted.
+    /// Creates a child for a mounted package, and for each nested one, which closes with the last file inside.
+    /// </summary>
+    private static VrfGuiContext GetPackageContext(Package package, VrfGuiContext context)
+    {
+        if (context.CurrentPackage == package)
+        {
+            return context;
+        }
+
+#pragma warning disable CA2000 // The context of the package closes with its last child
+        var packageContext = package is NestedPackage nested
+            ? new VrfGuiContext(nested.ParentEntry, GetPackageContext(nested.Parent, context))
+            : new VrfGuiContext(package.FilePath ?? package.FileName!, context);
+#pragma warning restore CA2000
+
+        packageContext.CurrentPackage = package;
+        packageContext.KeepsPackageOpen = true;
+        packageContext.WantsToBeDisposed = true;
+        return packageContext;
     }
 
     /// <inheritdoc/>
@@ -267,9 +430,9 @@ internal sealed class VrfGuiContext : GameFileLoader
     /// <summary>
     /// File names from the file on disk down to this file, each inside of the package before.
     /// Contexts above the file on disk only opened that file, and are left out.
-    /// The first is relative to the Steam app, so that links work on other computers.
     /// </summary>
-    private List<string> GetPackageChain()
+    /// <param name="isPortable">Whether the first is relative to the Steam app, so that links work on other computers.</param>
+    private List<string> GetPackageChain(bool isPortable = true)
     {
         var chain = new List<string>();
 
@@ -278,7 +441,8 @@ internal sealed class VrfGuiContext : GameFileLoader
             // An entry can have a rooted name too
             if (context.Entry == null && Path.IsPathRooted(context.FileName))
             {
-                chain.Add(GetDisplayPath(context.FileName));
+                var path = isPortable ? GetDisplayPath(context.FileName) : context.FileName;
+                chain.Add(path);
                 break;
             }
 
@@ -298,7 +462,7 @@ internal sealed class VrfGuiContext : GameFileLoader
 
     private void AddChild()
     {
-        ObjectDisposedException.ThrowIf(Disposed, this);
+        ObjectDisposedException.ThrowIf(IsClosed, this);
 
         Children++;
     }
@@ -316,7 +480,7 @@ internal sealed class VrfGuiContext : GameFileLoader
     [SuppressMessage("Usage", "CA2215:Dispose methods should call base class dispose", Justification = "Deferred to CloseAsync, which runs in the background")]
     protected override void Dispose(bool disposing)
     {
-        if (Disposed)
+        if (IsClosed)
         {
             return;
         }
@@ -327,7 +491,8 @@ internal sealed class VrfGuiContext : GameFileLoader
             return;
         }
 
-        Disposed = true;
+        IsClosed = true;
+        ToolsAssetInfoLoad = null;
 
         // Without an owner that can cancel the job, because the files have to close
         new JobOwner().Start($"Close {FileName}", CloseAsync);
@@ -355,12 +520,18 @@ internal sealed class VrfGuiContext : GameFileLoader
                 resource.Dispose();
             }
 
-            base.CurrentPackage?.Dispose();
+            if (!KeepsPackageOpen)
+            {
+                base.CurrentPackage?.Dispose();
+            }
         }
         finally
         {
             // Closes the packages of the game and the search paths
             base.Dispose(disposing: true);
+
+            // A closed context still searches loose files, and must not find entries of the package
+            base.CurrentPackage = null;
         }
     }
 }

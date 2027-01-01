@@ -40,7 +40,12 @@ internal readonly record struct PackageItem
                 return AppIcons.Icons["FolderUp"];
             }
 
-            return Folder!.Parent == null ? AppIcons.ForExtension("vpk") : AppIcons.Icons["Folder"];
+            if (Folder!.HoldsRecoveredFiles)
+            {
+                return AppIcons.Icons["Recover"];
+            }
+
+            return Folder.IsPackage ? AppIcons.ForExtension("vpk") : AppIcons.Icons["Folder"];
         }
     }
 
@@ -53,6 +58,17 @@ internal readonly record struct PackageItem
     public PackageItem(PackageEntry file)
     {
         File = file;
+    }
+
+    /// <summary>Gets the path in the package, with a separator at the end of a folder. Empty for a top folder.</summary>
+    public string GetPath()
+    {
+        if (File != null)
+        {
+            return File.GetFullPath();
+        }
+
+        return Folder!.Parent == null ? string.Empty : $"{Folder.GetPath()}{Package.DirectorySeparatorChar}";
     }
 
     /// <summary>Appends the name, with the extension of a file.</summary>

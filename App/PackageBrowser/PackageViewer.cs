@@ -22,8 +22,22 @@ internal sealed class PackageViewer(PackageFolder root) : IViewer
     public static PackageViewer Load(VrfGuiContext vrfGuiContext, CancellationToken cancellationToken)
     {
         vrfGuiContext.MountGameAndSearchPaths(cancellationToken);
-        var package = vrfGuiContext.OpenPackage();
+        return Create(vrfGuiContext, vrfGuiContext.OpenPackage());
+    }
 
+    /// <summary>Opens a package on disk in the context of an editor, and reads the folders. Mounts the game before.</summary>
+    /// <inheritdoc cref="Load" path="/param"/>
+    public static PackageViewer LoadForEditor(VrfGuiContext vrfGuiContext, CancellationToken cancellationToken)
+    {
+        vrfGuiContext.MountGameAndSearchPaths(cancellationToken);
+        var package = EditedPackage.Open(vrfGuiContext.FileName);
+        vrfGuiContext.CurrentPackage = package;
+        return Create(vrfGuiContext, package);
+    }
+
+    /// <summary>Reads the folders of a package.</summary>
+    private static PackageViewer Create(VrfGuiContext vrfGuiContext, Package package)
+    {
         var fullFilePath = vrfGuiContext.FileName.AsSpan();
         var fileName = Path.GetFileName(fullFilePath);
         var parentFolder = Path.GetFileName(Path.GetDirectoryName(fullFilePath));
@@ -38,6 +52,17 @@ internal sealed class PackageViewer(PackageFolder root) : IViewer
 
         root.Sort();
         return new PackageViewer(root);
+    }
+
+    /// <summary>Creates a new package for an editor in the context, and mounts the search paths of the settings.</summary>
+    /// <param name="vrfGuiContext">Context with the name of the package, which is no path on disk.</param>
+    /// <param name="cancellationToken">Token that stops the load.</param>
+    public static PackageViewer CreateEmpty(VrfGuiContext vrfGuiContext, CancellationToken cancellationToken)
+    {
+        vrfGuiContext.MountGameAndSearchPaths(cancellationToken);
+        vrfGuiContext.CurrentPackage = new EditedPackage();
+
+        return new PackageViewer(new PackageFolder(vrfGuiContext.FileName, null));
     }
 
     public View CreateView(Tab tab) => new PackageView(tab, root);
