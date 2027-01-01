@@ -284,6 +284,20 @@ namespace Tests.Resources
         }
 
         [Test]
+        public async Task SpriteSheetFrameCanReachBeyondTheSheet()
+        {
+            using var resource = new Resource();
+            resource.Read(Path.Combine(TexturesDir, "sheet_alphacrop.vtex_c"));
+
+            var texture = (Texture)resource.DataBlock!;
+            var image = texture.GetSpriteSheetData()!.Sequences[0].Frames[0].Images[0];
+
+            // The 32x32 pixels of art are in the middle of a frame of 64x64
+            await Assert.That(image.GetUncroppedRect(texture.ActualWidth, texture.ActualHeight)).IsEqualTo(new SKRectI(-16, -16, 48, 48));
+            await Assert.That(image.GetCroppedRect(texture.ActualWidth, texture.ActualHeight)).IsEqualTo(new SKRectI(0, 0, 32, 32));
+        }
+
+        [Test]
         public async Task SpriteSheetExtractsOneSpritePerSequence()
         {
             using var resource = new Resource();

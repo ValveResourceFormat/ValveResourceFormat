@@ -93,7 +93,7 @@ namespace ValveResourceFormat.ResourceTypes
                         }
 
                         /// <summary>
-                        /// Gets the uncropped rectangle in pixel coordinates for the specified dimensions.
+                        /// Gets the uncropped rectangle in pixel coordinates for the specified dimensions, which can reach beyond the texture.
                         /// </summary>
                         /// <param name="width">The width of the texture in pixels.</param>
                         /// <param name="height">The height of the texture in pixels.</param>
@@ -114,10 +114,11 @@ namespace ValveResourceFormat.ResourceTypes
                                 return SKRectI.Empty;
                             }
 
-                            var startX = (int)(min.X * width);
-                            var startY = (int)(min.Y * height);
-                            var endX = Math.Min((int)(max.X * width) + 1, width);
-                            var endY = Math.Min((int)(max.Y * height) + 1, height);
+                            // An uncropped frame can reach beyond the sheet on every side
+                            var startX = (int)MathF.Floor(min.X * width);
+                            var startY = (int)MathF.Floor(min.Y * height);
+                            var endX = (int)MathF.Floor(max.X * width) + 1;
+                            var endY = (int)MathF.Floor(max.Y * height) + 1;
 
                             return new SKRectI(startX, startY, endX, endY);
                         }
