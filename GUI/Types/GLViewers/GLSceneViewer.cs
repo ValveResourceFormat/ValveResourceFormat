@@ -88,7 +88,6 @@ namespace GUI.Types.GLViewers
         private volatile LayerChoice? layerChoice;
         private readonly ConditionalWeakTable<SceneNode, object?> nodesHiddenByKey = [];
         private volatile bool visibilityDirty;
-        private string? currentRenderMode;
 
         /// <summary>Gets whether the viewer has its own switches for the visibility of tools.</summary>
         protected virtual bool HasToolsVisibilityControls => false;
@@ -385,7 +384,8 @@ namespace GUI.Types.GLViewers
                 return;
             }
 
-            Input.OnMouseWheel(delta);
+            // Windows counts 120 for a notch
+            Input.OnMouseWheel(delta / 120f);
 
             if (Input.OrbitMode)
             {
@@ -1053,7 +1053,7 @@ namespace GUI.Types.GLViewers
             var lightBackgroundCheckbox = UiControl.AddCheckBox("Light Background", ShowLightBackground, (v) =>
             {
                 ShowLightBackground = v;
-                Renderer.BaseBackground!.SetLightBackground(ShowLightBackground);
+                Renderer.BaseBackground!.IsLight = ShowLightBackground;
             });
 
             lightBackgroundCheckbox.Checked = Themer.CurrentTheme == Themer.AppTheme.Light;
@@ -1061,7 +1061,7 @@ namespace GUI.Types.GLViewers
             UiControl.AddCheckBox("Solid Background", ShowSolidBackground, (v) =>
             {
                 ShowSolidBackground = v;
-                Renderer.BaseBackground!.SetSolidBackground(ShowSolidBackground);
+                Renderer.BaseBackground!.IsSolid = ShowSolidBackground;
             });
 
             if (this is not GLMaterialViewer)
@@ -1313,23 +1313,6 @@ namespace GUI.Types.GLViewers
                 "Irradiance" or "Illumination" => LightingBindingDisplay.LightProbe,
                 _ => LightingBindingDisplay.None,
             };
-
-            currentRenderMode = renderMode;
-            ApplyRenderModeToNodes();
-        }
-
-        /// <summary>Gives every node the chosen render mode, for the nodes added since it was chosen.</summary>
-        protected void ApplyRenderModeToNodes()
-        {
-            if (currentRenderMode is not { } renderMode)
-            {
-                return;
-            }
-
-            foreach (var node in Renderer.Scenes.SelectMany(static scene => scene.AllNodes))
-            {
-                node.SetRenderMode(renderMode);
-            }
         }
 
         protected override void OnKeyDown(Keys keyData)

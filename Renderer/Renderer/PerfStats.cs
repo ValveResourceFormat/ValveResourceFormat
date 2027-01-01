@@ -437,7 +437,7 @@ public class PerfStats
 
         displayText.Clear();
 
-        var lineHeight = scale * 1.5f / camera.WindowSize.Y;
+        var lineHeight = scale * 1.5f * textRenderer.DisplayScale / camera.WindowSize.Y;
         var valueColor = new Color32(150, 255, 150);
         var offset = y;
 

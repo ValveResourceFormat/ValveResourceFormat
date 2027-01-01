@@ -503,8 +503,8 @@ partial class GraphView
         var midX = center.X;
         var midY = center.Y;
 
-        var textWidth = GraphMetrics.WireLabelFont.MeasureText(label);
-        var metrics = GraphMetrics.WireLabelFont.Metrics;
+        var textWidth = GraphMetrics.WireLabelFont.Main.MeasureText(label);
+        var metrics = GraphMetrics.WireLabelFont.Main.Metrics;
         var textHeight = metrics.Descent - metrics.Ascent;
 
         var rect = new SKRect(midX - textWidth / 2f - 4f, midY - textHeight / 2f - 2f, midX + textWidth / 2f + 4f, midY + textHeight / 2f + 2f);
@@ -512,7 +512,7 @@ partial class GraphView
         canvas.DrawRoundRect(rect, 4f, 4f, fillPaint);
 
         textPaint.Color = Palette.TextDim;
-        canvas.DrawText(label, midX - textWidth / 2f, midY - (metrics.Ascent + metrics.Descent) / 2f, SKTextAlign.Left, GraphMetrics.WireLabelFont, textPaint);
+        canvas.DrawText(label, midX - textWidth / 2f, midY - (metrics.Ascent + metrics.Descent) / 2f, SKTextAlign.Left, GraphMetrics.WireLabelFont.Main, textPaint);
     }
 
     private static readonly SKPoint[] HeaderCornerRadii =
@@ -588,16 +588,16 @@ partial class GraphView
 
         canvas.DrawRoundRect(rect, GraphMetrics.CornerRadius, GraphMetrics.CornerRadius, strokePaint);
 
-        var titleMetrics = GraphMetrics.TitleFont.Metrics;
+        var titleMetrics = GraphMetrics.TitleFont.Main.Metrics;
         var titleBaseline = y + GraphMetrics.HeaderHeight / 2f - (titleMetrics.Ascent + titleMetrics.Descent) / 2f;
 
         textPaint.Color = Palette.HeaderText;
-        canvas.DrawText(node.Title, x + titleOffset + GraphMetrics.MarginX, titleBaseline, SKTextAlign.Left, GraphMetrics.TitleFont, textPaint);
+        canvas.DrawText(node.Title, x + titleOffset + GraphMetrics.MarginX, titleBaseline, SKTextAlign.Left, GraphMetrics.TitleFont.Main, textPaint);
 
         if (!string.IsNullOrEmpty(node.Subtitle))
         {
             textPaint.Color = Palette.HeaderTextDim;
-            canvas.DrawText(node.Subtitle, rect.Right - GraphMetrics.MarginX - Geometry.NodeOf(node).SubtitleWidth, titleBaseline, SKTextAlign.Left, GraphMetrics.SubtitleFont, textPaint);
+            canvas.DrawText(node.Subtitle, rect.Right - GraphMetrics.MarginX - Geometry.NodeOf(node).SubtitleWidth, titleBaseline, SKTextAlign.Left, GraphMetrics.SubtitleFont.Main, textPaint);
         }
 
         if (zoom < DetailZoomCutoff)
@@ -652,11 +652,11 @@ partial class GraphView
         DrawIcon(canvas, row.Icon, textX, rowCenterY);
         textX += 19f;
 
-        var metrics = GraphMetrics.RowFont.Metrics;
+        var metrics = GraphMetrics.RowFont.Main.Metrics;
         var baseline = rowCenterY - (metrics.Ascent + metrics.Descent) / 2f;
 
         textPaint.Color = Palette.Signal(row.Hue);
-        canvas.DrawText(row.Text, textX, baseline, SKTextAlign.Left, GraphMetrics.RowFont, textPaint);
+        canvas.DrawText(row.Text, textX, baseline, SKTextAlign.Left, GraphMetrics.RowFont.Main, textPaint);
     }
 
     private void DrawAnnotationRow(SKCanvas canvas, AnnotationRow row, float x, float rowCenterY)
@@ -674,10 +674,10 @@ partial class GraphView
         arrowPaint.Color = color;
         canvas.DrawPath(markerPath, arrowPaint);
 
-        var metrics = GraphMetrics.RowFont.Metrics;
+        var metrics = GraphMetrics.RowFont.Main.Metrics;
         var baseline = rowCenterY - (metrics.Ascent + metrics.Descent) / 2f;
         textPaint.Color = color;
-        canvas.DrawText(row.Text, x + GraphMetrics.MarginX + 14f, baseline, SKTextAlign.Left, GraphMetrics.RowFont, textPaint);
+        canvas.DrawText(row.Text, x + GraphMetrics.MarginX + 14f, baseline, SKTextAlign.Left, GraphMetrics.RowFont.Main, textPaint);
     }
 
     private void DrawTextRow(SKCanvas canvas, TextRow row, float x, float rowCenterY)
@@ -688,7 +688,7 @@ partial class GraphView
         }
 
         var textX = x + GraphMetrics.MarginX;
-        var font = row.IsMessage ? GraphMetrics.MessageFont : GraphMetrics.RowFont;
+        var font = row.IsMessage ? GraphMetrics.MessageFont.Main : GraphMetrics.RowFont.Main;
 
         if (row.IsMessage)
         {
@@ -746,18 +746,18 @@ partial class GraphView
             return;
         }
 
-        var metrics = GraphMetrics.RowFont.Metrics;
+        var metrics = GraphMetrics.RowFont.Main.Metrics;
         var baseline = rowCenterY - (metrics.Ascent + metrics.Descent) / 2f;
 
         textPaint.Color = Palette.Text;
 
         if (socket.IsInput)
         {
-            canvas.DrawText(socket.Name, nodeRect.Left + GraphMetrics.MarginX, baseline, SKTextAlign.Left, GraphMetrics.RowFont, textPaint);
+            canvas.DrawText(socket.Name, nodeRect.Left + GraphMetrics.MarginX, baseline, SKTextAlign.Left, GraphMetrics.RowFont.Main, textPaint);
         }
         else
         {
-            canvas.DrawText(socket.Name, nodeRect.Right - GraphMetrics.MarginX - outputNameWidth, baseline, SKTextAlign.Left, GraphMetrics.RowFont, textPaint);
+            canvas.DrawText(socket.Name, nodeRect.Right - GraphMetrics.MarginX - outputNameWidth, baseline, SKTextAlign.Left, GraphMetrics.RowFont.Main, textPaint);
         }
     }
 }

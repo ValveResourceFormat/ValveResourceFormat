@@ -755,6 +755,17 @@ namespace ValveResourceFormat.Renderer.Materials
         public static ImageFormat GetImageExportFormat(bool hdr)
             => hdr ? ImageFormat.RGBA32323232F : ImageFormat.BGRA8888;
 
+        /// <summary>Uploads the color correction of a post processing resource as a volume.</summary>
+        internal static RenderTexture LoadColorCorrection(PostProcessing data)
+        {
+            var resolution = data.GetColorCorrectionLUTDimension();
+            var table = data.GetColorCorrectionLUT();
+
+            var texture = RenderTexture.Create3D(TextureTarget.Texture3D, resolution, resolution, resolution, ImageFormat.RGBA8888, 1, "ColorCorrectionLUT");
+            GL.TextureSubImage3D(texture.Handle, 0, 0, 0, 0, resolution, resolution, resolution, PixelFormat.Rgba, PixelType.UnsignedByte, table);
+            return texture;
+        }
+
         /// <summary>Uploads an <see cref="SKBitmap"/> as a 2D texture and returns the resulting <see cref="RenderTexture"/>.</summary>
         /// <param name="bitmap">The bitmap whose pixels are uploaded to the GPU.</param>
         public static RenderTexture LoadBitmapTexture(SKBitmap bitmap)

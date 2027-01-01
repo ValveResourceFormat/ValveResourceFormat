@@ -797,8 +797,13 @@ public sealed class SoundEventPlayer : IDisposable
             return;
         }
 
-        // Throws what failed the load
-        var loaded = done.GetAwaiter().GetResult();
+        if (done.IsFaulted)
+        {
+            logger.LogError(done.Exception, "Could not load the sound events");
+            return;
+        }
+
+        var loaded = done.Result;
 
         Bank.CopyRemovalsTo(loaded.EventBank);
         Bank = loaded.EventBank;

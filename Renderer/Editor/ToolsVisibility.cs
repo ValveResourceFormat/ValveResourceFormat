@@ -58,7 +58,7 @@ public sealed class ToolsVisibility : IDrawFilter
                 continue;
             }
 
-            node.IsTranslucentRenderMode = !OpaqueCollision;
+            node.DrawsOpaque = OpaqueCollision;
         }
     }
 
@@ -82,9 +82,18 @@ public sealed class ToolsVisibility : IDrawFilter
     /// <param name="chosenLayers">The layers chosen to be shown.</param>
     public HashSet<WorldLayer> FilterLayers(IEnumerable<WorldLayer> chosenLayers)
     {
-        return ShowTools
-            ? [.. chosenLayers]
-            : [.. chosenLayers.Where(static layer => !layer.IsToolsOnly)];
+        return [.. chosenLayers.Where(IsLayerShown)];
+    }
+
+    /// <summary>
+    /// Gets whether <see cref="ShowTools"/> lets a layer show, see <see cref="WorldLayer.IsToolsOnly"/>.
+    /// </summary>
+    /// <param name="layer">The layer.</param>
+    public bool IsLayerShown(WorldLayer layer)
+    {
+        ArgumentNullException.ThrowIfNull(layer);
+
+        return ShowTools || !layer.IsToolsOnly;
     }
 
     /// <summary>Sets the selected nodes. They draw their tools materials even while those are hidden.</summary>

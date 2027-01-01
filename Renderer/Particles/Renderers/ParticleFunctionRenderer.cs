@@ -377,7 +377,6 @@ namespace ValveResourceFormat.Renderer.Particles.Renderers
         /// </summary>
         public virtual void SetMaterialOverride(RenderMaterial material) { }
 
-        public virtual void SetRenderMode(string renderMode) { }
         public virtual IEnumerable<string> GetSupportedRenderModes() => [];
         public virtual void Delete() { }
     }

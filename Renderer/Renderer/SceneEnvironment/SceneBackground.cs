@@ -7,6 +7,24 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
     public class SceneBackground : SceneSkybox2D
     {
         /// <summary>
+        /// Gets or sets whether the background is light.
+        /// </summary>
+        public bool IsLight
+        {
+            get => Material.IntParams.GetValueOrDefault("g_bShowLightBackground") != 0;
+            set => Material.IntParams["g_bShowLightBackground"] = value ? 1 : 0;
+        }
+
+        /// <summary>
+        /// Gets or sets whether the background has a single color.
+        /// </summary>
+        public bool IsSolid
+        {
+            get => Material.IntParams.GetValueOrDefault("g_bShowSolidBackground") != 0;
+            set => Material.IntParams["g_bShowSolidBackground"] = value ? 1 : 0;
+        }
+
+        /// <summary>
         /// Initializes a new instance of the <see cref="SceneBackground"/> class using the background shader.
         /// </summary>
         /// <param name="scene">The scene this background belongs to.</param>
@@ -20,24 +38,6 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
         {
             base.Delete();
             Material.Delete();
-        }
-
-        /// <summary>
-        /// Enables or disables the light background rendering mode.
-        /// </summary>
-        /// <param name="enabled">Whether to enable the light background.</param>
-        public void SetLightBackground(bool enabled)
-        {
-            Material.IntParams["g_bShowLightBackground"] = enabled ? 1 : 0;
-        }
-
-        /// <summary>
-        /// Enables or disables the solid background rendering mode.
-        /// </summary>
-        /// <param name="enabled">Whether to enable the solid background.</param>
-        public void SetSolidBackground(bool enabled)
-        {
-            Material.IntParams["g_bShowSolidBackground"] = enabled ? 1 : 0;
         }
     }
 }

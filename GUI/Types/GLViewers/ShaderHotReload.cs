@@ -102,10 +102,11 @@ internal class ShaderHotReload : IDisposable
     public void ReloadShaders(string? name = null)
     {
         using var lockedGl = ViewerControl.MakeCurrent();
+        HashSet<string>? changedFiles = name == null ? null : [name.Replace(Path.DirectorySeparatorChar, '/')];
 
         try
         {
-            ShaderLoader.ReloadAllShaders(name);
+            ShaderLoader.ReloadAllShaders(changedFiles);
         }
         finally
         {

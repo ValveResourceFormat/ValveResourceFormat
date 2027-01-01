@@ -3,6 +3,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using OpenTK.Graphics.OpenGL;
 using ValveResourceFormat.Renderer.Entities;
+using ValveResourceFormat.Renderer.Materials;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.KeyValues;
 using static ValveResourceFormat.ResourceTypes.EntityLump;
@@ -595,15 +596,10 @@ namespace ValveResourceFormat.Renderer.SceneEnvironment
             // Create color correction texture from raw data
             if (resource.HasColorCorrection())
             {
-                var resolution = resource.GetColorCorrectionLUTDimension();
-                var data = resource.GetColorCorrectionLUT();
-
-                ColorCorrectionLutDimensions = resolution;
-
-                ColorCorrectionLUT = RenderTexture.Create3D(TextureTarget.Texture3D, resolution, resolution, resolution, ImageFormat.RGBA8888, 1, nameof(ColorCorrectionLUT));
+                ColorCorrectionLutDimensions = resource.GetColorCorrectionLUTDimension();
+                ColorCorrectionLUT = MaterialLoader.LoadColorCorrection(resource);
                 ColorCorrectionLUT.SetWrapMode(RsTextureAddressMode.Clamp);
                 ColorCorrectionLUT.SetFiltering(TextureMinFilter.Linear, TextureMagFilter.Linear);
-                GL.TextureSubImage3D(ColorCorrectionLUT.Handle, 0, 0, 0, 0, resolution, resolution, resolution, PixelFormat.Rgba, PixelType.UnsignedByte, data);
             }
         }
     }

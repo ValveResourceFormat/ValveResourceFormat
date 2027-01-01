@@ -2745,19 +2745,19 @@ public class Renderer : ISceneHost
         }
 
         const float scale = 10f;
-        const float lineHeight = scale * 1.5f;
-        const float marginRight = 8f;
-        const float marginBottom = 8f;
+        var displayScale = updateContext.TextRenderer.DisplayScale;
+        var lineHeight = scale * 1.5f * displayScale;
+        var margin = 8f * displayScale;
 
         // Right edge every line is aligned to, so the ".vsnd" suffix lines up flush against the screen corner.
-        var cornerX = updateContext.Camera.WindowSize.X - marginRight;
-        var y = updateContext.Camera.WindowSize.Y - marginBottom - (debugFlatSounds.Count * lineHeight);
+        var cornerX = updateContext.Camera.WindowSize.X - margin;
+        var y = updateContext.Camera.WindowSize.Y - margin - (debugFlatSounds.Count * lineHeight);
 
         foreach (var text in debugFlatSounds)
         {
             updateContext.TextRenderer.AddText(new TextRenderer.TextRenderRequest
             {
-                X = cornerX - TextRenderer.MeasureTextWidth(text, scale),
+                X = cornerX - updateContext.TextRenderer.MeasureTextWidth(text, scale),
                 Y = y,
                 Scale = scale,
                 Text = text,

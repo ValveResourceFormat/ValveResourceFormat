@@ -39,6 +39,7 @@ uniform int g_nSelectedDepth;
 uniform int g_nSelectedCubeFace;
 uniform int g_nDecodeFlags;
 uniform uint g_nSelectedChannels = 0x03020100; // RGBA
+uniform bool g_bPremultipliedAlpha = false;
 
 uint GetColorIndex(uint nChannelMapping, uint nChannel)
 {
@@ -241,6 +242,11 @@ void main()
     #endif
 
     vec4 vColor = textureLod(g_tInputTexture, vSampleCoords, float(g_nSelectedMip));
+
+    if (g_bPremultipliedAlpha)
+    {
+        vColor.rgb = vColor.a > 0.0 ? vColor.rgb / vColor.a : vec3(0.0);
+    }
 
     // similar to a channel mapping value of 0x00020103
     if ((g_nDecodeFlags & Dxt5nm_AlphaGreen) != 0)

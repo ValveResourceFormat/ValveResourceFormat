@@ -33,69 +33,55 @@ namespace ValveResourceFormat.Renderer.Shaders
         public required IReadOnlyDictionary<string, byte> Parameters { get; init; }
 
         /// <summary>Gets every static combo the source declares, unlike <see cref="Parameters"/>. Shared by every variant.</summary>
-        public required IReadOnlyDictionary<string, byte> Defines { get; init; }
+        public IReadOnlyDictionary<string, byte> Defines => ParsedData.Defines;
 
         /// <summary>Gets the set of render mode names supported by this shader.</summary>
-        public required HashSet<string> RenderModes { get; init; }
+        public IReadOnlySet<string> RenderModes => ParsedData.RenderModes;
 
         /// <summary>Gets the set of uniform names declared in the shader source.</summary>
-        public required HashSet<string> UniformNames
-        {
-            get;
-            init
-            {
-                field = value;
-                Uniforms.EnsureCapacity(value.Count);
-
-                foreach (var uniformName in value)
-                {
-                    Uniforms[uniformName] = (ActiveUniformType.FloatVec4, -1, false);
-                }
-            }
-        }
+        public IReadOnlySet<string> UniformNames => ParsedData.Uniforms;
 
         /// <summary>Gets the set of uniform names that require sRGB-to-linear conversion when setting material values.</summary>
-        public required HashSet<string> SrgbUniforms { get; init; }
+        public IReadOnlySet<string> SrgbUniforms => ParsedData.SrgbUniforms;
 
         /// <summary>Gets the set of sampler uniform names that use material address modes via <c>// Sampler(UserConfig)</c>.</summary>
-        public required HashSet<string> SamplerUserConfigUniforms { get; init; }
+        public IReadOnlySet<string> SamplerUserConfigUniforms => ParsedData.SamplerUserConfigUniforms;
 
         /// <summary>Gets the compiled expressions of the uniforms the <c>/* Expressions</c> blocks assign, used where game shader files do not provide them.</summary>
-        public Dictionary<string, byte[]> Expressions { get; internal set; } = [];
+        public Dictionary<string, byte[]> Expressions => ParsedData.Expressions;
 
         /// <summary>Gets the sampler uniform that holds the color of a material, annotated with <c>// RepresentativeTexture</c>, or <see langword="null"/> when the shader has none.</summary>
-        public string? RepresentativeTexture { get; init; }
-
-        private GlobalsLayout globalsLayout = GlobalsLayout.Empty;
-        private GlobalsLayout expressionInputs = GlobalsLayout.Empty;
+        public string? RepresentativeTexture => ParsedData.RepresentativeTexture;
 
         /// <summary>Gets the packed layout of this shader's loose global uniforms, derived from the source and shared by every variant.</summary>
-        public GlobalsLayout GlobalsLayout
-        {
-            get => globalsLayout;
-            internal set
-            {
-                globalsLayout = value;
-
-                Default.FloatParams.Clear();
-                Default.IntParams.Clear();
-                Default.VectorParams.Clear();
-                Default.Matrices.Clear();
-
-                AddDefaults(value);
-                AddDefaults(expressionInputs);
-            }
-        }
+        public GlobalsLayout GlobalsLayout => ParsedData.GlobalsLayout;
 
         /// <summary>Gets the inputs only expressions read, which hold defaults but are never bound.</summary>
-        public GlobalsLayout ExpressionInputs
+        public GlobalsLayout ExpressionInputs => ParsedData.ExpressionInputs;
+
+        /// <summary>Resets the uniforms and defaults to those that <see cref="ParsedData"/> declares.</summary>
+        private void ResetDeclarations()
         {
-            get => expressionInputs;
-            internal set
+            textureUnits.Clear();
+            Uniforms.Clear();
+            Uniforms.EnsureCapacity(UniformNames.Count);
+
+            foreach (var uniformName in UniformNames)
             {
-                expressionInputs = value;
-                AddDefaults(value);
+                Uniforms[uniformName] = (ActiveUniformType.FloatVec4, -1, false);
             }
+
+            // Copied, because the linker trims the set of each variant to the samplers its combos keep
+            ReservedTexturesUsed.Clear();
+            ReservedTexturesUsed.UnionWith(ParsedData.ReservedTextures);
+
+            Default.FloatParams.Clear();
+            Default.IntParams.Clear();
+            Default.VectorParams.Clear();
+            Default.Matrices.Clear();
+
+            AddDefaults(GlobalsLayout);
+            AddDefaults(ExpressionInputs);
         }
 
         private void AddDefaults(GlobalsLayout layout)
@@ -122,7 +108,7 @@ namespace ValveResourceFormat.Renderer.Shaders
         }
 
         /// <summary>Gets the reserved texture uniforms this shader samples, seeded from the source and trimmed by <see cref="EnsureLoaded"/>.</summary>
-        public HashSet<string> ReservedTexturesUsed { get; init; } = [];
+        public HashSet<string> ReservedTexturesUsed { get; } = [];
 
         /// <summary>Gets whether the program samples <c>g_tSceneColor</c>.</summary>
         public bool ReadsSceneColor => ReservedTexturesUsed.Contains("g_tSceneColor");
@@ -155,7 +141,7 @@ namespace ValveResourceFormat.Renderer.Shaders
         /// Gets a value indicating whether material data (textures and params) should be skipped during rendering,
         /// as the source marks with <c>#pragma IgnoreMaterialData</c>.
         /// </summary>
-        public bool IgnoreMaterialData { get; init; }
+        public bool IgnoreMaterialData => ParsedData.IgnoreMaterialData;
 
         /// <summary>Gets whether this variant alpha tests, which makes it read the material's color texture.</summary>
         public bool IsAlphaTestVariant => Parameters.GetValueOrDefault(AlphaTestCombo) == 1;
@@ -226,7 +212,7 @@ namespace ValveResourceFormat.Renderer.Shaders
                     [combo] = value,
                 };
 
-                variant = shaderLoader.LoadShader(Name, combos);
+                variant = shaderLoader.LoadVariant(this, combos);
                 variants.Add((combo, value), variant);
             }
 
@@ -240,25 +226,29 @@ namespace ValveResourceFormat.Renderer.Shaders
         public int IntegerAttributes { get; private set; }
 
         /// <summary>Gets the renderer shader file this shader was compiled from, without stage or extension (e.g. <c>hlvr/vr_simple</c>).</summary>
-        internal string SourceFile { get; init; } = string.Empty;
+        internal string SourceFile { get; private set; }
 
-#if DEBUG
-        /// <summary>Gets the shader file name on disk (debug builds only).</summary>
-        public required string FileName { get; init; }
-#endif
+        /// <summary>Gets the preprocessed source this shader was compiled from, shared by every variant.</summary>
+        internal ShaderLoader.ParsedShaderData ParsedData { get; private set; }
 
         /// <summary>Initializes a new instance of the <see cref="Shader"/> class.</summary>
         /// <param name="name">The shader name, typically a Source 2 <c>.vfx</c> shader name.</param>
+        /// <param name="sourceFile">The renderer shader file, without stage or extension.</param>
+        /// <param name="parsedData">The preprocessed source of the file.</param>
         /// <param name="rendererContext">The renderer context used to access the material loader.</param>
-        public Shader(string name, RendererContext rendererContext)
+        internal Shader(string name, string sourceFile, ShaderLoader.ParsedShaderData parsedData, RendererContext rendererContext)
         {
             Name = name;
+            SourceFile = sourceFile;
+            ParsedData = parsedData;
             NameHash = XxHash32.HashToUInt32(MemoryMarshal.AsBytes(Name.AsSpan()));
             RendererContext = rendererContext;
             Default = new RenderMaterial(this);
             MaterialLoader = rendererContext.MaterialLoader;
             Logger = rendererContext.Logger;
             shaderLoader = rendererContext.ShaderLoader;
+
+            ResetDeclarations();
         }
 
         /// <summary>Ensures the shader program has been linked and its uniforms have been cached.</summary>
@@ -826,19 +816,11 @@ namespace ValveResourceFormat.Renderer.Shaders
                 ShaderObjects[i] = shader.ShaderObjects[i];
             }
 
-            RenderModes.Clear();
-            RenderModes.UnionWith(shader.RenderModes);
-
-            // The layout rebuilds the defaults, so the inputs go first
-            Expressions = shader.Expressions;
-            ExpressionInputs = shader.ExpressionInputs;
-            GlobalsLayout = shader.GlobalsLayout;
-
-            ReservedTexturesUsed.Clear();
-            ReservedTexturesUsed.UnionWith(shader.ReservedTexturesUsed);
-
-            Uniforms.Clear();
-            textureUnits.Clear();
+            SourceFile = shader.SourceFile;
+            ParsedData = shader.ParsedData;
+            variants = null;
+            overridesBloomAmount = null;
+            ResetDeclarations();
         }
 #endif
     }

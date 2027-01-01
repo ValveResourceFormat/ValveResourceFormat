@@ -359,7 +359,10 @@ namespace ValveResourceFormat.Renderer.World
 
             if (OwnsScene)
             {
+                CancellationToken.ThrowIfCancellationRequested();
                 LoadWorldVisibility();
+
+                CancellationToken.ThrowIfCancellationRequested();
                 LoadBombDamageData();
             }
 

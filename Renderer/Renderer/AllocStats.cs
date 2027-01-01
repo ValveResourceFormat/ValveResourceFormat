@@ -401,7 +401,7 @@ public class AllocStats
             RebuildDisplayLines();
         }
 
-        var lineHeight = scale * 1.5f / camera.WindowSize.Y;
+        var lineHeight = scale * 1.5f * textRenderer.DisplayScale / camera.WindowSize.Y;
         var offset = y;
 
         foreach (var (text, color) in displayLines)

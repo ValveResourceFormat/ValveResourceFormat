@@ -544,19 +544,6 @@ namespace ValveResourceFormat.Renderer.Particles
                 .SelectMany(static renderer => renderer.GetSupportedRenderModes())
                 .Concat(childRenderers.SelectMany(static child => child.GetSupportedRenderModes()));
 
-        public void SetRenderMode(string renderMode)
-        {
-            foreach (var renderer in renderers)
-            {
-                renderer.SetRenderMode(renderMode);
-            }
-
-            foreach (var childRenderer in childRenderers)
-            {
-                childRenderer.SetRenderMode(renderMode);
-            }
-        }
-
         /// <summary>
         /// Replaces the texture every renderer in this system and its children draws with.
         /// </summary>

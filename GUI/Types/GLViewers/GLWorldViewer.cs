@@ -1332,7 +1332,6 @@ namespace GUI.Types.GLViewers
 
             Renderer.EntitySystem.SpawnPlayer(Input.PlayerMovement, Scene);
 
-            ApplyRenderModeToNodes();
             ApplyVisibility();
         }
     }

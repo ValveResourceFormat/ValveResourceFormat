@@ -157,6 +157,9 @@ public class Timings
     // Seconds between changes to which regions are folded, so that rows do not jump around while reading
     private const double FoldWindowSeconds = 4.0;
 
+    // Free space below the last row, as a fraction of the screen height
+    private const float BottomMargin = 0.05f;
+
     private static readonly string ColumnHeader = $"  {"",-NameColumnWidth} {"GPU",6} {"CPU",6} {"P100",6}";
 
     // Rows are formatted into the arena each frame, which stays untouched until the text renders
@@ -358,7 +361,7 @@ public class Timings
 
         displayText.Clear();
 
-        var lineHeight = scale * 1.2f / camera.WindowSize.Y;
+        var lineHeight = scale * 1.2f * textRenderer.DisplayScale / camera.WindowSize.Y;
         var yOffset = y;
 
         void AddLine(TextRenderer.TextMemory text, Color32 color)
@@ -435,7 +438,7 @@ public class Timings
 
         // Title, column names, swapchain, total, unaccounted, and the async header with its rows
         var fixedLines = 5 + (asyncRows.Count > 0 ? 1 + asyncRows.Count : 0);
-        CollapseToFit((int)((1f - 2f * y) / lineHeight) - fixedLines);
+        CollapseToFit((int)((1f - y - BottomMargin) / lineHeight) - fixedLines);
 
         var hideBelowDepth = int.MaxValue;
 

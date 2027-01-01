@@ -20,11 +20,27 @@ namespace ValveResourceFormat.Renderer.Shaders
         /// <param name="filter">Optional substring to restrict which shader files are validated.</param>
         public static void ValidateShaders(IProgress<string> progressReporter, ILogger logger, string? filter = null)
         {
-            using var renderContext = new RendererContext(new ValveResourceFormat.IO.GameFileLoader(null, null), logger);
-
+            var renderContext = new RendererContext(new ValveResourceFormat.IO.GameFileLoader(null, null), logger);
             var graphicsContext = renderContext.Device.CreateContext();
             graphicsContext.Begin();
 
+            try
+            {
+                // Disposed first, because that deletes graphics objects
+                using (renderContext)
+                {
+                    ValidateShaders(renderContext, progressReporter, filter);
+                }
+            }
+            finally
+            {
+                graphicsContext.End();
+            }
+        }
+
+        private static void ValidateShaders(RendererContext renderContext, IProgress<string> progressReporter, string? filter)
+        {
+            var logger = renderContext.Logger;
             var loader = renderContext.ShaderLoader;
             if (ShaderParser.ShaderSourceDirectory == null)
             {
@@ -48,7 +64,7 @@ namespace ValveResourceFormat.Renderer.Shaders
                 throw new InvalidOperationException($"No shaders matched filter '{filter}'.");
             }
 
-            GLEnvironment.Initialize(renderContext.Logger);
+            GLEnvironment.Initialize(logger);
             GLEnvironment.EnableParallelShaderCompile();
 
             var validatedCount = 0;
@@ -73,7 +89,7 @@ namespace ValveResourceFormat.Renderer.Shaders
             // A Source 2 shader name loaded as the file under test instead of resolving to a game's file
             void CompileVariant(string vfxName, string shaderFileName, IReadOnlyDictionary<string, byte>? arguments = null)
             {
-                loader.LoadShaderFile(vfxName, shaderFileName, Game.Unknown, arguments ?? EmptyArgs, blocking: false);
+                loader.LoadShaderFile(vfxName, shaderFileName, GetOrParseShader(shaderFileName), Game.Unknown, arguments ?? EmptyArgs, blocking: false);
                 LinkIfBatchIsFull();
             }
 
@@ -112,10 +128,9 @@ namespace ValveResourceFormat.Renderer.Shaders
 
                     if (!string.IsNullOrWhiteSpace(log) && reportedLinkLogs.Add(log))
                     {
-                        var parsed = GetOrParseShader(compiledShader.FileName);
-                        var argsDescription = GetArgumentDescription(SortAndFilterArguments(parsed.Defines, compiledShader.Parameters));
+                        var argsDescription = GetArgumentDescription(SortAndFilterArguments(compiledShader.ParsedData.Defines, compiledShader.Parameters));
 
-                        logger.LogWarning("Link log for {FileName}{Arguments}:\n{Log}", compiledShader.FileName, argsDescription, log.Trim());
+                        logger.LogWarning("Link log for {FileName}{Arguments}:\n{Log}", compiledShader.SourceFile, argsDescription, log.Trim());
                     }
                 }
 

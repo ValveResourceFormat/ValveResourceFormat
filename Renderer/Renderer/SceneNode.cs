@@ -474,14 +474,6 @@ namespace ValveResourceFormat.Renderer
         /// </summary>
         public virtual IEnumerable<string> GetSupportedRenderModes() => [];
 
-        /// <summary>
-        /// Sets the active render mode for this node.
-        /// </summary>
-        /// <param name="mode">The render mode name to activate.</param>
-        public virtual void SetRenderMode(string mode)
-        {
-        }
-
 #if DEBUG
         /// <summary>
         /// Recreates vertex array objects. Debug-only, used for hot-reloading shaders.

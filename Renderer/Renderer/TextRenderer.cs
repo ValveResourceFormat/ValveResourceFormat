@@ -229,6 +229,12 @@ namespace ValveResourceFormat.Renderer
         private StreamingVertexBuffer? textVertices;
         private int vao;
 
+        /// <summary>
+        /// Gets or sets the scale of the display, 1 for 100%. Multiplies <see cref="TextRenderRequest.Scale"/> and
+        /// <see cref="TextRenderRequest.TextOffset"/> of queued texts, but not their positions.
+        /// </summary>
+        public float DisplayScale { get; set; } = 1f;
+
         /// <summary>Initializes the text renderer.</summary>
         /// <param name="rendererContext">Renderer context for loading shaders.</param>
         /// <param name="camera">Camera (unused at construction; required at render time).</param>
@@ -314,16 +320,20 @@ namespace ValveResourceFormat.Renderer
         /// <param name="camera">Camera providing the viewport dimensions.</param>
         public void AddTextRelative(TextRenderRequest textRenderRequest, Camera camera)
         {
-            textRenderRequest.X = camera.WindowSize.X * MathUtils.Saturate(textRenderRequest.X);
-            textRenderRequest.Y = camera.WindowSize.Y * MathUtils.Saturate(textRenderRequest.Y);
-            TextRenderRequests.Add(textRenderRequest);
+            textRenderRequest.X *= camera.WindowSize.X;
+            textRenderRequest.Y *= camera.WindowSize.Y;
+            AddText(textRenderRequest);
         }
 
         /// <summary>Queues a text render request at absolute pixel coordinates for rendering.</summary>
         /// <param name="textRenderRequest">Text rendering parameters with pixel-space <see cref="TextRenderRequest.X"/> and <see cref="TextRenderRequest.Y"/>.</param>
         public void AddText(TextRenderRequest textRenderRequest)
         {
-            TextRenderRequests.Add(textRenderRequest);
+            TextRenderRequests.Add(textRenderRequest with
+            {
+                Scale = textRenderRequest.Scale * DisplayScale,
+                TextOffset = textRenderRequest.TextOffset * DisplayScale,
+            });
         }
 
         /// <summary>
@@ -331,10 +341,10 @@ namespace ValveResourceFormat.Renderer
         /// right-align text against a fixed screen-space position.
         /// </summary>
         /// <param name="text">String to measure.</param>
-        /// <param name="scale">Text scale in pixels-per-em.</param>
-        public static float MeasureTextWidth(string text, float scale)
+        /// <param name="scale">Text scale in pixels-per-em, before <see cref="DisplayScale"/>.</param>
+        public float MeasureTextWidth(string text, float scale)
             // Same approximation used by CenterHorizontal above: every glyph in this font has the same advance.
-            => text.Length * DefaultAdvance * scale;
+            => text.Length * DefaultAdvance * scale * DisplayScale;
 
         /// <summary>Flushes all queued text requests to the GPU and renders them for the current frame.</summary>
         /// <param name="camera">Camera providing the viewport dimensions for the orthographic projection.</param>
