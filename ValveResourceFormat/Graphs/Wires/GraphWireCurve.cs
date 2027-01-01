@@ -20,7 +20,7 @@ internal static class GraphWireCurve
     /// Length of the horizontal bezier handles. It grows with horizontal distance and is damped
     /// when the endpoints are nearly level, so a wire between aligned sockets draws straight.
     /// </summary>
-    private static float HandleOffset(Vector2 from, Vector2 to)
+    internal static float HandleOffset(Vector2 from, Vector2 to)
     {
         var dx = to.X - from.X;
         var distX = Math.Abs(dx);

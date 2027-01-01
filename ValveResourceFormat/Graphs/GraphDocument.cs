@@ -771,9 +771,21 @@ internal sealed class GraphDocument
     {
         ArgumentNullException.ThrowIfNull(node);
 
-        foreach (var wire in WiresOf(node))
+        // WiresOf would allocate an iterator for each movement of a dragged node
+        foreach (var socket in node.Inputs)
         {
-            ReanchorWire(wire);
+            foreach (var wire in socket.Wires)
+            {
+                ReanchorWire(wire);
+            }
+        }
+
+        foreach (var socket in node.Outputs)
+        {
+            foreach (var wire in socket.Wires)
+            {
+                ReanchorWire(wire);
+            }
         }
     }
 

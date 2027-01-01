@@ -36,7 +36,7 @@ internal sealed class WireRoute
 
     /// <summary>Replaces the route with the given points.</summary>
     /// <param name="waypoints">The points to draw the wire through.</param>
-    public void SetRoute(IEnumerable<Vector2> waypoints)
+    public void SetRoute(ReadOnlySpan<Vector2> waypoints)
     {
         Waypoints.Clear();
         Waypoints.AddRange(waypoints);
