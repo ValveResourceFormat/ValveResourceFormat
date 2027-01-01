@@ -14,6 +14,9 @@ public enum RowAction
     /// <summary>Closed a row of a tree around the selected one, which has selected the closed row.</summary>
     Folded,
 
-    /// <summary>Double-clicked a row without children, or pressed Enter.</summary>
+    /// <summary>Double-clicked a row without children, or pressed Enter. In a table for reading, only on a cell of a column with <see cref="TableColumn{T}.IsLink"/>.</summary>
     Opened,
+
+    /// <summary>Pressed the button in the row of a table, which also selects the row.</summary>
+    Pressed,
 }

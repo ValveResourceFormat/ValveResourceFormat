@@ -49,8 +49,8 @@ internal sealed class SceneSelection
     public Func<SceneNode, ObjectDescription>? DescribeNode { get; init; }
 
     /// <summary>
-    /// Raised on the UI thread for each click on an object, also when Ctrl takes it out of the selection.
-    /// Passes whether a double click wants to open the details. Not raised after a newer press in the view.
+    /// Raised on the UI thread by <see cref="Report"/> and for each click on an object, also one with Ctrl that deselects.
+    /// Passes whether a double click wants to open the details. Not raised for a click after a newer press in the view.
     /// </summary>
     public event Action<ObjectDescription, bool>? ObjectClicked;
 
@@ -91,6 +91,9 @@ internal sealed class SceneSelection
     }
 
     public void Delete() => Picker?.Delete();
+
+    /// <summary>Raises <see cref="ObjectClicked"/> after a jump to an object. Opens no details.</summary>
+    public void Report(ObjectDescription description) => UiQueue.Post(() => ObjectClicked?.Invoke(description, false));
 
     private void OnClick(ViewerClick click)
     {

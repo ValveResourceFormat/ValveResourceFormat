@@ -36,6 +36,9 @@ internal abstract class ViewerView(Tab tab, GLBaseControl viewer) : View(tab)
 
     public GLBaseControl GLViewer => viewer;
 
+    /// <summary>Context menu over the picture, which a view opens for what is under the pointer.</summary>
+    protected ViewportMenu Menu { get; } = new();
+
     /// <summary>Whether the sidebar is at the right with the name of the file above. True in the quick preview of a package.</summary>
     protected virtual bool HasSidebarAtRight => Tab.PreviewedIn != null;
 
@@ -78,7 +81,7 @@ internal abstract class ViewerView(Tab tab, GLBaseControl viewer) : View(tab)
         ShaderHotReload.Update(ui);
 #endif
         PictureCopy.Update(ui);
-        viewer.DisplayScale = Window.Content.Scale;
+        viewer.Pictures.WantedScale = Window.Content.Scale;
 
         var side = HasSidebarAtRight ? PanelSide.Right : PanelSide.Left;
 
@@ -129,7 +132,16 @@ internal abstract class ViewerView(Tab tab, GLBaseControl viewer) : View(tab)
             }
 
             ui.NextIsMain();
-            Run(ui.Viewport("Viewer", viewer.Pictures, viewer.ViewportInput, IsFullscreen, FixedSize));
+            Run(ui.Viewport("Viewer", viewer.Pictures, viewer.ViewportInput, IsFullscreen, FixedSize, viewer.ViewportRows, Menu));
+
+            if (Menu.IsOpen)
+            {
+                using (ui.ContextMenu())
+                {
+                    BuildMenu(ui);
+                }
+            }
+
             BuildOverlay(ui);
         }
     }
@@ -230,6 +242,11 @@ internal abstract class ViewerView(Tab tab, GLBaseControl viewer) : View(tab)
 
     /// <summary>Builds the panel at the upper right corner of the picture, which shows only with content.</summary>
     protected virtual void BuildRightButtons(Ui ui)
+    {
+    }
+
+    /// <summary>Builds the items of the open <see cref="Menu"/>, also in fullscreen.</summary>
+    protected virtual void BuildMenu(Ui ui)
     {
     }
 

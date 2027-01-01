@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
 using ValveResourceFormat.App.Drawing;
+using ValveResourceFormat.Renderer;
 using ValveResourceFormat.Renderer.SceneNodes;
 using ValveResourceFormat.UI.Controls;
 
@@ -12,6 +13,9 @@ internal sealed class ModelOverlays
     private SkeletonSceneNode? Skeleton;
     private HitboxSetSceneNode? Hitboxes;
     private List<ParticleSceneNode> Particles = [];
+
+    /// <summary>Skeleton and hitboxes, which draw the pose of the model at their own transform.</summary>
+    public SceneNode[] PosedNodes => Hitboxes == null ? [Skeleton!] : [Skeleton!, Hitboxes];
 
     /// <summary>Names of the checked attachment points, published as <see cref="CheckedAttachments"/>.</summary>
     private ImmutableHashSet<string> AttachmentNames = [];

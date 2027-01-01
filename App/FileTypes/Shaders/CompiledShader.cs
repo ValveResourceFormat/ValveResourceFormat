@@ -7,19 +7,20 @@ using ValveResourceFormat.App.Files;
 using ValveResourceFormat.App.Main;
 using ValveResourceFormat.CompiledShader;
 using ValveResourceFormat.IO;
+using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Utils;
 
 namespace ValveResourceFormat.App.FileTypes;
 
-/// <summary>Whole shader that a file belongs to, with all programs. The loading class disposes it, not the view.</summary>
+/// <summary>Whole shader that a file or a material belongs to, with all programs. The loading class disposes it, not the view.</summary>
 /// <param name="shaders">Files of the shader, which stay open, because static combos are read when they first show.</param>
 internal sealed class CompiledShader(ShaderCollection shaders) : IViewer
 {
     /// <summary>Top row of the tree, with the programs below.</summary>
     public required ShaderItem Root { get; init; }
 
-    /// <summary>Row of the program whose file was opened, or null when <see cref="ShaderCollection"/> doesn't find that file.</summary>
-    public required ShaderItem? OpenedProgram { get; init; }
+    /// <summary>Programs or static combos whose rows are open at the start.</summary>
+    public required ShaderItem[] OpenItems { get; init; }
 
     public static bool IsAccepted(uint magic)
     {
@@ -73,13 +74,66 @@ internal sealed class CompiledShader(ShaderCollection shaders) : IViewer
         return new CompiledShader(shaders)
         {
             Root = new ShaderItem($"{name}.vfx", content, [.. programs]),
-            OpenedProgram = programs.Find(item => ((VfxProgramData)item.Content!).VcsProgramType == programType),
+            OpenItems = [.. programs.Where(item => ((VfxProgramData)item.Content!).VcsProgramType == programType)],
+        };
+    }
+
+    /// <summary>Creates the rows for a material. The used static combos are unpacked, with the first shader file of each above the programs.</summary>
+    /// <param name="shaders">Files of the shader, which another class disposes after the view.</param>
+    /// <param name="material">Material whose features choose the static combos.</param>
+    /// <param name="cancellationToken">Token that is checked for each program.</param>
+    public static CompiledShader CreateForMaterial(ShaderCollection shaders, Material material, CancellationToken cancellationToken)
+    {
+        var name = Path.GetFileNameWithoutExtension(material.ShaderName);
+        var features = ShaderDataProvider.GetMaterialFeatureState(material);
+        var programs = new List<ShaderItem>();
+        var usedFiles = new List<ShaderItem>();
+        var usedCombos = new List<ShaderItem>();
+
+        foreach (var program in shaders.OrderBy(static program => program.VcsProgramType))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var item = CreateProgramItem(program, name);
+            programs.Add(item);
+
+            if (program.StaticComboEntries.Count == 0)
+            {
+                continue;
+            }
+
+            var (config, comboId) = ShaderDataProvider.ResolveStaticConfiguration(shaders.Features!, program, features);
+
+            if (Array.Find(item.Children, child => ((VfxStaticComboVcsEntry)child.Content!).StaticComboId == comboId) is not { } comboItem)
+            {
+                continue;
+            }
+
+            var combo = comboItem.Unpack();
+            usedCombos.Add(comboItem);
+
+            if (combo.ShaderFiles is [{ Bytecode.Length: > 0 } file, ..])
+            {
+                usedFiles.Add(ShaderItem.CreateVariant($"Material {program.VcsProgramType}", program.StaticComboArray, config, file, isOfMaterial: true));
+            }
+        }
+
+        return new CompiledShader(shaders)
+        {
+            Root = new ShaderItem($"{name}.vfx", shaders, [.. usedFiles, .. programs]),
+            OpenItems = [.. usedCombos],
         };
     }
 
     private static ShaderItem CreateProgramItem(VfxProgramData program, string shaderName)
     {
-        var fileName = program.FilenamePath![(shaderName.Length + 1)..];
+        var fileName = program.FilenamePath!;
+
+        // The full path of a file that is not in a package stays whole
+        if (fileName.StartsWith(shaderName, StringComparison.Ordinal))
+        {
+            fileName = fileName[(shaderName.Length + 1)..];
+        }
 
         if (program.StaticComboEntries.Count == 0)
         {

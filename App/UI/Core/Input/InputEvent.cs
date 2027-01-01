@@ -44,7 +44,7 @@ public readonly record struct InputEvent
     public KeyModifiers Modifiers { get; init; }
 
     /// <summary>Whether the press is of a key that opens the context menu of the focused control.</summary>
-    internal bool IsMenuKey => Kind == InputKind.KeyPressed
+    public bool IsMenuKey => Kind == InputKind.KeyPressed
         && this is { Key: Key.Menu, Modifiers: KeyModifiers.None } or { Key: Key.F10, Modifiers: KeyModifiers.Shift };
 
     /// <summary>Whether Ctrl or Alt is held, which make a command of most keys.</summary>

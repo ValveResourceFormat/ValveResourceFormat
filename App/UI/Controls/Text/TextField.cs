@@ -62,6 +62,9 @@ internal class TextField : Control
     /// <summary>Whether Enter submits, or passes on to the parents of the field.</summary>
     public bool CanSubmit { get; set; }
 
+    /// <summary>Whether a held Enter submits again and again, also together with Alt.</summary>
+    public bool RepeatsSubmit { get; set; }
+
     public string Text => Editor.Text;
 
     /// <inheritdoc cref="TextEditor.MaxLength"/>
@@ -289,6 +292,12 @@ internal class TextField : Control
                 Page!.OpenMenu(this, Caret, isByKey: true);
             }
 
+            return true;
+        }
+
+        if (RepeatsSubmit && input.Key == Key.Enter)
+        {
+            IsSubmitted = true;
             return true;
         }
 

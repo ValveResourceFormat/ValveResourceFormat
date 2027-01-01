@@ -128,6 +128,7 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
         // The first frame of a new size can come after WaitForFrame has given up
         window.TitleBarChanged = () => Queue.Post(() => MainWindowProcedure.OnTitleBarChanged(hwnd));
 
+        DropTarget.Register(hwnd, window);
         SetFrameTheme(hwnd);
 
         StaysBehindOthers = isAutomated;

@@ -11,7 +11,7 @@ namespace ValveResourceFormat.App.Viewers;
 /// <summary>View with the picture of a <see cref="GLTextureViewer"/>.</summary>
 /// <param name="tab">Tab that owns the view.</param>
 /// <param name="viewer">Viewer that draws the picture, not started yet.</param>
-internal sealed class TextureView(Tab tab, GLTextureViewer viewer) : ViewerView<GLTextureViewer>(tab, viewer)
+internal sealed class TextureView(Tab tab, GLTextureViewer viewer) : FlatView<GLTextureViewer>(tab, viewer)
 {
     private static readonly KeyHint[] Hints =
     [
@@ -116,8 +116,6 @@ internal sealed class TextureView(Tab tab, GLTextureViewer viewer) : ViewerView<
             ui.Dropdown("", Viewer.Sampling, GLTextureViewer.SamplingNames);
         }
     }
-
-    protected override void BuildStatus(Ui ui) => ui.Label($"Zoom: {Viewer.Zoom.Value * 100:0.0}% (scroll to change)", wraps: true);
 
     public override async ValueTask DisposeAsync()
     {

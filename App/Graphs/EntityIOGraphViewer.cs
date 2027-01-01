@@ -15,10 +15,26 @@ internal sealed class EntityIOGraphViewer(ViewerSetup setup, IReadOnlyList<Entit
 {
     protected override void BuildGraph(GraphDocument document, CancellationToken cancellationToken)
     {
-        // TODO: Add the icons of the entities, the legend, and the jumps to the map
+        // TODO: Add the icons of the entities, and the jumps to the map
         var messages = new Progress<string>(static message => Log.Debug(nameof(EntityIOGraphViewer), message));
         EntityIOGraphBuilder.Build(document, entities, progressReporter: messages);
+        AddLegend(document);
         document.LayoutNodesPacked(cancellationToken);
+    }
+
+    private static void AddLegend(GraphDocument document)
+    {
+        var legend = document.Legend;
+        legend.Add(new("Output", EntityIOGraphBuilder.OutputHue, GraphLegendKind.Wire));
+        legend.Add(new("Input", EntityIOGraphBuilder.InputHue, GraphLegendKind.Wire));
+        legend.Add(new("Template spawn", EntityIOGraphBuilder.TemplateSpawnHue, GraphLegendKind.DashedWire));
+
+        // Nodes of targets that are not in the map have no entity
+        var classNames = document.Nodes.Where(static node => node.Tag is EntityLump.Entity).Select(static node => node.Subtitle!);
+        legend.AddRange(EntityClassHues.Legend(classNames));
+
+        legend.Add(new("Special target", EntityIOGraphBuilder.SpecialTargetHue));
+        legend.Add(new("Unresolved target", EntityIOGraphBuilder.UnresolvedTargetHue));
     }
 
     /// <summary>Gets the entities of a lump and of all child lumps, such as templates. A connection can lead into a child lump.</summary>

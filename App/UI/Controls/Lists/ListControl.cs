@@ -95,11 +95,14 @@ internal abstract class ListControl : ScrollArea
 
     private bool IsFocusedSelected => Rows.Focused >= 0 && Rows.IsSelected(Rows.Focused);
 
-    /// <summary>Whether the last press was the second one of a double click on the same row.</summary>
+    /// <summary>Whether the last press was the second one of a double click. Both hit the same row, or the same cell in a table for reading.</summary>
     protected bool IsDoubleClick { get; private set; }
 
     /// <summary>Whether the last press was on empty space, below or beside the rows.</summary>
     private bool IsEmptySpacePressed;
+
+    /// <summary>Index of the cell that the mouse or Space has pressed last, in <see cref="ListPlace.PressedRow"/>.</summary>
+    protected int PressedColumn { get; set; }
 
     /// <summary>Position of the last press in pixels of the window.</summary>
     protected Point PressedAt { get; private set; }
@@ -117,6 +120,9 @@ internal abstract class ListControl : ScrollArea
 
     /// <summary>Width and height at 100% scale of the icon or check box in a row.</summary>
     protected virtual int IconSize => Theme.IconSize;
+
+    /// <summary>Space between the contents of two rows in pixels at 100% scale.</summary>
+    protected virtual int RowSpacing => Theme.ThinSpacing;
 
     /// <summary>Space at both sides of a cell in pixels at 100% scale.</summary>
     protected virtual int CellSpacing => Theme.SmallSpacing;
@@ -227,7 +233,7 @@ internal abstract class ListControl : ScrollArea
             IsEmptySpacePressed = false;
         }
 
-        var rowHeight = GetRowHeight(ui, IconSize);
+        var rowHeight = GetRowHeight(ui, IconSize, RowSpacing);
 
         if (rowHeight != RowHeight)
         {
@@ -298,10 +304,11 @@ internal abstract class ListControl : ScrollArea
     /// <summary>Gets the height in pixels of a row with an icon and a text.</summary>
     /// <param name="ui">Builder of the window.</param>
     /// <param name="iconSize">Height of the icon at 100% scale.</param>
-    public static int GetRowHeight(Ui ui, int iconSize = Theme.IconSize)
+    /// <param name="spacing">Space between the contents of two rows at 100% scale.</param>
+    public static int GetRowHeight(Ui ui, int iconSize = Theme.IconSize, int spacing = Theme.ThinSpacing)
     {
         var lineHeight = ui.Fonts.GetLineHeight(ui.Scale.ToFontPixels(TextSize.Normal));
-        return Math.Max(lineHeight, ui.Scale.ToPixels(iconSize)) + ui.Scale.ToPixels(Theme.ThinSpacing);
+        return Math.Max(lineHeight, ui.Scale.ToPixels(iconSize)) + ui.Scale.ToPixels(spacing);
     }
 
     /// <summary>Gets the height at 100% scale of a list with a number of rows.</summary>
@@ -309,10 +316,11 @@ internal abstract class ListControl : ScrollArea
     /// <param name="rowCount">Number of rows.</param>
     /// <param name="iconSize">Height of the icon in a row at 100% scale.</param>
     /// <param name="padding">Space above and below the rows at 100% scale.</param>
-    protected static int GetHeight(Ui ui, int rowCount, int iconSize = Theme.IconSize, int padding = Theme.SmallSpacing)
+    /// <param name="spacing">Space between the contents of two rows at 100% scale.</param>
+    protected static int GetHeight(Ui ui, int rowCount, int iconSize = Theme.IconSize, int padding = Theme.SmallSpacing, int spacing = Theme.ThinSpacing)
     {
         // Rounded up, because the rows are rounded to whole pixels at the scale of the display
-        var pixels = rowCount * GetRowHeight(ui, iconSize) + 2 * ui.Scale.ToPixels(padding);
+        var pixels = rowCount * GetRowHeight(ui, iconSize, spacing) + 2 * ui.Scale.ToPixels(padding);
         return (int)MathF.Ceiling(pixels / ui.Scale.Factor);
     }
 
@@ -503,11 +511,13 @@ internal abstract class ListControl : ScrollArea
     protected virtual void PressRow(in InputEvent input)
     {
         var row = FindRow(input.Position);
+        var column = FindColumn(input.Position.X);
 
-        // Both presses of a double click must hit the same row, also when the list has scrolled between them
-        var hasScrolled = input.IsDoubleClick && row != RowsPlace.PressedRow;
+        // Both presses of a double click must hit the same row, or the same cell in a table for reading
+        var isElsewhere = input.IsDoubleClick && !IsPressed(row, column);
 
-        RowsPlace.PressedRow = hasScrolled ? -1 : row;
+        RowsPlace.PressedRow = isElsewhere ? -1 : row;
+        PressedColumn = column;
         RowsPlace.IsTouched |= row >= 0;
         PressedAt = input.Position;
 
@@ -522,6 +532,10 @@ internal abstract class ListControl : ScrollArea
             SelectionRectangle.Press(input.Position, ContentPlace, ShownOffset);
         }
     }
+
+    /// <summary>Whether the last press was on a row, and with <see cref="ListRows.IsForReading"/> also on the same cell. False once the rows were replaced.</summary>
+    protected bool IsPressed(int row, int column)
+        => row >= 0 && row == RowsPlace.PressedRow && (column == PressedColumn || !Rows.IsForReading);
 
     /// <summary>Selects the rows that <see cref="SelectionRectangle"/> touches.</summary>
     private void SelectTouchedRows()
@@ -564,12 +578,14 @@ internal abstract class ListControl : ScrollArea
 
         if (row >= 0)
         {
-            if (row != RowsPlace.PressedRow)
+            var column = FindColumn(input.Position.X);
+
+            if (!IsPressed(row, column))
             {
                 return;
             }
 
-            Rows.FocusedColumn = FindColumn(input.Position.X);
+            Rows.FocusedColumn = column;
 
             if (input.Button == MouseButton.Right)
             {
@@ -1084,7 +1100,7 @@ internal abstract class ListControl : ScrollArea
         {
             PointedRow = row;
             PointedColumn = FindColumn(Pointer!.Value.X);
-            PointedTooltip = Rows.GetTooltip(row);
+            PointedTooltip = GetCellTooltip(row, PointedColumn);
         }
 
         DrawFill(painter, row, place);
@@ -1093,7 +1109,7 @@ internal abstract class ListControl : ScrollArea
         {
             var focusPlace = GetFocusPlace(place);
             FocusedRow.SetPlace(focusPlace, focusPlace, Rectangle.Intersect(ContentPlace, Clip));
-            FocusedRow.Tooltip = Rows.GetTooltip(row);
+            FocusedRow.Tooltip = GetCellTooltip(row, FocusedColumn);
 
             // The fill shows the focus of the only selected row, but not which cell has the focus
             if (Look.HasFocusRing && (row != Rows.Selected || FocusedColumn >= 0))
@@ -1112,11 +1128,28 @@ internal abstract class ListControl : ScrollArea
     /// <summary>Finds the column at a position in pixels of the window.</summary>
     protected virtual int FindColumn(int x) => 0;
 
+    /// <summary>Gets the tooltip of a cell, which replaces the one for a cut text. Null for none.</summary>
+    protected virtual string? GetCellTooltip(int row, int column) => Rows.GetTooltip(row);
+
     /// <summary>Whether the pointer is over the visible part of a place in the list.</summary>
     protected bool IsPointed(Rectangle place) => Pointer is { } position && place.Contains(position) && ContentPlace.Contains(position);
 
     /// <summary>Whether a click would use the row under the pointer. Only while the row is drawn.</summary>
     protected bool IsHighlighted(int row) => row == PointedRow && (!IsHeld || row == RowsPlace.PressedRow);
+
+    /// <summary>Gets the look of an enabled cell that is a button. Only while the row is drawn.</summary>
+    protected ControlState GetButtonState(int row, int column)
+    {
+        var isPointed = row == PointedRow && column == PointedColumn;
+
+        // Space presses the button without the pointer
+        if (Look.State == ControlState.Pressed && IsPressed(row, column) && (isPointed || !IsHeld))
+        {
+            return ControlState.Pressed;
+        }
+
+        return isPointed && !IsHeld ? ControlState.Hovered : ControlState.Normal;
+    }
 
     /// <summary>Draws the background of a row that is selected or under the pointer.</summary>
     protected virtual void DrawFill(Painter painter, int row, Rectangle place)
@@ -1168,6 +1201,10 @@ internal abstract class ListControl : ScrollArea
             RememberCutText(row, column);
         }
     }
+
+    /// <summary>Draws the text of a cell in the middle, for a button.</summary>
+    protected void DrawCenteredCell(Painter painter, int row, int column, Rectangle place, Color color)
+        => painter.CenteredText(place, ShapeText(painter, row, column), FontSize, color);
 
     /// <summary>Gets the tooltip of the view, else the whole text of a cut cell. Empty for none.</summary>
     private static ReadOnlySpan<char> GetTooltip(string? tooltip, bool isCut, string cutText)

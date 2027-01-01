@@ -21,7 +21,8 @@ internal sealed class GalleryTables : GalleryPage
     private static readonly TableColumn<string>[] ValueColumns =
     [
         new("Name", static (item, ref text) => text.AppendLiteral(item)) { UsualText = "vertices" },
-        new("Value", static (item, ref text) => text.AppendLiteral(Values[item])),
+        new("Value", static (item, ref text) => text.AppendLiteral(Values[item])) { IsLink = true },
+        TableColumn.CreateButton<string>("Press"),
     ];
 
     private readonly NumberTableRows Rows;
@@ -30,6 +31,11 @@ internal sealed class GalleryTables : GalleryPage
     private readonly NumberTableRows NarrowRows;
     private readonly NumberTableRows NoRows;
     private readonly TableRows<string> ValueRows;
+
+    private bool AreButtonsDisabled;
+
+    /// <summary>Last opened or pressed row of the table with values.</summary>
+    private string LastValue = "Double click a value";
 
     /// <summary>Number of rows in the short table.</summary>
     private int ShortCount = 2;
@@ -62,10 +68,9 @@ internal sealed class GalleryTables : GalleryPage
             }
         }
 
-        using (ui.Group("Values to read"))
-        using (ui.Area(ListHeight))
+        using (ui.Group("Values to read, with links and buttons"))
         {
-            ui.Table("Values", ValueRows, isCode: true);
+            BuildValues(ui);
         }
 
         using (ui.Group("Disabled table"))
@@ -90,6 +95,23 @@ internal sealed class GalleryTables : GalleryPage
         {
             ui.Table("Empty table", NoRows);
         }
+    }
+
+    private void BuildValues(Ui ui)
+    {
+        using (ui.Area(ListHeight))
+        {
+            var disabledReason = AreButtonsDisabled ? "The buttons are disabled." : null;
+            var result = ui.Table("Values", ValueRows, isCode: true, buttonsDisabledReason: disabledReason);
+
+            if (result.Action is RowAction.Opened or RowAction.Pressed)
+            {
+                LastValue = $"{result.Action}: {result.Item}";
+            }
+        }
+
+        ui.Checkbox("Disable the buttons", ref AreButtonsDisabled);
+        ui.Label(LastValue);
     }
 
     private void BuildMenu(Ui ui)

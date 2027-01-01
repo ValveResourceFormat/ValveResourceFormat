@@ -80,8 +80,7 @@ internal sealed class GLTextureViewer : GLFlatViewer
     /// <summary>Number of images beside each other. Always 1 for a panorama, which can't be separated.</summary>
     private int ImageCount => Projection == CubemapProjection.None ? ChosenChannels.ImageCount : 1;
 
-    /// <summary>Zoom at the end of the glide. 1 shows a pixel of the texture on each pixel of the display.</summary>
-    public ViewerValue<float> Zoom { get; }
+    public override PanZoomInput ViewportInput { get; }
 
     /// <summary>Zoom at which <see cref="Svg"/> has to be drawn again, or null while the texture has the right size.</summary>
     public ViewerValue<float?> OutdatedZoom { get; }
@@ -118,7 +117,7 @@ internal sealed class GLTextureViewer : GLFlatViewer
         // The setting is only for the textures of 3D views
         RendererContext.MaxTextureSize = int.MaxValue;
 
-        Zoom = Value(() => PanZoom.Zoom);
+        ViewportInput = new PanZoomInput(Values, PanZoom, PanZoom.Reset);
         OutdatedZoom = Value(GetOutdatedZoom);
         Channels = Value(() => Array.IndexOf(ChannelChoice.All, ChosenChannels), ChooseChannels);
         Sampling = Value(() => (int)Filter, ChooseFilter);

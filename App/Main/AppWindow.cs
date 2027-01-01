@@ -103,6 +103,10 @@ internal sealed class AppWindow
         };
         window.SessionEnded = () => app.UiQueue.Post(app.Closing.Close);
         window.FullscreenEnded = () => app.UiQueue.Post(() => FullscreenView = null);
+
+        var droppedFiles = new DroppedFiles(app, this);
+        window.DragEntered = dragged => app.UiQueue.Run(() => droppedFiles.CanOpenAsync(dragged)).Unwrap();
+        window.Dropped = dropped => app.UiQueue.Post(() => droppedFiles.Open(dropped));
     }
 
     /// <summary>Queues a request of the main thread to close the app, behind the input that the user has made before.</summary>

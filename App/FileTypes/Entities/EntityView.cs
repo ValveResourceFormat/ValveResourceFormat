@@ -18,8 +18,14 @@ internal sealed class EntityView : View
     /// <summary>Names in the order of <see cref="EntityKind"/>.</summary>
     private static readonly string[] KindNames = ["Everything", "Mesh Entities", "Point Entities"];
 
-    /// <summary>Entities in the order of the file.</summary>
-    private readonly IReadOnlyList<EntityLump.Entity> Entities;
+    private readonly Func<IReadOnlyList<EntityLump.Entity>> GetEntities;
+    private readonly Action<EntityLump.Entity>? GoTo;
+
+    /// <summary>Entities in the order of the file, which the rows show once they are filtered.</summary>
+    private IReadOnlyList<EntityLump.Entity> Entities = [];
+
+    /// <summary><see cref="Entities"/> that the rows were sorted from.</summary>
+    private IReadOnlyList<EntityLump.Entity>? SortedFrom;
 
     private readonly EntityRows Rows;
 
@@ -27,7 +33,14 @@ internal sealed class EntityView : View
 
     private EntityFilter Filter = new();
 
-    private Job? FilterJob;
+    /// <summary>Whether the rows haven't got the last change of <see cref="Filter"/> yet.</summary>
+    private bool IsNewFilter = true;
+
+    private Job? RowsJob;
+    private Job? IconsJob;
+
+    /// <summary>Classes whose icon was searched for, also those without one.</summary>
+    private readonly HashSet<string> SearchedClasses = [];
 
     /// <summary>Part of the width that the list takes, from 0 to 1.</summary>
     private double ListShare = 0.5;
@@ -36,21 +49,41 @@ internal sealed class EntityView : View
     public EntityLump.Entity? DetailedEntity => Rows.DetailedEntity;
 
     /// <param name="tab">Tab that owns the view.</param>
-    /// <param name="entities">Entities to list, which nobody changes afterwards.</param>
-    public EntityView(Tab tab, IReadOnlyList<EntityLump.Entity> entities) : base(tab)
+    /// <param name="getEntities">Callback for the entities to list, called in each build. Returns another list after a change.</param>
+    /// <param name="goTo">Callback that shows an opened entity in the map, or null without a map.</param>
+    public EntityView(Tab tab, Func<IReadOnlyList<EntityLump.Entity>> getEntities, Action<EntityLump.Entity>? goTo = null) : base(tab)
     {
-        Entities = entities;
+        GetEntities = getEntities;
+        GoTo = goTo;
         Rows = new EntityRows(tab.Jobs, ShowDetails);
-        Details = new EntityDetails(tab.Jobs, GetDetailsTitle(null));
+        Details = new EntityDetails(tab, GetDetailsTitle(null), Rows.SelectLinked);
     }
 
     public override async Task LoadAsync(Job job)
     {
-        var sorted = await job.RunLong(() => EntityRows.Sort(Entities));
-        Rows.ShowAll(sorted);
+        Entities = GetEntities();
+        await UpdateRowsAsync(job);
         await job.Wait(Rows.Sorted);
         await job.Wait(Details.Shown);
-        Tab.Jobs.Start("Load entity icons", LoadIconsAsync);
+    }
+
+    /// <summary>Filters the entities again, after a change of them or of the filter.</summary>
+    private async Task UpdateRowsAsync(Job job)
+    {
+        var entities = Entities;
+        var filter = Filter;
+        var hasNewEntities = entities != SortedFrom;
+        var sorted = hasNewEntities ? await job.RunLong(() => EntityRows.Sort(entities)) : Rows.Entities;
+        var found = await job.RunLong(() => filter.Find(sorted, job.Token));
+
+        Rows.ShowFiltered(sorted, found, IsNewFilter);
+        SortedFrom = entities;
+        IsNewFilter = false;
+
+        if (hasNewEntities)
+        {
+            Tab.Jobs.Restart(ref IconsJob, "Load entity icons", LoadIconsAsync);
+        }
     }
 
     private void ShowDetails() => Details.Show(new ObjectDescription(GetDetailsTitle(DetailedEntity), DetailedEntity, Entities));
@@ -85,7 +118,7 @@ internal sealed class EntityView : View
         return title;
     }
 
-    /// <summary>Loads the icons of all classes one after another. Each one shows as soon as it is there.</summary>
+    /// <summary>Loads the icons of all new classes one after another. Each one shows as soon as it is there.</summary>
     private async Task LoadIconsAsync(Job job)
     {
         var context = Tab.Context!;
@@ -97,12 +130,14 @@ internal sealed class EntityView : View
         {
             var classes = await job.RunLong(() => EntityClassCatalog.Get(context, new GuiLoggerAdapter(nameof(RendererContext))));
 
-            foreach (var name in Rows.Entities.Select(EntityText.GetClass).Distinct())
+            foreach (var name in Rows.Entities.Select(EntityText.GetClass).Except(SearchedClasses))
             {
                 if (classes.FindClass(name) is { } entityClass && await job.RunLong(() => EntityIcons.Load(entityClass, iconContext)) is { } icon)
                 {
                     Rows.ClassIcons.Add(name, icon);
                 }
+
+                SearchedClasses.Add(name);
             }
         }
         catch (Exception e) when (!job.IsCancelled)
@@ -114,6 +149,14 @@ internal sealed class EntityView : View
 
     public override void Build(Ui ui)
     {
+        var entities = GetEntities();
+
+        if (entities != Entities)
+        {
+            Entities = entities;
+            Tab.Jobs.Restart(ref RowsJob, "Filter entities", UpdateRowsAsync);
+        }
+
         using (ui.Split())
         {
             using (ui.PanelWithShare("Entity List", ref ListShare))
@@ -125,17 +168,25 @@ internal sealed class EntityView : View
 
                 ui.NextIsMain();
 
-                // Opening a row selects it too
-                if (ui.Table("Entity List", Rows, hasStripes: true).Action != RowAction.None)
+                var result = ui.Table("Entity List", Rows, hasStripes: true);
+
+                if (result.Action != RowAction.None)
                 {
+                    // Opening a row selects it too
                     Rows.FollowSelection();
+                }
+
+                if (result.Action == RowAction.Opened)
+                {
+                    GoTo?.Invoke(result.Item!);
                 }
 
                 using (ui.Bar("Filters", isBelowList: true))
                 {
                     if (BuildFilters(ui))
                     {
-                        Tab.Jobs.Restart(ref FilterJob, "Filter entities", FilterAsync);
+                        IsNewFilter = true;
+                        Tab.Jobs.Restart(ref RowsJob, "Filter entities", UpdateRowsAsync);
                     }
                 }
             }
@@ -201,12 +252,5 @@ internal sealed class EntityView : View
         {
             return ui.TextField(string.Empty, ref text);
         }
-    }
-
-    private async Task FilterAsync(Job job)
-    {
-        var filter = Filter;
-        var found = await job.RunLong(() => filter.Find(Rows.Entities, job.Token));
-        Rows.Set(found, RowScrolling.ToStart);
     }
 }

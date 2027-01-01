@@ -1,3 +1,5 @@
+using System.Drawing;
+
 namespace ValveResourceFormat.UI.Core;
 
 /// <summary>Receiver of the mouse and keyboard for a <c>ui.Viewport</c>, such as a viewer. UI thread only.</summary>
@@ -12,6 +14,9 @@ public interface IViewportInput
     /// <summary>Whether the viewport gets the middle button, which never moves the focus.</summary>
     bool TakesMiddleButton => false;
 
+    /// <summary>Whether Escape ends something in the picture now, such as a drag, before it leaves fullscreen or the viewport.</summary>
+    bool TakesEscape => false;
+
     /// <summary>Distance in pixels that the pointer moves with a held button before a drag starts. Set in each build.</summary>
     int DragDistance { get; set; }
 
@@ -23,6 +28,15 @@ public interface IViewportInput
     /// The window waits until the viewport has the focus and is under the pointer.
     /// </summary>
     void OnPointerHeld(bool isHeld)
+    {
+    }
+
+    /// <summary>
+    /// Called in each frame of the window with the place of the pointer over the picture, also an unchanged one.
+    /// Null once the pointer has left, or a menu, dialog or other control covers the picture.
+    /// </summary>
+    /// <param name="position">Position in pixels of the picture.</param>
+    void OnPointerOver(Point? position)
     {
     }
 

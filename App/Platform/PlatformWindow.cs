@@ -52,6 +52,15 @@ internal sealed class PlatformWindow(nint handle, nint context) : IDisposable
     /// <summary>Callback for when the desktop ends fullscreen without a request of the app, called on the main thread. Windows never does that.</summary>
     public Action? FullscreenEnded { get; set; }
 
+    /// <summary>
+    /// Callback for when files or a text are dragged onto the window, called on the main thread. Only on Windows.
+    /// The task returns whether a drop would open a file, and may never end.
+    /// </summary>
+    public Func<DraggedPaths, Task<bool>>? DragEntered { get; set; }
+
+    /// <summary>Callback for when files or a text are dropped on the window, called on the main thread.</summary>
+    public Action<DraggedPaths>? Dropped { get; set; }
+
     /// <summary>Callback for when a frame with another title bar was presented, called on the UI thread.</summary>
     public Action? TitleBarChanged { get; set; }
 

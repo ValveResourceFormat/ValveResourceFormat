@@ -30,6 +30,9 @@ public sealed record RowEntry(int Index, string Text)
     /// <summary>Whether the check box of the row is checked, or null for a row without one.</summary>
     public bool? IsChecked { get; init; }
 
+    /// <summary>Reason why the button in the row is disabled, or null for an enabled one and for none.</summary>
+    public string? ButtonDisabledReason { get; init; }
+
     /// <summary>Visible part in pixels of the window at the end of any scrolling, or null out of view.</summary>
     public Rectangle? Bounds { get; init; }
 }

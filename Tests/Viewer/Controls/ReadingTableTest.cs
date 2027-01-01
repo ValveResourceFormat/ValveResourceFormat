@@ -23,8 +23,9 @@ namespace Tests.Viewer
             {
                 text.AppendLiteral("a\nb");
                 text.AppendFormatted(item);
-            }),
+            }) { IsLink = true },
             new("Third", static (item, ref text) => text.AppendFormatted(-item)),
+            TableColumn.CreateButton<int>("Press"),
         ];
 
         private readonly TestTable Table = new(new Size(600, 200), Columns, isForReading: true);
@@ -32,6 +33,8 @@ namespace Tests.Viewer
         private string Selection => string.Join(' ', Table.Rows.GetSelectedItems());
 
         private string? CopiedText => Table.Platform.CopiedText;
+
+        private string Results => string.Join(' ', Table.Results);
 
         public ReadingTableTest()
         {
@@ -50,6 +53,16 @@ namespace Tests.Viewer
         {
             var place = GetPlace(row);
             return place.Location + place.Size / 2;
+        }
+
+        private Point GetButton(int row) => new(GetPlace(row).Right - 5, GetCell(row).Y);
+
+        /// <summary>Presses two points shortly after each other.</summary>
+        private void DoubleClick(Point first, Point second)
+        {
+            Table.App.Input.Click(first);
+            Table.App.Input.Click(second);
+            Table.RunFrame();
         }
 
         private void Click(Point position, SDLButton button = SDLButton.SDL_BUTTON_LEFT)
@@ -71,6 +84,8 @@ namespace Tests.Viewer
             Table.PressKey(SDL_Keycode.SDLK_UP);
             Table.PressKey(SDL_Keycode.SDLK_RIGHT);
             Table.PressKey(SDL_Keycode.SDLK_RIGHT);
+            Table.PressKey(SDL_Keycode.SDLK_RIGHT);
+            Table.PressKey(SDL_Keycode.SDLK_LEFT);
             Table.PressKey(SDL_Keycode.SDLK_INSERT, Ctrl);
             await Assert.That(CopiedText).IsEqualTo("-1");
             Table.PressKey(SDL_Keycode.SDLK_LEFT, Ctrl);
@@ -95,6 +110,48 @@ namespace Tests.Viewer
             Table.App.Input.Click(Table.App.Find("Copy row"));
             Table.RunFrame();
             await Assert.That(CopiedText).IsEqualTo("3\ta\nb3\t-3");
+        }
+
+        [Test]
+        public async Task LinksOpenWithADoubleClickOrEnter()
+        {
+            var first = GetPlace(1).Location + new Size(5, 5);
+            Click(GetCell(1));
+            DoubleClick(first, first);
+            DoubleClick(first, GetCell(1));
+            await Assert.That(Results).IsEqualTo("");
+
+            DoubleClick(GetCell(2), GetCell(2));
+            Table.PressKey(SDL_Keycode.SDLK_UP);
+            Table.PressKey(SDL_Keycode.SDLK_RETURN);
+            Table.PressKey(SDL_Keycode.SDLK_RIGHT);
+            Table.PressKey(SDL_Keycode.SDLK_RETURN);
+            await Assert.That(Results).IsEqualTo("Opened 3 Opened 2");
+        }
+
+        [Test]
+        public async Task ButtonsInRowsActLikeOtherButtons()
+        {
+            var input = Table.App.Input;
+            Click(GetButton(1));
+            DoubleClick(GetButton(2), GetButton(2));
+            await Assert.That(Results).IsEqualTo("Pressed 2 Pressed 3");
+            await Assert.That(Selection).IsEqualTo("3");
+            Table.Results.Clear();
+
+            Table.PressKey(SDL_Keycode.SDLK_UP);
+            Table.PressKey(SDL_Keycode.SDLK_SPACE);
+            Table.PressKey(SDL_Keycode.SDLK_RETURN);
+            await Assert.That(Results).IsEqualTo("Pressed 2 Pressed 2");
+            Table.Results.Clear();
+
+            // The release on another button
+            input.MoveTo(GetButton(0));
+            input.Press();
+            input.MoveTo(GetButton(1));
+            input.Release();
+            Table.RunFrame();
+            await Assert.That(Results).IsEqualTo("");
         }
 
         [Test]
@@ -123,6 +180,15 @@ namespace Tests.Viewer
             input.Release();
             Table.RunFrame();
             await Assert.That(Selection).IsEqualTo("1");
+
+            // A button that is still pressed
+            input.MoveTo(GetButton(1));
+            input.Press();
+            Table.RunFrame();
+            ShowNewRows(3);
+            input.Release();
+            Table.RunFrame();
+            await Assert.That(Results).IsEqualTo("");
 
             // An open menu
             Click(GetCell(1), SDLButton.SDL_BUTTON_RIGHT);

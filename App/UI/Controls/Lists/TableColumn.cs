@@ -12,4 +12,12 @@ public static class TableColumn
         UsualText = new string('0', digits),
         Comparison = (first, second) => getNumber(first).CompareTo(getNumber(second)),
     };
+
+    /// <summary>Creates a column with a button in each row, for a table for reading. The header shows no title and can't sort.</summary>
+    /// <param name="text">Text of all buttons, which is also the name of the column for automation.</param>
+    public static TableColumn<T> CreateButton<T>(string text) => new(text, (_, ref cell) => cell.AppendLiteral(text))
+    {
+        UsualText = text,
+        IsButton = true,
+    };
 }

@@ -31,6 +31,7 @@ Lets an agent drive the viewer over MCP: `Source2Viewer.exe --mcp[=port]`, debug
 - Take from a viewer only plain data. What only the tools need from it is in `GLBaseControl.Automation.cs`.
 - Run a method of the app that takes a `Job` with `App.RunJob`. The caller gets the errors, and a cancelled call cancels the job.
 - `ControlFinder` finds, operates and waits for controls, for the tools and the tests. A new kind of control describes its value in `Control.Value` or `Control.NumberInRange`, and handles its actions in `Control.OnAction`.
+- In a table for reading, `open` on a row follows its link, and `press` presses its button.
 - `SidebarWindow` builds the sidebar and the buttons of a view again in a window that nobody sees, for `list_controls` and `set_controls`. So a control in `ViewerView` shows a value of the viewer or the view and keeps none in itself. A new kind of control needs a `Role` in `SidebarWindow.IsListed` and a case in `ControlChange.Apply`.
 - `StartedWork` finds the jobs that an action starts. Wait until they end or ask the user before the reply.
 - For failures that the caller can fix, throw `ToolException` or `ArgumentException`. Time limits and files that can't be read or written count as such too. The server logs all other exceptions as bugs.

@@ -95,6 +95,7 @@ internal static class SdlInput
                     Position = ToPoint(e.motion.x, e.motion.y, density),
                     Distance = new Vector2(e.motion.xrel, e.motion.yrel),
                     IsTouch = e.motion.which is SDL3.SDL_TOUCH_MOUSEID or SDL3.SDL_PEN_MOUSEID,
+                    Modifiers = ToModifiers(held, hasAltGr),
                 };
 
             case SDL_EventType.SDL_EVENT_WINDOW_MOUSE_LEAVE:

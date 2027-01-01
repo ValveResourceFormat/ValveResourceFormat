@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Linq;
 using System.Threading.Tasks;
 using SDL;
+using ValveResourceFormat.App.Main;
 using ValveResourceFormat.App.Viewers;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.UI.Controls;
@@ -33,9 +34,12 @@ namespace Tests.Viewer
         public DockedDetailsTest()
         {
             Entity.Connections = [TestEntity.Connect(Entity, "OnOpen", "light", "TurnOn")];
-            Details = new DockedDetails(TestApp.App.Jobs);
             TestApp.ShowMainPage();
-            TestApp.OpenTab("Map", Build);
+
+            var tab = TestApp.CreateTab("Map", (tab, _) => Task.FromResult<View>(new TestView(tab, Build)));
+            Details = new DockedDetails(tab, static _ => { }, simulation: null);
+            TestApp.Post(() => TestApp.App.ActiveTabs.Add(tab));
+            TestApp.Load(tab);
         }
 
         public void Dispose() => TestApp.Dispose();
@@ -58,8 +62,7 @@ namespace Tests.Viewer
         {
             var description = new ObjectDescription("Title", entity, [Entity], static () => [new EntityProperty("First", ""), new EntityProperty("Last", "")]);
             TestApp.Run(() => Details.Show(description, opens));
-            TestApp.RunUntil(() => TestApp.App.Jobs.IsIdle);
-            TestApp.RunFrame();
+            TestApp.WaitForJobs();
         }
 
         [Test]

@@ -27,11 +27,13 @@ public static class TextFieldControl
 
     /// <summary>Shows a field for a text that Enter submits.</summary>
     /// <param name="isSubmitted">Whether the user pressed Enter, which leaves the text as it is.</param>
+    /// <param name="repeats">Whether a held Enter submits again and again, also together with Alt. For a search that goes to the next match.</param>
     /// <inheritdoc cref="TextField(Ui, string, ref string, string, TextSize, int, string, int)"/>
-    public static bool TextField(this Ui ui, string name, ref string text, out bool isSubmitted, string placeholder = "", TextSize size = TextSize.Normal, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    public static bool TextField(this Ui ui, string name, ref string text, out bool isSubmitted, string placeholder = "", TextSize size = TextSize.Normal, bool repeats = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var field = Add(ui, name, ref text, placeholder, size, file, line);
         field.CanSubmit = true;
+        field.RepeatsSubmit = repeats;
         isSubmitted = field.IsSubmitted;
         return field.IsChanged;
     }

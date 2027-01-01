@@ -8,17 +8,21 @@ namespace ValveResourceFormat.App.Viewers;
 /// <summary>Title and rows that <see cref="EntityDetails"/> shows for one entity or part of a map. New rows for each one begin at the top and unsorted.</summary>
 /// <param name="title">Heading of the details.</param>
 /// <param name="jobs">Owner of the sorting.</param>
-internal sealed class EntityDetailsContent(string title, JobOwner jobs)
+/// <param name="firesConnections">Whether the connections have a button to fire them.</param>
+internal sealed class EntityDetailsContent(string title, JobOwner jobs, bool firesConnections)
 {
     public string Title { get; } = title;
+
+    /// <summary>Entities that the links in the tables can lead to.</summary>
+    public IReadOnlyList<EntityLump.Entity> Entities { get; private set; } = [];
 
     public TableRows<EntityProperty> Properties { get; } = new(jobs, EntityProperty.Columns, isForReading: true);
 
     /// <summary>Connections that the entity fires.</summary>
-    public TableRows<EntityLump.Connection> Outputs { get; } = new(jobs, ConnectionColumns.Outputs, isForReading: true);
+    public TableRows<EntityLump.Connection> Outputs { get; } = new(jobs, firesConnections ? ConnectionColumns.OutputsToFire : ConnectionColumns.Outputs, isForReading: true);
 
     /// <summary>Connections of all entities that fire an input of the entity.</summary>
-    public TableRows<EntityLump.Connection> Inputs { get; } = new(jobs, ConnectionColumns.Inputs, isForReading: true);
+    public TableRows<EntityLump.Connection> Inputs { get; } = new(jobs, firesConnections ? ConnectionColumns.InputsToFire : ConnectionColumns.Inputs, isForReading: true);
 
     /// <summary>Properties of other entities that name the entity.</summary>
     public TableRows<EntityReference> References { get; } = new(jobs, EntityReference.Columns, isForReading: true);
@@ -28,6 +32,7 @@ internal sealed class EntityDetailsContent(string title, JobOwner jobs)
     /// <param name="job">Job that does the work.</param>
     public async Task LoadAsync(ObjectDescription description, Job job)
     {
+        Entities = description.Entities;
         var properties = new List<EntityProperty>();
 
         if (description.Entity is { } entity)

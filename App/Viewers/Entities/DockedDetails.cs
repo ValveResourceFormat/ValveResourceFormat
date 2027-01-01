@@ -1,3 +1,5 @@
+using ValveResourceFormat.App.Main;
+using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Controls;
 using ValveResourceFormat.UI.Core;
@@ -21,8 +23,13 @@ internal sealed class DockedDetails
     /// <summary>Whether the panel takes a part of the split.</summary>
     public bool IsShown => Details.HasContent;
 
-    /// <param name="jobs">Owner of the background work, such as the tab.</param>
-    public DockedDetails(JobOwner jobs) => Details = new EntityDetails(jobs, emptyTitle: string.Empty, Close);
+    /// <param name="tab">Tab of the map.</param>
+    /// <param name="showEntities">Callback that goes to the entities of a link.</param>
+    /// <param name="simulation">Map that plays, or null for a single world node.</param>
+    public DockedDetails(Tab tab, Action<IReadOnlyList<EntityLump.Entity>> showEntities, MapSimulation? simulation)
+    {
+        Details = new EntityDetails(tab, emptyTitle: string.Empty, showEntities, simulation, Close);
+    }
 
     /// <summary>Fills the open panel with an object, also with the same one again.</summary>
     /// <param name="description">Object to show.</param>

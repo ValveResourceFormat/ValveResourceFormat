@@ -20,7 +20,7 @@ namespace ValveResourceFormat.App.FileTypes;
 /// <param name="shader">Shader to show, which stays open longer than the view.</param>
 internal sealed class ShaderView(Tab tab, CompiledShader shader) : View(tab)
 {
-    private readonly ShaderTree Tree = new(shader.Root, shader.OpenedProgram, tab.Context!.DisplayPath);
+    private readonly ShaderTree Tree = new(shader.Root, shader.OpenItems, tab.Context!.DisplayPath);
 
     private readonly TextPane Text = new(tab, nameof(CompiledShader));
 

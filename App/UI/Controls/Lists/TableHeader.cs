@@ -82,11 +82,11 @@ internal sealed class TableHeader : Control
     /// <summary>Gets the turn in which a column is hidden. The ones with a width in <see cref="Widths"/> stay, or a wider column would hide them.</summary>
     public int GetHideOrder(object column, int hideOrder) => Widths.ContainsKey(column) ? 0 : hideOrder;
 
-    /// <summary>Adds the next column of the build, after both controls were updated.</summary>
-    public void Add(TableHeaderCell cell, TableColumnEdge edge, int hideOrder)
+    /// <summary>Adds the next column of the build, after both controls were updated. A column of buttons has no edge to drag.</summary>
+    public void Add(TableHeaderCell cell, TableColumnEdge? edge, int hideOrder)
     {
         Cells.Add(cell);
-        HasHeldEdge |= edge.IsHeld;
+        HasHeldEdge |= edge is { IsHeld: true };
 
         if (hideOrder == 0)
         {
@@ -108,8 +108,14 @@ internal sealed class TableHeader : Control
         return column < 0 ? null : Cells[column];
     }
 
-    /// <summary>Whether the right edge of a column can move. Not that of the last one while the columns fill the header exactly.</summary>
-    public bool CanResize(TableHeaderCell cell) => HiddenWidth != 0 || FindNext(cell) != null;
+    /// <summary>Finds the next column, whose width changes together with this one. Null for none and for a column of buttons.</summary>
+    public TableHeaderCell? FindNextToResize(TableHeaderCell cell) => FindNext(cell) is { IsButton: false } next ? next : null;
+
+    /// <summary>Whether the right edge of a column can move. Not that of the last one to resize while the columns fill the header exactly.</summary>
+    public bool CanResize(TableHeaderCell cell) => HiddenWidth != 0 || FindNextToResize(cell) != null;
+
+    /// <summary>Whether a line separates the column from the space at the right. Not at the edge of the header.</summary>
+    public bool HasLineAfter(TableHeaderCell cell) => HiddenWidth != 0 || FindNext(cell) != null;
 
     /// <summary>Gets new <see cref="Widths"/> that keep all shown columns as wide as they are. The growing ones go on to share the free width.</summary>
     public Dictionary<object, TableColumnWidth> KeepWidths()
@@ -201,19 +207,19 @@ internal sealed class TableHeader : Control
         switch (input.Key)
         {
             case Key.Left:
-                FocusColumn(ui, FindShownColumn(column - 1, step: -1));
+                FocusColumn(ui, FindShownColumn(column - 1, step: -1, skipsButtons: true));
                 return true;
 
             case Key.Right:
-                FocusColumn(ui, FindShownColumn(column + 1, step: 1));
+                FocusColumn(ui, FindShownColumn(column + 1, step: 1, skipsButtons: true));
                 return true;
 
             case Key.Home:
-                FocusColumn(ui, FindShownColumn(0, step: 1));
+                FocusColumn(ui, FindShownColumn(0, step: 1, skipsButtons: true));
                 return true;
 
             case Key.End:
-                FocusColumn(ui, FindShownColumn(Cells.Count - 1, step: -1));
+                FocusColumn(ui, FindShownColumn(Cells.Count - 1, step: -1, skipsButtons: true));
                 return true;
 
             case Key.Enter:
@@ -248,13 +254,15 @@ internal sealed class TableHeader : Control
     /// <summary>Finds the first column that is not hidden and has a width, or returns -1.</summary>
     /// <param name="first">Index of the column to begin with.</param>
     /// <param name="step">1 to search to the right, -1 to the left.</param>
-    public int FindShownColumn(int first, int step)
+    /// <param name="skipsButtons">Whether to leave out columns of buttons, which have no title for the focus.</param>
+    public int FindShownColumn(int first, int step, bool skipsButtons = false)
     {
         for (var column = first; column >= 0 && column < Cells.Count; column += step)
         {
             var cell = Cells[column];
+            var isSkipped = skipsButtons && cell.IsButton;
 
-            if (!cell.IsHidden && cell.Place.Width > 0)
+            if (!isSkipped && !cell.IsHidden && cell.Place.Width > 0)
             {
                 return column;
             }

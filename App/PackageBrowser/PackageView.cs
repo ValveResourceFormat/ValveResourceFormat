@@ -70,6 +70,8 @@ internal sealed class PackageView : View
     /// <summary>Quick preview in place of the list, or null.</summary>
     public Tab? ShownPreview => Preview.Shown;
 
+    public override bool ShowsPackage => true;
+
     public override IEnumerable<Tab> Previews => Preview.Tabs;
 
     public override View? ShownView => Preview.Shown == null ? this : Preview.Shown.ShownView;

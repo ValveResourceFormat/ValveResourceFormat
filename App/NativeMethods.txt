@@ -18,6 +18,9 @@ DefSubclassProc
 DefWindowProc
 DestroyIcon
 DestroyWindow
+DragQueryFile
+DROPEFFECT
+DVASPECT
 DwmFlush
 DwmGetCompositionTimingInfo
 DwmSetWindowAttribute
@@ -62,6 +65,7 @@ HTTOPLEFT
 HTTOPRIGHT
 HWND_BOTTOM
 HWND_MESSAGE
+IDataObject
 IDC_ARROW
 INFINITE
 IPersistFile
@@ -79,14 +83,18 @@ MonitorFromRect
 MonitorFromWindow
 MoveFileEx
 NCCALCSIZE_PARAMS
+OleInitialize
 OpenClipboard
 PeekMessage
 PostMessage
 RegisterClassEx
 RegisterClipboardFormat
+RegisterDragDrop
 RegisterWindowMessage
 ReleaseCapture
 ReleaseDC
+ReleaseStgMedium
+RevokeDragDrop
 SC_KEYMENU
 SC_MAXIMIZE
 SC_MOVE
@@ -115,6 +123,7 @@ SystemParametersInfo
 TaskbarList
 TrackMouseEvent
 TrackPopupMenu
+TYMED
 VIRTUAL_KEY
 WA_INACTIVE
 WaitForSingleObject

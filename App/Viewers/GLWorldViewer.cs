@@ -7,6 +7,7 @@ using ValveResourceFormat.Renderer;
 using ValveResourceFormat.Renderer.Editor.Entities;
 using ValveResourceFormat.Renderer.Editor.Picking;
 using ValveResourceFormat.Renderer.SceneNodes;
+using ValveResourceFormat.Renderer.Utils;
 using ValveResourceFormat.Renderer.World;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.UI.Base;
@@ -27,6 +28,15 @@ internal sealed class GLWorldViewer : GLSceneViewer
 
     /// <summary>Data of the loaded map, set at the end of the load. Null for a single world node.</summary>
     public LoadedMap? Map { get; private set; }
+
+    /// <summary>Entities on the viewer thread, published as <see cref="Entities"/>.</summary>
+    private EntityLump.Entity[] ListedEntities = [];
+
+    /// <summary>
+    /// Entities of all lumps, templates and maps that share the scene of the map, in the order of the files. Empty for a single world node.
+    /// Play and Stop replace all of them, and a map that plays can add more.
+    /// </summary>
+    public ViewerValue<IReadOnlyList<EntityLump.Entity>> Entities { get; }
 
     /// <summary>Bounds of the compiled geometry, without entities, navigation or debug nodes.</summary>
     private AABB GeometryBounds;
@@ -61,6 +71,7 @@ internal sealed class GLWorldViewer : GLSceneViewer
     {
         File = file;
         Selection = new SceneSelection(Values, ViewportInput, setup.UiQueue, Renderer, FindFile, selectsSeveral: true) { DescribeNode = DescribeNode };
+        Entities = Value(GetEntities);
         ToolBrushes = new ToolBrushFilter(Values, Tools);
         Collision = new CollisionFilter(Values, Renderer, Tools);
         CameraPlaces = new CameraPlaces(Values, Queue, ViewportInput, Input, Renderer);
@@ -187,8 +198,18 @@ internal sealed class GLWorldViewer : GLSceneViewer
 
         CameraPlaces.List(Loader.CameraNames, Loader.CameraMatrices);
 
-        // Playing the map empties the list of the loader
-        Map = new LoadedMap(world, Loader.MainWorldNode, [.. Loader.Entities]);
+        Map = new LoadedMap(world, Loader.MainWorldNode);
+    }
+
+    /// <summary>Gets <see cref="ListedEntities"/>, copied again after the list of the loader has grown.</summary>
+    private IReadOnlyList<EntityLump.Entity> GetEntities()
+    {
+        if (Loader != null && Loader.Entities.Count != ListedEntities.Length)
+        {
+            ListedEntities = [.. Loader.Entities];
+        }
+
+        return ListedEntities;
     }
 
     /// <summary>Spawns all entities again as the map loaded them, and starts the round of a map that plays.</summary>
@@ -201,6 +222,7 @@ internal sealed class GLWorldViewer : GLSceneViewer
 
         Renderer.RemoveEntities();
         Loader!.LoadEntities();
+        ListedEntities = [.. Loader.Entities];
         CameraPlaces.List(Loader.CameraNames, Loader.CameraMatrices);
 
         // LoadEntities creates separate scenes again, such as the 3D sky
@@ -229,13 +251,74 @@ internal sealed class GLWorldViewer : GLSceneViewer
     }
 
     private ObjectDescription DescribeNode(SceneNode node)
+        => NodeDetails.Describe(node, Renderer.EntitySystem, GetLinkableEntities(), RendererContext.FileLoader);
+
+    /// <summary>Gets a new list with all entities. Includes the maps with a separate scene, such as the 3D sky.</summary>
+    private EntityLump.Entity[] GetLinkableEntities()
     {
         var otherMaps = Renderer.EntitySystem.SpawnGroupManager.OwnSceneGroups;
+        return [.. GetEntities(), .. otherMaps.SelectMany(static group => group.Entities)];
+    }
 
-        // A copy, because Play and Stop fill the list of the loader again
-        EntityLump.Entity[] entities = [.. Loader?.Entities ?? [], .. otherMaps.SelectMany(static group => group.Entities)];
+    /// <summary>
+    /// Selects entities, reveals the hidden ones, and glides to a place with all in view. Ends walking.
+    /// The old selection stays when no entity has a node. UI thread only.
+    /// </summary>
+    /// <param name="entities">At least one entity, which can also be from before the map was played or stopped.</param>
+    /// <param name="isLink">Whether a link of the details leads there. Open details then show a single entity also when nothing is drawn for it.</param>
+    public void GoTo(IReadOnlyList<EntityLump.Entity> entities, bool isLink)
+    {
+        ViewportInput.SetWalking(false);
+        Values.Send(() => GoToOnViewer(entities, isLink));
+    }
 
-        return NodeDetails.Describe(node, Renderer.EntitySystem, entities, RendererContext.FileLoader);
+    private void GoToOnViewer(IReadOnlyList<EntityLump.Entity> entities, bool isLink)
+    {
+        var nodes = new List<SceneNode>();
+        AABB? bounds = null;
+
+        foreach (var entity in entities)
+        {
+            AABB place;
+
+            if (Renderer.FindNode(entity) is { } node)
+            {
+                nodes.Add(node);
+                place = CameraPlacement.FocusBounds(node);
+            }
+            else
+            {
+                place = CameraPlacement.PointBounds(Renderer.EntitySystem.GetViewerOrigin(entity));
+            }
+
+            bounds = bounds?.Union(place) ?? place;
+        }
+
+        // Without any node the old selection stays
+        if (nodes.Count > 0)
+        {
+            Selection.Selected.Clear();
+        }
+
+        foreach (var node in nodes)
+        {
+            Selection.Selected.Toggle(node);
+        }
+
+        Reveal(nodes);
+        Input.FocusOnBounds(bounds!.Value);
+
+        if (entities.Count == 1 && (isLink || nodes.Count > 0))
+        {
+            Selection.Report(NodeDetails.DescribeEntity(entities[0], Renderer.EntitySystem, GetLinkableEntities(), RendererContext.FileLoader));
+        }
+    }
+
+    /// <summary>Checks the layers and the collision that hide nodes, and turns on "Show Tools" when a node needs it. Viewer thread only.</summary>
+    internal void Reveal(IReadOnlyCollection<SceneNode> nodes)
+    {
+        Layers.Reveal(nodes);
+        Collision.Reveal(nodes);
     }
 
     protected override void OnLoaded()

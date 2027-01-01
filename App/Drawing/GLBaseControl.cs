@@ -69,6 +69,9 @@ internal abstract partial class GLBaseControl : GLThread
     /// <summary>Receiver of the mouse and keyboard over the picture, or null for a viewer without one.</summary>
     public virtual IViewportInput? ViewportInput => null;
 
+    /// <summary>Parts of the picture for automation and screen readers, or null for a picture without parts.</summary>
+    public virtual IViewportRows? ViewportRows => null;
+
     /// <summary>Height in pixels that buttons cover at the upper edge of the picture. Any thread can read the value.</summary>
     public int CoveredHeight
     {
@@ -83,19 +86,8 @@ internal abstract partial class GLBaseControl : GLThread
         }
     }
 
-    /// <summary>Scale of the display for the texts over the picture, 1 for 100%. Any thread can read the value.</summary>
-    public float DisplayScale
-    {
-        get => Volatile.Read(ref field);
-        set
-        {
-            if (field != value)
-            {
-                Volatile.Write(ref field, value);
-                Redraw();
-            }
-        }
-    } = 1f;
+    /// <summary>Scale of the display for the last frame, 1 for 100%. Viewer thread only.</summary>
+    protected float DisplayScale => Pictures.Scale;
 
     /// <summary>Receiver of the current step while loading. Set before <see cref="GLThread.Start"/>.</summary>
     public IProgress<string>? LoadingProgress { get; set; }
@@ -146,6 +138,7 @@ internal abstract partial class GLBaseControl : GLThread
     protected sealed override void Draw(bool hasRunWork)
     {
         UpdateSound();
+        IsOutdated |= FollowPointer();
         IsOutdated |= hasRunWork;
 
         var isRunning = Pictures.RunningSince != 0;
@@ -282,6 +275,13 @@ internal abstract partial class GLBaseControl : GLThread
     protected virtual void UpdateSound()
     {
     }
+
+    /// <summary>
+    /// Lets the picture follow the newest place of the pointer, which draws nothing while the picture stays the same.
+    /// Called each time the thread wakes, also after each frame.
+    /// </summary>
+    /// <returns>Whether the picture has changed.</returns>
+    protected virtual bool FollowPointer() => false;
 
     /// <summary>Shrinks the render targets of a hidden view, until the next <see cref="OnResize"/>.</summary>
     protected virtual void TrimRenderTargets()

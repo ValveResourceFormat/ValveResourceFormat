@@ -35,7 +35,7 @@ internal sealed class WorldView(Tab tab, GLWorldViewer viewer, Action<LoadedMap>
 
     private readonly CameraGroup CameraGroup = new(tab, viewer.CameraPlaces);
 
-    private readonly DockedDetails Details = new(tab.Jobs);
+    private readonly DockedDetails Details = new(tab, entities => viewer.GoTo(entities, isLink: true), viewer.Simulation);
 
     public override KeyHint[] KeyHints => Hints;
 

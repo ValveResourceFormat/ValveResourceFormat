@@ -373,6 +373,11 @@ internal sealed class ControlFinder(Application app, UiThread uiThread)
             throw new ArgumentException(string.Create(CultureInfo.InvariantCulture, $"'item' must be from 0 to {control.Total - 1} for '{name}'."));
         }
 
+        if (action == ControlAction.Press && row.ButtonDisabledReason is { } reason)
+        {
+            throw new ArgumentException($"The button of '{row.Text}' is disabled: {reason}");
+        }
+
         if (action == ControlAction.Expand && row.IsExpanded != false)
         {
             throw new ArgumentException($"'{row.Text}' is expanded already or has no rows inside.");

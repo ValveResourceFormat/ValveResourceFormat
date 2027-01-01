@@ -336,6 +336,7 @@ public static class MenuControl
     private static ItemText AddText(Ui ui, Control item, in LayoutStyle style = default)
     {
         var text = ItemText.Add(ui, item.Name, TextSize.Small, style);
+        text.Cut = ItemText.GetCut(item.Name);
         text.UnderlinedIndex = null;
 
         if (item.AccessKey is { } letter && ui.Layers.ShowsAccessKey(item))

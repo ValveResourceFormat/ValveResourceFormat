@@ -3,6 +3,7 @@
   "allowMarshaling": false,
   "comInterop": {
     "preserveSigMethods": [
+      "IDataObject.GetData",
       "ITaskbarList3.HrInit",
       "ITaskbarList3.SetOverlayIcon"
     ]

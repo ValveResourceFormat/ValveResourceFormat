@@ -15,15 +15,15 @@ internal sealed class ShaderTree : TreeRows<ShaderItem>
     private readonly string Path;
 
     /// <param name="root">Top row, which is selected and open.</param>
-    /// <param name="openedProgram">Program that is open too, or null for none.</param>
+    /// <param name="openItems">Rows further below that are open too.</param>
     /// <param name="path">Path of the opened file, for errors.</param>
-    public ShaderTree(ShaderItem root, ShaderItem? openedProgram, string path)
+    public ShaderTree(ShaderItem root, ShaderItem[] openItems, string path)
     {
         Path = path;
 
-        if (openedProgram != null)
+        foreach (var item in openItems)
         {
-            Open(openedProgram);
+            Open(item);
         }
 
         SetRoot(root);
@@ -62,9 +62,12 @@ internal sealed class ShaderTree : TreeRows<ShaderItem>
     {
         VfxProgramData => AppIcons.ForExtension("vcs"),
         VfxStaticComboVcsEntry => AppIcons.ForExtension("pdi"),
-        VfxShaderFile => AppIcons.ForExtension("ini"),
+        VfxShaderFile => AppIcons.ForExtension(item.IsOfMaterial ? "vmat" : "ini"),
         _ => AppIcons.Icons["FolderShaders"],
     };
+
+    // The files of a game that are not in a package have their full path as the name
+    protected override bool IsPath(ShaderItem item) => System.IO.Path.IsPathFullyQualified(item.Text);
 
     protected override bool HasMenu(ShaderItem item) => item.Content is VfxShaderFile { Bytecode.Length: > 0 };
 }

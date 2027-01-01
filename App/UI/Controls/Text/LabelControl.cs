@@ -141,9 +141,11 @@ public static class LabelControl
     /// <param name="ui">Builder of the content.</param>
     /// <param name="name">Name of the controls, on one line.</param>
     /// <param name="namesControls">Whether automation puts the name in front of those of the controls. False for buttons whose texts are enough.</param>
-    public static Scope Column(this Ui ui, string name, bool namesControls = true, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    /// <param name="hasSpacing">Whether there is more space between the content, as for rows of text.</param>
+    public static Scope Column(this Ui ui, string name, bool namesControls = true, bool hasSpacing = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
-        var column = ui.OpenContainer(new LayoutStyle { Arrangement = Arrangement.Column, Gap = Theme.SmallSpacing }, file, line);
+        var gap = hasSpacing ? Theme.Spacing : Theme.SmallSpacing;
+        var column = ui.OpenContainer(new LayoutStyle { Arrangement = Arrangement.Column, Gap = gap }, file, line);
 
         if (namesControls)
         {

@@ -22,6 +22,12 @@ public static class TableControl
         /// <summary>Whether every second row has a lighter background, from the first one on. Ignored with <see cref="ListRows.IsForReading"/>.</summary>
         public bool HasStripes { get; set; }
 
+        /// <summary>Reason why the buttons of all rows are disabled, or null while they are enabled.</summary>
+        public string? ButtonsDisabledReason { get; set; }
+
+        /// <summary>Whether the pointer is over an enabled button in the last picture.</summary>
+        private bool IsButtonPointed;
+
         /// <summary>Titles of the columns, which have the widths for the cells and the horizontal scrollbar.</summary>
         private TableHeader Header = null!;
 
@@ -33,6 +39,8 @@ public static class TableControl
         protected override int RowsRight => Header.IsFilled ? base.RowsRight : Header.ColumnsRight;
 
         protected override int CellSpacing => TableHeaderCell.Spacing;
+
+        public override PointerShape PointerShape => IsButtonPointed ? PointerShape.Hand : PointerShape.Arrow;
 
         protected override bool CutsMiddle(int row, int column) => Header.Cells[column].CutsMiddle;
 
@@ -103,9 +111,106 @@ public static class TableControl
                     Header.Scrollbar.Drag(input.Position);
                     return false;
 
+                case InputKind.KeyReleased when input.Key == Key.Space && ui.Focus.IsSpaceHeld:
+                    ui.Focus.IsSpaceHeld = false;
+
+                    // Another key or other rows have ended the press
+                    return IsPressed(Rows.Focused, FocusedColumn) && PressButton(Rows.Focused, FocusedColumn, button: null);
+
                 default:
                     return base.OnInput(ui, input);
             }
+        }
+
+        protected override void PressRow(in InputEvent input)
+        {
+            base.PressRow(input);
+
+            // A double click presses a button once
+            if (Header.Cells[PressedColumn].IsButton && (input.Button != MouseButton.Left || input.IsDoubleClick))
+            {
+                RowsPlace.PressedRow = -1;
+            }
+        }
+
+        public override void OnClick(Ui ui, in InputEvent input)
+        {
+            var row = FindRow(input.Position);
+            var column = FindColumn(input.Position.X);
+
+            if (Header.Cells[column].IsButton && IsPressed(row, column))
+            {
+                PressButton(row, column, input.Button);
+                return;
+            }
+
+            base.OnClick(ui, input);
+        }
+
+        /// <summary>Selects only the row, and reports the press of the button in it. Does nothing while the buttons are disabled.</summary>
+        /// <param name="row">Index of the row.</param>
+        /// <param name="column">Index of the column of buttons.</param>
+        /// <param name="button">Mouse button, or null for a key.</param>
+        private bool PressButton(int row, int column, MouseButton? button)
+        {
+            if (ButtonsDisabledReason != null)
+            {
+                return false;
+            }
+
+            Rows.SelectRow(row);
+            Rows.FocusedColumn = column;
+            Report(RowAction.Pressed, button);
+            return true;
+        }
+
+        protected override void OpenRow(Ui ui, int row, MouseButton? button)
+        {
+            if (!Rows.IsForReading || Header.Cells[FocusedColumn].IsLink)
+            {
+                base.OpenRow(ui, row, button);
+            }
+            else
+            {
+                Report(RowAction.Selected, button);
+            }
+        }
+
+        public override bool OnRowAction(Ui ui, ControlAction action, int row)
+        {
+            switch (action)
+            {
+                case ControlAction.Open when Rows.IsForReading:
+                    var link = Header.Cells.FindIndex(static cell => cell.IsLink);
+
+                    if (link < 0)
+                    {
+                        return false;
+                    }
+
+                    Rows.FocusedColumn = link;
+                    return base.OnRowAction(ui, action, row);
+
+                case ControlAction.Press:
+                    var button = Header.Cells.FindIndex(static cell => cell.IsButton);
+
+                    if (button < 0 || !PressButton(row, button, MouseButton.Left))
+                    {
+                        return false;
+                    }
+
+                    ShowRow(ui, row, isSmooth: true);
+                    return true;
+
+                default:
+                    return base.OnRowAction(ui, action, row);
+            }
+        }
+
+        public override RowEntry DescribeRow(int row)
+        {
+            var hasButton = Header.Cells.Exists(static cell => cell.IsButton);
+            return base.DescribeRow(row) with { ButtonDisabledReason = hasButton ? ButtonsDisabledReason : null };
         }
 
         protected override bool PressKey(Ui ui, in InputEvent input)
@@ -127,7 +232,7 @@ public static class TableControl
             return true;
         }
 
-        /// <summary>Handles the keys that move the focus along the row or copy the focused cell.</summary>
+        /// <summary>Handles the keys that move the focus along the row, and those that copy, open or press the focused cell.</summary>
         /// <returns>Whether the key is one of them.</returns>
         private bool PressCellKey(Ui ui, in InputEvent input)
         {
@@ -137,6 +242,8 @@ public static class TableControl
             {
                 return false;
             }
+
+            var focused = Header.Cells[FocusedColumn];
 
             switch (input.Key)
             {
@@ -151,9 +258,37 @@ public static class TableControl
                     return true;
 
                 case Key.C or Key.Insert when isCtrl && Rows.SelectedCount < 2:
-                    if (!input.IsRepeat)
+                    if (!input.IsRepeat && !focused.IsButton)
                     {
                         ui.Copy(Rows.GetText(Rows.Focused, FocusedColumn));
+                    }
+
+                    return true;
+
+                case Key.Enter when !isCtrl && focused.IsLink:
+                    if (!input.IsRepeat)
+                    {
+                        Rows.SelectRow(Rows.Focused);
+                        OpenRow(ui, Rows.Focused, button: null);
+                    }
+
+                    return true;
+
+                case Key.Enter when !isCtrl && focused.IsButton:
+                    if (!input.IsRepeat)
+                    {
+                        PressButton(Rows.Focused, FocusedColumn, button: null);
+                    }
+
+                    return true;
+
+                // A space can also belong to the typed text
+                case Key.Space when !isCtrl && focused.IsButton && !IsTyping(input.Time):
+                    if (!input.IsRepeat)
+                    {
+                        RowsPlace.PressedRow = Rows.Focused;
+                        PressedColumn = FocusedColumn;
+                        ui.Focus.IsSpaceHeld = true;
                     }
 
                     return true;
@@ -181,11 +316,26 @@ public static class TableControl
                 return row;
             }
 
-            var title = Header.Cells[FocusedColumn];
+            return GetCellPlace(row, Header.Cells[FocusedColumn]);
+        }
 
-            // Rows without a scrollbar reach further than the header
+        /// <summary>Gets the place of a cell. The last one in rows without a scrollbar reaches further than the header.</summary>
+        /// <param name="row">Place of the row.</param>
+        /// <param name="title">Title of the column.</param>
+        private Rectangle GetCellPlace(Rectangle row, TableHeaderCell title)
+        {
             var right = Header.FindNext(title) == null ? row.Right : title.Place.Right;
             return Rectangle.FromLTRB(title.Place.Left, row.Top, right, row.Bottom);
+        }
+
+        protected override string? GetCellTooltip(int row, int column)
+        {
+            if (ButtonsDisabledReason != null && column >= 0 && Header.Cells[column].IsButton)
+            {
+                return ButtonsDisabledReason;
+            }
+
+            return base.GetCellTooltip(row, column);
         }
 
         public override void Draw(Painter painter)
@@ -196,6 +346,7 @@ public static class TableControl
             }
 
             Header.Scrollbar.Draw(painter, isHovered: Look.State == ControlState.Hovered);
+            IsButtonPointed = false;
             base.Draw(painter);
 
             if (!Rows.IsForReading)
@@ -244,7 +395,7 @@ public static class TableControl
 
             foreach (var title in Header.Cells)
             {
-                if (!title.IsHidden && Header.CanResize(title))
+                if (!title.IsHidden && Header.HasLineAfter(title))
                 {
                     painter.Box(place with { X = title.Place.Right - painter.LineWidth, Width = painter.LineWidth }, color);
                 }
@@ -257,19 +408,53 @@ public static class TableControl
 
             for (var column = 0; column < Header.Cells.Count; column++)
             {
-                var title = Header.Cells[column].Place;
-                var cell = place with { X = title.X, Width = title.Width };
+                var title = Header.Cells[column];
+                var cell = place with { X = title.Place.X, Width = title.Place.Width };
 
                 // A hidden column has no place, and the user can make one 0 wide
-                if (cell.Width > 0 && cell.Right > place.Left && cell.Left < place.Right)
+                if (cell.Width <= 0 || cell.Right <= place.Left || cell.Left >= place.Right)
                 {
-                    // The icon can be wider than the column
-                    painter.ReplaceClip(Rectangle.Intersect(clip, cell));
-                    DrawCell(painter, row, column, cell);
+                    continue;
                 }
+
+                if (title.IsButton)
+                {
+                    painter.ReplaceClip(clip);
+                    DrawButton(painter, row, column, GetCellPlace(place, title));
+                    continue;
+                }
+
+                // The icon can be wider than the column
+                painter.ReplaceClip(Rectangle.Intersect(clip, cell));
+                DrawCell(painter, row, column, cell);
             }
 
             painter.ReplaceClip(clip);
+        }
+
+        /// <summary>Draws a button, which looks like any cell until the pointer is over it.</summary>
+        private void DrawButton(Painter painter, int row, int column, Rectangle cell)
+        {
+            var theme = Theme.Current;
+            var isDisabled = !IsEnabled || ButtonsDisabledReason != null;
+            var state = isDisabled ? ControlState.Disabled : GetButtonState(row, column);
+
+            // Leave out the lines of the table
+            var place = cell with { Width = cell.Width - painter.LineWidth, Height = cell.Height - painter.LineWidth };
+
+            if (state != ControlState.Normal)
+            {
+                painter.ButtonFrame(place, new ControlLook(state));
+            }
+
+            if (Look.HasFocusRing && row == Rows.Focused && column == FocusedColumn)
+            {
+                painter.Border(place, theme.FocusedFrameLine, radius: Theme.FrameRadius);
+            }
+
+            IsButtonPointed |= state is ControlState.Hovered or ControlState.Pressed;
+            var textColor = isDisabled ? theme.DisabledButtonText : theme.Contrast;
+            DrawCenteredCell(painter, row, column, cell, textColor);
         }
     }
 
@@ -283,7 +468,8 @@ public static class TableControl
     /// <param name="rows">Rows of the table, which the view keeps.</param>
     /// <param name="hasStripes">Whether every second row has a lighter background, from the first one on. Ignored in a table for reading, which always has stripes.</param>
     /// <param name="isCode">Whether the cells have the font for code. Always the same for a table.</param>
-    public static RowResult<T> Table<T>(this Ui ui, string name, TableRows<T> rows, bool hasStripes = false, bool isCode = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0) where T : notnull
+    /// <param name="buttonsDisabledReason">Tooltip that says why the buttons in all rows are disabled, or null while they are enabled.</param>
+    public static RowResult<T> Table<T>(this Ui ui, string name, TableRows<T> rows, bool hasStripes = false, bool isCode = false, string? buttonsDisabledReason = null, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0) where T : notnull
     {
         var style = new LayoutStyle { Width = Sizing.Grow, Height = new Sizing(Grows: true, SmallestHeight), IgnoresContent = true };
 
@@ -301,6 +487,7 @@ public static class TableControl
 
             header.List = list;
             list.HasStripes = hasStripes;
+            list.ButtonsDisabledReason = buttonsDisabledReason;
             list.CellFont = cellFont;
             list.Update(ui, rows, header);
 
@@ -354,10 +541,18 @@ public static class TableControl
                     cell.IsDescending = column == rows.SortedBy ? rows.IsDescending : null;
                     cell.CutsMiddle = column.CutsMiddle;
                     cell.Grows = grows;
+                    cell.IsLink = column.IsLink;
+                    cell.IsButton = column.IsButton;
                     cell.Update(ui, column, width?.Width, column.UsualText, cellFont, rows.IsForReading);
 
-                    var edge = ui.Add<TableColumnEdge>(Role.Separator, column.Title, file, line, TableColumnEdge.Style);
-                    edge.Cell = cell;
+                    TableColumnEdge? edge = null;
+
+                    if (!column.IsButton)
+                    {
+                        edge = ui.Add<TableColumnEdge>(Role.Separator, column.Title, file, line, TableColumnEdge.Style);
+                        edge.Cell = cell;
+                    }
+
                     header.Add(cell, edge, hideOrder);
 
                     if (cell.IsClicked || i == header.ChosenColumn)

@@ -8,6 +8,9 @@ namespace ValveResourceFormat.UI.Controls;
 /// <summary>State of a <see cref="CheckTreeControl"/> or <see cref="CheckListControl"/>. A click or Space on a row reports the other state of its check box.</summary>
 internal sealed class CheckRowsControl : TreeControl.State<CheckItem>
 {
+    /// <summary>Same space as between the check boxes of a <see cref="GroupControl.Group"/>.</summary>
+    private const int BoxSpacing = Theme.Spacing;
+
     private CheckRows CheckRows => (CheckRows)Rows;
 
     /// <summary>Paths of the checked rows from the view. Null after a build that left out the control.</summary>
@@ -18,12 +21,17 @@ internal sealed class CheckRowsControl : TreeControl.State<CheckItem>
 
     protected override int IconSize => ItemBox.Size;
 
+    protected override int RowSpacing => BoxSpacing;
+
     protected override bool FitsRows => true;
 
-    /// <summary>Adds a group with the control, which is as high as its rows up to a limit. Adds nothing without rows.</summary>
+    /// <summary>
+    /// Adds a group with the control, which is as high as its rows up to a limit. Adds nothing without rows.
+    /// Inside of another group, only the name stands above the control.
+    /// </summary>
     /// <param name="ui">Builder of the content.</param>
     /// <param name="role">Kind of the control.</param>
-    /// <param name="name">Title of the group.</param>
+    /// <param name="name">Name above the rows.</param>
     /// <param name="rows">Rows to show.</param>
     /// <param name="checkedPaths">Paths of the checked rows.</param>
     /// <param name="largestRowCount">Number of rows above which the control scrolls, or null for no limit.</param>
@@ -37,24 +45,34 @@ internal sealed class CheckRowsControl : TreeControl.State<CheckItem>
             return null;
         }
 
-        var outerGroup = ui.GroupName;
-        using var group = ui.Group(name, file, line);
+        using var group = ui.GroupName == null ? ui.Group(name, file, line) : OpenNamed(ui, name, file, line);
 
-        // Automation names the group around, because the title is the name of the control
-        ui.GroupName = outerGroup ?? name;
-
-        int? largestHeight = largestRowCount is { } count ? GetHeight(ui, count, ItemBox.Size, padding: 0) : null;
+        int? largestHeight = largestRowCount is { } count ? GetHeight(ui, count, ItemBox.Size, padding: 0, BoxSpacing) : null;
 
         var control = ui.Add<CheckRowsControl>(role, name, file, line, new LayoutStyle
         {
             Width = Sizing.Grow,
             Height = new Sizing(Grows: false, Largest: largestHeight),
+
+            // The boxes line up with other controls, and the fill begins beside them
+            Padding = new Edges(-Theme.SmallSpacing, 0, 0, 0),
             ScrollsY = true,
         });
 
         control.Update(ui, rows);
         control.CheckedPaths = checkedPaths;
         return control.Change;
+    }
+
+    /// <summary>Opens a column below the name of the control, as above a dropdown in a sidebar.</summary>
+    private static Scope OpenNamed(Ui ui, string name, string file, int line)
+    {
+        var column = ui.OpenContainer(new LayoutStyle { Arrangement = Arrangement.Column, Gap = Theme.SmallSpacing }, file, line);
+
+        // Automation leaves out a label with the name of the row
+        ui.RowName = name;
+        ui.Label($"{name}:", file: file, line: line);
+        return column;
     }
 
     /// <summary>Adds the same, and sets the whole set of checked rows after a change by the user.</summary>
@@ -149,6 +167,6 @@ internal sealed class CheckRowsControl : TreeControl.State<CheckItem>
         }
 
         ItemBox.Draw(painter, box, new ControlLook(state), IsChecked(row));
-        DrawCell(painter, row, column: 0, Rectangle.FromLTRB(box.Right, place.Top, place.Right, place.Bottom));
+        DrawCell(painter, row, column: 0, Rectangle.FromLTRB(box.Right + Scale.ToPixels(Theme.SmallSpacing), place.Top, place.Right, place.Bottom));
     }
 }

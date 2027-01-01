@@ -24,6 +24,14 @@ internal sealed class RowSelection
         Count = row < 0 ? 0 : 1;
     }
 
+    /// <summary>Selects any number of rows.</summary>
+    /// <param name="flags">Whether each row of the list is selected. Nobody else changes the array afterwards.</param>
+    public void Select(bool[] flags)
+    {
+        Flags = flags;
+        UpdateCount();
+    }
+
     /// <summary>Selects adjacent rows.</summary>
     /// <param name="first">Index of the first row.</param>
     /// <param name="count">Number of rows, which can be 0.</param>
@@ -69,8 +77,7 @@ internal sealed class RowSelection
             flags[row] = oldRow >= 0 && Flags[oldRow];
         }
 
-        Flags = flags;
-        UpdateCount();
+        Select(flags);
     }
 
     /// <summary>Makes <see cref="Flags"/> valid for a change, also with less than two selected rows.</summary>

@@ -27,6 +27,9 @@ internal sealed class ShaderItem(string text, object? content, ShaderItem[] chil
 
     public ShaderItem[] Children { get; private set; } = children;
 
+    /// <summary>Whether this is a shader file above the programs, which the opened material uses.</summary>
+    public bool IsOfMaterial { get; private init; }
+
     /// <summary>Whether this is a static combo whose shader files are not known yet.</summary>
     public bool IsPacked => Content is VfxStaticComboVcsEntry && Combo == null;
 
@@ -35,7 +38,8 @@ internal sealed class ShaderItem(string text, object? content, ShaderItem[] chil
     /// <param name="combos">Combos of the program.</param>
     /// <param name="config">Value of each combo.</param>
     /// <param name="content">Value of <see cref="Content"/>.</param>
-    public static ShaderItem CreateVariant(string id, VfxCombo[] combos, int[] config, object content)
+    /// <param name="isOfMaterial">Value of <see cref="IsOfMaterial"/>.</param>
+    public static ShaderItem CreateVariant(string id, VfxCombo[] combos, int[] config, object content, bool isOfMaterial = false)
     {
         var names = new List<string>();
         var shortNames = new List<string>();
@@ -54,14 +58,13 @@ internal sealed class ShaderItem(string text, object? content, ShaderItem[] chil
             shortNames.Add(shortName + value);
         }
 
-        if (names.Count == 0)
-        {
-            return new ShaderItem(id, content, []);
-        }
+        var hasNames = names.Count > 0;
+        var text = hasNames ? $"{id} ({string.Join(", ", shortNames)})" : id;
 
-        return new ShaderItem($"{id} ({string.Join(", ", shortNames)})", content, [])
+        return new ShaderItem(text, content, [])
         {
-            Tooltip = string.Join('\n', names),
+            Tooltip = hasNames ? string.Join('\n', names) : null,
+            IsOfMaterial = isOfMaterial,
         };
     }
 

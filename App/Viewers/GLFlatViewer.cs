@@ -7,14 +7,17 @@ internal abstract class GLFlatViewer : GLBaseControl
 {
     protected PanZoom PanZoom { get; }
 
-    public override PanZoomInput ViewportInput { get; }
+    public abstract override PanZoomInput ViewportInput { get; }
+
+    /// <summary>Zoom at the end of the glide, 1 for 100%.</summary>
+    public ViewerValue<float> Zoom { get; }
 
     protected override bool ChangesWithTime => PanZoom.IsChanging;
 
     protected GLFlatViewer(ViewerSetup setup) : base(setup)
     {
         PanZoom = new PanZoom(() => RunsTransitions);
-        ViewportInput = new PanZoomInput(Values, PanZoom);
+        Zoom = Value(() => PanZoom.Zoom);
     }
 
     // A view that shows again appears at the end of its glide

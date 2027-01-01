@@ -22,11 +22,14 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
     /// <summary>Time between two polls of a fence.</summary>
     private static readonly TimeSpan FenceStep = TimeSpan.FromMilliseconds(0.2);
 
-    /// <summary>Lock for <see cref="Empty"/>, <see cref="Filling"/> and <see cref="Finished"/>. All other fields are UI thread only.</summary>
+    /// <summary>Lock for <see cref="Empty"/>, <see cref="EmptyScale"/>, <see cref="Filling"/> and <see cref="Finished"/>. All other fields are UI thread only.</summary>
     private readonly Lock PicturesLock = new();
 
     /// <summary>Pictures for the viewer to fill, each with the fence to wait for, or 0.</summary>
     private readonly Queue<(RenderTexture Picture, nint Fence)> Empty = new();
+
+    /// <summary>Scale of the display for the pictures in <see cref="Empty"/>.</summary>
+    private float EmptyScale = 1f;
 
     private RenderTexture? Filling;
 
@@ -41,6 +44,12 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
 
     /// <summary>Size of the view in pixels, or empty while the view is hidden.</summary>
     private Size Size;
+
+    /// <summary>Scale of the display, 1 for 100%. Reaches the viewer with the next <see cref="GiveBack"/>, and so together with a new size. UI thread only.</summary>
+    public float WantedScale { get; set; } = 1f;
+
+    /// <summary>Scale of the display for the picture from <see cref="TryBegin"/>. Viewer thread only.</summary>
+    public float Scale { get; private set; } = 1f;
 
     /// <summary>Whether the view is hidden or never showed. Any thread can read the value.</summary>
     public bool IsHidden
@@ -180,6 +189,14 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
 
             DeleteUnusable();
 
+            if (EmptyScale != WantedScale)
+            {
+                EmptyScale = WantedScale;
+
+                // Ask for a frame, because a picture that rests waits for work
+                viewerQueue.Post(static () => { });
+            }
+
             while (PictureCount < NeededPictures)
             {
                 var picture = RenderTexture.Create(Size.Width, Size.Height, ImageFormat.RGBA8888, nameof(ViewerPictures));
@@ -287,6 +304,7 @@ internal sealed class ViewerPictures(IPlatform platform, ThreadQueue uiQueue, Th
             }
 
             Filling = next.Picture;
+            Scale = EmptyScale;
         }
 
         if (next.Fence != 0)

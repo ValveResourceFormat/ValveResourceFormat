@@ -14,6 +14,12 @@ internal sealed class TableHeaderCell : PressableControl
     /// <summary>Space at both sides of the title and of the cells below, in pixels at 100% scale.</summary>
     public const int Spacing = Theme.Spacing;
 
+    /// <summary>Width of a column of buttons in pixels at 100% scale, unless the text of the buttons needs more.</summary>
+    private const int ButtonWidth = 56;
+
+    /// <summary>Width of a growing column in a table for reading without free space, in font sizes. Small, so that many columns fit beside each other.</summary>
+    private const int ReadingWidth = 5;
+
     private ShapedText? Title;
 
     /// <summary>Width of <see cref="Title"/> in pixels.</summary>
@@ -40,7 +46,7 @@ internal sealed class TableHeaderCell : PressableControl
     /// <summary>Width of the column in pixels, before growing into free space.</summary>
     public int FullWidth { get; private set; }
 
-    /// <summary>Width in pixels that shows the whole title and the mark. The mark has a place in every header, so that sorting changes no width.</summary>
+    /// <summary>Width in pixels that shows the whole title and the mark. The mark has a place in every header, except in a table for reading, so that sorting changes no width.</summary>
     public int TitleWidth { get; private set; }
 
     /// <summary>Smallest width in pixels that the user can set, which leaves the mark in view in a table for reading. Any other column can go away.</summary>
@@ -57,6 +63,14 @@ internal sealed class TableHeaderCell : PressableControl
 
     /// <summary>Whether the cells below cut a text that is too wide in the middle.</summary>
     public bool CutsMiddle { get; set; }
+
+    /// <summary>Value of <see cref="TableColumn{T}.IsLink"/>.</summary>
+    public bool IsLink { get; set; }
+
+    /// <summary>Whether the cells below are buttons. The header then shows no title, and nothing can press it. Set before <see cref="Update"/>.</summary>
+    public bool IsButton { get; set; }
+
+    public override bool IsInteractive => !IsButton;
 
     public TableHeader Header => (TableHeader)Parent!.Parent!;
 
@@ -100,17 +114,21 @@ internal sealed class TableHeaderCell : PressableControl
         Space = ui.Scale.ToPixels(Spacing);
         MarkSpace = ui.Scale.ToPixels(Theme.SmallSpacing);
         TextWidth = Title.Measure(FontSize, int.MaxValue).Width;
-        TitleWidth = TextWidth + MarkSpace + IconSize + 2 * Space;
+        TitleWidth = IsButton ? ui.Scale.ToPixels(ButtonWidth) : TextWidth + MarkSpace + IconSize + 2 * Space;
         SmallestWidth = isForReading ? IconSize + 2 * Space : 0;
 
         if (usualText == null)
         {
-            UsualWidth = Theme.FieldWidth * FontSize;
+            var growingWidth = isForReading ? ReadingWidth : Theme.FieldWidth;
+            UsualWidth = growingWidth * FontSize;
         }
         else
         {
             var usualTextWidth = ui.Fonts.Shape(usualText, cellFont).Measure(FontSize, int.MaxValue).Width;
-            UsualWidth = Math.Max(TitleWidth, usualTextWidth + 2 * Space);
+
+            // In a table for reading, the mark cuts the title instead of taking width from the other columns
+            var usualTitleWidth = isForReading && !IsButton ? TextWidth + 2 * Space : TitleWidth;
+            UsualWidth = Math.Max(usualTitleWidth, usualTextWidth + 2 * Space);
         }
 
         FullWidth = width == null ? UsualWidth : Math.Max(ui.Scale.ToPixels(width.Value), SmallestWidth);
@@ -118,6 +136,8 @@ internal sealed class TableHeaderCell : PressableControl
 
     /// <summary>Measures a column that never shrinks, because the table scrolls sideways instead.</summary>
     public override Measurement Measure(int width) => new(FullWidth, Height, FullWidth);
+
+    public override bool Press(Ui ui, bool isByKey) => !IsButton && base.Press(ui, isByKey);
 
     /// <summary>Gives the focus to the rows after a click.</summary>
     public override void OnClick(Ui ui, in InputEvent input)
@@ -143,11 +163,14 @@ internal sealed class TableHeaderCell : PressableControl
             right = left - MarkSpace;
         }
 
-        var titlePlace = Rectangle.FromLTRB(textLeft, Place.Y + (Place.Height - LineHeight) / 2, right, Place.Bottom);
-        var titleColor = IsEnabled ? theme.Contrast : theme.ContrastSoft;
-        painter.Text(titlePlace, Title!, FontSize, titleColor);
+        if (!IsButton)
+        {
+            var titlePlace = Rectangle.FromLTRB(textLeft, Place.Y + (Place.Height - LineHeight) / 2, right, Place.Bottom);
+            var titleColor = IsEnabled ? theme.Contrast : theme.ContrastSoft;
+            painter.Text(titlePlace, Title!, FontSize, titleColor);
+        }
 
-        if (Header.CanResize(this))
+        if (Header.HasLineAfter(this))
         {
             var space = Header.IsForReading ? 0 : Space;
             painter.Box(Rectangle.FromLTRB(Place.Right - painter.LineWidth, Place.Top + space, Place.Right, Place.Bottom - space), theme.Border);

@@ -14,6 +14,9 @@ internal abstract class View(Tab tab) : IAsyncDisposable
     /// <summary>Innermost view that shows, such as the one of the selected inner tab. Null while loading or after an error.</summary>
     public virtual View? ShownView => this;
 
+    /// <summary>Whether the view shows the package of the tab.</summary>
+    public virtual bool ShowsPackage => false;
+
     /// <summary>Quick previews inside of the view, which are in no <see cref="TabList"/>.</summary>
     public virtual IEnumerable<Tab> Previews => [];
 

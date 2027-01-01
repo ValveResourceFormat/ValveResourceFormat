@@ -47,4 +47,12 @@ public static class SidebarControl
         ui.FillsWidth = true;
         return column;
     }
+
+    /// <summary>Adds more space between two parts of a <see cref="Sidebar"/> that have no title.</summary>
+    public static void SidebarGap(this Ui ui, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    {
+        using (ui.OpenContainer(new LayoutStyle { Height = Sizing.Fixed(Theme.SmallSpacing) }, file, line))
+        {
+        }
+    }
 }

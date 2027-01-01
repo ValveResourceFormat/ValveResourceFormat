@@ -50,6 +50,15 @@ internal sealed class GLMaterialViewer : GLSingleNodeViewer
     /// <summary>Tint of all objects but the cable, which ignores it.</summary>
     public ViewerValue<Color> RenderColor { get; }
 
+    /// <summary>Name of the shader, as the file has it.</summary>
+    public string ShaderName => ((Material)File.DataBlock!).ShaderName;
+
+    /// <summary>Whether the files of the shader were found in the game. Set by the load.</summary>
+    public bool HasShaderFiles { get; private set; }
+
+    /// <summary>Parameters of the material and its shader, which change all objects. Set by the load.</summary>
+    public MaterialSection[] Parameters { get; private set; } = [];
+
     protected override bool ShowsGrid => false;
 
     /// <param name="setup">Objects of the app that the viewer needs.</param>
@@ -82,6 +91,17 @@ internal sealed class GLMaterialViewer : GLSingleNodeViewer
 
         Objects[ShownIndex].Node.Visible = true;
         ObjectNames = [.. Objects.Select(static item => item.Name)];
+
+        // The context of the file closes the shader files
+        var features = RendererContext.FileLoader.LoadShader(ShaderName).Features;
+        HasShaderFiles = features != null;
+
+        var copies = Objects.Select(static item => item.Node).OfType<ModelSceneNode>()
+            .SelectMany(static node => node.RenderableMeshes)
+            .SelectMany(static mesh => mesh.DrawCalls)
+            .Select(static drawCall => drawCall.Material);
+
+        Parameters = new MaterialParameters(Values, SharedMaterial, copies, features).Sections;
     }
 
     private void AddObject(string name, SceneNode node)
@@ -157,7 +177,7 @@ internal sealed class GLMaterialViewer : GLSingleNodeViewer
     private void SetTint(Color color)
     {
         Tint = color;
-        var tint = new Vector3(color.R, color.G, color.B) / byte.MaxValue;
+        var tint = MaterialParameter.ToVector(color);
 
         foreach (var (_, node) in Objects)
         {

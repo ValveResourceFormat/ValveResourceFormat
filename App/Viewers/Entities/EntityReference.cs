@@ -13,13 +13,13 @@ internal sealed class EntityReference(EntityLump.Entity source, string property,
 {
     public static readonly TableColumn<EntityReference>[] Columns =
     [
-        new("Source", static (reference, ref text) => text.AppendLiteral(EntityText.GetName(reference.Source))),
+        new("Source", static (reference, ref text) => text.AppendLiteral(EntityText.GetName(reference.Source))) { IsLink = true },
         new("Class", static (reference, ref text) => text.AppendLiteral(EntityText.GetClass(reference.Source))),
         new("Property", static (reference, ref text) => text.AppendLiteral(reference.Property)),
         new("Value", static (reference, ref text) => text.AppendLiteral(reference.Value)),
     ];
 
-    private EntityLump.Entity Source { get; } = source;
+    public EntityLump.Entity Source { get; } = source;
 
     private string Property { get; } = property;
 

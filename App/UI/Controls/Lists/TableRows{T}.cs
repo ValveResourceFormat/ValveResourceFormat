@@ -148,7 +148,7 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
     internal override Func<string> ReadCopiedText()
     {
         var items = GetSelectedItems();
-        var columns = Columns;
+        var columns = Array.FindAll(Columns, static column => !column.IsButton);
         return () => JoinTexts(items, columns);
     }
 
@@ -216,6 +216,21 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
 
     /// <summary>Selects and focuses only the row of an item, without scrolling there. Call once the rows are <see cref="Sorted"/>.</summary>
     public void Select(T item) => SelectRow(FindRow(Order, item));
+
+    /// <summary>Selects only the rows of some items, focuses the topmost one and scrolls there. Selects none when no item has a row.</summary>
+    /// <param name="items">Items to select. Those without a row are ignored.</param>
+    public void Select(IReadOnlyCollection<T> items)
+    {
+        var selected = new HashSet<T>(items);
+        var flags = new bool[Count];
+
+        for (var row = 0; row < flags.Length; row++)
+        {
+            flags[row] = selected.Contains(GetItem(row));
+        }
+
+        SelectRows(flags);
+    }
 
     /// <summary>
     /// Sorts by a column after a click on the header, which turns the order around when the column sorts already.
@@ -325,9 +340,17 @@ public class TableRows<T>(JobOwner jobs, TableColumn<T>[] columns, TableColumn<T
     /// <summary>Finds the new row for each old one.</summary>
     /// <param name="oldRows">Result of <see cref="FindOldRows"/>.</param>
     /// <param name="count">Number of old rows.</param>
-    /// <returns>Index of the new row, or of the next one that is left for a removed row. The last row when none follows.</returns>
+    /// <returns>
+    /// Index of the new row, or of the next one that is left for a removed row. The last row when none follows.
+    /// The same index when no old row is left, as far as there are rows.
+    /// </returns>
     private static int[] FindNewRows(int[] oldRows, int count)
     {
+        if (!Array.Exists(oldRows, static row => row >= 0))
+        {
+            return [.. Enumerable.Range(0, count).Select(row => Math.Min(row, oldRows.Length - 1))];
+        }
+
         var newRows = new int[count];
         Array.Fill(newRows, -1);
 

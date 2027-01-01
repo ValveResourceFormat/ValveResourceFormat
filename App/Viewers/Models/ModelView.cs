@@ -1,5 +1,6 @@
 using System.Threading.Tasks;
 using ValveResourceFormat.App.Main;
+using ValveResourceFormat.ResourceTypes.ModelAnimation;
 using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Controls;
 using ValveResourceFormat.UI.Core;
@@ -27,6 +28,14 @@ internal sealed class ModelView(Tab tab, GLModelViewer viewer) : SingleNodeView<
 
     protected override void BuildSidebar(Ui ui)
     {
+        if (Viewer is { Animations: { } animations, Playback: { } playback, RootMotion: { } rootMotion })
+        {
+            using (ui.Group("Animation"))
+            {
+                BuildAnimation(ui, animations, playback, rootMotion);
+            }
+        }
+
         using (ui.Group("Model"))
         {
             BuildOverlays(ui);
@@ -40,11 +49,61 @@ internal sealed class ModelView(Tab tab, GLModelViewer viewer) : SingleNodeView<
 
         if (Viewer.FlexControllers.Length > 0)
         {
-            BuildFlexControllers(ui);
+            using (ui.Group("Flex Controllers"))
+            {
+                BuildParameters(ui, Viewer.FlexControllers);
+            }
         }
 
         ui.CheckTree("Collision", CollisionRows, Viewer.Collision.Checked);
         base.BuildSidebar(ui);
+    }
+
+    private void BuildAnimation(Ui ui, AnimationList animations, AnimationPlayback playback, ModelRootMotion rootMotion)
+    {
+        var animation = playback.Animation.Value;
+
+        using (ui.Column("Animation:"))
+        {
+            ui.Dropdown("", Viewer.ChosenAnimation, animations.Texts, animations.Headers);
+        }
+
+        if (animation != null)
+        {
+            using (ui.Column())
+            {
+                ui.Label($"Frame: {playback.Frame.Value + 1,4} / {animation.FrameCount}", hasEqualDigits: true);
+                ui.Label($"Time: {playback.Time.Value:F2} / {animation.Duration:F2}", hasEqualDigits: true);
+                ui.Label($"FPS: {animation.Fps:F2}", hasEqualDigits: true);
+            }
+        }
+
+        var hasRootMotion = animation?.HasMovementData() ?? false;
+
+        // Sequences of a model can lack the mark of an additive one
+        var canBeAdditive = animation is SequenceAnimation or { IsAdditive: true };
+
+        using (ui.Disable(animation == null))
+        {
+            ui.Checkbox("Autoplay", playback.Autoplays);
+            ui.Slider("Animation Frame", playback.Frame, 0, animation?.CycleFrames ?? 0, step: 1);
+            ui.Slider("Animation Speed", playback.Speed, 0, 1);
+        }
+
+        using (ui.Disable(!hasRootMotion))
+        {
+            ui.Checkbox("Show Root Motion", rootMotion.IsShown);
+        }
+
+        using (ui.Disable(!canBeAdditive))
+        {
+            ui.Checkbox("Additive (over bind pose)", playback.IsAdditive);
+        }
+
+        if (Viewer.PoseParameters.Length > 0)
+        {
+            BuildParameters(ui, Viewer.PoseParameters);
+        }
     }
 
     private void BuildOverlays(Ui ui)
@@ -153,17 +212,16 @@ internal sealed class ModelView(Tab tab, GLModelViewer viewer) : SingleNodeView<
         }
     }
 
-    private void BuildFlexControllers(Ui ui)
+    private static void BuildParameters(Ui ui, ModelParameter[] parameters)
     {
-        using (ui.Group("Flex Controllers"))
         using (ui.PropertyRows())
         {
-            foreach (var (controller, value) in Viewer.FlexControllers)
+            foreach (var parameter in parameters)
             {
-                using (ui.Item(controller))
-                using (ui.PropertyRow(controller.Name))
+                using (ui.Item(parameter))
+                using (ui.PropertyRow(parameter.Name))
                 {
-                    ui.SliderWithField("", value, controller.Min, controller.Max);
+                    ui.SliderWithField("", parameter.Value, parameter.Min, parameter.Max);
                 }
             }
         }

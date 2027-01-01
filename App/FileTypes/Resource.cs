@@ -81,7 +81,7 @@ internal sealed class Resource(VrfGuiContext vrfGuiContext, ValveResourceFormat.
         // TODO: Add the viewers for the other types of files
         if (File.ResourceType == ResourceType.Map || File.DataBlock is World)
         {
-            view.AddViewer("MAP", () => new WorldView(tab, CreateWorldViewer(tab), map => AddMapTabs(tab, view, map)));
+            view.AddViewer("MAP", () => CreateMapView(tab, view));
         }
         else if (File.DataBlock is WorldNode)
         {
@@ -99,10 +99,10 @@ internal sealed class Resource(VrfGuiContext vrfGuiContext, ValveResourceFormat.
         {
             view.AddViewer("SKYBOX", () => new SkyboxView(tab, new GLSkyboxViewer(tab.CreateViewerSetup(), File)));
         }
-        else if (File.DataBlock is Material)
+        else if (File.DataBlock is Material material)
         {
             // Without the camera of the view before, because a material always starts at the same place
-            view.AddViewer("MATERIAL", () => new MaterialView(tab, new GLMaterialViewer(tab.CreateViewerSetup(), File)));
+            view.AddViewer("MATERIAL", () => new MaterialView(tab, new GLMaterialViewer(tab.CreateViewerSetup(), File), () => AddShaderTab(tab, view, material)));
         }
         else if (File.ResourceType is ResourceType.Texture or ResourceType.PanoramaVectorGraphic)
         {
@@ -114,8 +114,8 @@ internal sealed class Resource(VrfGuiContext vrfGuiContext, ValveResourceFormat.
         }
         else if (File.DataBlock is EntityLump lump)
         {
-            view.Add("Entity List", async job => new EntityView(tab, await job.RunLong(lump.GetEntities)), isMain: true);
-            AddEntityGraph(tab, view, () => EntityIOGraphViewer.CollectEntities(vrfGuiContext, lump));
+            view.Add("Entity List", job => OpenEntitiesAsync(tab, lump, job), isMain: true);
+            AddEntityGraph(tab, view, job => job.RunLong(() => EntityIOGraphViewer.CollectEntities(vrfGuiContext, lump)));
         }
         else if (File.DataBlock is Sound { StreamingDataSize: > 0 } sound)
         {
@@ -141,10 +141,28 @@ internal sealed class Resource(VrfGuiContext vrfGuiContext, ValveResourceFormat.
 
     private GLWorldViewer CreateWorldViewer(Tab tab) => new(tab.CreateViewerSetup(), File) { ViewerStart = tab.ViewerStart };
 
+    private WorldView CreateMapView(Tab tab, InnerTabsView view)
+    {
+        var viewer = CreateWorldViewer(tab);
+        return new WorldView(tab, viewer, map => AddMapTabs(tab, view, viewer, map));
+    }
+
     private GLModelViewer CreateModelViewer(Tab tab) => new(tab.CreateViewerSetup(), File) { ViewerStart = tab.ViewerStart };
 
+    /// <summary>Adds and selects another tab with the shader of a material. The context of the file closes the shader files.</summary>
+    private void AddShaderTab(Tab tab, InnerTabsView view, Material material)
+    {
+        var shaderTab = view.Add(material.ShaderName, async job =>
+        {
+            var shader = await job.RunLong(() => CompiledShader.CreateForMaterial(vrfGuiContext.LoadShader(material.ShaderName), material, job.Token));
+            return shader.CreateView(tab);
+        });
+
+        view.Select(shaderTab);
+    }
+
     /// <summary>Adds the tabs with the data of a loaded map behind the one with the picture.</summary>
-    private void AddMapTabs(Tab tab, InnerTabsView view, LoadedMap map)
+    private void AddMapTabs(Tab tab, InnerTabsView view, GLWorldViewer viewer, LoadedMap map)
     {
         var last = view.ViewerTab;
 
@@ -159,18 +177,38 @@ internal sealed class Resource(VrfGuiContext vrfGuiContext, ValveResourceFormat.
             last = view.AddContent("Node Data", cancellationToken => GetTextContent(node, cancellationToken), after: last);
         }
 
-        last = view.Add("Entity List", _ => Task.FromResult<View>(new EntityView(tab, map.Entities)), after: last);
+        last = view.Add("Entity List", _ => Task.FromResult<View>(new EntityView(tab, () => viewer.Entities.Value, GoTo)), after: last);
 
-        if (map.Entities.Any(static entity => entity.Connections is { Count: > 0 }))
+        if (viewer.Entities.Value.Any(static entity => entity.Connections is { Count: > 0 }))
         {
-            AddEntityGraph(tab, view, () => map.Entities, after: last);
+            AddEntityGraph(tab, view, _ => Task.FromResult(viewer.Entities.Value), after: last);
+        }
+
+        void GoTo(EntityLump.Entity entity)
+        {
+            // The settings of the map have no place
+            if (EntityText.GetClass(entity) == "worldspawn")
+            {
+                return;
+            }
+
+            var picture = view.ViewerTab!;
+            view.Select(picture, movesFocus: false);
+            picture.Page.FocusMain();
+            viewer.GoTo([entity], isLink: false);
         }
     }
 
-    private static void AddEntityGraph(Tab tab, InnerTabsView view, Func<IReadOnlyList<EntityLump.Entity>> getEntities, TabContent? after = null)
+    private static async Task<View> OpenEntitiesAsync(Tab tab, EntityLump lump, Job job)
+    {
+        var entities = await job.RunLong(lump.GetEntities);
+        return new EntityView(tab, () => entities);
+    }
+
+    private static void AddEntityGraph(Tab tab, InnerTabsView view, Func<Job, Task<IReadOnlyList<EntityLump.Entity>>> getEntities, TabContent? after = null)
         => view.Add("ENTITY I/O GRAPH", async job =>
         {
-            var entities = await job.RunLong(getEntities);
+            var entities = await getEntities(job);
             return new GraphView(tab, new EntityIOGraphViewer(tab.CreateViewerSetup(), entities));
         }, after);
 

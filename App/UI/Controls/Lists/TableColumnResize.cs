@@ -10,7 +10,7 @@ internal sealed class TableColumnResize
     private readonly TableHeader Header;
     private readonly TableHeaderCell Cell;
 
-    /// <summary>Next column that shows, or null after the last one.</summary>
+    /// <summary>Result of <see cref="TableHeader.FindNextToResize"/>.</summary>
     private readonly TableHeaderCell? Next;
 
     /// <summary>Whether <see cref="Next"/> goes on to take the free width, as the only column.</summary>
@@ -38,7 +38,7 @@ internal sealed class TableColumnResize
     {
         Header = cell.Header;
         Cell = cell;
-        Next = Header.FindNext(cell);
+        Next = Header.FindNextToResize(cell);
         OldWidths = Header.Widths;
         KeptWidths = Header.KeepWidths();
         OldWidth = cell.Place.Width;

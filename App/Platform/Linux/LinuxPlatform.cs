@@ -49,6 +49,12 @@ internal sealed unsafe class LinuxPlatform : SdlPlatform
     /// <summary>Whether the clipboard has a text. Any thread reads this, but only the main thread can ask SDL.</summary>
     private volatile bool HasText;
 
+    /// <summary>Files or lines of text of the current drop so far.</summary>
+    private readonly List<string> DroppedPaths = [];
+
+    /// <summary>Whether <see cref="DroppedPaths"/> are lines of text. SDL never mixes both in a drop.</summary>
+    private bool IsDroppedText;
+
     /// <summary>Socket for the files of later starts, or null while the app takes none.</summary>
     private FileListener? Listener;
 
@@ -178,6 +184,20 @@ internal sealed unsafe class LinuxPlatform : SdlPlatform
 
             case SDL_EventType.SDL_EVENT_CLIPBOARD_UPDATE:
                 HasText = SDL_HasClipboardText();
+                break;
+
+            case SDL_EventType.SDL_EVENT_DROP_BEGIN:
+                DroppedPaths.Clear();
+                break;
+
+            case SDL_EventType.SDL_EVENT_DROP_FILE:
+            case SDL_EventType.SDL_EVENT_DROP_TEXT:
+                DroppedPaths.Add(e.drop.GetData()!);
+                IsDroppedText = e.Type == SDL_EventType.SDL_EVENT_DROP_TEXT;
+                break;
+
+            case SDL_EventType.SDL_EVENT_DROP_COMPLETE:
+                MainWindow!.Dropped?.Invoke(new DraggedPaths([.. DroppedPaths], IsDroppedText));
                 break;
 
             case SDL_EventType.SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:

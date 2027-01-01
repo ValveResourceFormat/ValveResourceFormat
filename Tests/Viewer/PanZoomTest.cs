@@ -49,6 +49,59 @@ namespace Tests.Viewer
             await AssertShown(panZoom, zoom, position.X * 1.5f, position.Y * 1.5f);
         }
 
+        [Test]
+        public async Task ScaledContentStaysInTheMiddle()
+        {
+            var panZoom = Create(new Vector2(900, 500));
+            await AssertShown(panZoom, 1f, -50, -50);
+
+            panZoom.Scale(1.5f);
+            panZoom.Resize(1.5f * ViewSize, centers: false);
+            await AssertShown(panZoom, 1f, -75, -75);
+
+            // In fullscreen, the size of the view stays
+            panZoom.Scale(2f);
+            panZoom.Resize(1.5f * ViewSize, centers: false);
+            await AssertShown(panZoom, 1f, 0, 0);
+        }
+
+        [Test]
+        public async Task ContentCanStartBelowZero()
+        {
+            var panZoom = Create(new Vector2(4000));
+            panZoom.SetContent(new Vector2(5000, 4000), 0.1f, 10f, new Vector2(-1000, 0));
+            panZoom.ShowAll(1.25f);
+            panZoom.PanBy(new Vector2(-9000, 0));
+            await AssertShown(panZoom, 1.25f, -1250, 0);
+        }
+
+        /// <summary>A graph stays in place after another size, and the next turn of the wheel centers it.</summary>
+        [Test]
+        public async Task SmallContentStaysAfterANewSize()
+        {
+            var panZoom = Create(new Vector2(300, 120));
+            panZoom.Resize(new Vector2(1400, 800), centers: false);
+            await AssertShown(panZoom, 1f, -350, -240);
+
+            panZoom.Resize(new Vector2(500, 300), centers: false);
+            await AssertShown(panZoom, 1f, -200, -180);
+
+            panZoom.ZoomBy(1, Vector2.Zero);
+            await AssertShown(panZoom, 1.25f, -62.5f, -75);
+        }
+
+        /// <summary>A point of the content gets to the middle of the view, also outside of the limits. Content that isn't moved goes back to the middle afterwards.</summary>
+        [Test]
+        public async Task GlideToShowsAPointInTheMiddle()
+        {
+            var panZoom = Create(new Vector2(300, 120));
+            panZoom.GlideTo(2f, new Vector2(300, 0));
+            await AssertShown(panZoom, 2f, 100, -300);
+
+            panZoom.ZoomBy(-1, Vector2.Zero);
+            await AssertShown(panZoom, 1.6f, -260, -204);
+        }
+
         /// <summary>The picture fits at first, grows beyond the view in one direction and then in both, and fits again.</summary>
         [Test]
         public async Task StepsKeepThePointAndTheEdges()
@@ -241,7 +294,7 @@ namespace Tests.Viewer
             using var testApp = new TestApp(new TestPlatform(), new Size(1000, 600));
             var viewerQueue = new ThreadQueue();
             var panZoom = Create(new Vector2(4000));
-            var pictureInput = new PanZoomInput(new ViewerValues(testApp.App.UiQueue, viewerQueue), panZoom);
+            var pictureInput = new PanZoomInput(new ViewerValues(testApp.App.UiQueue, viewerQueue), panZoom, panZoom.Reset);
             var shortcutCount = 0;
             var input = testApp.Input;
 

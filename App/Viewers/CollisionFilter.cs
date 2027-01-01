@@ -1,7 +1,9 @@
 using System.Collections.Immutable;
 using System.Linq;
 using ValveResourceFormat.App.Drawing;
+using ValveResourceFormat.Renderer;
 using ValveResourceFormat.Renderer.Editor;
+using ValveResourceFormat.Renderer.Editor.Collision;
 using ValveResourceFormat.Renderer.SceneNodes;
 using ValveResourceFormat.UI.Controls;
 
@@ -56,6 +58,27 @@ internal sealed class CollisionFilter
         CheckedPaths = paths;
         Tools.ShownCollision = paths;
         Apply();
+    }
+
+    /// <summary>Checks the first label of each hidden node, with everything below.</summary>
+    /// <param name="nodes">Nodes to show, of which only collision is changed.</param>
+    public void Reveal(IEnumerable<SceneNode> nodes)
+    {
+        PhysSceneNode[] hiddenNodes = [.. nodes.OfType<PhysSceneNode>().Where(static node => !node.Enabled)];
+
+        if (hiddenNodes.Length == 0)
+        {
+            return;
+        }
+
+        var paths = CheckedPaths;
+
+        foreach (var node in hiddenNodes)
+        {
+            paths = Items.Check(paths, node.CollisionLabels[0], isChecked: true);
+        }
+
+        Show(paths);
     }
 
     private void SetOpaque(bool isOpaque)

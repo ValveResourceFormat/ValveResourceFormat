@@ -21,7 +21,9 @@ internal static class NodeDetails
     public static ObjectDescription Describe(SceneNode node, EntitySystem entitySystem, IReadOnlyList<EntityLump.Entity> entities, IFileLoader fileLoader)
         => node.EntityData is { } entity ? DescribeEntity(entity, entitySystem, entities, fileLoader) : DescribeNode(node, entitySystem, entities, fileLoader);
 
-    private static ObjectDescription DescribeEntity(EntityLump.Entity entity, EntitySystem entitySystem, IReadOnlyList<EntityLump.Entity> entities, IFileLoader fileLoader)
+    /// <summary>Describes an entity, also one without a node or from before the map was played or stopped.</summary>
+    /// <inheritdoc cref="Describe"/>
+    public static ObjectDescription DescribeEntity(EntityLump.Entity entity, EntitySystem entitySystem, IReadOnlyList<EntityLump.Entity> entities, IFileLoader fileLoader)
     {
         var title = $"Entity: {EntityText.GetClass(entity)}";
 
@@ -94,7 +96,7 @@ internal static class NodeDetails
         var clusters = drawCall.NumMeshlets;
 
         AddMaterial(rows, drawCall);
-        Add(rows, "Aggregate Model", fragment.Name);
+        AddFile(rows, "Aggregate Model", fragment.Name);
 
         if (clusters > 0)
         {
@@ -121,7 +123,7 @@ internal static class NodeDetails
         var triangles = drawCalls.Sum(static drawCall => drawCall.IndexCount / 3);
         var instances = clutter.InstanceTransforms.Count;
 
-        Add(rows, "Clutter Model", clutter.Name);
+        AddFile(rows, "Clutter Model", clutter.Name);
 
         foreach (var drawCall in drawCalls)
         {
@@ -138,7 +140,7 @@ internal static class NodeDetails
 
     private static void AddModel(List<EntityProperty> rows, ModelSceneNode model)
     {
-        Add(rows, "Model", model.Name);
+        AddFile(rows, "Model", model.Name);
         Add(rows, "Model Tint", FormatTint(model.TintAlpha));
         Add(rows, "Model Alpha", FormatAlpha(model.Alpha));
 
@@ -153,7 +155,7 @@ internal static class NodeDetails
     {
         if (collision.Name != null)
         {
-            Add(rows, "Physics File", collision.Name);
+            AddFile(rows, "Physics File", collision.Name);
         }
 
         Add(rows, "Collision", string.Join(", ", collision.CollisionLabels));
@@ -182,10 +184,13 @@ internal static class NodeDetails
     {
         var material = drawCall.Material.Material;
         Add(rows, "Shader", material.ShaderName);
-        Add(rows, "Material", material.Name);
+        AddFile(rows, "Material", material.Name);
     }
 
     private static void Add(List<EntityProperty> rows, string name, string? value) => rows.Add(new EntityProperty(name, value ?? string.Empty));
+
+    /// <summary>Adds a row that leads to a file.</summary>
+    private static void AddFile(List<EntityProperty> rows, string name, string? path) => rows.Add(new EntityProperty(name, path ?? string.Empty, PropertyLink.File));
 
     /// <summary>Formats red, green and blue from 0 to 255, or higher for a brighter color.</summary>
     private static string FormatTint(Vector4 tint)

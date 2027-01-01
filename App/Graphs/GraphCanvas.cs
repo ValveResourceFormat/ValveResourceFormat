@@ -96,6 +96,9 @@ internal sealed class GraphCanvas(GraphDocument document, GraphPalette palette) 
         ChainPaint.Dispose();
     }
 
+    /// <inheritdoc cref="GraphWires.IsAt"/>
+    public bool IsAt(GraphWire wire, Vector2 point) => Wires.IsAt(wire, point);
+
     /// <summary>Gets the area of the visible nodes with the space around, or a fixed one without any.</summary>
     public SKRect GetBounds()
     {
@@ -123,7 +126,8 @@ internal sealed class GraphCanvas(GraphDocument document, GraphPalette palette) 
         return bounds;
     }
 
-    private SKRect GetPlace(GraphNode node)
+    /// <summary>Gets the area of a node without the sockets, in units.</summary>
+    public SKRect GetPlace(GraphNode node)
     {
         var size = document.Geometry.SizeOf(node);
         return SKRect.Create(node.Position.X, node.Position.Y, size.X, size.Y);

@@ -67,7 +67,10 @@ internal sealed class SidebarWindow
 
         return entry.Role switch
         {
-            Role.Checkbox or Role.Toggle or Role.Dropdown or Role.Slider or Role.NumberField or Role.Vector or Role.Label => true,
+            Role.Checkbox or Role.Toggle or Role.Dropdown or Role.Slider or Role.NumberField or Role.Vector => true,
+
+            // The title of a section is the group of its rows already
+            Role.Label => entry.Name != entry.Group,
             Role.ListBox or Role.Tree => entry.GetRows(0, 1) is [{ IsChecked: not null }],
 
             // A button with a value is a color
@@ -77,7 +80,11 @@ internal sealed class SidebarWindow
     }
 
     /// <summary>Gets the title of the group around a control, or null. A group that repeats the name of a list or tree does not count.</summary>
-    public static string? GetGroup(ControlEntry control) => control.Group == control.Name ? null : control.Group;
+    public static string? GetGroup(ControlEntry control)
+    {
+        var isList = control.Role is Role.ListBox or Role.Tree;
+        return isList && control.Group == control.Name ? null : control.Group;
+    }
 
     /// <summary>Changes a control from the last <see cref="List"/>, as a click of the user does.</summary>
     /// <returns>False when the control or item can't have the value.</returns>

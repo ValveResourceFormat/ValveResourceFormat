@@ -176,6 +176,10 @@ internal static unsafe class MainWindowProcedure
             case PInvoke.WM_SHOWWINDOW when wParam == 0:
                 PInvoke.SendMessage(hwnd, PInvoke.WM_CANCELMODE, 0, 0);
                 break;
+
+            case PInvoke.WM_DESTROY:
+                PInvoke.RevokeDragDrop(hwnd);
+                break;
         }
 
         var result = PInvoke.DefSubclassProc(hwnd, msg, wParam, lParam);

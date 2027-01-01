@@ -24,6 +24,12 @@ public sealed class TableColumn<T>(string title, AppendCell<T> appendCell)
     /// </summary>
     public int HideOrder { get; init; }
 
+    /// <summary>Whether a double click or Enter on a cell reports <see cref="RowAction.Opened"/> in a table for reading. At most one column of a table.</summary>
+    public bool IsLink { get; init; }
+
+    /// <summary>Whether the cells are buttons, which report <see cref="RowAction.Pressed"/>. At most one column of a table for reading.</summary>
+    public bool IsButton { get; internal init; }
+
     /// <summary>Order of two items, which a descending sort turns around. Null for the texts by character code. Called on any thread.</summary>
     public Comparison<T>? Comparison { get; init; }
 

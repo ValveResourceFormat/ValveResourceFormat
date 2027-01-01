@@ -15,6 +15,9 @@ public static class ViewportControl
         /// <summary>Receiver of the input, or null. Stays until <see cref="OnLeftOut"/>, because a removed control still has to let go of the keys.</summary>
         public IViewportInput? Input { get; set; }
 
+        /// <summary>Parts of the picture for automation, or null.</summary>
+        public IViewportRows? Rows { get; set; }
+
         /// <summary>Wanted size of the picture in pixels, or null for the size of <see cref="Control.Place"/>.</summary>
         public Size? FixedSize { get; set; }
 
@@ -54,7 +57,17 @@ public static class ViewportControl
 
         public override bool EndsPress => Command == ViewportCommand.ToggleFullscreen;
 
-        public override void BeforeBuild() => Viewport = null;
+        public override bool HasRows => Rows != null;
+
+        public override RowEntry DescribeRow(int row) => Rows!.Describe(row);
+
+        public override bool OnRowAction(Ui ui, ControlAction action, int row) => Rows!.Act(action, row);
+
+        public override void BeforeBuild()
+        {
+            Viewport = null;
+            Rows = null;
+        }
 
         protected override void OnLeftOut() => Input = null;
 
@@ -91,7 +104,7 @@ public static class ViewportControl
         private ViewportCommand FindCommand(in InputEvent input) => input.Key switch
         {
             Key.F11 => ViewportCommand.ToggleFullscreen,
-            Key.Escape when IsFullscreen => ViewportCommand.ToggleFullscreen,
+            Key.Escape when IsFullscreen && Input is not { TakesEscape: true } => ViewportCommand.ToggleFullscreen,
             Key.C when input.Modifiers == KeyModifiers.Ctrl => ViewportCommand.CopyPicture,
             _ => ViewportCommand.None,
         };
@@ -125,8 +138,10 @@ public static class ViewportControl
     /// <param name="input">Receiver of the mouse and keyboard, or null for a picture that uses neither.</param>
     /// <param name="isFullscreen">Whether the picture fills the display, so that Escape leaves fullscreen and no shortcut of the app works.</param>
     /// <param name="fixedSize">Size of the picture in pixels, at the upper left corner and cut to the free space. Null for all of the space.</param>
+    /// <param name="rows">Parts of the picture for automation and screen readers, or null.</param>
+    /// <param name="menu">Context menu over the picture, which the view keeps and builds, or null.</param>
     /// <returns>Command of a pressed key. A held key counts once.</returns>
-    public static ViewportCommand Viewport(this Ui ui, string name, IViewport viewport, IViewportInput? input = null, bool isFullscreen = false, Size? fixedSize = null, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    public static ViewportCommand Viewport(this Ui ui, string name, IViewport viewport, IViewportInput? input = null, bool isFullscreen = false, Size? fixedSize = null, IViewportRows? rows = null, ViewportMenu? menu = null, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var style = new LayoutStyle { Width = Sizing.Grow, Height = Sizing.Grow };
         var state = ui.Add<State>(Role.Viewport, name, file, line, style);
@@ -134,8 +149,11 @@ public static class ViewportControl
         state.Input = input;
         state.IsFullscreen = isFullscreen;
         state.FixedSize = fixedSize;
+        state.Rows = rows;
+        state.Total = rows?.Count ?? 0;
         input?.DragDistance = ui.Scale.ToPixels(ui.InputSettings.DragDistance);
         input?.IsFullscreen = isFullscreen;
+        menu?.Update(ui, state);
         return state.Command;
     }
 }

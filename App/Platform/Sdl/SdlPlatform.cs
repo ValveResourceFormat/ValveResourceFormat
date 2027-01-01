@@ -128,10 +128,6 @@ internal abstract unsafe class SdlPlatform : IPlatform, IDisposable
         Handle = GCHandle.Alloc(this);
         SDL_SetEventFilter(&OnFilter, GCHandle.ToIntPtr(Handle));
 
-        // By default, the pointer promises to copy dropped files and text
-        SDL_SetEventEnabled((uint)SDL_EventType.SDL_EVENT_DROP_FILE, false);
-        SDL_SetEventEnabled((uint)SDL_EventType.SDL_EVENT_DROP_TEXT, false);
-
         UpdateSystemTheme();
     }
 

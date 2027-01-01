@@ -3,7 +3,7 @@ namespace ValveResourceFormat.UI.Core;
 /// <summary>Action of <see cref="UiWindow.Act"/>, for automation and screen readers.</summary>
 public enum ControlAction
 {
-    /// <summary>Clicks a button, or the title of a group.</summary>
+    /// <summary>Clicks a button, also the one in a row of a table, or the title of a group.</summary>
     Press,
 
     /// <summary>Changes the value, or checks or unchecks a row with a check box.</summary>

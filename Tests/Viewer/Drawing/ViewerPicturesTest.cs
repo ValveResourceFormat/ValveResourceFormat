@@ -177,9 +177,11 @@ namespace Tests.Viewer
             DrawFrame();
             var old = ShowFrame(ViewSize);
 
-            // Change the size while the viewer draws a frame of the old size
+            // Change the size and the scale while the viewer draws a frame of the old size
+            Pictures.WantedScale = 1.5f;
             Pictures.TryBegin(out var oldSize);
             var whileChanging = ShowFrame(newSize);
+            var oldScale = Pictures.Scale;
             Finish(oldSize);
             var lastOfOldSize = ShowFrame(newSize);
             var isFirstOldDeleted = !TestOpenGL.Exists(old);
@@ -191,6 +193,8 @@ namespace Tests.Viewer
             context.End();
 
             await Assert.That(oldSize).IsEqualTo(ViewSize);
+            await Assert.That(oldScale).IsEqualTo(1f);
+            await Assert.That(Pictures.Scale).IsEqualTo(1.5f);
             await Assert.That(whileChanging).IsEqualTo(old);
             await Assert.That(lastOfOldSize).IsNotEqualTo(0);
             await Assert.That(isFirstOldDeleted).IsTrue();

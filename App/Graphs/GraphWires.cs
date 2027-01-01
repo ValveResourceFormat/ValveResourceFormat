@@ -18,28 +18,76 @@ internal sealed class GraphWires(GraphDocument document, GraphPalette palette) :
     /// <summary>Level piece at both ends of a straight wire, in units.</summary>
     private const float StraightStub = 14f;
 
-    private sealed class WireShape(Vector2 from, Vector2 to, SKPath path) : IDisposable
+    /// <summary>Largest rounding error of <see cref="WireShape.End"/> when both nodes move together, in units.</summary>
+    private const float EndTolerance = 0.05f;
+
+    /// <summary>Shape in units from the start of the wire, which stays the same while both nodes move together.</summary>
+    private sealed class WireShape : IDisposable
     {
-        public Vector2 From { get; } = from;
-        public Vector2 To { get; } = to;
-        public SKPath Path { get; } = path;
+        /// <summary>End of the wire from the start.</summary>
+        public Vector2 End { get; private set; }
+
+        /// <summary>Whether the layout has routed the wire.</summary>
+        public bool IsRouted { get; private set; }
+
+        /// <summary>Lines or curves from the start to the end.</summary>
+        public SKPath Path { get; private set; } = new();
+
+        /// <summary>Area that the pointer hits, or null before the first use.</summary>
+        public SKPath? HitArea { get; set; }
 
         /// <summary>Gradient between two hues, or null before the first use.</summary>
         public SKShader? Gradient { get; set; }
 
-        /// <summary>Text of the label, or null before the first use.</summary>
-        public SKTextBlob? Label { get; set; }
+        /// <summary>Point on the wire below the middle of the label, or null before the first use.</summary>
+        public SKPoint? LabelCenter { get; set; }
 
-        /// <summary>Box behind the label.</summary>
-        public SKRect LabelBox { get; set; }
+        /// <summary>Measured label, or null before the first use. Stays when the wire moves.</summary>
+        public WireLabel? Label { get; set; }
+
+        /// <summary>Replaces the path with one through the points of a route.</summary>
+        public void SetRoute(Vector2 end, SKPath path)
+        {
+            Clear();
+            Path.Dispose();
+            Path = path;
+            End = end;
+            IsRouted = true;
+        }
+
+        /// <summary>Changes the path to a plain one. Allocates nothing, because a dragged node does this with each movement.</summary>
+        /// <param name="end">End of the wire from the start.</param>
+        /// <param name="handle">Length of the level handles at both ends.</param>
+        /// <param name="template">Path whose handles end at (1, 0) and (0, 1), and the path itself at (1, 1).</param>
+        public void SetPlain(Vector2 end, float handle, SKPath template)
+        {
+            Clear();
+            var matrix = SKMatrix.Identity with { ScaleX = handle, SkewX = end.X - handle, ScaleY = end.Y };
+            template.Transform(in matrix, Path);
+            End = end;
+            IsRouted = false;
+        }
+
+        private void Clear()
+        {
+            HitArea?.Dispose();
+            HitArea = null;
+            Gradient?.Dispose();
+            Gradient = null;
+            LabelCenter = null;
+        }
 
         public void Dispose()
         {
+            Clear();
             Path.Dispose();
-            Gradient?.Dispose();
-            Label?.Dispose();
+            Label?.Text?.Dispose();
         }
     }
+
+    /// <param name="Text">Text of the label, or null for one without anything to draw.</param>
+    /// <param name="BoxSize">Size of the box behind the text.</param>
+    private readonly record struct WireLabel(SKTextBlob? Text, SKSize BoxSize);
 
     private readonly Dictionary<GraphWire, WireShape> Shapes = [];
 
@@ -47,6 +95,17 @@ internal sealed class GraphWires(GraphDocument document, GraphPalette palette) :
     private readonly SKPaint UnderlayPaint = new() { IsAntialias = true, Style = SKPaintStyle.Stroke };
     private readonly SKPaint WirePaint = new() { IsAntialias = true, Style = SKPaintStyle.Stroke };
     private readonly SKPaint LabelPaint = new() { IsAntialias = true };
+
+    /// <summary>Line that reaches 5 units to each side of a wire.</summary>
+    private readonly SKPaint HitPaint = new() { Style = SKPaintStyle.Stroke, StrokeWidth = 10f };
+
+    private readonly SKPathMeasure PathMeasure = new();
+
+    /// <summary>Template of a curve for <see cref="WireShape.SetPlain"/>.</summary>
+    private readonly SKPath PlainCurve = CreatePlainCurve();
+
+    /// <summary>Template of straight lines for <see cref="WireShape.SetPlain"/>.</summary>
+    private readonly SKPath PlainLines = CreatePlainLines();
 
     private GraphGeometry Geometry => document.Geometry;
 
@@ -83,6 +142,28 @@ internal sealed class GraphWires(GraphDocument document, GraphPalette palette) :
         UnderlayPaint.Dispose();
         WirePaint.Dispose();
         LabelPaint.Dispose();
+        HitPaint.Dispose();
+        PathMeasure.Dispose();
+        PlainCurve.Dispose();
+        PlainLines.Dispose();
+    }
+
+    private static SKPath CreatePlainCurve()
+    {
+        using var builder = new SKPathBuilder();
+        builder.MoveTo(0, 0);
+        builder.CubicTo(1, 0, 0, 1, 1, 1);
+        return builder.Detach();
+    }
+
+    private static SKPath CreatePlainLines()
+    {
+        using var builder = new SKPathBuilder();
+        builder.MoveTo(0, 0);
+        builder.LineTo(1, 0);
+        builder.LineTo(0, 1);
+        builder.LineTo(1, 1);
+        return builder.Detach();
     }
 
     private void ClearShapes()
@@ -119,6 +200,23 @@ internal sealed class GraphWires(GraphDocument document, GraphPalette palette) :
         return reach;
     }
 
+    /// <summary>Whether the pointer hits a wire, also in the gaps of a dashed one.</summary>
+    /// <param name="wire">Wire to test.</param>
+    /// <param name="point">Place of the pointer in units.</param>
+    public bool IsAt(GraphWire wire, Vector2 point)
+    {
+        if (!GetReach(wire).Contains(point.X, point.Y))
+        {
+            return false;
+        }
+
+        var start = Geometry.PivotOf(wire.From);
+        var shape = GetShape(wire, start, Geometry.PivotOf(wire.To));
+        shape.HitArea ??= HitPaint.GetFillPath(shape.Path);
+
+        return shape.HitArea.Contains(point.X - start.X, point.Y - start.Y);
+    }
+
     /// <summary>Draws a wire, unless both ends are at the same place.</summary>
     /// <param name="frame">Picture to draw into.</param>
     /// <param name="wire">Wire to draw.</param>
@@ -146,6 +244,8 @@ internal sealed class GraphWires(GraphDocument document, GraphPalette palette) :
 
         UnderlayPaint.Color = Palette.WireUnderlay;
         UnderlayPaint.StrokeWidth = width + UnderlayWidth;
+        frame.Canvas.Save();
+        frame.Canvas.Translate(from.X, from.Y);
         frame.Canvas.DrawPath(shape.Path, UnderlayPaint);
 
         WirePaint.StrokeWidth = width;
@@ -163,8 +263,8 @@ internal sealed class GraphWires(GraphDocument document, GraphPalette palette) :
         else
         {
             shape.Gradient ??= SKShader.CreateLinearGradient(
-                new SKPoint(from.X, from.Y),
-                new SKPoint(to.X, to.Y),
+                SKPoint.Empty,
+                new SKPoint(shape.End.X, shape.End.Y),
                 [Palette.Signal(wire.From.Hue), Palette.Signal(wire.To.Hue)],
                 SKShaderTileMode.Clamp);
 
@@ -176,57 +276,49 @@ internal sealed class GraphWires(GraphDocument document, GraphPalette palette) :
 
         if (wire.Label != null && frame.Zoom >= SmallestLabelZoom)
         {
-            DrawLabel(frame.Canvas, wire.Label, shape);
+            shape.LabelCenter ??= GetLabelCenter(shape.Path);
+            shape.Label ??= CreateLabel(wire.Label);
+            DrawLabel(frame.Canvas, shape.Label.Value, shape.LabelCenter.Value);
         }
+
+        frame.Canvas.Restore();
     }
 
-    private void DrawLabel(SKCanvas canvas, string label, WireShape shape)
+    private void DrawLabel(SKCanvas canvas, WireLabel label, SKPoint center)
     {
-        var font = GraphMetrics.WireLabelFont;
-
-        if (shape.Label == null)
-        {
-            shape.Label = font.CreateText(label);
-            shape.LabelBox = GetLabelBox(shape.Path, font, label);
-        }
+        var (text, size) = label;
+        var box = SKRect.Create(center.X - size.Width / 2f, center.Y - size.Height / 2f, size.Width, size.Height);
 
         LabelPaint.Color = Palette.Canvas.WithAlpha(215);
-        canvas.DrawRoundRect(shape.LabelBox, 4f, 4f, LabelPaint);
+        canvas.DrawRoundRect(box, 4f, 4f, LabelPaint);
 
-        if (shape.Label != null)
+        if (text != null)
         {
             LabelPaint.Color = Palette.TextSoft;
-            canvas.DrawText(shape.Label, shape.LabelBox.Left + 4f, shape.LabelBox.MidY + font.BaselineOffset, LabelPaint);
+            canvas.DrawText(text, box.Left + 4f, box.MidY + GraphMetrics.WireLabelFont.BaselineOffset, LabelPaint);
         }
     }
 
     /// <summary>
-    /// Gets the box around a label a quarter of the way along the wire. There, wires that share a socket
+    /// Gets the point a quarter of the way along a wire. There, wires that share a socket
     /// have spread apart, and wires in both directions have not crossed yet.
     /// </summary>
-    private static SKRect GetLabelBox(SKPath path, GraphFont font, string label)
+    private SKPoint GetLabelCenter(SKPath path)
     {
-        using var measure = new SKPathMeasure(path);
-        var middle = measure.GetPosition(measure.Length / 4f);
-
-        var metrics = font.Main.Metrics;
-        var size = new SKSize(font.MeasureText(label) + 8f, metrics.Descent - metrics.Ascent + 4f);
-
-        return SKRect.Create(middle.X - size.Width / 2f, middle.Y - size.Height / 2f, size.Width, size.Height);
+        PathMeasure.SetPath(path);
+        return PathMeasure.GetPosition(PathMeasure.Length / 4f);
     }
 
+    private static WireLabel CreateLabel(string text)
+    {
+        var font = GraphMetrics.WireLabelFont;
+        var metrics = font.Main.Metrics;
+        return new WireLabel(font.CreateText(text), new SKSize(font.MeasureText(text) + 8f, metrics.Descent - metrics.Ascent + 4f));
+    }
+
+    /// <summary>Gets the shape of a wire, which changes when the distance between the two ends does.</summary>
     private WireShape GetShape(GraphWire wire, Vector2 from, Vector2 to)
     {
-        if (Shapes.TryGetValue(wire, out var shape))
-        {
-            if (shape.From == from && shape.To == to)
-            {
-                return shape;
-            }
-
-            shape.Dispose();
-        }
-
         var isLoop = wire.From.Owner == wire.To.Owner;
 
         // The layout skips a node that has no wire to another one
@@ -235,43 +327,59 @@ internal sealed class GraphWires(GraphDocument document, GraphPalette palette) :
             document.ReanchorWireWaypoints(wire.From.Owner);
         }
 
-        using var builder = new SKPathBuilder();
-        builder.MoveTo(from.X, from.Y);
-
         var waypoints = Geometry.TryRouteOf(wire) is { IsRouted: true } route ? route.Waypoints : null;
+        var end = to - from;
 
-        if (IsStraight || isLoop)
+        if (!Shapes.TryGetValue(wire, out var shape))
         {
-            AddLines(builder, from, waypoints, to);
+            shape = new WireShape();
+            Shapes[wire] = shape;
+        }
+        else if (shape.IsRouted == (waypoints != null) && Vector2.Distance(shape.End, end) < EndTolerance)
+        {
+            return shape;
+        }
+
+        if (waypoints != null)
+        {
+            shape.SetRoute(end, CreateRoutedPath(from, waypoints, to, hasCurves: !IsStraight && !isLoop));
+        }
+        else if (IsStraight)
+        {
+            shape.SetPlain(end, StraightStub, PlainLines);
         }
         else
         {
-            AddCurves(builder, from, waypoints, to);
+            shape.SetPlain(end, GraphWireCurve.HandleOffset(from, to), PlainCurve);
         }
 
-        shape = new WireShape(from, to, builder.Detach());
-        Shapes[wire] = shape;
         return shape;
     }
 
-    private static void AddLines(SKPathBuilder builder, Vector2 from, List<Vector2>? waypoints, Vector2 to)
+    private static SKPath CreateRoutedPath(Vector2 from, List<Vector2> waypoints, Vector2 to, bool hasCurves)
     {
-        // The level ends show to which socket the wire belongs
-        waypoints ??= [new(from.X + StraightStub, from.Y), new(to.X - StraightStub, to.Y)];
+        using var builder = new SKPathBuilder();
+        builder.MoveTo(0, 0);
 
-        foreach (var waypoint in waypoints)
+        if (hasCurves)
         {
-            builder.LineTo(waypoint.X, waypoint.Y);
+            foreach (var (_, control0, control1, end) in GraphWireCurve.Spans(from, waypoints, to))
+            {
+                builder.CubicTo(ToPathPoint(control0), ToPathPoint(control1), ToPathPoint(end));
+            }
+        }
+        else
+        {
+            foreach (var waypoint in waypoints)
+            {
+                builder.LineTo(ToPathPoint(waypoint));
+            }
+
+            builder.LineTo(ToPathPoint(to));
         }
 
-        builder.LineTo(to.X, to.Y);
-    }
+        return builder.Detach();
 
-    private static void AddCurves(SKPathBuilder builder, Vector2 from, List<Vector2>? waypoints, Vector2 to)
-    {
-        foreach (var (_, control0, control1, end) in GraphWireCurve.Spans(from, waypoints, to))
-        {
-            builder.CubicTo(control0.X, control0.Y, control1.X, control1.Y, end.X, end.Y);
-        }
+        SKPoint ToPathPoint(Vector2 point) => new(point.X - from.X, point.Y - from.Y);
     }
 }

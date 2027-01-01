@@ -5,10 +5,14 @@ using ValveResourceFormat.UI.Core;
 
 namespace ValveResourceFormat.App.Viewers;
 
-/// <summary>Mouse and keyboard that drag, pan and zoom a flat picture. UI thread only.</summary>
+/// <summary>
+/// Mouse and keyboard that drag, pan and zoom a flat picture. The first pressed button drags until its own release.
+/// UI thread only.
+/// </summary>
 /// <param name="values">Values of the viewer, for posting changes.</param>
 /// <param name="panZoom">Zoom and place, which change on the viewer thread.</param>
-internal sealed class PanZoomInput(ViewerValues values, PanZoom panZoom) : IViewportInput
+/// <param name="resetZoom">Callback for Ctrl+0, on the viewer thread.</param>
+internal class PanZoomInput(ViewerValues values, PanZoom panZoom, Action resetZoom) : IViewportInput
 {
     /// <summary>Distance in pixels for each notch of the wheel. Twice that with Alt.</summary>
     private const float PanStep = 50f;
@@ -25,8 +29,11 @@ internal sealed class PanZoomInput(ViewerValues values, PanZoom panZoom) : IView
     /// <summary>Last velocity sent to the viewer, in pixels per second.</summary>
     private Vector2 Velocity;
 
-    /// <summary>Button that drags the picture, or null.</summary>
+    /// <summary>Button of the current drag, or null.</summary>
     private MouseButton? DragButton;
+
+    /// <summary>Whether a button is held that was pressed on the picture.</summary>
+    protected bool IsPressed => DragButton != null;
 
     /// <summary>Last pixel of the picture under the pointer during a drag.</summary>
     private Point DragPosition;
@@ -37,22 +44,26 @@ internal sealed class PanZoomInput(ViewerValues values, PanZoom panZoom) : IView
 
     public int DragDistance { get; set; }
 
-    /// <summary>Glides to a zoom of 1.</summary>
-    public void ResetZoom() => values.Send(panZoom.Reset);
+    /// <summary>Does the same as Ctrl+0.</summary>
+    public void ResetZoom() => values.Send(resetZoom);
 
-    public bool OnInput(in InputEvent input)
+    public virtual bool OnInput(in InputEvent input)
     {
         switch (input.Kind)
         {
             case InputKind.PointerMoved:
-                Drag(input.Position);
+                if (DragButton != null)
+                {
+                    Drag(input);
+                }
+
                 return false;
 
             case InputKind.ButtonPressed:
                 if (DragButton == null)
                 {
                     DragButton = input.Button;
-                    DragPosition = input.Position;
+                    BeginDrag(input);
                 }
 
                 return true;
@@ -61,6 +72,7 @@ internal sealed class PanZoomInput(ViewerValues values, PanZoom panZoom) : IView
                 if (input.Button == DragButton)
                 {
                     DragButton = null;
+                    EndDrag(input);
                 }
 
                 return true;
@@ -78,7 +90,12 @@ internal sealed class PanZoomInput(ViewerValues values, PanZoom panZoom) : IView
                 return false;
 
             case InputKind.FocusLost or InputKind.ReleasesLost:
-                DragButton = null;
+                if (DragButton != null)
+                {
+                    DragButton = null;
+                    CancelDrag();
+                }
+
                 HeldKeys.Clear();
                 UpdateVelocity(KeyModifiers.None);
                 return false;
@@ -88,16 +105,30 @@ internal sealed class PanZoomInput(ViewerValues values, PanZoom panZoom) : IView
         }
     }
 
-    private void Drag(Point position)
+    /// <summary>Handles the press of the button that begins a drag.</summary>
+    protected virtual void BeginDrag(in InputEvent input) => DragPosition = input.Position;
+
+    /// <summary>Handles each movement during a drag.</summary>
+    protected virtual void Drag(in InputEvent input)
     {
-        if (DragButton == null || position == DragPosition)
+        if (input.Position == DragPosition)
         {
             return;
         }
 
-        var distance = new Vector2(position.X - DragPosition.X, position.Y - DragPosition.Y);
-        DragPosition = position;
+        var distance = new Vector2(input.Position.X - DragPosition.X, input.Position.Y - DragPosition.Y);
+        DragPosition = input.Position;
         values.Send(() => panZoom.Drag(distance));
+    }
+
+    /// <summary>Handles the release of the button that began the drag.</summary>
+    protected virtual void EndDrag(in InputEvent input)
+    {
+    }
+
+    /// <summary>Ends a drag whose release may never arrive.</summary>
+    protected virtual void CancelDrag()
+    {
     }
 
     private void TurnWheel(in InputEvent input)
@@ -129,7 +160,7 @@ internal sealed class PanZoomInput(ViewerValues values, PanZoom panZoom) : IView
     private void Pan(Vector2 distance) => values.Send(() => panZoom.PanBy(distance));
 
     /// <returns>Whether the view uses the key.</returns>
-    private bool PressKey(in InputEvent input)
+    protected virtual bool PressKey(in InputEvent input)
     {
         switch (input.Key)
         {

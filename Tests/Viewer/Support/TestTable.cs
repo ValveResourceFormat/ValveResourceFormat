@@ -26,6 +26,9 @@ namespace Tests.Viewer
         /// <summary>Number of results with <see cref="RowAction.Selected"/>.</summary>
         public int SelectedResults { get; private set; }
 
+        /// <summary>All other results, each with the number of the row.</summary>
+        public List<string> Results { get; } = [];
+
         public ControlEntry Entry => App.FindEntry("Table", Role.Table);
 
         /// <param name="size">Size of the window in pixels.</param>
@@ -44,9 +47,15 @@ namespace Tests.Viewer
             {
                 ui.NextIsMain();
 
-                if (ui.Table("Table", Rows).Action == RowAction.Selected)
+                var result = ui.Table("Table", Rows);
+
+                if (result.Action == RowAction.Selected)
                 {
                     SelectedResults++;
+                }
+                else if (result.Action != RowAction.None)
+                {
+                    Results.Add($"{result.Action} {result.Item}");
                 }
             };
         }

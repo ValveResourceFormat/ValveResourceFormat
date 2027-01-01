@@ -1,0 +1,75 @@
+using System.Collections.Frozen;
+using System.IO;
+using System.Linq;
+
+namespace ValveResourceFormat.App.Viewers;
+
+/// <summary>Animations of a model below a header for each folder. Never changes, so any thread can read the list.</summary>
+internal sealed class AnimationList
+{
+    /// <summary>Text of the header above animations without a folder.</summary>
+    private const string Ungrouped = "Ungrouped";
+
+    /// <summary>Full name of the animation behind each of the <see cref="Texts"/>, or null for a header and the bind pose.</summary>
+    private readonly string?[] Animations;
+
+    /// <summary>Texts of all items and headers. The first item is the bind pose. Two items can have the same text.</summary>
+    public string[] Texts { get; }
+
+    /// <summary>Indices of the headers in <see cref="Texts"/>.</summary>
+    public FrozenSet<int> Headers { get; }
+
+    /// <param name="animations">Full names of the animations.</param>
+    /// <param name="folders">Folder of each animation in the list of folders of the model. Any other one is in the folder of its path.</param>
+    public AnimationList(IReadOnlyCollection<string> animations, IReadOnlyDictionary<string, string> folders)
+    {
+        var suffix = animations.Count == 1 ? "animation" : "animations";
+        var texts = new List<string> { $"({animations.Count} {suffix} available)" };
+        var names = new List<string?> { null };
+        var headers = new List<int>();
+
+        var groups = animations
+            .GroupBy(animation => GetFolder(animation, folders))
+            .OrderBy(static group => group.Key.Length == 0)
+            .ThenBy(static group => group.Key, StringComparer.InvariantCulture);
+
+        foreach (var group in groups)
+        {
+            headers.Add(texts.Count);
+            var header = group.Key.Length == 0 ? Ungrouped : group.Key;
+            texts.Add(header);
+            names.Add(null);
+
+            foreach (var animation in group.Order(StringComparer.InvariantCulture))
+            {
+                texts.Add(Path.GetFileNameWithoutExtension(animation));
+                names.Add(animation);
+            }
+        }
+
+        Texts = [.. texts];
+        Headers = headers.ToFrozenSet();
+        Animations = [.. names];
+    }
+
+    private static string GetFolder(string animation, IReadOnlyDictionary<string, string> folders)
+    {
+        if (folders.TryGetValue(animation, out var folder))
+        {
+            return folder;
+        }
+
+        return (Path.GetDirectoryName(animation) ?? string.Empty).Replace('\\', '/');
+    }
+
+    /// <summary>Gets the full name of the animation at an index in <see cref="Texts"/>, or null for the bind pose.</summary>
+    public string? GetAnimation(int index) => Animations[index];
+
+    /// <summary>Gets the index of an animation in <see cref="Texts"/>. Any other name has the index of the bind pose.</summary>
+    /// <param name="animation">Full name, without regard to case, or null for the bind pose.</param>
+    public int IndexOf(string? animation)
+    {
+        var index = Array.FindIndex(Animations, name => string.Equals(name, animation, StringComparison.OrdinalIgnoreCase));
+        return Math.Max(0, index);
+    }
+}

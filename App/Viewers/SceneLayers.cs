@@ -78,6 +78,30 @@ internal sealed class SceneLayers
         });
     }
 
+    /// <summary>
+    /// Checks the listed layers of hidden nodes with everything below, and turns on <see cref="ShowTools"/> when a node needs it.
+    /// What the user has hidden in another way stays hidden.
+    /// </summary>
+    public void Reveal(IReadOnlyCollection<SceneNode> nodes)
+    {
+        // Before ShowTools changes, because layers that only it hides get checked too
+        WorldLayer[] layers = [.. nodes.Where(static node => !node.LayerEnabled).SelectMany(static node => node.Layers).Distinct().Where(ListedLayers.Contains)];
+
+        if (nodes.Any(static node => node.Layers.Any(static layer => layer.IsToolsOnly)))
+        {
+            Tools.ShowTools = true;
+        }
+
+        foreach (var layer in layers)
+        {
+            CheckedPaths = Items.Check(CheckedPaths, layer.Name, isChecked: true);
+        }
+
+        // The logic of a map can have hidden a layer whose item stayed checked
+        ShownLayers.ExceptWith(layers);
+        Apply(appliesAll: false);
+    }
+
     private void SetShowTools(bool showsTools)
     {
         Tools.ShowTools = showsTools;

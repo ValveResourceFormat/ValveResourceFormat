@@ -171,6 +171,21 @@ public abstract class ListRows
         RangeStart = opensDown ? first : last;
     }
 
+    /// <summary>Selects only some rows, focuses the topmost one and scrolls there. Without any, the focus stays where it is.</summary>
+    /// <param name="flags">Whether to select each row. Nobody else changes the array afterwards.</param>
+    private protected void SelectRows(bool[] flags)
+    {
+        Selection.Select(flags);
+
+        if (Selection.Count > 0)
+        {
+            Focused = Selection.First;
+            ShowFocusedRow();
+        }
+
+        RangeStart = Focused;
+    }
+
     /// <summary>Selects all rows, and leaves the focus where it is.</summary>
     internal void SelectAll() => Selection.SelectRange(0, Count, Count, keepsOthers: false);
 

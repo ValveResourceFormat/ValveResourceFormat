@@ -3,8 +3,10 @@ using System.Drawing;
 using System.Linq;
 using ValveResourceFormat.App.Files;
 using ValveResourceFormat.App.Main;
+using ValveResourceFormat.Graphs;
 using ValveResourceFormat.UI.Controls;
 using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Drawing;
 
 namespace ValveResourceFormat.App.Shell;
 
@@ -80,6 +82,11 @@ internal sealed class GallerySidebarRows(Tab tab) : GalleryPage(tab, "Rows of a 
         {
             BuildPlayback(ui);
         }
+
+        using (ui.Group("Legend"))
+        {
+            BuildLegend(ui);
+        }
     }
 
     /// <summary>Rows with the names at the end, of which some are disabled.</summary>
@@ -115,6 +122,7 @@ internal sealed class GallerySidebarRows(Tab tab) : GalleryPage(tab, "Rows of a 
             ui.VectorField(ref Offset, count: 4);
         }
 
+        using (ui.PropertySection("SELF ILLUM", isTitleAtEnd: true))
         using (ui.Disable(true))
         {
             using (ui.PropertyRow("Self Illum Scroll Speed", isNameAtEnd: true))
@@ -156,14 +164,17 @@ internal sealed class GallerySidebarRows(Tab tab) : GalleryPage(tab, "Rows of a 
             ui.NumberField("", ref Weight);
         }
 
-        using (ui.PropertyRow("weapon_category"))
+        using (ui.PropertySection("IDENTIFIERS"))
         {
-            ui.Dropdown("", ref Category, Categories, cutsStart: true);
-        }
+            using (ui.PropertyRow("weapon_category"))
+            {
+                ui.Dropdown("", ref Category, Categories, cutsStart: true);
+            }
 
-        using (ui.PropertyRow("deploy_variation"))
-        {
-            ui.Dropdown("", ref Variation, Variations, cutsStart: true);
+            using (ui.PropertyRow("deploy_variation"))
+            {
+                ui.Dropdown("", ref Variation, Variations, cutsStart: true);
+            }
         }
     }
 
@@ -201,6 +212,16 @@ internal sealed class GallerySidebarRows(Tab tab) : GalleryPage(tab, "Rows of a 
         {
             ui.VectorField(ref LookTarget, count: 3, decimals: 2);
         }
+    }
+
+    private static void BuildLegend(Ui ui)
+    {
+        var hues = Theme.Current.Graph.Hues;
+
+        ui.LegendRow("Output", hues[(int)GraphHue.Orange].Signal, LegendSample.Line);
+        ui.LegendRow("Template spawn", hues[(int)GraphHue.Purple].Signal, LegendSample.DashedLine);
+        ui.LegendRow("logic_relay", hues[(int)GraphHue.Blue].Category, LegendSample.Square);
+        ui.LegendRow("info_dynamic_shadow_hint_with_a_very_long_name, point_player_speak, point_teleport, +4 more", hues[(int)GraphHue.Neutral].Category, LegendSample.Square);
     }
 
     private void BuildPlayback(Ui ui)

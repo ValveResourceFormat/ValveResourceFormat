@@ -39,6 +39,9 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
     /// <summary>Focused control that gets every mouse input while the pointer is hidden, or null. <see cref="Ui.Pointer"/> stands still meanwhile.</summary>
     private Control? PointerHolder;
 
+    /// <summary>Receiver of the viewport under the pointer, or null.</summary>
+    private IViewportInput? PointedInput;
+
     /// <summary>Place where the hidden pointer shows again, in pixels of the window, or null while no control holds the pointer.</summary>
     public Point? HeldPointer => PointerHolder == null ? null : ui.Pointer;
 
@@ -706,12 +709,30 @@ internal sealed class InputRouter(Ui ui, Focus focus, Layers layers)
         AddShown(isRaised: true);
 
         Hovered = FindTarget();
+        UpdatePointedInput();
 
         // Outside of the menu, FollowPointer could close or switch the menu that is laid out already
         if (IsMenuScrolledByWheel && Hovered is { IsInPopup: true } && ui.Pointer is { } position)
         {
             layers.FollowPointer(Hovered);
             Send(layers.Dropdown, new InputEvent { Kind = InputKind.PointerMoved, Position = position });
+        }
+    }
+
+    /// <summary>Tells a viewport where the pointer is, and the last one that the pointer has left.</summary>
+    private void UpdatePointedInput()
+    {
+        var input = Hovered != null && ui.CanTakeInput(Hovered) ? Hovered.ViewportInput : null;
+
+        if (input != PointedInput)
+        {
+            PointedInput?.OnPointerOver(null);
+            PointedInput = input;
+        }
+
+        if (input != null && ui.Pointer is { } position)
+        {
+            input.OnPointerOver(new Point(position.X - Hovered!.Place.X, position.Y - Hovered.Place.Y));
         }
     }
 

@@ -18,7 +18,7 @@ namespace Tests.Viewer
     {
         private readonly TestApp TestApp = new(new TestPlatform(), new Size(1000, 700));
 
-        private readonly EntityLump.Entity[] Entities =
+        private EntityLump.Entity[] Entities =
         [
             TestEntity.Create("relay", "b", ("origin", KVObject.Array([1.5, -8.0])), ("enabled", true), ("parentname", "A")),
             TestEntity.Create("Light", "a", ("model", ""), ("enabled", "true")),
@@ -42,7 +42,7 @@ namespace Tests.Viewer
             Entities[3].Connections = [TestEntity.Connect(Entities[3], "OnTrigger", "door_*", "Open"), TestEntity.Connect(Entities[3], "OnFail", "a*", "Enable")];
             TestApp.ShowMainPage();
 
-            var tab = new Tab(TestApp.App, "Entities", AppIcons.Icons["File"], (tab, _) => Task.FromResult<View>(new EntityView(tab, Entities)))
+            var tab = new Tab(TestApp.App, "Entities", AppIcons.Icons["File"], (tab, _) => Task.FromResult<View>(new EntityView(tab, () => Entities)))
             {
                 Context = new VrfGuiContext("test.vents_c", null),
             };
@@ -87,6 +87,26 @@ namespace Tests.Viewer
         {
             var list = TestApp.FindEntry(table, Role.Table);
             return string.Join(' ', list.GetRows(0, list.Total).Select(static row => string.Join('|', row.Cells.Prepend(row.Text))));
+        }
+
+        /// <summary>Follows the link in a row of the details.</summary>
+        private void OpenLink(string table, int row)
+        {
+            TestApp.Run(() => TestApp.Content.Act(TestApp.FindEntry(table, Role.Table), ControlAction.Open, row: row));
+            Wait();
+        }
+
+        private void ReplaceEntities(EntityLump.Entity[] entities)
+        {
+            TestApp.Run(() => Entities = entities);
+            Wait();
+        }
+
+        private void TypeClassFilter(string text)
+        {
+            TestApp.Run(() => TestApp.Content.Act(TestApp.FindEntry("Class", Role.TextField), ControlAction.Focus));
+            TestApp.Input.TypeText(text);
+            Wait();
         }
 
         /// <summary>Selects a row of the entity list, and leaves the focus where it is.</summary>
@@ -144,12 +164,39 @@ namespace Tests.Viewer
         }
 
         [Test]
+        public async Task LinksSelectTheEntitiesAlsoWhenAFilterHidesThem()
+        {
+            // The names "a" and "A" are the same for "parentname" and for "a*"
+            SelectEntity(3);
+            OpenLink("Properties", 4);
+            await Assert.That(Shown).IsEqualTo("a: light/ *[Light/a] [relay/A] relay/b");
+
+            TypeClassFilter("li");
+            TestApp.Click("Inputs");
+            OpenLink("Inputs", 0);
+            await Assert.That(Shown).IsEqualTo("A: light/ *Light/a");
+        }
+
+        [Test]
+        public async Task OtherEntitiesKeepTheFilterAndTheDetails()
+        {
+            TypeClassFilter("re");
+            SelectEntity(1);
+
+            // A map that plays has added an entity
+            ReplaceEntities([.. Entities, TestEntity.Create("relay", "C")]);
+            await Assert.That(Shown).IsEqualTo("b: relay/A *[relay/b] relay/C");
+
+            // Play and Stop replace all entities
+            ReplaceEntities([TestEntity.Create("relay", "b"), TestEntity.Create("relay", "A"), TestEntity.Create("relay", "C"), TestEntity.Create("light", "")]);
+            await Assert.That(Shown).IsEqualTo("b: relay/A *relay/b relay/C");
+        }
+
+        [Test]
         public async Task FilterKeepsTheSelectedRowsAndTheFocusInTheField()
         {
             PressKey(SDL_Keycode.SDLK_END);
-            TestApp.Run(() => TestApp.Content.Act(TestApp.FindEntry("Class", Role.TextField), ControlAction.Focus));
-            TestApp.Input.TypeText("re");
-            Wait();
+            TypeClassFilter("re");
             await Assert.That(Shown).IsEqualTo("b: relay/A *[relay/b]");
 
             // Without a selected row, the first one shows

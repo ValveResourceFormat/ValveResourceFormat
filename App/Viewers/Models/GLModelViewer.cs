@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using ValveResourceFormat.App.Drawing;
@@ -26,6 +27,24 @@ internal sealed class GLModelViewer : GLSingleNodeViewer
     /// <summary>Texts about <see cref="ModelNode"/>, set by the load.</summary>
     private ModelTexts? ModelTexts;
 
+    /// <summary>Index of the chosen animation, published as <see cref="ChosenAnimation"/>.</summary>
+    private int AnimationIndex;
+
+    /// <summary>Animations to choose from, or null for a model without any. Set by the load.</summary>
+    public AnimationList? Animations { get; private set; }
+
+    /// <summary>Index in the texts of <see cref="Animations"/>.</summary>
+    public ViewerValue<int> ChosenAnimation { get; }
+
+    /// <summary>Playback of the chosen animation, or null without <see cref="Animations"/>. Set by the load.</summary>
+    public AnimationPlayback? Playback { get; private set; }
+
+    /// <summary>Root motion of the chosen animation, or null without <see cref="Animations"/>. Set by the load.</summary>
+    public ModelRootMotion? RootMotion { get; private set; }
+
+    /// <summary>Pose parameters of the model, set by the load. Empty without <see cref="Animations"/>.</summary>
+    public ModelParameter[] PoseParameters { get; private set; } = [];
+
     public ModelOverlays Overlays { get; }
 
     public ModelParts Parts { get; }
@@ -33,7 +52,7 @@ internal sealed class GLModelViewer : GLSingleNodeViewer
     public ModelConfigs Configs { get; }
 
     /// <summary>Flex controllers of the model, set by the load.</summary>
-    public ModelFlexController[] FlexControllers { get; private set; } = [];
+    public ModelParameter[] FlexControllers { get; private set; } = [];
 
     public CollisionFilter Collision { get; }
 
@@ -49,6 +68,7 @@ internal sealed class GLModelViewer : GLSingleNodeViewer
         File = file;
         Model = file.DataBlock as Model;
 
+        ChosenAnimation = Value(() => AnimationIndex, ChooseAnimation);
         Overlays = new ModelOverlays(Values);
         Parts = new ModelParts(Values);
         Configs = new ModelConfigs(Values);
@@ -92,7 +112,9 @@ internal sealed class GLModelViewer : GLSingleNodeViewer
         var hasSpawnConfig = Configs.Load(node);
 
         // The config draws body and clothes that belong together
-        if (!hasSpawnConfig && ViewerStart?.Model is { } start)
+        var start = hasSpawnConfig ? null : ViewerStart?.Model;
+
+        if (start != null)
         {
             ApplyStart(node, start);
         }
@@ -104,7 +126,8 @@ internal sealed class GLModelViewer : GLSingleNodeViewer
 
         Overlays.Load(node);
         Parts.Load(node);
-        FlexControllers = ModelFlexController.CreateAll(Values, node);
+        FlexControllers = ModelParameter.CreateFlexControllers(Values, node);
+        LoadAnimations(node, start?.Animation);
 
         Input.OrbitTargetProvider = () => node.BoundingBox.Center;
     }
@@ -117,13 +140,51 @@ internal sealed class GLModelViewer : GLSingleNodeViewer
         {
             node.SetMaterialGroup(start.Skin);
         }
+    }
 
-        if (start.Animation != null
-            && node.Animations.TryGetValue(start.Animation, out var animation)
-            && animation is not SequenceAnimation { Hidden: true })
+    /// <summary>Lists the animations that the model doesn't hide, and starts with one of them. Call after <see cref="ModelOverlays.Load"/>.</summary>
+    /// <param name="node">Node of the model.</param>
+    /// <param name="startAnimation">Full name of the animation to start with, or null for the bind pose.</param>
+    private void LoadAnimations(ModelSceneNode node, string? startAnimation)
+    {
+        var names = node.Animations.Values
+            .Where(static animation => animation is not SequenceAnimation { Hidden: true })
+            .Select(static animation => animation.Name)
+            .ToArray();
+
+        if (names.Length == 0)
         {
-            node.SetAnimation(animation);
+            return;
         }
+
+        Animations = new AnimationList(names, node.Model.SequenceGroup.GetFaceposerFolders());
+        Playback = new AnimationPlayback(Values, node.AnimationController);
+        RootMotion = new ModelRootMotion(Values, Input, node.AnimationController, [node, .. Overlays.PosedNodes]);
+        PoseParameters = ModelParameter.CreatePoseParameters(Values, node.AnimationController);
+        ChooseAnimation(Animations.IndexOf(startAnimation));
+    }
+
+    /// <summary>Plays an animation from the first frame, and moves the model back to the origin.</summary>
+    /// <param name="index">Index in the texts of <see cref="Animations"/>.</param>
+    private void ChooseAnimation(int index)
+    {
+        Debug.Assert(ModelNode != null);
+        Debug.Assert(Animations != null);
+        Debug.Assert(RootMotion != null);
+
+        AnimationIndex = index;
+        var name = Animations.GetAnimation(index);
+        var animation = name == null ? null : ModelNode.Animations[name];
+
+        ModelNode.SetAnimation(animation);
+        RootMotion.Restart(isOn: animation?.HasMovementData() ?? false);
+    }
+
+    protected override void OnUpdate(float frameTime)
+    {
+        // Before the input, which applies the moved camera to this frame
+        RootMotion?.Update();
+        base.OnUpdate(frameTime);
     }
 
     /// <summary>Draws a mesh with nothing but overlays as a usual one, because there is no surface below it.</summary>

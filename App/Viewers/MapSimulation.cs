@@ -1,12 +1,14 @@
 using ValveResourceFormat.App.Drawing;
 using ValveResourceFormat.Renderer.Editor;
 using ValveResourceFormat.Renderer.Entities;
+using ValveResourceFormat.ResourceTypes;
 
 namespace ValveResourceFormat.App.Viewers;
 
 /// <summary>Logic of the entities in a map, which the user plays, pauses and stops. Walking plays a stopped map.</summary>
 internal sealed class MapSimulation
 {
+    private readonly ViewerValues Values;
     private readonly ViewerInput Input;
     private readonly EntitySystem Entities;
     private readonly ToolsVisibility Tools;
@@ -38,6 +40,7 @@ internal sealed class MapSimulation
     /// <param name="respawn">Callback for the viewer thread that spawns all entities again for the new state, when the map starts or stops.</param>
     public MapSimulation(ViewerValues values, ViewerInput input, EntitySystem entities, ToolsVisibility tools, Action<SimulationState> respawn)
     {
+        Values = values;
         Input = input;
         Entities = entities;
         Tools = tools;
@@ -56,6 +59,12 @@ internal sealed class MapSimulation
 
         StateValue.Set(state);
     }
+
+    /// <summary>
+    /// Sends the input of a connection to the target, with the player as activator. Ignores the delay and the limit of the connection.
+    /// A paused map runs the input once the map goes on. UI thread only.
+    /// </summary>
+    public void Fire(EntityLump.Connection connection) => Values.Send(() => Entities.QueueConnection(connection, Entities.Player));
 
     private void PlayIfStopped()
     {
