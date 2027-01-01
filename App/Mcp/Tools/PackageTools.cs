@@ -46,7 +46,7 @@ internal sealed class PackageTools(Application app, TabFinder tabFinder)
                 var context = FindPackage(found);
 
                 // Keeps the package open when the tab closes meanwhile
-                reader = new VrfGuiContext(context.FileName, context);
+                reader = context.CreateChild();
                 return context;
             }, cancellationToken).ConfigureAwait(false);
 

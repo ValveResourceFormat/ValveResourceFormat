@@ -9,8 +9,8 @@ namespace ValveResourceFormat.UI.Text;
 /// </summary>
 internal static class CharacterCells
 {
-    /// <summary>Distance in cells between two tab stops. No character takes more cells than a tab.</summary>
-    public const int TabWidth = 4;
+    /// <summary>Distance in cells between two tab stops.</summary>
+    private const int TabWidth = 4;
 
     /// <summary>Character that asks for the emoji form of the character before.</summary>
     public const char EmojiSelector = '\uFE0F';

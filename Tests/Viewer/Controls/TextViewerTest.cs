@@ -43,10 +43,9 @@ namespace Tests.Viewer
         /// <summary>Shows a text in the whole window, and focuses the text.</summary>
         /// <param name="text">Text to show.</param>
         /// <param name="language">Language of the text, or null.</param>
-        /// <param name="wraps">Whether long lines wrap.</param>
         /// <param name="jobs">Owner of the searches, or null for a viewer that finds nothing.</param>
         /// <param name="followsEnd">Whether the viewer scrolls to new lines.</param>
-        private void Show(string text, SyntaxLanguage? language = null, bool wraps = false, JobOwner? jobs = null, bool followsEnd = false)
+        private void Show(string text, SyntaxLanguage? language = null, JobOwner? jobs = null, bool followsEnd = false)
         {
             var page = new Page(jobs: jobs);
 
@@ -54,7 +53,7 @@ namespace Tests.Viewer
             {
                 using (ui.Page(page))
                 {
-                    ui.TextViewer("Text", Document!, fontSize: 10, wraps, followsEnd);
+                    ui.TextViewer("Text", Document!, fontSize: 10, followsEnd);
                 }
             };
 
@@ -240,34 +239,6 @@ namespace Tests.Viewer
             PressKey(SDLK_HOME);
             PressKey(SDLK_DOWN, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT);
             await Assert.That(Copy()).IsEqualTo("  {");
-        }
-
-        [Test]
-        public async Task WrappedLinesKeepTheTextAndTheFirstLine()
-        {
-            var line = string.Join(' ', Enumerable.Repeat("word", 100));
-            Show(string.Join('\n', Enumerable.Repeat(line, 20)), wraps: true);
-
-            // Down goes through the rows of the line, and End to the end of the line
-            PressKey(SDLK_DOWN);
-            PressKey(SDLK_END, SDL_KMOD_LSHIFT);
-            var end = Copy()!;
-            await Assert.That(line.EndsWith(end, StringComparison.Ordinal)).IsTrue();
-            await Assert.That(end.Length).IsLessThan(line.Length);
-
-            // The line at the top stays there in another width
-            Content.Act(Text, ControlAction.ScrollIntoView, row: 10);
-            RunFrame();
-            TestApp.Window.RequestFrame(new Size(200, WindowSize.Height), 1);
-            RunFrame();
-            TestApp.Window.RequestFrame(WindowSize, 1);
-            RunFrame();
-            Input.Click(new Point(5, WindowSize.Height / 2));
-            RunFrame();
-            PressKey(SDLK_RIGHT);
-            PressKey(SDLK_RIGHT);
-            Content.Act(Text, ControlAction.Select, row: 10);
-            await Assert.That(Copy()).IsEqualTo(line);
         }
 
         [Test]

@@ -29,9 +29,8 @@ public static class TextViewerControl
     /// <param name="name">Name for automation.</param>
     /// <param name="document">Text to show. Another document shows from the start, and keeps the zoom, the text to find and the focus.</param>
     /// <param name="fontSize">Font size in points, which the user can zoom.</param>
-    /// <param name="wraps">Whether a line that doesn't fit goes on in the next row.</param>
     /// <param name="followsEnd">Whether to scroll to new lines of the document while the text is at the end and nothing is selected.</param>
-    public static void TextViewer(this Ui ui, string name, TextDocument document, float fontSize, bool wraps = false, bool followsEnd = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    public static void TextViewer(this Ui ui, string name, TextDocument document, float fontSize, bool followsEnd = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var viewer = ui.Add<Viewer>(Role.Group, string.Empty, file, line, new LayoutStyle
         {
@@ -51,7 +50,7 @@ public static class TextViewerControl
                 ui.NextIsMain();
                 text = ui.Add<TextPanel>(Role.TextField, name, file, line, new LayoutStyle { Width = Sizing.Grow, Height = Sizing.Grow });
 
-                if (text.Update(ui, document, fontSize, wraps, followsEnd))
+                if (text.Update(ui, document, fontSize, followsEnd))
                 {
                     viewer.Finder.Restart(text);
                 }

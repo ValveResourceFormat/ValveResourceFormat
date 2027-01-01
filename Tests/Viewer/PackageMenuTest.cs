@@ -55,7 +55,6 @@ namespace Tests.Viewer
             foreach (var path in OpenedFiles)
             {
                 File.Delete(path);
-                Directory.Delete(Path.GetDirectoryName(path)!);
             }
         }
 
@@ -225,7 +224,6 @@ namespace Tests.Viewer
             TestApp.RunUntil(() => TestApp.Content.TopDialog is ErrorDialog && App.ActiveTab.Jobs.GetRunningJobs().Length == 1);
             var names = OpenedFiles.Select(path => Path.GetFileName(path).Replace($"Source 2 Viewer - {PackageName} - ", "", StringComparison.Ordinal));
             await Assert.That(string.Join(' ', names)).IsEqualTo("1.txt 3.txt 4.txt 5.txt 6.txt");
-            await Assert.That(OpenedFiles.Select(Path.GetDirectoryName).Distinct().Count()).IsEqualTo(5);
             TestApp.RunFrame();
             TestApp.Type(SDL_Keycode.SDLK_ESCAPE);
         }

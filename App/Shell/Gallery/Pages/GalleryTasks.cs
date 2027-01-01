@@ -7,6 +7,7 @@ using ValveResourceFormat.App.Main;
 using ValveResourceFormat.UI.Base;
 using ValveResourceFormat.UI.Controls;
 using ValveResourceFormat.UI.Core;
+using ValveResourceFormat.UI.Text;
 
 namespace ValveResourceFormat.App.Shell;
 
@@ -224,7 +225,7 @@ internal sealed class GalleryTasks(Tab tab) : GalleryPage(tab, "Tasks and messag
     private void Open(string title, Func<Job, Task> load) => App.ActiveTabs.Add(new Tab(App, title, AppIcons.ForExtension(""), async (tab, job) =>
     {
         await load(job);
-        return new MessageView(tab, "The load has ended");
+        return new TextView(tab, new TextDocument(new TextBlock("The load has ended".AsMemory())));
     }));
 
     private async Task CoverAsync(Job job)

@@ -103,12 +103,18 @@ internal sealed class SceneSelection
             var position = click.Position ?? new Point(Picker.Texture.Width / 2, Picker.Texture.Height / 2);
             var modifiers = click.HasCtrl ? PickModifiers.Control : PickModifiers.None;
 
+            if (click.IsDouble && !click.HasCtrl)
+            {
+                // Selects the object too
+                Request(PickIntent.Details);
+                return;
+            }
+
             Request(PickIntent.Select);
 
             if (click.IsDouble)
             {
-                var intent = click.HasCtrl ? PickIntent.Open : PickIntent.Details;
-                Request(intent);
+                Request(PickIntent.Open);
             }
 
             void Request(PickIntent intent)
@@ -213,10 +219,7 @@ internal sealed class SceneSelection
             return;
         }
 
-        if (result.Intent == PickIntent.Select)
-        {
-            Select(node, isAdded: SelectsSeveral && result.Has(PickModifiers.Control));
-        }
+        Select(node, isAdded: SelectsSeveral && result.Has(PickModifiers.Control));
 
         if (DescribeNode != null)
         {

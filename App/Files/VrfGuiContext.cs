@@ -136,6 +136,9 @@ internal sealed class VrfGuiContext : GameFileLoader
     /// <summary>Creates another context of the same file, which starts without the packages and resources of this one.</summary>
     public VrfGuiContext CreateCopy() => Entry == null ? new(FileName, ParentGuiContext) : new(Entry, ParentGuiContext!);
 
+    /// <summary>Creates a child of the same file, which shares the package and has resources of its own.</summary>
+    public VrfGuiContext CreateChild() => new(FileName, this) { CurrentPackage = CurrentPackage, KeepsPackageOpen = true };
+
     /// <summary>Opens the package that the file is. The context closes the package.</summary>
     public Package OpenPackage()
     {

@@ -108,7 +108,7 @@ internal sealed class AssetInfoView(Tab tab, VrfGuiContext context, SingleAssetI
         {
             if (!open.IsClosed)
             {
-                return new VrfGuiContext(open.FileName, open);
+                return open.CreateChild();
             }
 
             // A search would still find entries of the package that closes

@@ -174,12 +174,6 @@ public static class SliderControl
 
         public override void Draw(Painter painter)
         {
-            // A setting from the file can be NaN, which has no place on the bar
-            if (double.IsNaN(Number.Value))
-            {
-                return;
-            }
-
             var theme = Theme.Current;
             var isDisabled = Look.State == ControlState.Disabled;
             var color = isDisabled ? theme.Border : theme.Accent;

@@ -91,7 +91,7 @@ internal sealed class EntityView : View
         var context = Tab.Context!;
 
         // Keeps the package open, and closes only the files that the icons have opened
-        using var iconContext = new VrfGuiContext(context.FileName, context);
+        using var iconContext = context.CreateChild();
 
         try
         {

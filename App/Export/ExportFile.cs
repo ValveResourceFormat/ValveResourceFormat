@@ -245,16 +245,10 @@ internal static class ExportFile
 
         resource.Read(stream);
 
-        if (resource.ResourceType == ResourceType.Texture)
+        if (resource.ResourceType == ResourceType.Texture && new TextureExtract(resource).GetFirstImageFileName() is { } imageName)
         {
-            using var content = new TextureExtract(resource).ToContentFile();
-
-            if (content is { Data: null, SubFiles: [var first, ..] })
-            {
-                // The sheet of the sprites, or the first image
-                var imageExtension = Path.GetExtension(first.FileName)[1..];
-                return new Offer(first.FileName, [new($"{imageExtension} file", imageExtension)], ExportFormat.Decompiled);
-            }
+            var imageExtension = Path.GetExtension(imageName)[1..];
+            return new Offer(imageName, [new($"{imageExtension} file", imageExtension)], ExportFormat.Decompiled);
         }
 
         var extension = FileExtract.GetExtension(resource);

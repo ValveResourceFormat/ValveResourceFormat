@@ -38,7 +38,7 @@ namespace Tests.Viewer
         [Arguments("chicken.vmdl", 1, "chicken.glb")]
         [Arguments("mychicken.VMDL", 1, "mychicken.glb")]
         [Arguments("a.txt", 0, "a.txt.vmdl")]
-        [Arguments("a.glb", 0, "a.glb.vmdl")]
+        [Arguments("a.glb", 0, "a.glb")]
         [Arguments("a.GLB", 1, "a.GLB")]
         [Arguments("a", 1, "a.glb")]
         [Arguments("ghost_anim.001", 0, "ghost_anim.001.vmdl")]
@@ -47,11 +47,23 @@ namespace Tests.Viewer
         [Arguments("a.txt", 3, "a.txt")]
         [Arguments("a.glb", null, "a.glb")]
         [Arguments("a.txt", null, "a.txt.vmdl")]
-        public async Task NameEndsInTheExtensionOfTheChosenType(string name, int? type, string expected)
+        public async Task NameEndsInTheExtensionOfTheType(string name, int? type, string expected)
         {
             var file = AppFileDialogs.CompleteName(new ChosenFile(@"C:\folder.vmdl\" + name, type), "chicken.vmdl", Types);
 
             await Assert.That(file.Path).IsEqualTo(@"C:\folder.vmdl\" + expected);
+        }
+
+        [Test]
+        [Arguments("chicken.vmdl", 1, "glb")]
+        [Arguments("a.glb", 0, "glb")]
+        [Arguments("a.glb", null, "glb")]
+        [Arguments("a.txt", 0, "vmdl")]
+        public async Task TypedExtensionCountsBeforeTheChosenType(string name, int? type, string expected)
+        {
+            var file = AppFileDialogs.CompleteName(new ChosenFile(name, type), "chicken.vmdl", Types);
+
+            await Assert.That(file.Type.Extensions).IsEqualTo(expected);
         }
 
         [Test]

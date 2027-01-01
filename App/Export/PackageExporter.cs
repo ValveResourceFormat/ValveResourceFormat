@@ -189,10 +189,10 @@ internal sealed class PackageExporter(AppTask task, string outputFolder, bool is
             var outputPath = isMedia ? Path.ChangeExtension(file.OutputPath, FileExtract.GetExtension(resource)) : file.OutputPath;
             WriteFile(outputPath, contentFile.Data);
         }
-        else if (isFlat && contentFile.SubFiles is [var first, ..])
+        else if (isFlat && contentFile.SubFiles is [var image])
         {
-            // The user has picked the name of the first image or sheet, and the others keep theirs
-            first.FileName = Path.GetFileName(file.OutputPath);
+            // The user has picked the name of a single image, and several keep their own
+            image.FileName = Path.GetFileName(file.OutputPath);
         }
 
         ExportAdditionalFiles(contentFile, file, isFlatFile);

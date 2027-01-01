@@ -8,12 +8,10 @@ namespace ValveResourceFormat.App.Viewers;
 internal static class ConnectionColumns
 {
     private static readonly TableColumn<EntityLump.Connection> Source = new("Source", static (connection, ref text) => text.AppendLiteral(EntityText.GetName(connection.SourceEntity)));
-
-    // AppendFormatted takes null, for the missing texts of a damaged connection
-    private static readonly TableColumn<EntityLump.Connection> Output = new("Output", static (connection, ref text) => text.AppendFormatted(connection.OutputName));
-    private static readonly TableColumn<EntityLump.Connection> TargetEntity = new("Target Entity", static (connection, ref text) => text.AppendFormatted(connection.TargetName));
-    private static readonly TableColumn<EntityLump.Connection> TargetInput = new("Target Input", static (connection, ref text) => text.AppendFormatted(connection.InputName));
-    private static readonly TableColumn<EntityLump.Connection> Parameter = new("Parameter", static (connection, ref text) => text.AppendFormatted(connection.OverrideParam));
+    private static readonly TableColumn<EntityLump.Connection> Output = new("Output", static (connection, ref text) => text.AppendLiteral(connection.OutputName));
+    private static readonly TableColumn<EntityLump.Connection> TargetEntity = new("Target Entity", static (connection, ref text) => text.AppendLiteral(connection.TargetName));
+    private static readonly TableColumn<EntityLump.Connection> TargetInput = new("Target Input", static (connection, ref text) => text.AppendLiteral(connection.InputName));
+    private static readonly TableColumn<EntityLump.Connection> Parameter = new("Parameter", static (connection, ref text) => text.AppendLiteral(connection.OverrideParam));
 
     private static readonly TableColumn<EntityLump.Connection> Delay = new("Delay", static (connection, ref text) => text.AppendFormatted(connection.Delay))
     {

@@ -5,6 +5,7 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -209,6 +210,7 @@ internal sealed class UpdateInstaller(HttpClient client, Func<UpdateBuild, Updat
 
     /// <summary>Installs a downloaded update over the running executable, in the process of <see cref="StartElevatedInstall"/>.</summary>
     /// <returns>Exit code of the process, zero on success and the HRESULT of the error otherwise.</returns>
+    [SupportedOSPlatform("windows10.0.19041")]
     public static int InstallElevated(string downloadPath, string expectedHash)
     {
         var exePath = Environment.ProcessPath!;
@@ -227,6 +229,7 @@ internal sealed class UpdateInstaller(HttpClient client, Func<UpdateBuild, Updat
             return e.HResult;
         }
 
+        ExecutableSwap.DeleteReplacedAtNextStart(exePath);
         return 0;
     }
 }

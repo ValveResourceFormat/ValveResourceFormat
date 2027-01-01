@@ -37,24 +37,16 @@ internal static class GLContextSetup
 
     private static void OnDebugMessage(DebugSource source, DebugType type, int id, DebugSeverity severity, int length, IntPtr pMessage, IntPtr pUserParam)
     {
-        // An exception escaping a native callback would crash the process
-        try
-        {
-            var severityStr = severity.ToString().Replace("DebugSeverity", string.Empty, StringComparison.Ordinal);
-            var sourceStr = source.ToString().Replace("DebugSource", string.Empty, StringComparison.Ordinal);
-            var typeStr = type.ToString().Replace("DebugType", string.Empty, StringComparison.Ordinal);
-            var message = System.Runtime.InteropServices.Marshal.PtrToStringUTF8(pMessage, length);
-            var error = $"[{severityStr} {sourceStr} {typeStr}] {message}";
+        var severityStr = severity.ToString().Replace("DebugSeverity", string.Empty, StringComparison.Ordinal);
+        var sourceStr = source.ToString().Replace("DebugSource", string.Empty, StringComparison.Ordinal);
+        var typeStr = type.ToString().Replace("DebugType", string.Empty, StringComparison.Ordinal);
+        var message = System.Runtime.InteropServices.Marshal.PtrToStringUTF8(pMessage, length);
+        var error = $"[{severityStr} {sourceStr} {typeStr}] {message}";
 
-            switch (type)
-            {
-                case DebugType.DebugTypeError: Log.Error("OpenGL", error); break;
-                default: Log.Debug("OpenGL", error); break;
-            }
-        }
-        catch (Exception e)
+        switch (type)
         {
-            Log.Error(nameof(GLContextSetup), $"Failed to log a message of the driver: {e}");
+            case DebugType.DebugTypeError: Log.Error("OpenGL", error); break;
+            default: Log.Debug("OpenGL", error); break;
         }
 
 #if DEBUG

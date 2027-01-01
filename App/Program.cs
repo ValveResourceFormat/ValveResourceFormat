@@ -42,7 +42,7 @@ internal static class Program
         // Before anything that needs the settings or a window
         if (args.Length == 3 && args[0] == UpdateInstaller.ElevatedInstallArgument)
         {
-            Environment.ExitCode = OperatingSystem.IsWindows() ? UpdateInstaller.InstallElevated(args[1], args[2]) : 1;
+            Environment.ExitCode = CanInstall ? UpdateInstaller.InstallElevated(args[1], args[2]) : 1;
             return;
         }
 

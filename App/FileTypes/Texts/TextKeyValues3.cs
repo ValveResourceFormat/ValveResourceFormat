@@ -22,16 +22,9 @@ internal sealed class TextKeyValues3(byte[] bytes, ViewerContent.Text content) :
     /// <summary>Reads the file into memory, and finds the lines of the text.</summary>
     /// <param name="vrfGuiContext">Context of the file, which other programs may change meanwhile.</param>
     /// <param name="cancellationToken">Token that stops the load.</param>
-    /// <returns>Viewer of the text, or of a message for a file that is too large.</returns>
-    public static IViewer Load(VrfGuiContext vrfGuiContext, CancellationToken cancellationToken)
+    public static TextKeyValues3 Load(VrfGuiContext vrfGuiContext, CancellationToken cancellationToken)
     {
         using var stream = vrfGuiContext.OpenFile();
-
-        if (stream.Length > Array.MaxLength)
-        {
-            return MessageViewer.CreateForLargeFile(stream.Length);
-        }
-
         var bytes = FileBytes.Read(stream, cancellationToken);
 
         // TODO: Show the graph of an animation graph document

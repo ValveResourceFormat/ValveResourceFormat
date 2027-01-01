@@ -28,23 +28,20 @@ internal readonly ref struct TextRowPainter(Painter painter, TextLayout layout, 
         var textClip = Rectangle.Intersect(clip, TextArea);
         var block = selection.HasSelection ? null : Document.GetFoldAround(selection.Caret.Line);
         var top = TextArea.Top - (int)(layout.ShownTop % Cell.Height);
-        TextRow? next = Rows.GetRowAt(Math.Min(layout.ShownTop / Cell.Height, Rows.RowCount - 1));
+        var row = (int)Math.Min(layout.ShownTop / Cell.Height, Rows.RowCount - 1);
 
-        while (next is { } row && top < TextArea.Bottom)
+        while (row < Rows.RowCount && top < TextArea.Bottom)
         {
+            var line = Rows.GetLineAt(row);
+
             painter.ReplaceClip(viewClip);
-
-            if (row.Start == 0)
-            {
-                DrawNumber(row.Line + 1, top);
-            }
-
-            DrawMarks(row, top, block);
+            DrawNumber(line + 1, top);
+            DrawMarks(line, top, block);
 
             painter.ReplaceClip(textClip);
-            DrawRow(row, top);
+            DrawLine(line, top);
 
-            next = Rows.GetNextRow(row);
+            row++;
             top += Cell.Height;
         }
     }
@@ -58,36 +55,35 @@ internal readonly ref struct TextRowPainter(Painter painter, TextLayout layout, 
         painter.CodeText(new Point(left, top), digits[..length], Cell.Width, layout.FontSize, new TextStyle(Theme.Current.LineNumber));
     }
 
-    /// <summary>Draws the box or end of a block beside a row, and the bar beside the block of the caret.</summary>
-    private void DrawMarks(TextRow row, int top, TextFold? block)
+    /// <summary>Draws the box or end of a block beside a line, and the bar beside the block of the caret.</summary>
+    private void DrawMarks(int lineIndex, int top, TextFold? block)
     {
         var column = new Rectangle(Numbers.Right - layout.FoldColumnWidth, top, layout.FoldColumnWidth, Cell.Height);
-        var isLastRow = row.End == Document.GetLine(row.Line).Text.Length;
 
-        if (block is { } around && around.Contains(row.Line))
+        if (block is { } around && around.Contains(lineIndex))
         {
-            FoldMarks.DrawBar(painter, column, isStart: row.Line == around.Start && row.Start == 0);
+            FoldMarks.DrawBar(painter, column, isStart: lineIndex == around.Start);
         }
 
-        if (row.Start == 0 && Document.GetFold(row.Line) is { } fold)
+        if (Document.GetFold(lineIndex) is { } fold)
         {
             FoldMarks.DrawBox(painter, column, Rows.IsFolded(fold));
         }
-        else if (isLastRow && Document.GetFoldAround(row.Line) is { } ending && ending.End == row.Line)
+        else if (Document.GetFoldAround(lineIndex) is { } ending && ending.End == lineIndex)
         {
             FoldMarks.DrawEnd(painter, column);
         }
     }
 
-    /// <summary>Draws the visible part of a row, with selection and caret.</summary>
-    private void DrawRow(TextRow row, int top)
+    /// <summary>Draws the visible part of a line, with selection and caret.</summary>
+    private void DrawLine(int lineIndex, int top)
     {
         var theme = Theme.Current;
-        var line = Document.GetLine(row.Line);
-        var (selectionStart, selectionEnd) = GetSelectedColumns(row, line);
+        var line = Document.GetLine(lineIndex);
+        var hasCaret = lineIndex == selection.Caret.Line;
+        var (selectionStart, selectionEnd) = GetSelectedColumns(lineIndex, line);
 
-        // Only the first row of a line that wraps
-        if (!selection.HasSelection && row.Line == selection.Caret.Line && row.Start == 0)
+        if (!selection.HasSelection && hasCaret)
         {
             painter.Box(TextArea with { Y = top, Height = Cell.Height }, theme.CurrentLine);
         }
@@ -97,25 +93,25 @@ internal readonly ref struct TextRowPainter(Painter painter, TextLayout layout, 
             // The line break is a cell behind the text
             var hasBreak = selectionEnd > line.Text.Length;
             var endCell = hasBreak ? line.GetCell(line.Text.Length) + 1 : line.GetCell(selectionEnd);
-            var left = Math.Max(layout.GetLeft(row, line.GetCell(selectionStart)), TextArea.Left);
-            var right = Math.Min(layout.GetLeft(row, endCell), TextArea.Right);
+            var left = Math.Max(layout.GetLeft(line.GetCell(selectionStart)), TextArea.Left);
+            var right = Math.Min(layout.GetLeft(endCell), TextArea.Right);
             painter.Box(Rectangle.FromLTRB((int)left, top, (int)Math.Max(left, right), top + Cell.Height), theme.SelectionFill);
         }
 
-        DrawBrackets(row, line, top, brackets.First, Theme.FirstBrackets);
-        DrawBrackets(row, line, top, brackets.Second, Theme.SecondBrackets);
+        DrawBrackets(lineIndex, line, top, brackets.First, Theme.FirstBrackets);
+        DrawBrackets(lineIndex, line, top, brackets.Second, Theme.SecondBrackets);
 
-        var isFolded = Rows.GetFolded(row.Line) != null;
-        DrawText(row, line, top, isFolded, selectionStart, selectionEnd);
+        var isFolded = Rows.GetFolded(lineIndex) != null;
+        DrawText(line, top, isFolded, selectionStart, selectionEnd);
 
         if (isFolded)
         {
-            painter.Border(layout.GetFrame(row, top), theme.FrameLine);
+            painter.Border(layout.GetFrame(lineIndex, top), theme.FrameLine);
         }
 
-        if (showsCaret && row.Line == selection.Caret.Line && HasCaret(row, line))
+        if (showsCaret && hasCaret)
         {
-            var left = layout.GetLeft(row, line.GetCell(selection.Caret.Column));
+            var left = layout.GetLeft(line.GetCell(selection.Caret.Column));
 
             if (left >= TextArea.Left && left < TextArea.Right)
             {
@@ -124,35 +120,28 @@ internal readonly ref struct TextRowPainter(Painter painter, TextLayout layout, 
         }
     }
 
-    /// <summary>Whether a row of the line with the caret shows the caret. Between two rows, that is the lower one.</summary>
-    private bool HasCaret(TextRow row, DocumentLine line)
-    {
-        var column = selection.Caret.Column;
-        return column >= row.Start && (column < row.End || row.End == line.Text.Length);
-    }
-
-    /// <summary>Draws the visible characters of a row.</summary>
-    private void DrawText(TextRow row, DocumentLine line, int top, bool isFolded, int selectionStart, int selectionEnd)
+    /// <summary>Draws the visible characters of a line.</summary>
+    private void DrawText(DocumentLine line, int top, bool isFolded, int selectionStart, int selectionEnd)
     {
         var theme = Theme.Current;
 
         // Scrolled text also shows in the space at the left
-        var firstCell = (long)row.ToLine(Math.Max(layout.ShownLeft - layout.TextSpace, 0) / Cell.Width);
-        var reader = line.ReadFromCell(Math.Max(firstCell, row.FirstCell));
+        var firstCell = Math.Max(layout.ShownLeft - layout.TextSpace, 0) / Cell.Width;
+        var reader = line.ReadFromCell(firstCell);
         var tokens = line.ReadTokens(reader.EndColumn);
         var selectedStyle = new TextStyle(Theme.SelectedText);
         var foldedStyle = new TextStyle(theme.LineNumber);
 
-        while (reader.MoveNext() && reader.Column < row.End)
+        while (reader.MoveNext())
         {
-            var left = layout.GetLeft(row, reader.Cell);
+            var left = layout.GetLeft(reader.Cell);
 
             if (left >= TextArea.Right)
             {
                 break;
             }
 
-            if (reader.Column < row.Start || layout.GetLeft(row, reader.EndCell) <= TextArea.Left)
+            if (layout.GetLeft(reader.EndCell) <= TextArea.Left)
             {
                 continue;
             }
@@ -175,24 +164,24 @@ internal readonly ref struct TextRowPainter(Painter painter, TextLayout layout, 
         }
     }
 
-    /// <summary>Draws the background of a pair of brackets, as far as they are in a row.</summary>
-    private void DrawBrackets(TextRow row, DocumentLine line, int top, (TextPlace Opener, TextPlace Closer)? pair, Color color)
+    /// <summary>Draws the background of a pair of brackets, as far as they are in a line.</summary>
+    private void DrawBrackets(int lineIndex, DocumentLine line, int top, (TextPlace Opener, TextPlace Closer)? pair, Color color)
     {
         if (pair is { } places)
         {
-            DrawBracket(row, line, top, places.Opener, color);
-            DrawBracket(row, line, top, places.Closer, color);
+            DrawBracket(lineIndex, line, top, places.Opener, color);
+            DrawBracket(lineIndex, line, top, places.Closer, color);
         }
     }
 
-    private void DrawBracket(TextRow row, DocumentLine line, int top, TextPlace place, Color color)
+    private void DrawBracket(int lineIndex, DocumentLine line, int top, TextPlace place, Color color)
     {
-        if (place.Line != row.Line || place.Column < row.Start || place.Column >= row.End)
+        if (place.Line != lineIndex)
         {
             return;
         }
 
-        var left = layout.GetLeft(row, line.GetCell(place.Column));
+        var left = layout.GetLeft(line.GetCell(place.Column));
 
         // Most brackets of a long line are far outside
         if (left > TextArea.Left - Cell.Width && left < TextArea.Right)
@@ -201,26 +190,19 @@ internal readonly ref struct TextRowPainter(Painter painter, TextLayout layout, 
         }
     }
 
-    /// <summary>Gets the selected columns of a row. The end is behind the text when the line break is selected too.</summary>
-    private (int Start, int End) GetSelectedColumns(TextRow row, DocumentLine line)
+    /// <summary>Gets the selected columns of a line. The end is behind the text when the line break is selected too.</summary>
+    private (int Start, int End) GetSelectedColumns(int lineIndex, DocumentLine line)
     {
         var start = selection.Start;
         var end = selection.End;
 
-        if (!selection.HasSelection || row.Line < start.Line || row.Line > end.Line)
+        if (!selection.HasSelection || lineIndex < start.Line || lineIndex > end.Line)
         {
             return default;
         }
 
-        var startColumn = row.Line == start.Line ? start.Column : 0;
-        var endColumn = row.Line == end.Line ? end.Column : line.Text.Length + 1;
-
-        // Only the last row shows the line break
-        if (row.End < line.Text.Length)
-        {
-            endColumn = Math.Min(endColumn, row.End);
-        }
-
-        return (Math.Max(startColumn, row.Start), endColumn);
+        var startColumn = lineIndex == start.Line ? start.Column : 0;
+        var endColumn = lineIndex == end.Line ? end.Column : line.Text.Length + 1;
+        return (startColumn, endColumn);
     }
 }

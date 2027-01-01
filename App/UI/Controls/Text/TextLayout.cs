@@ -41,17 +41,16 @@ internal sealed class TextLayout
     private int TextLeft => TextArea.Left + TextSpace;
 
     /// <summary>Gets the left edge of a cell of the line in pixels of the window. Most cells of a long line are far outside.</summary>
-    public long GetLeft(TextRow row, long cell) => TextLeft + row.ToScreen(cell) * Cell.Width - ShownLeft;
+    public long GetLeft(long cell) => TextLeft + cell * Cell.Width - ShownLeft;
 
-    /// <summary>Gets the frame around the text in a row of a folded block.</summary>
-    /// <param name="row">Row with the first line of the block.</param>
+    /// <summary>Gets the frame around the text in the row of a folded block.</summary>
+    /// <param name="firstLine">Index of the first line of the block.</param>
     /// <param name="top">Upper edge of the row in pixels of the window.</param>
-    public Rectangle GetFrame(TextRow row, int top)
+    public Rectangle GetFrame(int firstLine, int top)
     {
-        var line = Rows.Document.GetLine(row.Line);
-        var start = Math.Max(line.GetSpaceEnd(0), row.Start);
-        var left = Math.Max(GetLeft(row, line.GetCell(start)), TextArea.Left - Cell.Width);
-        var right = Math.Min(GetLeft(row, line.GetCell(row.End)), TextArea.Right + Cell.Width);
+        var line = Rows.Document.GetLine(firstLine);
+        var left = Math.Max(GetLeft(line.GetCell(line.GetSpaceEnd(0))), TextArea.Left - Cell.Width);
+        var right = Math.Min(GetLeft(line.GetCell(line.Text.Length)), TextArea.Right + Cell.Width);
         return Rectangle.FromLTRB((int)left, top, (int)Math.Max(left, right), top + Cell.Height);
     }
 
@@ -66,31 +65,31 @@ internal sealed class TextLayout
     public TextFold? FindMark(Point position)
     {
         var isInColumn = position.X >= Numbers.Right - FoldColumnWidth && position.X < Numbers.Right;
-        return isInColumn && FindRow(position) is { Start: 0 } row ? Rows.Document.GetFold(row.Line) : null;
+        return isInColumn && FindLine(position) is { } line ? Rows.Document.GetFold(line) : null;
     }
 
     /// <summary>Finds the folded block whose frame is at a position, or null.</summary>
     public TextFold? FindFrame(Point position)
     {
-        if (position.X < TextLeft || FindRow(position) is not { } row || Rows.GetFolded(row.Line) is not { } fold)
+        if (position.X < TextLeft || FindLine(position) is not { } line || Rows.GetFolded(line) is not { } fold)
         {
             return null;
         }
 
-        return GetFrame(row, top: position.Y).Contains(position) ? fold : null;
+        return GetFrame(line, top: position.Y).Contains(position) ? fold : null;
     }
 
-    /// <summary>Finds the row at a position, or null below the last row.</summary>
-    private TextRow? FindRow(Point position)
+    /// <summary>Finds the line at a position, or null below the last row.</summary>
+    private int? FindLine(Point position)
     {
-        var isBelow = ShownTop + position.Y - TextArea.Top >= Rows.RowCount * Cell.Height;
-        return isBelow ? null : Rows.GetRowAt(GetRowIndex(position));
+        var isBelow = ShownTop + position.Y - TextArea.Top >= (long)Rows.RowCount * Cell.Height;
+        return isBelow ? null : Rows.GetLineAt(GetRowIndex(position));
     }
 
     /// <summary>Finds the closest row to a position in the window.</summary>
-    private long GetRowIndex(Point position)
+    private int GetRowIndex(Point position)
     {
         var distance = Math.Max(ShownTop + position.Y - TextArea.Top, 0);
-        return Math.Min(distance / Cell.Height, Rows.RowCount - 1);
+        return (int)Math.Min(distance / Cell.Height, Rows.RowCount - 1);
     }
 }

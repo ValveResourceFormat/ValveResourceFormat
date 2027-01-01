@@ -74,7 +74,6 @@ internal sealed class ShownDocument
     {
         Coloring?.Cancel();
         Brackets.Clear();
-        Rows.StopCounting();
     }
 
     /// <summary>Reads in pieces, because each frame between them shows the colors that are found.</summary>

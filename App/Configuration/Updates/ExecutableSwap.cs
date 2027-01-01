@@ -1,6 +1,8 @@
 using System.IO;
+using System.Runtime.Versioning;
 using System.Threading;
 using System.Threading.Tasks;
+using ValveResourceFormat.App.Platform;
 using ValveResourceFormat.UI.Base;
 
 namespace ValveResourceFormat.App.Configuration;
@@ -69,7 +71,7 @@ internal static class ExecutableSwap
         {
             TryDelete(exePath + PendingSuffix);
 
-            // The next elevated update deletes the replaced executable in a folder without write access
+            // An elevated install has marked the replaced executable for deletion instead
             return File.Exists(replacedPath) && IsDirectoryWritable(Path.GetDirectoryName(exePath)!);
         });
 
@@ -88,6 +90,10 @@ internal static class ExecutableSwap
             await job.Delay(DeleteRetryDelay);
         }
     }
+
+    /// <summary>Marks the replaced executable for deletion, because the next start of the viewer has no administrator rights to delete it.</summary>
+    [SupportedOSPlatform("windows10.0.19041")]
+    public static void DeleteReplacedAtNextStart(string exePath) => WindowsPlatform.DeleteAtNextStart(exePath + ReplacedSuffix);
 
     /// <exception cref="InvalidDataException">The hashes differ.</exception>
     public static void VerifyHash(string actualHash, string expectedHash)

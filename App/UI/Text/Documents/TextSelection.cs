@@ -256,7 +256,7 @@ internal sealed class TextSelection(DocumentRows rows)
             return;
         }
 
-        if (rows.GetRow(Caret) > 0)
+        if (rows.GetRow(Caret.Line) > 0)
         {
             MoveByRows(-1, extends);
         }
@@ -271,7 +271,7 @@ internal sealed class TextSelection(DocumentRows rows)
             return;
         }
 
-        if (rows.GetRow(Caret) < rows.RowCount - 1)
+        if (rows.GetRow(Caret.Line) < rows.RowCount - 1)
         {
             MoveByRows(1, extends);
         }
@@ -282,26 +282,25 @@ internal sealed class TextSelection(DocumentRows rows)
     /// <param name="extends">Whether to extend the selection.</param>
     public void MoveByRows(int count, bool extends)
     {
-        var cell = WantedCell ?? rows.GetCell(Caret);
-        var target = Math.Clamp(rows.GetRow(Caret) + count, 0, rows.RowCount - 1);
-        var place = rows.GetPlace(target, cell);
+        var cell = WantedCell ?? Document.GetLine(Caret.Line).GetCell(Caret.Column);
+        var target = Math.Clamp(rows.GetRow(Caret.Line) + count, 0, rows.RowCount - 1);
+        var line = rows.GetLineAt(target);
         var isDown = count > 0;
 
-        if (rows.GetFolded(place.Line) != null)
+        if (rows.GetFolded(line) != null)
         {
             // A folded block at the end of the text stops the caret in front
-            var line = rows.FindUnfoldedLine(place.Line, isDown) ?? rows.FindUnfoldedLine(place.Line, !isDown);
+            var unfoldedLine = rows.FindUnfoldedLine(line, isDown) ?? rows.FindUnfoldedLine(line, !isDown);
 
-            if (line == null)
+            if (unfoldedLine == null)
             {
                 return;
             }
 
-            var closest = line.Value > place.Line ? new TextPlace(line.Value, 0) : Document.GetLineEnd(line.Value);
-            place = rows.GetPlace(rows.GetRow(closest), cell);
+            line = unfoldedLine.Value;
         }
 
-        MoveTo(place, extends);
+        MoveTo(new TextPlace(line, Document.GetLine(line).GetColumn(cell)), extends);
         WantedCell = cell;
     }
 

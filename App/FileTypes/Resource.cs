@@ -21,6 +21,9 @@ namespace ValveResourceFormat.App.FileTypes;
 /// <param name="file">Content of the file, which stays open, because some blocks are read when they first show.</param>
 internal sealed class Resource(VrfGuiContext vrfGuiContext, ValveResourceFormat.Resource file) : IViewer
 {
+    /// <summary>Largest size in bytes of a block whose key values show as a text.</summary>
+    private const long LargestTextBlock = 64 * 1024 * 1024;
+
     /// <summary>Content of the file, also for scripts of <c>eval</c>.</summary>
     private readonly ValveResourceFormat.Resource File = file;
 
@@ -266,7 +269,7 @@ internal sealed class Resource(VrfGuiContext vrfGuiContext, ValveResourceFormat.
     private async Task<View> OpenMaterialAsync(Tab tab, Job job)
     {
         // ToValveMaterial disposes the textures, which other views can share through vrfGuiContext
-        using var textureContext = new VrfGuiContext(vrfGuiContext.FileName, vrfGuiContext);
+        using var textureContext = vrfGuiContext.CreateChild();
         return await ViewerContent.OpenAsync(tab, job, token => KeyValuesText.Create(new MaterialExtract(File, textureContext).ToValveMaterial().AsMemory(), token));
     }
 
@@ -310,14 +313,26 @@ internal sealed class Resource(VrfGuiContext vrfGuiContext, ValveResourceFormat.
         return new ViewerContent.HexDump(input);
     }
 
-    private ViewerContent.Text GetTextContent(Block block, CancellationToken cancellationToken)
+    private ViewerContent GetTextContent(Block block, CancellationToken cancellationToken)
     {
-        if (GetKeyValues(block) is { } data)
+        if (GetKeyValues(block) is not { } data)
+        {
+            return new ViewerContent.Text(new TextDocument(new TextBlock(block.ToString().AsMemory(), GetLanguage(block), cancellationToken)));
+        }
+
+        if (block.Size > LargestTextBlock)
+        {
+            return new LargeBlock(block, data);
+        }
+
+        try
         {
             return KeyValuesText.Create(data, KVSerializationFormat.KeyValues3Text, cancellationToken);
         }
-
-        return new(new TextDocument(new TextBlock(block.ToString().AsMemory(), GetLanguage(block), cancellationToken)));
+        catch (OutOfMemoryException)
+        {
+            return new LargeBlock(block, data);
+        }
     }
 
     /// <summary>Gets the language of a block without key values.</summary>

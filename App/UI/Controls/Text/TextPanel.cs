@@ -16,16 +16,10 @@ internal sealed class TextPanel : Control
     /// <summary>Longest selection that becomes the text to find.</summary>
     private const int LongestFoundText = 1000;
 
-    /// <summary>Smallest number of cells in a row of lines that wrap. A narrower viewer scrolls sideways.</summary>
-    private const int SmallestRow = 16;
-
     private readonly TextLayout Layout = new();
 
     /// <summary>State that belongs to <see cref="Document"/>. Null before the first build.</summary>
     private ShownDocument Shown = null!;
-
-    /// <summary>Whether lines wrap at the right edge.</summary>
-    private bool Wraps;
 
     /// <summary>Whether the text scrolls to new lines, see <see cref="FollowedEnd"/>.</summary>
     private bool FollowsEnd;
@@ -69,7 +63,7 @@ internal sealed class TextPanel : Control
         get
         {
             var rowHeight = Layout.Cell.Height;
-            var top = (Rows.GetRow(Selection.Caret) - Vertical.Offset) * rowHeight;
+            var top = (Rows.GetRow(CaretLine) - Vertical.Offset) * rowHeight;
             var lowest = Math.Max(Place.Height - rowHeight, 0);
             return Place with { Y = Place.Y + (int)Math.Clamp(top, 0, lowest), Height = rowHeight };
         }
@@ -112,7 +106,7 @@ internal sealed class TextPanel : Control
 
     /// <summary>Sets the text and the font size. Another text shows from the start and without a selection, and keeps the zoom. Call in each build.</summary>
     /// <returns>Whether the text is another one than in the last build.</returns>
-    public bool Update(Ui ui, TextDocument document, float fontSize, bool wraps, bool followsEnd)
+    public bool Update(Ui ui, TextDocument document, float fontSize, bool followsEnd)
     {
         var last = Shown;
 
@@ -124,7 +118,6 @@ internal sealed class TextPanel : Control
         }
 
         Rows.Document = document;
-        Wraps = wraps;
         FollowsEnd = followsEnd;
         Zoom.UsualSize = fontSize;
         Layout.FontSize = ui.Scale.ToFontPixels(Zoom.Size);
@@ -645,28 +638,10 @@ internal sealed class TextPanel : Control
         // The find button is above the vertical scrollbar
         var barWidth = scale.ToPixels(Theme.ScrollbarWidth);
 
-        // The last column is for the caret and the line break
-        var longestRow = Math.Max((freePlace.Width - barWidth - Layout.TextSpace) / cell.Width - 1, SmallestRow);
-        var columns = Document.WidestLine + 1;
-        int? wrappedColumns = null;
-
-        if (Wraps)
-        {
-            columns = Math.Min(columns, longestRow + 1);
-            wrappedColumns = longestRow;
-        }
-
-        Rows.Wrap(wrappedColumns, Page!.Jobs);
-
-        if (Shown.CaretScroll != null || Shown.CentersSelection)
-        {
-            // Counts the wrapped rows of that part before the scrollbar gets its range
-            Rows.GetRow(Selection.Caret);
-        }
-
         Shown.FirstRow.Follow();
 
-        var textWidth = Layout.TextSpace + columns * cell.Width;
+        // The last column is for the caret and the line break
+        var textWidth = Layout.TextSpace + (Document.WidestLine + 1) * cell.Width;
         Layout.TextArea = Scrollbars.Arrange(freePlace, Rows.RowCount, textWidth, cell, scale, spaceAbove: barWidth);
         Layout.Numbers = new Rectangle(Place.X, Place.Y, numbersWidth, Layout.TextArea.Height);
     }
@@ -677,7 +652,7 @@ internal sealed class TextPanel : Control
     /// <param name="isSmooth">Whether to scroll in a motion.</param>
     private void ScrollToCaret(Ui ui, bool startsAtLeft, bool isSmooth)
     {
-        var row = Rows.GetRow(Selection.Caret);
+        var row = Rows.GetRow(CaretLine);
         var visibleRows = (double)Layout.TextArea.Height / Layout.Cell.Height;
         var top = Math.Min(Math.Max(Vertical.Offset, row + 2 - visibleRows), row);
         var lastLeft = startsAtLeft ? 0 : Horizontal.Offset;
@@ -700,14 +675,14 @@ internal sealed class TextPanel : Control
         var visibleRows = (double)Layout.TextArea.Height / Layout.Cell.Height;
         var left = GetLeftToShow(Horizontal.Offset, Selection.End);
 
-        Vertical.MoveToStop(ui, Rows.GetRow(Selection.Caret) - (visibleRows - 1) / 2);
+        Vertical.MoveToStop(ui, Rows.GetRow(CaretLine) - (visibleRows - 1) / 2);
         Horizontal.MoveTo(ui, GetLeftToShow(left, Selection.Start));
     }
 
     /// <summary>Gets the offset of <see cref="Horizontal"/> closest to another one that shows a place with a column at both sides.</summary>
     private double GetLeftToShow(double offset, TextPlace place)
     {
-        var cell = Rows.GetCell(place);
+        var cell = Document.GetLine(place.Line).GetCell(place.Column);
         var visibleCells = (double)(Layout.TextArea.Width - Layout.TextSpace) / Layout.Cell.Width;
         return Math.Min(Math.Max(offset, cell + 2 - visibleCells), Math.Max(cell - 1, 0));
     }

@@ -70,7 +70,7 @@ internal sealed class AppTask
         Path = path;
         CanCancel = canCancel;
         SourcePath = context?.DisplayPath;
-        Context = context == null ? null : new VrfGuiContext(context.FileName, context);
+        Context = context?.CreateChild();
         Progress = new WorkProgress(title);
         ErrorRows = new AppTaskErrorRows(app, Errors);
         Job = app.TaskJobs.Start(title, job => RunAsync(job, work));

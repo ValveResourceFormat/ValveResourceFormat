@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using ValvePak;
 using ValveResourceFormat.App.Main;
@@ -13,6 +14,9 @@ internal static class DefaultApp
 {
     /// <summary>Largest number of files that open without a question.</summary>
     private const int LargestCountWithoutQuestion = 5;
+
+    /// <summary>Lets one copy be written at a time, because two jobs can write the same path.</summary>
+    private static readonly Lock WriteLock = new();
 
     /// <summary>Opens files of the package one after the other, each in the default app for its type. Goes on after a file that fails.</summary>
     /// <param name="tab">Tab of the package, which shows the dialogs. Files that are left when the tab closes don't open.</param>
@@ -57,15 +61,19 @@ internal static class DefaultApp
         return await question.Ask(app.Windows[0].Content, job) != null;
     }
 
-    /// <summary>Writes a file of the package to a new folder. Another program can still read an older file of the same name.</summary>
+    /// <summary>Writes a file of the package to the folder for temporary files, over the copy of an earlier call.</summary>
     /// <returns>Full path of the copy.</returns>
     private static string WriteTemporaryFile(Package package, PackageEntry file)
     {
         package.ReadEntry(file, out var data, validateCrc: file.CRC32 > 0);
 
-        var folder = Directory.CreateTempSubdirectory("Source 2 Viewer - ").FullName;
-        var path = Path.Join(folder, GetTemporaryFileName(package.FileName!, file.GetFileName()));
-        File.WriteAllBytes(path, data);
+        var path = Path.Join(Path.GetTempPath(), GetTemporaryFileName(package.FileName!, file.GetFileName()));
+
+        lock (WriteLock)
+        {
+            File.WriteAllBytes(path, data);
+        }
+
         return path;
     }
 

@@ -12,6 +12,7 @@ using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Dwm;
 using Windows.Win32.Graphics.Gdi;
+using Windows.Win32.Storage.FileSystem;
 using Windows.Win32.System.LibraryLoader;
 using Windows.Win32.System.Memory;
 using Windows.Win32.System.Ole;
@@ -104,6 +105,9 @@ internal sealed unsafe class WindowsPlatform : SdlPlatform
 
         PInvoke.SetDefaultDllDirectories(LOAD_LIBRARY_FLAGS.LOAD_LIBRARY_SEARCH_SYSTEM32);
     }
+
+    /// <summary>Marks a file for deletion at the next start of Windows. Needs administrator rights, and does nothing without them.</summary>
+    public static void DeleteAtNextStart(string path) => PInvoke.MoveFileEx(path, null, MOVE_FILE_FLAGS.MOVEFILE_DELAY_UNTIL_REBOOT);
 
     protected override void WakeMain() => MessageWindow.Wake();
 

@@ -8,7 +8,7 @@ Changes to the framework and the shared controls in this folder. `App/AGENTS.md`
 - `Core/`: `Ui`, `UiWindow`, `Control`, and the pages and items that identify a control.
     - `Input/`: events, keys, shortcuts and focus. `Layout/`: sizes and places, and the layout inspector. `Scrolling/`: scroll areas, and the scrollbars of controls that paint their own content.
     - `Layers/`: dialogs, menus and tooltips above the content. `Motion/`: transitions and blinking. `Automation/`: what a control tells tools and screen readers.
-- `Text/`: `Fonts/`, and `Glyphs/` with their pictures. `Shaping/`: from a text to glyphs and lines. `Documents/`: long texts, what selects, searches and edits a text, and `DocumentRows`, which knows the rows that folding and wrapping leave.
+- `Text/`: `Fonts/`, and `Glyphs/` with their pictures. `Shaping/`: from a text to glyphs and lines. `Documents/`: long texts, what selects, searches and edits a text, and `DocumentRows`, which knows the rows that folding leaves.
 - `Syntax/`: tokens of code. `Languages/`: `SyntaxLanguage` and a class derived from it for each language. `Folds/`: the blocks of a text that can fold.
 - `Drawing/`: `Theme`, `Painter`, `DrawList`, and `Icons/`.
 - `Controls/`: a folder for each kind of control.

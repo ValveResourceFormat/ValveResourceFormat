@@ -123,8 +123,6 @@ internal sealed class GalleryTexts(Tab tab) : GalleryPage(tab, "Text and code")
     /// <summary>Index of the sample in <see cref="Names"/>.</summary>
     private int Shown;
 
-    private bool Wraps;
-
     private static TextDocument Create(string text, SyntaxLanguage? language) => new(new TextBlock(text.AsMemory(), language));
 
     private static TextDocument CreateData()
@@ -151,15 +149,14 @@ internal sealed class GalleryTexts(Tab tab) : GalleryPage(tab, "Text and code")
 
         using (ui.Group("Text viewer"))
         {
-            using (ui.Row("Text:", wraps: true))
+            using (ui.Row("Text:"))
             {
                 ui.Dropdown("", ref Shown, Names);
-                ui.Checkbox("Wrap lines", ref Wraps);
             }
 
             using (ui.Area(ListHeight))
             {
-                ui.TextViewer("Code", Documents[Shown], fontSize: 10, Wraps);
+                ui.TextViewer("Code", Documents[Shown], fontSize: 10);
             }
         }
 

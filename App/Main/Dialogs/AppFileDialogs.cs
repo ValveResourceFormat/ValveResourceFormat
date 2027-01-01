@@ -77,7 +77,7 @@ internal static class AppFileDialogs
     }
 
     /// <summary>
-    /// Lets the user choose where to save a file, and remembers the folder. The name always ends in the extension of the chosen type.
+    /// Lets the user choose where to save a file, and remembers the folder. The name ends in the extension of the returned type, except for all files.
     /// Asks before a file is replaced, unless the native dialog has asked about the same name.
     /// </summary>
     /// <param name="app">App with the main window.</param>
@@ -85,7 +85,7 @@ internal static class AppFileDialogs
     /// <param name="title">Text in the title of the dialog.</param>
     /// <param name="suggestedName">Name in the field, with the extension of the first type.</param>
     /// <param name="types">Types to choose from, of which the first one is selected.</param>
-    /// <returns>Full path and the chosen type, or null after a cancel.</returns>
+    /// <returns>Full path and the type of the file, or null after a cancel.</returns>
     public static async Task<FileToSave?> SaveFile(Application app, Job job, string title, string suggestedName, IReadOnlyList<FileType> types)
     {
         var chosen = await Show(app, job, window => app.Platform.SaveFile(window, title, suggestedName, types, Settings.Config.SaveDirectory));
@@ -111,14 +111,14 @@ internal static class AppFileDialogs
         return file;
     }
 
-    /// <summary>Makes the name end in the extension of the chosen type. An unknown type follows from the extension in the name, else the first type counts.</summary>
-    /// <param name="chosen">Choice of the user.</param>
+    /// <summary>Finds the type of the file, and makes the name end in the extension. The extension that the user has typed counts before the chosen type.</summary>
+    /// <param name="chosen">Choice of the user. Without a type, the first one counts.</param>
     /// <param name="suggestedName">Name at the start of the dialog. Another type replaces the extension, unless the user has changed that.</param>
     /// <param name="types">Types of the dialog.</param>
     internal static FileToSave CompleteName(ChosenFile chosen, string suggestedName, IReadOnlyList<FileType> types)
     {
         var path = chosen.Path;
-        var type = chosen.TypeIndex is { } index ? types[index] : FindType(path, types);
+        var type = types[chosen.TypeIndex ?? 0];
 
         if (type.Extensions == FileType.AllFiles || HasExtension(path, type))
         {
@@ -127,21 +127,21 @@ internal static class AppFileDialogs
 
         var extension = type.Extensions.Split(';')[0];
         var hasSuggestedExtension = Path.GetExtension(path).Equals(Path.GetExtension(suggestedName), StringComparison.OrdinalIgnoreCase);
-        var completed = hasSuggestedExtension ? Path.ChangeExtension(path, extension) : $"{path}.{extension}";
-        return new FileToSave(completed, type);
-    }
 
-    private static FileType FindType(string path, IReadOnlyList<FileType> types)
-    {
-        foreach (var type in types)
+        if (hasSuggestedExtension)
         {
-            if (HasExtension(path, type))
+            return new FileToSave(Path.ChangeExtension(path, extension), type);
+        }
+
+        foreach (var other in types)
+        {
+            if (HasExtension(path, other))
             {
-                return type;
+                return new FileToSave(path, other);
             }
         }
 
-        return types[0];
+        return new FileToSave($"{path}.{extension}", type);
     }
 
     private static bool HasExtension(string path, FileType type)

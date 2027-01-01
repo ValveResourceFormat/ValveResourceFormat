@@ -17,15 +17,7 @@ internal static class PackagePath
     /// <inheritdoc cref="HasShaders"/>
     public static bool IsMap(string path) => path.Contains("/maps/", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Whether two paths lead to the same file on disk. Ignores the case on Windows only. False for a link or a name without a folder.</summary>
+    /// <summary>Whether two paths lead to the same file on disk, without regard to case. False for a link or a name without a folder.</summary>
     public static bool IsSameFile(string path, string otherPath)
-    {
-        if (!Path.IsPathRooted(path) || !Path.IsPathRooted(otherPath))
-        {
-            return false;
-        }
-
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return Path.GetFullPath(path).Equals(Path.GetFullPath(otherPath), comparison);
-    }
+        => Path.IsPathRooted(path) && Path.IsPathRooted(otherPath) && Path.GetFullPath(path).Equals(Path.GetFullPath(otherPath), StringComparison.OrdinalIgnoreCase);
 }
