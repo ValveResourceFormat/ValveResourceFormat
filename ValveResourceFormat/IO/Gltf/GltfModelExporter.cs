@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading;
+using System.Threading.Tasks;
 using SharpGLTF.Memory;
 using SharpGLTF.Schema2;
 using ValveKeyValue;
@@ -177,6 +178,9 @@ namespace ValveResourceFormat.IO
             }
             finally
             {
+                // After an error or a cancel, the tasks still read files that the caller closes, and write to DstDir
+                Task.WhenAll(TextureExportingTasks).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing).GetAwaiter().GetResult();
+
                 matchedAnimationFilter.Clear();
                 ExportedMeshes.Clear();
                 ExportedSkins.Clear();
@@ -842,11 +846,42 @@ namespace ValveResourceFormat.IO
             settings.JsonIndented = true;
 #endif
 
-            exportedModel.Save(filePath, settings);
+            SaveModel(exportedModel, filePath, isGLB, settings);
 
             if (SatelliteImages)
             {
                 WaitForTexturesToExport();
+            }
+        }
+
+        private void SaveModel(ModelRoot exportedModel, string filePath, bool isGLB, WriteSettings settings)
+        {
+            var folder = Path.GetDirectoryName(filePath);
+
+            // Has its extension, or SharpGLTF would cut ".v2" from "crate.v2". Escaped, because the callback decodes names.
+            var name = Uri.EscapeDataString(Path.GetFileName(filePath));
+            var isFirst = true;
+
+            var context = WriteContext.Create((fileName, data) =>
+            {
+                // Keep the files from before a cancelled export, but never write only some of them
+                if (isFirst)
+                {
+                    CancellationToken.ThrowIfCancellationRequested();
+                    isFirst = false;
+                }
+
+                // Readers decode the links between the files, which have the same names
+                File.WriteAllBytes(Path.Join(folder, Uri.UnescapeDataString(fileName)), data);
+            }, null);
+
+            if (isGLB)
+            {
+                context.WithBinarySettings().WithSettingsFrom(settings).WriteBinarySchema2(name, exportedModel);
+            }
+            else
+            {
+                context.WithTextSettings().WithSettingsFrom(settings).WriteTextSchema2(name, exportedModel);
             }
         }
 

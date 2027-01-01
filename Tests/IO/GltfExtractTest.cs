@@ -287,6 +287,63 @@ namespace Tests.IO
         }
 
         [Test]
+        [Arguments("crate.v2.glb")]
+        [Arguments("crate.v2.gltf")]
+        public async Task FileNameWithADotIsKept(string fileName)
+        {
+            using var resource = new Resource();
+            resource.Read(TestFixtures.Path("box_creature_model.vmdl_c"));
+            var folder = Directory.CreateTempSubdirectory("vrf_gltf_");
+
+            try
+            {
+                var exporter = new GltfModelExporter(new NullFileLoader()) { ExportMaterials = false };
+                exporter.Export(resource, Path.Combine(folder.FullName, fileName));
+
+                List<string> expected = [fileName, fileName.Replace("v2", "v2_physics", StringComparison.Ordinal)];
+
+                if (fileName.EndsWith(".gltf", StringComparison.Ordinal))
+                {
+                    expected.Add("crate.v2.bin");
+                    expected.Add("crate.v2_physics.bin");
+                }
+
+                var written = folder.EnumerateFiles().Select(file => file.Name);
+                await Assert.That(written).IsEquivalentTo(expected, StringComparer.Ordinal, CollectionOrdering.Any);
+
+                // Fails when the two models share a buffer
+                await Assert.That(() => ModelRoot.Load(Path.Combine(folder.FullName, fileName))).ThrowsNothing();
+            }
+            finally
+            {
+                folder.Delete(recursive: true);
+            }
+        }
+
+        [Test]
+        public async Task FileNameWithAnEscapedSeparatorStaysInTheFolder()
+        {
+            using var resource = new Resource();
+            resource.Read(TestFixtures.Path("box_creature_model.vmdl_c"));
+            var folder = Directory.CreateTempSubdirectory("vrf_gltf_");
+
+            try
+            {
+                var output = folder.CreateSubdirectory("output");
+                var exporter = new GltfModelExporter(new NullFileLoader()) { ExportMaterials = false };
+                exporter.Export(resource, Path.Combine(output.FullName, "..%2Fcrate.gltf"));
+
+                var written = output.EnumerateFiles().Select(file => file.Name);
+                await Assert.That(written).Contains("..%2Fcrate.gltf").And.Contains("..%2Fcrate.bin");
+                await Assert.That(folder.EnumerateFiles()).IsEmpty();
+            }
+            finally
+            {
+                folder.Delete(recursive: true);
+            }
+        }
+
+        [Test]
         public async Task TestNmSkeleton()
         {
             using var resource = new Resource();
