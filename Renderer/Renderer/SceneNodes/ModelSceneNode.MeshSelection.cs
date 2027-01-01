@@ -124,6 +124,12 @@ namespace ValveResourceFormat.Renderer.SceneNodes
                     RenderableMeshes.Add(meshRenderer);
                 }
             }
+
+            // Null while the constructor loads the meshes, which start at rest
+            if (AnimationController != null)
+            {
+                PushFlexControllers();
+            }
         }
     }
 
