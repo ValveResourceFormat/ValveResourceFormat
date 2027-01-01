@@ -100,8 +100,8 @@ namespace ValveResourceFormat.Renderer
         }
 
         /// <summary>
-        /// Gets or sets the current frame index of the active animation. Seeking stays within the cycle being
-        /// played, so scrubbing a looping animation does not unwind earlier cycles.
+        /// Gets or sets the current frame index of the active animation. Seeking continues in the first
+        /// cycle, and the root motion only covers the distance within a cycle.
         /// </summary>
         public int Frame
         {
@@ -110,10 +110,10 @@ namespace ValveResourceFormat.Renderer
             {
                 if (activeClip is { } clip)
                 {
+                    // Rounding in a later cycle can turn the first frame into the last one, or the other way round
                     var (cycle, _, _) = clip.Animation.GetCyclePosition(clip.Time);
-
+                    sampledTime -= cycle * clip.Animation.CycleDuration;
                     clip.Frame = value;
-                    clip.Time += cycle * clip.Animation.CycleDuration;
                 }
 
                 forceUpdate = true;
