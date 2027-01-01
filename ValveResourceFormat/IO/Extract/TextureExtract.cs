@@ -213,7 +213,7 @@ public sealed class TextureExtract
                 {
                     var currentFace = face;
 
-                    contentFile.AddSubFile($"{cubeName}_{CubemapNames[face]}{ImageOutputExtension}", () =>
+                    contentFile.AddSubFile(GetCubeFaceFileName(cubeName, face), () =>
                     {
                         using var bitmap = texture.GenerateBitmap(depth: currentDepth, face: (Texture.CubemapFace)currentFace, decodeFlags: ImageDecodeFlags);
                         return ImageEncode(bitmap);
@@ -255,6 +255,33 @@ public sealed class TextureExtract
         }
 
         return vtex;
+    }
+
+    /// <summary>
+    /// Gets the name of the first sub-file of <see cref="ToContentFile"/> without decoding the texture, which is the
+    /// sheet of the sprites or the first image.
+    /// </summary>
+    /// <returns>Null when the content file has data of its own, the stored image or a vtex config.</returns>
+    internal string? GetFirstImageFileName()
+    {
+        if (texture.IsRawAnyImage || WritesVtex)
+        {
+            return null;
+        }
+
+        if (isCubeMap)
+        {
+            var cubeName = GetCubeImageName(0);
+            return CombinesLatLong ? cubeName + ImageOutputExtension : GetCubeFaceFileName(cubeName, 0);
+        }
+
+        if (isSliced)
+        {
+            return GetSliceImageFileName(0);
+        }
+
+        var name = TryGetMksData(out _, out _) ? GetMksFileName() : GetImageFileName();
+        return Path.GetFileName(name);
     }
 
     /// <summary>
@@ -532,6 +559,8 @@ public sealed class TextureExtract
 
     private string GetCubeImageName(uint depth)
         => isArray ? string.Create(CultureInfo.InvariantCulture, $"{ImageBaseName}_f{depth:D2}") : ImageBaseName;
+
+    private string GetCubeFaceFileName(string cubeName, int face) => $"{cubeName}_{CubemapNames[face]}{ImageOutputExtension}";
 
     private string GetImageFileName()
         => Path.ChangeExtension(fileName, ImageOutputExtension);
