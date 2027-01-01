@@ -10,4 +10,11 @@ static class UntrustedSvg
     {
         ExternalResources = SvgExternalResourcePolicy.SameDocumentAndDataOnly,
     });
+
+    static UntrustedSvg()
+    {
+        // The options don't cover the address of an SVG font
+        SvgDocument.ResolveExternalElements = ExternalType.None;
+        SvgDocument.ResolveExternalImages = ExternalType.None;
+    }
 }
