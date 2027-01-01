@@ -193,6 +193,24 @@ namespace ValveResourceFormat.IO
         }
 
         /// <summary>
+        /// Finds a file in a package that this loader searches. Any thread can call this.
+        /// </summary>
+        /// <param name="package">The package to search.</param>
+        /// <param name="file">The full path of the file in the package.</param>
+        /// <returns>The entry, or <see langword="null"/> when the package has no such file.</returns>
+        /// <remarks>Override to take a lock for a package whose entries change while it is read.</remarks>
+        protected internal virtual PackageEntry? FindEntry(Package package, string file) => package.FindEntry(file);
+
+        /// <summary>
+        /// Lists the files with an extension in a package that this loader searches. Any thread can call this.
+        /// </summary>
+        /// <param name="package">The package to search.</param>
+        /// <param name="extension">The extension without a dot, such as <c>vmdl_c</c>.</param>
+        /// <remarks>Override to return a copy for a package whose entries change while it is read.</remarks>
+        protected internal virtual IReadOnlyList<PackageEntry> GetEntries(Package package, string extension)
+            => package.Entries?.GetValueOrDefault(extension) ?? [];
+
+        /// <summary>
         /// Finds a file in packages or on disk.
         /// </summary>
         /// <param name="file">The file path to find.</param>
@@ -201,7 +219,7 @@ namespace ValveResourceFormat.IO
         public virtual (string? PathOnDisk, Package? Package, PackageEntry? PackageEntry) FindFile(string file, bool logNotFound = true)
         {
             // Check current package
-            var entry = CurrentPackage?.FindEntry(file);
+            var entry = CurrentPackage == null ? null : FindEntry(CurrentPackage, file);
 
             if (entry != null)
             {
@@ -214,7 +232,7 @@ namespace ValveResourceFormat.IO
 
             foreach (var mapPackage in CurrentMapPackages)
             {
-                entry = mapPackage.Package.FindEntry(file);
+                entry = FindEntry(mapPackage.Package, file);
 
                 if (entry != null)
                 {
@@ -232,7 +250,7 @@ namespace ValveResourceFormat.IO
             {
                 if (package != null)
                 {
-                    entry = package.FindEntry(file);
+                    entry = FindEntry(package, file);
 
                     if (entry != null)
                     {
@@ -256,7 +274,7 @@ namespace ValveResourceFormat.IO
             // Check additional packages
             foreach (var package in CurrentGamePackages)
             {
-                entry = package.FindEntry(file);
+                entry = FindEntry(package, file);
 
                 if (entry != null)
                 {
@@ -327,22 +345,22 @@ namespace ValveResourceFormat.IO
         {
             LoadPendingAddonDependencies();
 
-            return FindFilesByName(EnumerateSearchedPackages(), fileName);
+            var extension = Path.GetExtension(fileName).TrimStart('.');
+            var entries = EnumerateSearchedPackages().SelectMany(package => GetEntries(package, extension));
+            return FindFilesByName(entries, fileName);
         }
 
         /// <summary>
-        /// Finds the entries of the given packages with a file name and extension, in any folder.
+        /// Finds the entries with a file name, in any folder.
         /// </summary>
-        /// <param name="packages">The packages to search.</param>
+        /// <param name="entries">Entries with the extension of the file name.</param>
         /// <param name="fileName">File name with extension, without a folder.</param>
         /// <returns>The full paths of the matching entries, without duplicates.</returns>
-        public static IEnumerable<string> FindFilesByName(IEnumerable<Package> packages, string fileName)
+        public static IEnumerable<string> FindFilesByName(IEnumerable<PackageEntry> entries, string fileName)
         {
-            var extension = Path.GetExtension(fileName).TrimStart('.');
             var name = Path.GetFileNameWithoutExtension(fileName);
 
-            return packages
-                .SelectMany(package => package.Entries?.GetValueOrDefault(extension) ?? [])
+            return entries
                 .Where(entry => entry.FileName.Equals(name, StringComparison.OrdinalIgnoreCase))
                 .Select(static entry => entry.GetFullPath())
                 .Distinct();
@@ -820,12 +838,24 @@ namespace ValveResourceFormat.IO
             return NestedPackage.Open(outerPackage, entry);
         }
 
-        private void AddGamePackageToSearch(string searchPath)
+        /// <summary>
+        /// Mounts a package of the game, unless it is mounted already.
+        /// </summary>
+        /// <returns>Whether the package is mounted. False for one that <see cref="ReadGamePackage"/> leaves out.</returns>
+        private bool AddGamePackageToSearch(string searchPath)
         {
-            if (!IsPackageMounted(searchPath) && ReadGamePackage(searchPath) is { } package)
+            if (IsPackageMounted(searchPath))
             {
-                AddPackageToSearch(package);
+                return true;
             }
+
+            if (ReadGamePackage(searchPath) is not { } package)
+            {
+                return false;
+            }
+
+            AddPackageToSearch(package);
+            return true;
         }
 
         /// <summary>
@@ -860,22 +890,29 @@ namespace ValveResourceFormat.IO
         /// <summary>
         /// Mounts an addon vpk at <paramref name="index"/> of the addon search paths, which are searched before the game's own.
         /// </summary>
-        private void AddAddonPackageToSearch(string searchPath, int index)
+        /// <inheritdoc cref="AddGamePackageToSearch" path="/returns"/>
+        private bool AddAddonPackageToSearch(string searchPath, int index)
         {
-            if (IsPackageMounted(searchPath) || ReadGamePackage(searchPath) is not { } package)
+            if (IsPackageMounted(searchPath))
             {
-                return;
+                return true;
+            }
+
+            if (ReadGamePackage(searchPath) is not { } package)
+            {
+                return false;
             }
 
             var addonSearchPath = new AddonSearchPath(package, null);
             ImmutableInterlocked.Update(ref CurrentAddonSearchPaths, static (searchPaths, item) => searchPaths.Insert(item.Index, item.SearchPath), (Index: index, SearchPath: addonSearchPath));
+            return true;
         }
 
         /// <summary>
         /// Mounts a loose addon folder at <paramref name="index"/> of the addon search paths, which are searched before the
         /// game's own, with the pak vpks inside it in front of the folder, the highest numbered first.
         /// </summary>
-        private void AddAddonFolderToSearch(string folder, int index)
+        private void AddAddonFolderToSearch(string folder, int index, CancellationToken cancellationToken = default)
         {
             folder = Path.GetFullPath(folder);
 
@@ -893,11 +930,15 @@ namespace ValveResourceFormat.IO
             {
                 foreach (var vpk in PackageFileNames.EnumeratePakDirectoryFiles(folder).Reverse())
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
+
                     if (!IsPackageMounted(vpk) && ReadGamePackage(vpk) is { } package)
                     {
                         searchPaths.Add(new AddonSearchPath(package, null));
                     }
                 }
+
+                cancellationToken.ThrowIfCancellationRequested();
             }
             catch
             {
@@ -935,9 +976,8 @@ namespace ValveResourceFormat.IO
                     continue;
                 }
 
-                if (PackageFileNames.FindAddonPackage(addonFolder, fileName) is { } vpk)
+                if (PackageFileNames.FindAddonPackage(addonFolder, fileName) is { } vpk && AddAddonPackageToSearch(vpk, 0))
                 {
-                    AddAddonPackageToSearch(vpk, 0);
                     break;
                 }
             }
@@ -1017,7 +1057,7 @@ namespace ValveResourceFormat.IO
         {
             byte[] addonInfo;
 
-            var entry = CurrentPackage?.FindEntry(AddonInfoTxt);
+            var entry = CurrentPackage == null ? null : FindEntry(CurrentPackage, AddonInfoTxt);
 
             if (entry != null)
             {
@@ -1053,6 +1093,7 @@ namespace ValveResourceFormat.IO
                     AddGamePackageToSearch(vpk);
                 }
 
+                cancellationToken.ThrowIfCancellationRequested();
                 AddDiskPathToSearch(folder);
             }
         }
@@ -1097,10 +1138,8 @@ namespace ValveResourceFormat.IO
                     var shaderName = $"shaders_{platformType.ToString().ToLowerInvariant()}_dir.vpk";
                     var vpk = Path.Combine(folder, shaderName);
 
-                    if (File.Exists(vpk))
+                    if (File.Exists(vpk) && AddGamePackageToSearch(vpk))
                     {
-                        AddGamePackageToSearch(vpk);
-
                         break; // One for each folder
                     }
                 }

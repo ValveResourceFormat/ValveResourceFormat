@@ -1357,7 +1357,14 @@ namespace ValveResourceFormat.ResourceTypes
                 read = Reader.BaseStream.ReadAtLeast(buffer.Span, size, throwOnEndOfStream: false);
             }
 
-            return SKBitmap.Decode(buffer.Span[..read]);
+            var image = buffer.Span[..read];
+            var info = SKBitmap.DecodeBounds(image);
+
+            // A gray image would get a single channel
+            info.ColorType = DefaultBitmapColorType;
+            info.AlphaType = info.IsOpaque ? SKAlphaType.Opaque : SKAlphaType.Premul;
+
+            return SKBitmap.Decode(image, info);
         }
 
         private int CalculateJpegSize()

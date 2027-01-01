@@ -180,6 +180,11 @@ namespace ValveResourceFormat.ResourceTypes.RubikonPhysics.Shapes
         }
 
         /// <summary>
+        /// Gets the number of triangles, without reading them.
+        /// </summary>
+        public int TriangleCount => Data.IsNotBlobType("m_Triangles") ? Data.GetArray("m_Triangles").Count : GetTriangles().Length;
+
+        /// <summary>
         /// The mesh triangles as vertex index triples.
         /// </summary>
         public ReadOnlySpan<Triangle> GetTriangles()

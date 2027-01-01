@@ -846,13 +846,43 @@ namespace ValveResourceFormat.IO
             settings.JsonIndented = true;
 #endif
 
-            // Keep the file from before a cancelled export
-            CancellationToken.ThrowIfCancellationRequested();
-            exportedModel.Save(filePath, settings);
+            SaveModel(exportedModel, filePath, isGLB, settings);
 
             if (SatelliteImages)
             {
                 WaitForTexturesToExport();
+            }
+        }
+
+        private void SaveModel(ModelRoot exportedModel, string filePath, bool isGLB, WriteSettings settings)
+        {
+            var folder = Path.GetDirectoryName(filePath);
+            // With its extension, because SharpGLTF takes the end of "crate.v2" for one
+            // Escaped, because the callback decodes each name
+            var name = Uri.EscapeDataString(Path.GetFileName(filePath));
+            var isFirst = true;
+
+            // Gets each file as a whole, which takes long to create for a large model
+            var context = WriteContext.Create((fileName, data) =>
+            {
+                // Keep the files from before a cancelled export, but never write only some of them
+                if (isFirst)
+                {
+                    CancellationToken.ThrowIfCancellationRequested();
+                    isFirst = false;
+                }
+
+                // Readers decode the links between the files, which have the same names
+                File.WriteAllBytes(Path.Join(folder, Uri.UnescapeDataString(fileName)), data);
+            }, null);
+
+            if (isGLB)
+            {
+                context.WithBinarySettings().WithSettingsFrom(settings).WriteBinarySchema2(name, exportedModel);
+            }
+            else
+            {
+                context.WithTextSettings().WithSettingsFrom(settings).WriteTextSchema2(name, exportedModel);
             }
         }
 

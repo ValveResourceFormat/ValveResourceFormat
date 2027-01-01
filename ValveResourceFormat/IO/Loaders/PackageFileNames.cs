@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
 using System.IO.Enumeration;
+using System.Threading;
 using ValvePak;
 
 namespace ValveResourceFormat.IO
@@ -110,7 +111,8 @@ namespace ValveResourceFormat.IO
         /// <param name="folder">The folder to pack.</param>
         /// <param name="outputPackagePath">Full path of the package being written, which is skipped along with its chunk files.</param>
         /// <param name="entryPathPrefix">Prepended to each entry path.</param>
-        public static List<(string PathOnDisk, string EntryPath)> GetFilesToPack(string folder, string? outputPackagePath, string entryPathPrefix = "")
+        /// <param name="cancellationToken">Token that stops the listing.</param>
+        public static List<(string PathOnDisk, string EntryPath)> GetFilesToPack(string folder, string? outputPackagePath, string entryPathPrefix = "", CancellationToken cancellationToken = default)
         {
             var enumeration = new FileSystemEnumerable<string>(folder, (ref entry) => entry.ToFullPath(), new EnumerationOptions { RecurseSubdirectories = true })
             {
@@ -122,6 +124,8 @@ namespace ValveResourceFormat.IO
 
             foreach (var path in enumeration)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 if (path.Equals(outputPackagePath, StringComparison.OrdinalIgnoreCase)
                     || (TryGetChunkDirectoryFileName(path, out var directoryFile) && directoryFile.Equals(outputPackagePath, StringComparison.OrdinalIgnoreCase)))
                 {

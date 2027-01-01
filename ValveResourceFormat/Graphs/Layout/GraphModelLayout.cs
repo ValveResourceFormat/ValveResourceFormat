@@ -1,3 +1,5 @@
+using System.Threading;
+
 namespace ValveResourceFormat.Graphs;
 
 /// <summary>
@@ -12,12 +14,13 @@ internal static class GraphModelLayout
         List<GraphWire> componentWires,
         GraphGeometry geometry,
         GraphLayoutOptions options,
-        int budgetMs)
+        int budgetMs,
+        CancellationToken cancellationToken)
     {
         var (sizes, edges) = Describe(component, componentWires, geometry);
         var positions = new Vector2[component.Count];
 
-        var routes = GraphLayout.Layout(positions, sizes, edges, options, budgetMs);
+        var routes = GraphLayout.Layout(positions, sizes, edges, options, budgetMs, cancellationToken);
         Apply(component, componentWires, geometry, positions, routes);
     }
 

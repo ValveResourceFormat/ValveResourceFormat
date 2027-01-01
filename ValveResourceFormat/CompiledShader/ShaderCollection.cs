@@ -1,5 +1,4 @@
 using System.Collections;
-using System.Diagnostics;
 using System.IO;
 using ValvePak;
 using ValveResourceFormat.Utils;
@@ -76,7 +75,10 @@ public class ShaderCollection : IEnumerable<VfxProgramData>, IDisposable
     /// <summary>
     /// Loads all related shader files for a given shader.
     /// </summary>
-    public static ShaderCollection GetShaderCollection(string targetFilename, Package? vrfPackage)
+    /// <param name="targetFilename">Path of one of the files.</param>
+    /// <param name="vrfPackage">Package to search, or null to search the folder of the file.</param>
+    /// <param name="vcsEntries">Shader files of the package, which must not change meanwhile, or null for those in <see cref="Package.Entries"/>.</param>
+    public static ShaderCollection GetShaderCollection(string targetFilename, Package? vrfPackage, IReadOnlyList<PackageEntry>? vcsEntries = null)
     {
         ShaderCollection shaderCollection = [];
 
@@ -85,12 +87,8 @@ public class ShaderCollection : IEnumerable<VfxProgramData>, IDisposable
 
         if (vrfPackage != null)
         {
-            Debug.Assert(vrfPackage.Entries != null);
-
             // search the package
-            var vcsEntries = vrfPackage.Entries["vcs"];
-
-            foreach (var vcsEntry in vcsEntries)
+            foreach (var vcsEntry in vcsEntries ?? vrfPackage.Entries!["vcs"])
             {
                 // vcsEntry.FileName is in the form bloom_dota_pcgl_30_ps (without vcs extension)
                 if (vcsEntry.FileName.AsSpan().StartsWith(vcsCollectionName, StringComparison.Ordinal))

@@ -95,17 +95,17 @@ public static class PackageSearch
     /// <param name="candidates">The files to search.</param>
     /// <param name="query">What to find.</param>
     /// <param name="progress">Receives how many of <paramref name="candidates"/> a contents search has done, from any thread.</param>
-    /// <param name="cancellationToken">Stops a contents search, which then returns the matches found so far.</param>
+    /// <param name="cancellationToken">Stops the search, which then returns the matches found so far.</param>
     /// <returns>The matches, and how many files could not be searched.</returns>
     public static (List<PackageEntry> Matches, int NotSearched) Find(Package package, IReadOnlyCollection<PackageEntry> candidates, PackageSearchQuery query,
         IProgress<int>? progress = null, CancellationToken cancellationToken = default) => query switch
         {
             { Text: "" } => ([.. candidates], 0),
-            { Type: PackageSearchType.FileName or PackageSearchType.FullPath } => FindByName(candidates, query),
+            { Type: PackageSearchType.FileName or PackageSearchType.FullPath } => FindByName(candidates, query, cancellationToken),
             _ => FindByContents(package, candidates, query, progress, cancellationToken),
         };
 
-    private static (List<PackageEntry> Matches, int NotSearched) FindByName(IEnumerable<PackageEntry> entries, PackageSearchQuery query)
+    private static (List<PackageEntry> Matches, int NotSearched) FindByName(IEnumerable<PackageEntry> entries, PackageSearchQuery query, CancellationToken cancellationToken)
     {
         var text = query.UseRegex ? query.Text : query.Text.Replace('\\', Package.DirectorySeparatorChar);
         var fullPath = query.Type == PackageSearchType.FullPath || (!query.UseRegex && text.Contains(Package.DirectorySeparatorChar, StringComparison.Ordinal));
@@ -117,6 +117,11 @@ public static class PackageSearch
 
         foreach (var entry in entries)
         {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+
             if (notSearched > 0)
             {
                 notSearched++;
@@ -187,8 +192,9 @@ public static class PackageSearch
                         }
                     }
                 }
-                catch (Exception e) when (e is RegexMatchTimeoutException or IOException)
+                catch (Exception e) when (e is not OperationCanceledException)
                 {
+                    // A damaged file can throw anything, and must not end the search
                     Interlocked.Increment(ref notSearched);
                 }
 

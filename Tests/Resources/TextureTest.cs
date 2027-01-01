@@ -134,6 +134,27 @@ namespace Tests.Resources
             }
         }
 
+        /// <summary>The library decodes an image that is stored in shades of gray to the same channels as any other texture.</summary>
+        [Test]
+        public async Task StoredGrayImageHasAllChannels()
+        {
+            var file = await File.ReadAllBytesAsync(Path.Combine(TexturesDir, "PNG_RGBA8888_dynamic_images_ti7_sentinel.vtex_c"));
+
+            // The signature of a PNG has one byte before the letters
+            var header = file[..(file.IndexOf("PNG"u8) - 1)];
+
+            using var gray = new SKBitmap(4, 4, SKColorType.Gray8, SKAlphaType.Opaque);
+            gray.Erase(new SKColor(100, 100, 100));
+            using var png = gray.Encode(SKEncodedImageFormat.Png, 100);
+
+            using var resource = new Resource();
+            resource.Read(new MemoryStream([.. header, .. png.ToArray()]));
+            using var bitmap = ((Texture)resource.DataBlock!).GenerateBitmap();
+
+            await Assert.That(bitmap.ColorType).IsEqualTo(Texture.DefaultBitmapColorType);
+            await Assert.That(bitmap.GetPixel(1, 1)).IsEqualTo(new SKColor(100, 100, 100));
+        }
+
         [Test]
         public async Task EacDecodesMipsSmallerThanOneBlock()
         {

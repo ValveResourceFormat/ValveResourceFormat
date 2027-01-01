@@ -194,7 +194,7 @@ namespace ValveResourceFormat.ResourceTypes
             /// </summary>
             /// <param name="entities">List of world entities to look for connections for, defaults to the current lump.</param>
             /// <returns>A list of input connections targeting this entity.</returns>
-            public List<Connection> GetInputConnections(List<Entity>? entities)
+            public List<Connection> GetInputConnections(IReadOnlyList<Entity>? entities)
             {
                 if (string.IsNullOrEmpty(TargetName))
                 {

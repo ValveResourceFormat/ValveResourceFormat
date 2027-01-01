@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Threading;
 
 namespace ValveResourceFormat.Graphs;
 
@@ -75,7 +76,8 @@ internal static class GraphLayout
     /// <param name="edges">The wires between them. A wire from a node to itself is ignored.</param>
     /// <param name="options">Layout tuning.</param>
     /// <param name="budgetMs">Milliseconds this island may spend refining, or zero for unlimited.</param>
-    public static Vector2[]?[] Layout(Vector2[] positions, Vector2[] sizes, GraphLayoutEdge[] edges, GraphLayoutOptions options, int budgetMs)
+    /// <param name="cancellationToken">Ends the refining passes at once.</param>
+    public static Vector2[]?[] Layout(Vector2[] positions, Vector2[] sizes, GraphLayoutEdge[] edges, GraphLayoutOptions options, int budgetMs, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(positions);
         ArgumentNullException.ThrowIfNull(sizes);
@@ -86,7 +88,7 @@ internal static class GraphLayout
 
         if (sizes.Length > 1)
         {
-            new LayeredSolver(positions, sizes, edges, options, budgetMs, routes).Run();
+            new LayeredSolver(positions, sizes, edges, options, budgetMs, routes, cancellationToken).Run();
         }
 
         return routes;
@@ -253,7 +255,8 @@ internal static class GraphLayout
     /// <param name="nodeCounts">Node count of each island.</param>
     /// <param name="budgetMs">Milliseconds all islands together may spend, or zero for unlimited.</param>
     /// <param name="layoutIsland">Lays out the island at an index within the given milliseconds, zero meaning unlimited.</param>
-    internal static void LayoutIslands(IReadOnlyList<int> nodeCounts, int budgetMs, Action<int, int> layoutIsland)
+    /// <param name="cancellationToken">Ends the layout with an exception after the current island.</param>
+    internal static void LayoutIslands(IReadOnlyList<int> nodeCounts, int budgetMs, Action<int, int> layoutIsland, CancellationToken cancellationToken = default)
     {
         var smallestFirst = Enumerable.Range(0, nodeCounts.Count).OrderBy(i => nodeCounts[i]).ToArray();
         var budget = new IslandBudget([.. smallestFirst.Select(i => nodeCounts[i])], budgetMs);
@@ -262,6 +265,7 @@ internal static class GraphLayout
         {
             var island = smallestFirst[turn];
             layoutIsland(island, nodeCounts[island] < 2 ? 0 : budget.SliceFor(turn));
+            cancellationToken.ThrowIfCancellationRequested();
         }
     }
 
@@ -443,7 +447,8 @@ internal static class GraphLayout
         GraphLayoutEdge[] edges,
         GraphLayoutOptions options,
         int budgetMs,
-        Vector2[]?[] routes)
+        Vector2[]?[] routes,
+        CancellationToken cancellationToken)
     {
         /// <summary>Milliseconds the placement passes may spend, leaving the last part of the budget to routing.</summary>
         private static int PlacementMs(int budgetMs) => budgetMs <= 0 ? 0 : Math.Max(1, budgetMs - (budgetMs / RoutingShare));
@@ -451,9 +456,9 @@ internal static class GraphLayout
         /// <summary>Milliseconds the crossing repair may spend, leaving the rest of the placement share to the snap.</summary>
         private static int RepairMs(int budgetMs) => budgetMs <= 0 ? 0 : Math.Max(1, PlacementMs(budgetMs) * 4 / 5);
 
-        private readonly LayoutDeadline deadline = LayoutDeadline.After(PlacementMs(budgetMs));
-        private readonly LayoutDeadline repairDeadline = LayoutDeadline.After(RepairMs(budgetMs));
-        private readonly LayoutDeadline routingDeadline = LayoutDeadline.After(budgetMs);
+        private readonly LayoutDeadline deadline = LayoutDeadline.After(PlacementMs(budgetMs), cancellationToken);
+        private readonly LayoutDeadline repairDeadline = LayoutDeadline.After(RepairMs(budgetMs), cancellationToken);
+        private readonly LayoutDeadline routingDeadline = LayoutDeadline.After(budgetMs, cancellationToken);
 
         /// <summary>
         /// One entry of a node's adjacency. <paramref name="Far"/> and <paramref name="Near"/> are

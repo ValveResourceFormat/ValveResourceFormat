@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Threading;
 
 namespace ValveResourceFormat.Graphs;
 
@@ -628,7 +629,8 @@ internal sealed class GraphDocument
     /// Lays out each connected component independently and packs the components toward a
     /// screen-like aspect. Hidden nodes keep their positions and take no part in either.
     /// </summary>
-    public void LayoutNodesPacked()
+    /// <param name="cancellationToken">Ends the layout with an exception. The places of the nodes are not valid then.</param>
+    public void LayoutNodesPacked(CancellationToken cancellationToken = default)
     {
         if (nodes.Count == 0)
         {
@@ -649,8 +651,8 @@ internal sealed class GraphDocument
                 return;
             }
 
-            GraphModelLayout.Layout(components[i], componentWires[i], Geometry, LayoutOptions, sliceMs);
-        });
+            GraphModelLayout.Layout(components[i], componentWires[i], Geometry, LayoutOptions, sliceMs, cancellationToken);
+        }, cancellationToken);
 
         var loose = components.Where(static c => c.Count == 1 && !WiresOf(c[0]).Any()).ToList();
 

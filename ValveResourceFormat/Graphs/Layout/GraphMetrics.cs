@@ -42,31 +42,42 @@ internal static class GraphMetrics
     /// <summary>Clear space kept between the two names sharing a paired socket row.</summary>
     public const float PairGap = 28f;
 
+    /// <summary>Distance from the icon of a row to its text.</summary>
+    public const float IconColumn = 19f;
+
+    /// <summary>Distance from the mark of an annotation to its text.</summary>
+    public const float MarkColumn = 14f;
+
+    private const float TitleSize = 13.5f;
+    private const float SmallSize = 10.5f;
+    private const float RowSize = 12f;
+
     /// <summary>Font of a node's title.</summary>
-    public static SKFont TitleFont { get; } = Prepare(SKTypeface
-        .FromFamilyName("Segoe UI", new SKFontStyle(SKFontStyleWeight.SemiBold, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright))
-        .ToFont(13.5f));
+    public static GraphFont TitleFont { get; private set; } = new(
+        SKTypeface.FromFamilyName("Segoe UI", new SKFontStyle(SKFontStyleWeight.SemiBold, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright)), TitleSize);
 
     /// <summary>Font of a node's subtitle.</summary>
-    public static SKFont SubtitleFont { get; } = Prepare(SKTypeface.FromFamilyName("Segoe UI").ToFont(10.5f));
+    public static GraphFont SubtitleFont { get; private set; } = new(SKTypeface.FromFamilyName("Segoe UI"), SmallSize);
 
     /// <summary>Font of a node's rows.</summary>
-    public static SKFont RowFont { get; } = Prepare(SKTypeface.FromFamilyName("Segoe UI").ToFont(12f));
+    public static GraphFont RowFont { get; private set; } = new(SKTypeface.FromFamilyName("Segoe UI"), RowSize);
 
     /// <summary>Font of a row carrying a message rather than data.</summary>
-    public static SKFont MessageFont { get; } = Prepare(SKTypeface
-        .FromFamilyName("Segoe UI", new SKFontStyle(SKFontStyleWeight.Normal, SKFontStyleWidth.Normal, SKFontStyleSlant.Italic))
-        .ToFont(12f));
+    public static GraphFont MessageFont { get; } = new(
+        SKTypeface.FromFamilyName("Segoe UI", new SKFontStyle(SKFontStyleWeight.Normal, SKFontStyleWidth.Normal, SKFontStyleSlant.Italic)), RowSize);
 
     /// <summary>Font of the label drawn at a wire's midpoint.</summary>
-    public static SKFont WireLabelFont { get; } = Prepare(SKTypeface.FromFamilyName("Segoe UI").ToFont(10.5f));
+    public static GraphFont WireLabelFont { get; private set; } = new(SKTypeface.FromFamilyName("Segoe UI"), SmallSize);
 
-    private static SKFont Prepare(SKFont font)
+    /// <summary>Uses one typeface for all texts, in the same sizes. Call before the first graph is measured.</summary>
+    /// <param name="typeface">The typeface of every font.</param>
+    /// <param name="findTypeface">Finds another typeface for a character that <paramref name="typeface"/> lacks, on any thread.</param>
+    public static void SetTypeface(SKTypeface typeface, Func<int, SKTypeface?> findTypeface)
     {
-        font.Hinting = SKFontHinting.Normal;
-        font.Subpixel = true;
-        font.Edging = SKFontEdging.SubpixelAntialias;
-        return font;
+        TitleFont = new GraphFont(typeface, TitleSize, findTypeface);
+        SubtitleFont = new GraphFont(typeface, SmallSize, findTypeface);
+        RowFont = new GraphFont(typeface, RowSize, findTypeface);
+        WireLabelFont = new GraphFont(typeface, SmallSize, findTypeface);
     }
 
     /// <summary>
@@ -131,14 +142,14 @@ internal static class GraphMetrics
             // Both names of a paired row share the line, so it must fit them side by side.
             var rowWidth = row switch
             {
-                TextRow text => MarginX * 2f + (text.IsMessage ? 19f : 0f) + (text.Text.Length == 0 ? 0f : RowFont.MeasureText(text.Text)),
+                TextRow text => MarginX * 2f + (text.IsMessage ? IconColumn : 0f) + (text.Text.Length == 0 ? 0f : RowFont.MeasureText(text.Text)),
                 SocketRow { Socket.IsInput: false } => MarginX * 2f + outputWidth,
                 SocketRow socket => MarginX * 2f + (socket.Socket.Name.Length == 0 ? 0f : RowFont.MeasureText(socket.Socket.Name)),
                 PairedSocketRow paired => MarginX * 2f + PairGap
                     + (paired.Input is { Name.Length: > 0 } input ? RowFont.MeasureText(input.Name) : 0f)
                     + outputWidth,
-                ResourceRow resource => MarginX * 2f + 19f + RowFont.MeasureText(resource.Text),
-                AnnotationRow annotation => MarginX * 2f + 14f + RowFont.MeasureText(annotation.Text),
+                ResourceRow resource => MarginX * 2f + IconColumn + RowFont.MeasureText(resource.Text),
+                AnnotationRow annotation => MarginX * 2f + MarkColumn + RowFont.MeasureText(annotation.Text),
             };
 
             width = Math.Max(width, rowWidth);

@@ -79,7 +79,7 @@ internal static class EntityIOGraphBuilder
     /// <param name="progressReporter">Receives diagnostics about connections that could not be read cleanly.</param>
     public static void Build(
         GraphDocument document,
-        List<EntityLump.Entity> entities,
+        IReadOnlyList<EntityLump.Entity> entities,
         Dictionary<GraphNode, List<EntityLump.Entity>>? groupMembers = null,
         IProgress<string>? progressReporter = null)
     {

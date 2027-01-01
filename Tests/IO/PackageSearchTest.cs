@@ -1,5 +1,5 @@
-using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using ValvePak;
 using ValveResourceFormat.IO;
@@ -24,6 +24,17 @@ namespace Tests.IO
                 await Assert.That(IsMatch("one;\r\ntwo;\r\nthree", query)).IsEqualTo(matchesCrLf);
                 await Assert.That(IsMatch("one;\ntwo;\nthree", query)).IsEqualTo(matchesLf);
             }
+        }
+
+        [Test]
+        public async Task CancelEndsASearchInNames()
+        {
+            using var package = new Package();
+            var file = package.AddFile("file.txt", []);
+            var query = new PackageSearchQuery("file", PackageSearchType.FileName);
+
+            var (matches, _) = PackageSearch.Find(package, [file], query, cancellationToken: new CancellationToken(canceled: true));
+            await Assert.That(matches).IsEmpty();
         }
 
         private static bool IsMatch(string contents, PackageSearchQuery query)

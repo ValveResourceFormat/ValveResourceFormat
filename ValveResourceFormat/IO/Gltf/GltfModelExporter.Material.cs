@@ -635,8 +635,10 @@ public partial class GltfModelExporter
         if (TextureExportingTasks.Any(static t => !t.IsCompleted))
         {
             ProgressReporter?.Report("Waiting for textures to finish exporting...");
-            Task.WaitAll(TextureExportingTasks, CancellationToken);
         }
+
+        // Also throws the errors of tasks that have ended already
+        Task.WaitAll(TextureExportingTasks, CancellationToken);
 
         TexturesExportedSoFar = 0;
         TextureExportingTasks.Clear();

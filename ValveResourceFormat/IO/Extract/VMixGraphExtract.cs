@@ -251,8 +251,10 @@ public sealed partial class VMixGraphExtract
                 }
             }
 
-            if (fileLoader is GameFileLoader { CurrentPackage.Entries: { } packageEntries } && packageEntries.TryGetValue(extension.TrimStart('.'), out var entries))
+            if (fileLoader is GameFileLoader { CurrentPackage: { } package } gameFileLoader)
             {
+                var entries = gameFileLoader.GetEntries(package, extension.TrimStart('.'));
+
                 foreach (var entry in entries.Where(static entry => string.Equals(entry.DirectoryName, GraphsFolder.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)))
                 {
                     var name = entry.GetFullPath();

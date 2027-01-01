@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using ValveResourceFormat.CompiledShader;
 using ValveResourceFormat.ResourceTypes;
 using ValveResourceFormat.Serialization.VfxEval;
@@ -107,6 +108,7 @@ public sealed class ShaderExtract
     private HashSet<int> VariantParameterIndices = [];
 
     private ShaderExtractParams Options;
+    private CancellationToken CancellationToken;
     private Dictionary<string, IndentedTextWriter> IncludeWriters = [];
 
     /// <summary>
@@ -164,9 +166,10 @@ public sealed class ShaderExtract
     /// <summary>
     /// Converts the shader to VFX format for inspection.
     /// </summary>
-    public string ToVFX()
+    /// <param name="cancellationToken">Token that is checked for each static combo.</param>
+    public string ToVFX(CancellationToken cancellationToken = default)
     {
-        return ToVFXInternal(ShaderExtractParams.Inspect);
+        return ToVFXInternal(ShaderExtractParams.Inspect, cancellationToken);
     }
 
     /// <summary>
@@ -177,9 +180,10 @@ public sealed class ShaderExtract
         return (ToVFXInternal(options), IncludeWriters.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.ToString()));
     }
 
-    private string ToVFXInternal(in ShaderExtractParams options)
+    private string ToVFXInternal(in ShaderExtractParams options, CancellationToken cancellationToken = default)
     {
         Options = options;
+        CancellationToken = cancellationToken;
         IncludeWriters = [];
         PreprocessCommon();
 
@@ -365,6 +369,8 @@ public sealed class ShaderExtract
         var programIndex = 0;
         foreach (var staticComboEntry in Vertex.StaticComboEntries)
         {
+            CancellationToken.ThrowIfCancellationRequested();
+
             if (Options.StaticComboReadingCap >= 0 && programIndex++ >= Options.StaticComboReadingCap)
             {
                 break;
@@ -668,6 +674,8 @@ public sealed class ShaderExtract
         var programIndex = 0;
         foreach (var staticComboEntry in program.StaticComboEntries)
         {
+            CancellationToken.ThrowIfCancellationRequested();
+
             if (Options.StaticComboReadingCap >= 0 && programIndex++ >= Options.StaticComboReadingCap)
             {
                 break;

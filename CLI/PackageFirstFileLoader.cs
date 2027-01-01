@@ -52,7 +52,11 @@ namespace CLI
         public GameInfo GameInfo => fallback.GameInfo;
 
         public IEnumerable<string> FindFilesByName(string fileName)
-            => GameFileLoader.FindFilesByName([package], fileName).Concat(fallback.FindFilesByName(fileName)).Distinct();
+        {
+            var extension = Path.GetExtension(fileName).TrimStart('.');
+            var entries = package.Entries?.GetValueOrDefault(extension) ?? [];
+            return GameFileLoader.FindFilesByName(entries, fileName).Concat(fallback.FindFilesByName(fileName)).Distinct();
+        }
 
         public IReadOnlyDictionary<uint, string> GetSurfacePropertyNames() => fallback.GetSurfacePropertyNames();
     }

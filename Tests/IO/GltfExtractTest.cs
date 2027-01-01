@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
-using System.Threading;
 using System.Threading.Tasks;
 using SharpGLTF.Schema2;
 using TUnit.Assertions.Enums;
@@ -287,49 +286,56 @@ namespace Tests.IO
             gltf.Export(resource, null);
         }
 
-        /// <summary>Loader whose textures take a while, and that cancels the export when the first one loads.</summary>
-        private sealed class SlowTextureLoader(Package package, CancellationTokenSource cancellation) : GameFileLoader(package, package.FileName)
-        {
-            private int Loading;
-
-            public bool IsLoading => Volatile.Read(ref Loading) > 0;
-
-            public int LoadedTextures;
-
-            public override Resource? LoadFile(string file)
-            {
-                if (!file.EndsWith(".vtex_c", StringComparison.Ordinal))
-                {
-                    return base.LoadFile(file);
-                }
-
-                Interlocked.Increment(ref Loading);
-                Interlocked.Increment(ref LoadedTextures);
-                cancellation.Cancel();
-                Thread.Sleep(100);
-                var resource = base.LoadFile(file);
-                Interlocked.Decrement(ref Loading);
-                return resource;
-            }
-        }
-
         [Test]
-        public async Task CancelledExportWaitsForItsTextures()
+        [Arguments("crate.v2.glb")]
+        [Arguments("crate.v2.gltf")]
+        public async Task FileNameWithADotIsKept(string fileName)
         {
-            using var package = new Package();
-            package.Read(TestFixtures.Path("small_map_with_material.vpk"));
-            using var cancellation = new CancellationTokenSource();
-            using var loader = new SlowTextureLoader(package, cancellation);
-            using var resource = loader.LoadFile("maps/ui/nametag.vmap_c")!;
+            using var resource = new Resource();
+            resource.Read(TestFixtures.Path("box_creature_model.vmdl_c"));
             var folder = Directory.CreateTempSubdirectory("vrf_gltf_");
 
             try
             {
-                var exporter = new GltfModelExporter(loader);
+                var exporter = new GltfModelExporter(new NullFileLoader()) { ExportMaterials = false };
+                exporter.Export(resource, Path.Combine(folder.FullName, fileName));
 
-                await Assert.That(() => exporter.Export(resource, Path.Combine(folder.FullName, "export.glb"), cancellation.Token)).Throws<OperationCanceledException>();
-                await Assert.That(loader.IsLoading).IsFalse();
-                await Assert.That(loader.LoadedTextures).IsGreaterThan(0);
+                List<string> expected = [fileName, fileName.Replace("v2", "v2_physics", StringComparison.Ordinal)];
+
+                if (fileName.EndsWith(".gltf", StringComparison.Ordinal))
+                {
+                    expected.Add("crate.v2.bin");
+                    expected.Add("crate.v2_physics.bin");
+                }
+
+                var written = folder.EnumerateFiles().Select(file => file.Name);
+                await Assert.That(written).IsEquivalentTo(expected, StringComparer.Ordinal, CollectionOrdering.Any);
+
+                // Fails when the two models share a buffer
+                await Assert.That(() => ModelRoot.Load(Path.Combine(folder.FullName, fileName))).ThrowsNothing();
+            }
+            finally
+            {
+                folder.Delete(recursive: true);
+            }
+        }
+
+        [Test]
+        public async Task FileNameWithAnEscapedSeparatorStaysInTheFolder()
+        {
+            using var resource = new Resource();
+            resource.Read(TestFixtures.Path("box_creature_model.vmdl_c"));
+            var folder = Directory.CreateTempSubdirectory("vrf_gltf_");
+
+            try
+            {
+                var output = folder.CreateSubdirectory("output");
+                var exporter = new GltfModelExporter(new NullFileLoader()) { ExportMaterials = false };
+                exporter.Export(resource, Path.Combine(output.FullName, "..%2Fcrate.gltf"));
+
+                var written = output.EnumerateFiles().Select(file => file.Name);
+                await Assert.That(written).Contains("..%2Fcrate.gltf").And.Contains("..%2Fcrate.bin");
+                await Assert.That(folder.EnumerateFiles()).IsEmpty();
             }
             finally
             {

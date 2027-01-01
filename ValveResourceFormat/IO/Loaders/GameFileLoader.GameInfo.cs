@@ -171,7 +171,7 @@ namespace ValveResourceFormat.IO
 
             if (PreferredAddonFolderOnDisk != null)
             {
-                AddAddonFolderToSearch(PreferredAddonFolderOnDisk, 0);
+                AddAddonFolderToSearch(PreferredAddonFolderOnDisk, 0, cancellationToken);
             }
         }
 

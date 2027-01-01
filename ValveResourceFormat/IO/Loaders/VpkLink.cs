@@ -50,5 +50,13 @@ namespace ValveResourceFormat.IO
         /// </summary>
         public static string Create(IEnumerable<string> paths)
             => string.Concat(Prefix, string.Join(':', paths.Select(static path => EscapePath(path.Replace('\\', '/')))));
+
+        /// <summary>
+        /// Appends the path of a file or folder inside of a package to the link of the package.
+        /// </summary>
+        /// <param name="packageLink">Link from <see cref="Create"/> that ends with the package.</param>
+        /// <param name="path">Path inside of the package, or empty for the package itself.</param>
+        public static string Append(string packageLink, string path)
+            => path.Length == 0 ? packageLink : $"{packageLink}:{EscapePath(path.Replace('\\', '/'))}";
     }
 }
