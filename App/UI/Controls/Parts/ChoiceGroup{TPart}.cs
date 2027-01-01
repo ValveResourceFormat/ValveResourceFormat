@@ -9,8 +9,8 @@ internal abstract class ChoiceGroup<TPart> : Control where TPart : Control
     /// <summary>Parts of the current build, in reading order.</summary>
     public List<TPart> Parts { get; } = [];
 
-    /// <summary>Index of the part that a key selected, or null. Set only for the build that returns the result.</summary>
-    public int? KeyTarget { get; private set; }
+    /// <summary>Index of the part that a key or automation selected, or null. Set only for the build that returns the result.</summary>
+    public int? Target { get; protected set; }
 
     /// <summary>Index of the selected part, or -1 without parts.</summary>
     public int SelectedIndex => Parts.FindIndex(static part => part.IsSelected);
@@ -30,9 +30,9 @@ internal abstract class ChoiceGroup<TPart> : Control where TPart : Control
             return false;
         }
 
-        KeyTarget = GetTarget(input.Key);
+        Target = GetTarget(input.Key);
 
-        if (KeyTarget == null)
+        if (Target == null)
         {
             return false;
         }
@@ -41,7 +41,7 @@ internal abstract class ChoiceGroup<TPart> : Control where TPart : Control
         return true;
     }
 
-    public override void ClearResult() => KeyTarget = null;
+    public override void ClearResult() => Target = null;
 
     /// <summary>Gets the index of the part that a key selects, or null for any other key. Left and Right go around the ends.</summary>
     protected virtual int? GetTarget(Key key) => key switch

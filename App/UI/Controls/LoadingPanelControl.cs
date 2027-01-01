@@ -75,7 +75,7 @@ public static class LoadingPanelControl
                 ui.Icon(icon, Theme.IconSize * 3);
             }
 
-            ui.Label(name, wraps: true, isCentered: true);
+            ui.Label(name, wraps: true, alignment: Alignment.Center);
 
             // Keeps the height of a line while empty, so that nothing moves
             ui.Label(status, isSoft: true);

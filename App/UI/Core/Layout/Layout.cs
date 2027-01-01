@@ -699,7 +699,11 @@ internal sealed class Layout
                     freeSpace += Collapse(elements, first, end);
                 }
 
-                if (freeSpace > 0)
+                if (freeSpace > 0 && parent.Style.GrowsEvenly && isHorizontal)
+                {
+                    GrowEvenly(elements, first, freeSpace);
+                }
+                else if (freeSpace > 0)
                 {
                     Grow(elements, first, end, freeSpace, isHorizontal);
                 }
@@ -798,14 +802,16 @@ internal sealed class Layout
     /// <summary>
     /// Hides children by their <see cref="LayoutStyle.HideOrder"/>, until the others fit into the row without breaking a word.
     /// With a child that <see cref="LayoutStyle.CollapsesX"/>, the full widths must fit, so that hiding comes first.
+    /// A row below <see cref="LayoutStyle.HidesBelowWidth"/> hides the child in any case.
     /// </summary>
-    private static void HideChildren(Span<LayoutElement> elements, in LayoutElement row)
+    private void HideChildren(Span<LayoutElement> elements, in LayoutElement row)
     {
         var hasCollapsing = false;
 
         for (var child = row.FirstChild; child != 0; child = elements[child].NextSibling)
         {
             hasCollapsing |= elements[child].Style.CollapsesX;
+            elements[child].IsHidden |= row.Horizontal.InnerSize < Scale.ToPixels(elements[child].Style.HidesBelowWidth);
         }
 
         while (true)
@@ -937,6 +943,26 @@ internal sealed class Layout
                     Resizable.RemoveAt(i);
                 }
             }
+        }
+    }
+
+    /// <summary>Gives the same part of the free width to each child.</summary>
+    private static void GrowEvenly(Span<LayoutElement> elements, int first, int freeSpace)
+    {
+        var count = 0;
+
+        for (var child = first; child != 0; child = elements[child].NextSibling)
+        {
+            count++;
+        }
+
+        var position = 0;
+
+        for (var child = first; child != 0; child = elements[child].NextSibling)
+        {
+            ref var axis = ref GetAxis(elements, child, isHorizontal: true);
+            axis.Size += GetShare(freeSpace, position, count);
+            position++;
         }
     }
 
@@ -1105,7 +1131,7 @@ internal sealed class Layout
         }
     }
 
-    private static int GetOffset(Alignment alignment, int freeSpace) => alignment switch
+    public static int GetOffset(Alignment alignment, int freeSpace) => alignment switch
     {
         Alignment.Center => Math.Max(freeSpace, 0) / 2,
         Alignment.End => Math.Max(freeSpace, 0),

@@ -9,11 +9,12 @@ using ValveResourceFormat.UI.Drawing;
 
 namespace ValveResourceFormat.App.Shell;
 
-/// <summary>Dropdowns, check boxes, radio buttons, and buttons that stay on.</summary>
+/// <summary>Dropdowns, check boxes, radio buttons, switchers, and buttons that stay on.</summary>
 internal sealed class GalleryChoices(Tab tab) : GalleryPage(tab, "Choices")
 {
     private static readonly string[] Sizes = ["Tiny", "Small", "Medium", "Large", "Very large", "Huge"];
     private static readonly string[] Choices = ["First", "Second"];
+    private static readonly string[] Qualities = ["Low", "Medium", "High"];
 
     /// <summary>Icon of each choice in <see cref="Choices"/>.</summary>
     private static readonly Icon[] ChoiceIcons = [AppIcons.Icons["ViewList"], AppIcons.Icons["ViewGrid"]];
@@ -35,6 +36,7 @@ internal sealed class GalleryChoices(Tab tab) : GalleryPage(tab, "Choices")
     private bool IsEmpty;
 
     private int Choice;
+    private int Quality = 2;
 
     private bool IsOn = true;
     private bool IsOff;
@@ -44,6 +46,7 @@ internal sealed class GalleryChoices(Tab tab) : GalleryPage(tab, "Choices")
         BuildDropdowns(ui);
         BuildCheckboxes(ui);
         BuildRadioButtons(ui);
+        BuildSwitchers(ui);
         BuildToggleButtons(ui);
     }
 
@@ -150,6 +153,26 @@ internal sealed class GalleryChoices(Tab tab) : GalleryPage(tab, "Choices")
                 {
                     ui.RadioButtons("", ref Choice, Choices, ChoiceIcons);
                 }
+            }
+        }
+    }
+
+    private void BuildSwitchers(Ui ui)
+    {
+        using (ui.Group("Switchers"))
+        using (ui.Row(wraps: true, hasSpacing: true))
+        {
+            foreach (var state in GalleryState.All)
+            {
+                using (state.OpenNamed(ui))
+                {
+                    ui.Switcher("", ref Choice, Choices);
+                }
+            }
+
+            using (OpenNamed(ui, "Longer texts", FormWidth))
+            {
+                ui.Switcher("", ref Quality, Qualities);
             }
         }
     }

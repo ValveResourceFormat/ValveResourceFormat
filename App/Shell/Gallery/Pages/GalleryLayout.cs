@@ -25,11 +25,19 @@ internal sealed class GalleryLayout(Tab tab) : GalleryPage(tab, "Layout")
     /// <summary>Part of the height that the upper panel takes, from 0 to 1.</summary>
     private double UpperShare = 0.5;
 
+    private readonly PageSections Sections = new(
+        ["First", "Second", "Third"],
+        [AppIcons.Icons["SettingsGeneral"], AppIcons.Icons["SettingsViews"], AppIcons.Icons["SettingsAbout"]]);
+
+    private static readonly string[] Choices = ["First", "Second"];
+    private int Choice;
+
     protected override void Build(Ui ui)
     {
         BuildRows(ui);
         BuildForm(ui);
         BuildGroups(ui);
+        BuildSections(ui);
         BuildBars(ui);
         BuildSplit(ui);
         BuildRightSplit(ui);
@@ -126,6 +134,49 @@ internal sealed class GalleryLayout(Tab tab) : GalleryPage(tab, "Layout")
         using (ui.Section("Heading"))
         {
             ui.Label("Texts and controls that belong together", wraps: true);
+        }
+    }
+
+    private void BuildSections(Ui ui)
+    {
+        using (ui.Group("Page with sections of settings"))
+        using (ui.Area(ListHeight))
+        using (ui.SectionPage("Sections of settings", Sections))
+        {
+            using (ui.PageSection(Sections, 0))
+            {
+                using (ui.SettingRow("Switcher", SettingKind.Buttons))
+                {
+                    ui.Switcher("", ref Choice, Choices);
+                }
+
+                foreach (var state in GalleryState.All)
+                {
+                    using (state.Open(ui))
+                    {
+                        ui.SettingCheckbox(state.Name, ref IsChecked);
+                    }
+                }
+            }
+
+            using (ui.PageSection(Sections, 1))
+            {
+                using (ui.SettingRow("Button", SettingKind.Buttons))
+                {
+                    ui.Button("Button");
+                }
+
+                using (ui.SettingRow("Text", SettingKind.Text))
+                {
+                    ui.Label("Text at the right end, which goes on in another line when the page is too narrow for it", wraps: true, alignment: Alignment.End);
+                }
+            }
+
+            using (ui.PageSection(Sections, 2))
+            using (ui.SettingBlock())
+            {
+                ui.Label("The last section is too short to reach the top", wraps: true);
+            }
         }
     }
 

@@ -135,7 +135,7 @@ public sealed class Ui
         set => Current.RowName = value;
     }
 
-    /// <summary>Whether the next buttons and check boxes in a column take the whole width, until the current scope closes. Set by a sidebar.</summary>
+    /// <summary>Whether the next buttons and check boxes in a column take the whole width, until the current scope closes. Set by a sidebar and a row of settings.</summary>
     internal bool FillsWidth
     {
         get => Current.FillsWidth;
@@ -198,8 +198,8 @@ public sealed class Ui
     /// <summary>Whether <see cref="EndComposition"/> was called.</summary>
     internal bool HasEndedComposition { get; set; }
 
-    /// <summary>Control to scroll to after the next layout, and whether in a transition. Null for none.</summary>
-    private (Control Control, bool IsSmooth)? ScrollTarget;
+    /// <summary>Control to scroll to after the next layout, whether in a transition, and whether to the top of the area. Null for none.</summary>
+    private (Control Control, bool IsSmooth, bool IsAtTop)? ScrollTarget;
 
     /// <summary>Earliest time passed to <see cref="WakeAt"/> in the last build, or null.</summary>
     internal TimeSpan? WakeTime { get; private set; }
@@ -634,9 +634,14 @@ public sealed class Ui
     /// <summary>Scrolls all areas around a control after the next layout, so that the control shows.</summary>
     /// <param name="control">Control to show.</param>
     /// <param name="isSmooth">Whether to scroll in a motion. False for steps that a held key repeats.</param>
-    internal void ScrollIntoView(Control control, bool isSmooth) => ScrollTarget = (control, isSmooth);
+    internal void ScrollIntoView(Control control, bool isSmooth) => ScrollTarget = (control, isSmooth, IsAtTop: false);
 
-    /// <summary>Scrolls to the control of the last <see cref="ScrollIntoView"/>. Call after the layout.</summary>
+    /// <summary>Scrolls a control to the top of the areas around after the next layout, as far as the content goes.</summary>
+    /// <param name="control">Control to show.</param>
+    /// <param name="isSmooth">Whether to scroll in a motion.</param>
+    internal void ScrollToTop(Control control, bool isSmooth) => ScrollTarget = (control, isSmooth, IsAtTop: true);
+
+    /// <summary>Scrolls to the control of the last <see cref="ScrollIntoView"/> or <see cref="ScrollToTop"/>. Call after the layout.</summary>
     /// <returns>Whether the layout has to be calculated again.</returns>
     internal bool ScrollToTarget()
     {
@@ -658,7 +663,7 @@ public sealed class Ui
         for (var area = FindArea(target.Control); area != null; area = FindArea(area))
         {
             var position = area.ScrollPosition;
-            place = area.ScrollIntoView(this, place, target.IsSmooth);
+            place = target.IsAtTop ? area.ScrollToTop(this, place, target.IsSmooth) : area.ScrollIntoView(this, place, target.IsSmooth);
             hasScrolled |= area.ScrollPosition != position;
         }
 

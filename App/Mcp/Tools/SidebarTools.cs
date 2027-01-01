@@ -15,10 +15,10 @@ namespace ValveResourceFormat.App.Mcp;
 /// <summary>Tools that read and change the controls of a view, in the sidebar and over the picture.</summary>
 internal sealed class SidebarTools(Application app, TabFinder tabFinder, ViewerFinder viewerFinder, ControlFinder controlFinder)
 {
-    [Tool("List the sidebar and toolbar controls of a tab, top to bottom, in runs that share a 'group'. Kinds: checkbox, toggle, dropdown, list (checked items), tree (checked items by path, where an item checks the items below it), slider (0 to 1), number (with its range), vector, button and text. The render mode dropdown is in the Toolbar group.", Viewer = typeof(GLBaseControl))]
+    [Tool("List the sidebar and toolbar controls of a tab, top to bottom, in runs that share a 'group'. Kinds: checkbox, toggle, dropdown, radiogroup, list (checked items), tree (checked items by path, where an item checks the items below it), slider (0 to 1), number (with its range), vector, button and text. The render mode dropdown is in the Toolbar group.", Viewer = typeof(GLBaseControl))]
     private async Task<object> ListControls(
         [Description("Tab id. Defaults to the active tab.")] int? tab = null,
-        [Description("Include the items of dropdowns, lists and trees. An animation list can have hundreds.")] bool items = false,
+        [Description("Include the items of dropdowns, radiogroups, lists and trees. An animation list can have hundreds.")] bool items = false,
         CancellationToken cancellationToken = default)
     {
         var (found, _) = await viewerFinder.Find<GLBaseControl>(tab, cancellationToken).ConfigureAwait(false);
@@ -61,7 +61,7 @@ internal sealed class SidebarTools(Application app, TabFinder tabFinder, ViewerF
 
     /// <summary>Describes a control for a reply. UI thread only.</summary>
     /// <param name="control">Control to describe.</param>
-    /// <param name="withItems">Whether to list the items of a dropdown, list or tree.</param>
+    /// <param name="withItems">Whether to list the items of a dropdown, radio group, list or tree.</param>
     /// <param name="group">Title of the group to add, or null for none.</param>
     private static object Describe(ControlEntry control, bool withItems, string? group) => new
     {
@@ -84,10 +84,10 @@ internal sealed class SidebarTools(Application app, TabFinder tabFinder, ViewerF
         _ => ControlTools.DescribeValue(control),
     };
 
-    /// <summary>Describes the texts of a dropdown, or the states of a list or tree by path. Null for any other control.</summary>
+    /// <summary>Describes the texts of a dropdown or of radio buttons, or the states of a list or tree by path. Null for any other control.</summary>
     private static object? DescribeItems(ControlEntry control) => control.Role switch
     {
-        Role.Dropdown => control.GetRows(0, control.Total).ConvertAll(static row => row.IsHeader ? $"-- {row.Text} --" : row.Text),
+        Role.Dropdown or Role.RadioGroup => control.GetRows(0, control.Total).ConvertAll(static row => row.IsHeader ? $"-- {row.Text} --" : row.Text),
         Role.ListBox or Role.Tree => DescribeStates(control.ItemStates!),
         _ => null,
     };
@@ -107,7 +107,7 @@ internal sealed class SidebarTools(Application app, TabFinder tabFinder, ViewerF
     [Tool("Change sidebar or toolbar controls in order, as a user would. Stops at the first change that fails and keeps the changes before it. Returns each changed control. On a map, the Exposure slider sets a manual exposure of 10 times its value, even when the value does not change, until the tab is reloaded. 'exposure' then gives the mode and value.", Viewer = typeof(GLBaseControl))]
     private async Task<object> SetControls(
         [Description("Tab id. Defaults to the active tab.")] int? tab,
-        [Description("'name' is the name from list_controls. Give 'group' only when two controls share a name. 'item' is the list item or the tree path, such as 'Clip/Player Clip'. 'value' is true or false for a checkbox, toggle or item, the item text or index for a dropdown, a number for a slider or number, and a number array for a vector. Omit it to press a button.")] List<ControlChange> changes,
+        [Description("'name' is the name from list_controls. Give 'group' only when two controls share a name. 'item' is the list item or the tree path, such as 'Clip/Player Clip'. 'value' is true or false for a checkbox, toggle or item, the item text or index for a dropdown or radiogroup, a number for a slider or number, and a number array for a vector. Omit it to press a button.")] List<ControlChange> changes,
         CancellationToken cancellationToken = default)
     {
         var (found, viewer) = await viewerFinder.Find<GLBaseControl>(tab, cancellationToken).ConfigureAwait(false);

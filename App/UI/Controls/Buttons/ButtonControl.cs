@@ -22,7 +22,7 @@ public static class ButtonControl
 
         public bool IsDefault { get; set; }
 
-        public bool IsAccented { get; set; }
+        public ButtonAccent Accent { get; set; }
 
         public bool Wraps { get; set; }
 
@@ -58,11 +58,11 @@ public static class ButtonControl
             var theme = Theme.Current;
             var textColor = Look.State == ControlState.Disabled ? theme.DisabledButtonText : theme.Contrast;
 
-            painter.ButtonFrame(Place, Look, IsDefault, isOn: IsSelected, isAccented: IsAccented);
+            painter.ButtonFrame(Place, Look, IsDefault, isOn: IsSelected, accent: Accent);
 
             if (Wraps)
             {
-                painter.Text(ContentPlace, Text!, FontSize, textColor, wraps: true, isCentered: true);
+                painter.Text(ContentPlace, Text!, FontSize, textColor, wraps: true, Alignment.Center);
             }
             else
             {
@@ -87,15 +87,15 @@ public static class ButtonControl
     /// <param name="wraps">Whether the text goes on in another line and is not cut.</param>
     /// <param name="movesUnderPointer">Whether a press can bring another button under the pointer, which then ignores the second press of a double click.</param>
     /// <param name="widestText">Longest text of a button whose text changes but doesn't wrap, which keeps the width the same. Null for <paramref name="text"/>.</param>
-    /// <param name="isAccented">Whether the button has the accent color, for the one action that a page of texts offers.</param>
+    /// <param name="accent">How much the button stands out, for the one action that a page offers.</param>
     /// <returns>Whether the user pressed the button.</returns>
-    public static bool Button(this Ui ui, string text, TextSize size = TextSize.Normal, bool isDefault = false, char? accessKey = null, bool wraps = false, bool movesUnderPointer = false, string? widestText = null, bool isAccented = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    public static bool Button(this Ui ui, string text, TextSize size = TextSize.Normal, bool isDefault = false, char? accessKey = null, bool wraps = false, bool movesUnderPointer = false, string? widestText = null, ButtonAccent accent = ButtonAccent.None, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var button = Add(ui, text, size, file, line);
 
         button.WidestText = widestText == null ? null : ui.Fonts.Shape(widestText);
         button.IsDefault = isDefault;
-        button.IsAccented = isAccented;
+        button.Accent = accent;
         button.Wraps = wraps;
         button.IsMovedByPress = movesUnderPointer;
 

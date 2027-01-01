@@ -73,7 +73,7 @@ internal sealed class SidebarWindow
 
         return entry.Role switch
         {
-            Role.Checkbox or Role.Toggle or Role.Dropdown or Role.Slider or Role.NumberField or Role.Vector => true,
+            Role.Checkbox or Role.Toggle or Role.Dropdown or Role.RadioGroup or Role.Slider or Role.NumberField or Role.Vector => true,
 
             // The title of a section is the group of its rows already
             Role.Label => entry.Name != entry.Group,

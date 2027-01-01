@@ -103,7 +103,7 @@ internal sealed class ErrorDialog(Application app, string heading, string text, 
                 if (ui.Button("Check for updates"))
                 {
                     Close(true);
-                    app.OpenAbout?.Invoke();
+                    app.OpenUpdates?.Invoke();
                 }
 
                 break;

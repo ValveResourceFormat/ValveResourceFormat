@@ -66,7 +66,7 @@ internal sealed class WelcomeView(Tab tab, Explorer explorer) : View(tab)
 
                 using (ui.Section("Updates"))
                 {
-                    ui.Label("Updates are checked daily. Change this on the About page.", wraps: true);
+                    ui.Label("Updates are checked daily. Change this in the settings.", wraps: true);
                 }
 
                 if (Tab.App.Installation is { } installation)
@@ -91,7 +91,7 @@ internal sealed class WelcomeView(Tab tab, Explorer explorer) : View(tab)
 
             using (ui.Disable(installation.IsInstalling))
             {
-                if (ui.Button(installation.ButtonText, wraps: true, isAccented: true))
+                if (ui.Button(installation.ButtonText, wraps: true, accent: ButtonAccent.Strong))
                 {
                     installation.Start();
                 }

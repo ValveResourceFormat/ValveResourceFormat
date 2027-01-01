@@ -140,7 +140,7 @@ public static class GridControl
 
             // The painter sets the flag when it cuts the text
             IsCut = false;
-            painter.Text(namePlace, name, FontSize, color, wraps: true, isCentered: true, lineLimit: NameLineCount);
+            painter.Text(namePlace, name, FontSize, color, wraps: true, Alignment.Center, lineLimit: NameLineCount);
 
             if (IsCut)
             {

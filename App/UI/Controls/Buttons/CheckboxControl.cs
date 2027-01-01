@@ -7,9 +7,24 @@ namespace ValveResourceFormat.UI.Controls;
 /// <summary>Box that is checked or empty, with a text behind.</summary>
 public static class CheckboxControl
 {
-    private sealed class State : PressableControl
+    /// <summary>State of a check box. A derived class looks different.</summary>
+    internal class State : PressableControl
     {
-        public bool IsChecked { get; set; }
+        public bool IsChecked { get; private set; }
+
+        /// <summary>Changes the box after a press, and shows whether it is checked.</summary>
+        /// <param name="isChecked">Whether the box is checked, replaced after each press.</param>
+        /// <returns>Whether the user pressed the control.</returns>
+        public bool Update(ref bool isChecked)
+        {
+            if (IsClicked)
+            {
+                isChecked = !isChecked;
+            }
+
+            IsChecked = isChecked;
+            return IsClicked;
+        }
 
         public override string? Value => IsChecked ? "true" : "false";
 
@@ -71,12 +86,7 @@ public static class CheckboxControl
             AlignY = Alignment.Center,
         });
 
-        if (checkbox.IsClicked)
-        {
-            isChecked = !isChecked;
-        }
-
-        checkbox.IsChecked = isChecked;
+        var isChanged = checkbox.Update(ref isChecked);
 
         using (ui.Enter(checkbox, file, line))
         {
@@ -87,7 +97,7 @@ public static class CheckboxControl
             item.CanVanish = true;
         }
 
-        return checkbox.IsClicked;
+        return isChanged;
     }
 
     /// <inheritdoc cref="Checkbox(Ui, string, ref bool, bool, string, int)"/>

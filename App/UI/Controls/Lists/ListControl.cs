@@ -130,6 +130,9 @@ internal abstract class ListControl : ScrollArea
     /// <summary>Width and height at 100% scale of the icon or check box in a row.</summary>
     protected virtual int IconSize => Theme.IconSize;
 
+    /// <summary>Space between the icon and the text of a row in pixels at 100% scale.</summary>
+    protected virtual int IconSpacing => Theme.SmallSpacing;
+
     /// <summary>Space between the contents of two rows in pixels at 100% scale.</summary>
     protected virtual int RowSpacing => Theme.ThinSpacing;
 
@@ -373,7 +376,7 @@ internal abstract class ListControl : ScrollArea
 
             if (column == 0 && Rows.GetIcon(row) != null)
             {
-                width += Scale.ToPixels(IconSize) + Scale.ToPixels(Theme.SmallSpacing);
+                width += Scale.ToPixels(IconSize) + Scale.ToPixels(IconSpacing);
             }
 
             widest = Math.Max(widest, width);
@@ -1171,11 +1174,17 @@ internal abstract class ListControl : ScrollArea
 
         if (EmptyText != null)
         {
-            var height = LineHeight + Scale.ToPixels(Theme.Spacing);
-            painter.CenteredText(ContentPlace with { Height = height }, EmptyText, FontSize, Theme.Current.ContrastSoft);
+            DrawEmptyText(painter, EmptyText);
         }
 
         IsCut = false;
+    }
+
+    /// <summary>Draws the text in place of the rows, in the middle below the top.</summary>
+    protected virtual void DrawEmptyText(Painter painter, ShapedText text)
+    {
+        var height = LineHeight + Scale.ToPixels(Theme.Spacing);
+        painter.CenteredText(ContentPlace with { Height = height }, text, FontSize, Theme.Current.ContrastSoft);
     }
 
     private void DrawRow(Painter painter, ShownRow shown)
@@ -1291,7 +1300,7 @@ internal abstract class ListControl : ScrollArea
         {
             var iconSize = Scale.ToPixels(IconSize);
             painter.Icon(new Rectangle(left, place.Y + (place.Height - iconSize) / 2, iconSize, iconSize), icon, isDisabled: !IsEnabled);
-            left += iconSize + Scale.ToPixels(Theme.SmallSpacing);
+            left += iconSize + Scale.ToPixels(IconSpacing);
         }
 
         var shaped = ShapeText(painter, row, column);

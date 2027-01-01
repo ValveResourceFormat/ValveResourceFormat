@@ -70,7 +70,7 @@ internal sealed record ControlChange(string Name, string? Group = null, string? 
                 SetTreeItem(sidebar, control);
                 break;
 
-            case Role.Dropdown:
+            case Role.Dropdown or Role.RadioGroup:
                 Choose(sidebar, control);
                 break;
 
@@ -123,7 +123,7 @@ internal sealed record ControlChange(string Name, string? Group = null, string? 
         }
     }
 
-    /// <summary>Chooses an item of a dropdown by text or index. A header can't be chosen.</summary>
+    /// <summary>Chooses an item of a dropdown, or one of several radio buttons, by text or index. A header can't be chosen.</summary>
     private void Choose(SidebarWindow sidebar, ControlEntry control)
     {
         if (Value?.GetValueKind() == JsonValueKind.Number)

@@ -20,7 +20,7 @@ internal sealed class GalleryView : View
     public const int SmallestPageWidth = 250;
 
     /// <summary>Smallest width of the list of pages in pixels at 100% scale, for the smallest window.</summary>
-    private const int SmallestListWidth = 70;
+    private const int SmallestListWidth = 44;
 
     private readonly ColorView Viewer;
     private readonly GalleryPages Pages;

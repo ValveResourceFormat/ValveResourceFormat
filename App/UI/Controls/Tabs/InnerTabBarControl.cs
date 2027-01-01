@@ -140,7 +140,7 @@ public static class InnerTabBarControl
                         tab.Title = ItemText.Add(ui, item.Title, TextSize.Normal);
                     }
 
-                    if (tab.IsChosen || i == bar.KeyTarget)
+                    if (tab.IsChosen || i == bar.Target)
                     {
                         chosen = item;
                     }
@@ -148,6 +148,6 @@ public static class InnerTabBarControl
             }
         }
 
-        return new InnerTabBarResult<T>(chosen, IsByKey: bar.KeyTarget != null);
+        return new InnerTabBarResult<T>(chosen, IsByKey: bar.Target != null);
     }
 }

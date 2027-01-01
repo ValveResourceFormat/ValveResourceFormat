@@ -71,8 +71,17 @@ internal readonly record struct LayoutStyle
     /// </summary>
     public int HideOrder { get; init; }
 
+    /// <summary>Smallest inner width of the row that shows the element, or 0 for any. Only with a <see cref="HideOrder"/>.</summary>
+    public int HidesBelowWidth { get; init; }
+
     /// <summary>Whether the children of a <see cref="Arrangement.Row"/> go from right to left. The Tab key still follows the order of the build.</summary>
     public bool IsReversed { get; init; }
+
+    /// <summary>
+    /// Whether all children of a <see cref="Arrangement.Row"/> get the same part of the free space. One with more content stays wider.
+    /// Each of them has to grow without a limit.
+    /// </summary>
+    public bool GrowsEvenly { get; init; }
 
     /// <summary>Whether the last child of a row goes to the right end, when nothing else takes the free space.</summary>
     public bool MovesToEndX { get; init; }

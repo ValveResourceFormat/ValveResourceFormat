@@ -85,8 +85,8 @@ internal sealed class Application
     /// <summary>Selected tab of <see cref="ActiveTabs"/>.</summary>
     public Tab ActiveTab => ActiveTabs.Selected;
 
-    /// <summary>Callback that opens the tab "About" or selects the open one, or null without a main page.</summary>
-    public Action? OpenAbout { get; set; }
+    /// <summary>Callback that shows the updates in the tab with the settings, or null without a main page.</summary>
+    public Action? OpenUpdates { get; set; }
 
     /// <summary>State of the install buttons, or null where the app can't be installed and for the installed copy.</summary>
     public AppInstallation? Installation { get; set; }

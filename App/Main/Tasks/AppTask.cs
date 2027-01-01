@@ -40,7 +40,8 @@ internal sealed class AppTask
     /// <summary>File or package that the work reads, or null for none. The entry shows this without a <see cref="Path"/>.</summary>
     public string? SourcePath { get; }
 
-    public bool CanCancel { get; }
+    /// <summary>Whether the entry has "Cancel". Work can set this to false before a part that must not stop.</summary>
+    public bool CanCancel { get; set; }
 
     /// <summary>Context for the files that the work reads, or null for none and after the end. Keeps the package open until the work has stopped.</summary>
     public VrfGuiContext? Context { get; private set; }

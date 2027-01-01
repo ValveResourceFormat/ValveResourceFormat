@@ -41,8 +41,8 @@ public static class LabelControl
         /// <summary>Largest number of lines of a text that wraps.</summary>
         public int LineLimit { get; set; }
 
-        /// <summary>Whether each line is centered.</summary>
-        public bool IsCentered { get; set; }
+        /// <summary>Position of each line in the width of the longest one.</summary>
+        public Alignment Alignment { get; set; }
 
         /// <summary>Whether the text stands out less.</summary>
         public bool IsSoft { get; set; }
@@ -61,7 +61,7 @@ public static class LabelControl
         public override void Draw(Painter painter)
         {
             var color = IsSoft || !IsEnabled ? Theme.Current.ContrastSoft : Theme.Current.Contrast;
-            painter.Text(Place, Text!, FontSize, color, Wraps, IsCentered, LineLimit);
+            painter.Text(Place, Text!, FontSize, color, Wraps, Alignment, LineLimit);
         }
     }
 
@@ -70,23 +70,23 @@ public static class LabelControl
     /// <param name="text">Text, which can have line breaks.</param>
     /// <param name="size">Font size.</param>
     /// <param name="wraps">Whether a line that doesn't fit goes on in the next one. Only a word that is longer than a line is broken.</param>
-    /// <param name="isCentered">Whether each line is centered in the width of the longest one.</param>
+    /// <param name="alignment">Position of each line in the width of the longest one.</param>
     /// <param name="isBold">Whether the text is bold.</param>
     /// <param name="isSoft">Whether the text stands out less.</param>
-    public static void Label(this Ui ui, string text, TextSize size = TextSize.Normal, bool wraps = false, bool isCentered = false, bool isBold = false, bool isSoft = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    public static void Label(this Ui ui, string text, TextSize size = TextSize.Normal, bool wraps = false, Alignment alignment = Alignment.Start, bool isBold = false, bool isSoft = false, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var label = Add(ui, size, wraps, file, line);
         var font = isBold ? TextFont.Bold : TextFont.Regular;
 
         label.Text = ui.Fonts.Shape(text, font);
-        label.IsCentered = isCentered;
+        label.Alignment = alignment;
         label.IsSoft = isSoft;
     }
 
     /// <summary>Shows a formatted text, which can change in each frame without allocating.</summary>
     /// <param name="hasEqualDigits">Whether to use the font for code, in which a number that changes keeps the width.</param>
     /// <param name="lineLimit">Largest number of lines of a text that wraps. The last one is cut with "...".</param>
-    /// <inheritdoc cref="Label(Ui, string, TextSize, bool, bool, bool, bool, string, int)"/>
+    /// <inheritdoc cref="Label(Ui, string, TextSize, bool, Alignment, bool, bool, string, int)"/>
     public static void Label(this Ui ui, ref DefaultInterpolatedStringHandler text, TextSize size = TextSize.Normal, bool wraps = false, bool hasEqualDigits = false, int lineLimit = int.MaxValue, [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
         var label = Add(ui, size, wraps, file, line);

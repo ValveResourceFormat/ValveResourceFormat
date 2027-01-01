@@ -320,13 +320,13 @@ static partial class ErrorReport
             return UpdateChecker.Status switch
             {
                 UpdateStatus.UpToDate => "You are on the latest build. Report this error with your exact steps.",
-                UpdateStatus.Unknown => "Check for updates in the About tab and try the latest dev build before reporting this error.",
+                UpdateStatus.Unknown => "Check for updates in the settings and try the latest dev build before reporting this error.",
                 _ => string.Empty,
             };
         }
 
         var buildText = newerBuild.Text;
-        var where = "in the About tab";
+        var where = "in the settings";
 
         if (newerBuild.Channel == UpdateChannel.Stable)
         {
@@ -334,7 +334,7 @@ static partial class ErrorReport
         }
         else if (Settings.Config.Update.Channel == UpdateChannel.Stable)
         {
-            where = "by switching to the Dev update channel in the About tab";
+            where = "by switching to the Dev update channel in the settings";
         }
 
         return $"A newer build ({buildText}) is available {where}. Try it before reporting this error.";

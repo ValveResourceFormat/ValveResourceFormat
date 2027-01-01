@@ -30,9 +30,9 @@ namespace Tests.Viewer
             var minimize = GetPlace("Minimize");
             var bar = GetPlace("Tabs");
             var nameX = (logo.Right + GetPlace("Menu bar").Left) / 2;
-            var freeX = (GetPlace("About").Right + GetPlace("Discord").Left) / 2;
+            var freeX = (GetPlace("Settings").Right + GetPlace("Discord").Left) / 2;
 
-            var controls = string.Join(' ', HitMiddle("System menu"), HitMiddle("File"), HitMiddle("About"), HitMiddle("Discord"));
+            var controls = string.Join(' ', HitMiddle("System menu"), HitMiddle("File"), HitMiddle("Settings"), HitMiddle("Discord"));
             var buttons = (HitMiddle("Minimize"), HitMiddle("Maximize"), HitMiddle("Close"));
             var free = (HitTest(nameX, minimize.Bottom / 2), HitTest(freeX, minimize.Bottom / 2), HitTest(minimize.Left, minimize.Bottom), HitTest(freeX, bar.Bottom - 1));
             var topOfButton = HitTest(minimize.Left, 0);

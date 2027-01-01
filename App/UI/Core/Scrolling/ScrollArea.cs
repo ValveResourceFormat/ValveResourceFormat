@@ -79,7 +79,7 @@ internal class ScrollArea : Control
 
     /// <summary>Scrolls as little as possible to show a place, with some space around where both fit. A place that is too high shows from the top.</summary>
     /// <inheritdoc cref="ScrollIntoView(Ui, Rectangle, int, bool)"/>
-    public Rectangle ScrollIntoView(Ui ui, Rectangle place, bool isSmooth)
+    public virtual Rectangle ScrollIntoView(Ui ui, Rectangle place, bool isSmooth)
     {
         var freeHeight = Math.Max(ContentPlace.Height - place.Height, 0);
         var space = Math.Min(Scale.ToPixels(Theme.Spacing), freeHeight / 2);
@@ -103,6 +103,18 @@ internal class ScrollArea : Control
             Scrollbar.MoveTo(ui, offset, isSmooth);
         }
 
+        return place with { Y = place.Y + RemainingMove };
+    }
+
+    /// <summary>Scrolls until a place is at the top, or until the end of the content. Leaves <see cref="Theme.LargeSpacing"/> above.</summary>
+    /// <param name="ui">Builder of the window.</param>
+    /// <param name="place">Place in pixels of the window, from the last layout.</param>
+    /// <param name="isSmooth">Whether to scroll in a motion.</param>
+    /// <returns>Place at the end of the motion.</returns>
+    public Rectangle ScrollToTop(Ui ui, Rectangle place, bool isSmooth)
+    {
+        var offset = place.Top - ContentPlace.Top + ShownOffset - Scale.ToPixels(Theme.LargeSpacing);
+        Scrollbar.MoveTo(ui, offset, isSmooth);
         return place with { Y = place.Y + RemainingMove };
     }
 

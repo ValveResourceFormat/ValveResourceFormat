@@ -104,7 +104,7 @@ internal sealed class ConsoleView(Tab tab) : View(tab)
     private static TextBlock CreateWelcome()
     {
         var welcome = $"- Welcome to {AppInfo.Name} v{AppInfo.ProductVersion}";
-        var text = $"{welcome}{Environment.NewLine}- If you are experiencing an issue, try updating to the latest dev build from the About tab{Environment.NewLine}";
+        var text = $"{welcome}{Environment.NewLine}- If you are experiencing an issue, try updating to the latest dev build from the settings{Environment.NewLine}";
 
         return new TextBlock(text.AsMemory(), [new TextToken(0, welcome.Length, TokenKind.LogDebug)], []);
     }

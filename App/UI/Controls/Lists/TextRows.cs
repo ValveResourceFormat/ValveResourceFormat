@@ -1,10 +1,13 @@
 using System.Runtime.CompilerServices;
+using ValveResourceFormat.UI.Drawing;
 
 namespace ValveResourceFormat.UI.Controls;
 
 /// <summary>Texts as the rows of a list.</summary>
 /// <param name="texts">Text of each row.</param>
-public sealed class TextRows(IReadOnlyList<string> texts) : ListRows
+/// <param name="emptyText">Text that shows when there are no rows, or null for none.</param>
+/// <param name="getIcon">Function that gets the icon of the row with a text, or null for rows without icons.</param>
+public sealed class TextRows(IReadOnlyList<string> texts, string? emptyText = null, Func<string, Icon>? getIcon = null) : ListRows
 {
     internal IReadOnlyList<string> Items { get; private set; } = texts;
 
@@ -19,6 +22,10 @@ public sealed class TextRows(IReadOnlyList<string> texts) : ListRows
     }
 
     internal override int Count => Items.Count;
+
+    public override string? EmptyText => emptyText;
+
+    internal override Icon? GetIcon(int row) => getIcon?.Invoke(Items[row]);
 
     /// <summary>Replaces the rows, and keeps the selected text selected and in view. Does nothing for the same list, so it can be called in each build.</summary>
     /// <param name="texts">Text of each row. Another list after each change.</param>

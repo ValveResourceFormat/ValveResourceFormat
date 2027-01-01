@@ -5,7 +5,7 @@ using ValveResourceFormat.UI.Text;
 
 namespace ValveResourceFormat.UI.Controls;
 
-/// <summary>Text on one line inside of another control, such as a menu item or a tab. Cut with "..." when the space is too small.</summary>
+/// <summary>Text inside of another control, such as a menu item or a tab. Stays on one line, cut with "..." when the space is too small, unless it <see cref="Wraps"/>.</summary>
 internal sealed class ItemText : Control
 {
     private ShapedText? Text;
@@ -35,6 +35,9 @@ internal sealed class ItemText : Control
     /// <summary>Whether the text can shrink to nothing, and not only to one letter with "...".</summary>
     public bool CanVanish { get; set; }
 
+    /// <summary>Whether the text goes on in another line and is not cut.</summary>
+    public bool Wraps { get; set; }
+
     /// <summary>Place of the "..." when the text is too wide.</summary>
     public TextCut Cut { get; set; }
 
@@ -61,6 +64,11 @@ internal sealed class ItemText : Control
 
     public override Measurement Measure(int width)
     {
+        if (Wraps)
+        {
+            return Text!.Measure(FontSize, width);
+        }
+
         var measured = Text!.MeasureCut(FontSize, Dots!);
 
         // A limited width comes after the layout, where the width of the text tells whether it is cut
@@ -93,6 +101,12 @@ internal sealed class ItemText : Control
         if (IsOnAttention)
         {
             color = Theme.AttentionText;
+        }
+
+        if (Wraps)
+        {
+            painter.Text(Place, Text!, FontSize, color, wraps: true);
+            return;
         }
 
         painter.CutText(Place, Text!, FontSize, color, Cut);

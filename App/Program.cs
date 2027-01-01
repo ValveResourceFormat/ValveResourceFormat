@@ -119,7 +119,7 @@ internal static class Program
         var mainPage = new MainPage(app, window);
         window.BuildContent = mainPage.Build;
         app.Windows.Add(window);
-        app.OpenAbout = mainPage.OpenAbout;
+        app.OpenUpdates = mainPage.OpenUpdates;
 
         platform.AddSystemMenuItems(platformWindow, mainPage.SystemMenuItems);
 

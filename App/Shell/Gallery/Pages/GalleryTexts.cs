@@ -207,7 +207,7 @@ internal sealed class GalleryTexts(Tab tab) : GalleryPage(tab, "Text and code")
                 ui.Label($"Equal digits: {1234.5:0.00}", hasEqualDigits: true);
                 ui.Label("No ligatures: a->b <= != fi www 0x10");
                 ui.Label("No access keys: rock&roll_01.vmat_c");
-                ui.Label("Two lines,\nboth centered", isCentered: true);
+                ui.Label("Two lines,\nboth centered", alignment: Alignment.Center);
             }
         }
     }

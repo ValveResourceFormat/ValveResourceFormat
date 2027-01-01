@@ -50,7 +50,9 @@ namespace Tests.Viewer
         {
             App.Installation = new AppInstallation(App, () => Install(result), () => InstalledVersion);
             TestApp.ShowMainPage();
-            TestApp.Click("Settings");
+
+            // Opens the settings at the updates, where the button is
+            TestApp.Click("Version");
             TestApp.RunFrames();
         }
 

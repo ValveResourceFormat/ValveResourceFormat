@@ -12,7 +12,7 @@ internal sealed class UpdateInstalledDialog(Application app, UpdateBuild build)
     : MessageDialog<bool?>(MessageIcon.Info, "Update installed", "It will be used the next time the viewer starts.")
 {
     // Not over another tab, where the user may just press Enter
-    public override bool CanOpen => app.ActiveTab.View is AboutView;
+    public override bool CanOpen => app.ActiveTab.View is SettingsView;
 
     protected override string? Heading { get; } = $"{AppInfo.Name} {build.Text} has been installed";
 

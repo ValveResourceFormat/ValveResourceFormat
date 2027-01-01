@@ -22,7 +22,7 @@ namespace Tests.Viewer
 
         public SettingsViewTest()
         {
-            TestApp = new TestApp(Platform, new Size(765, 1200), writeSettings: _ =>
+            TestApp = new TestApp(Platform, new Size(765, 1350), writeSettings: _ =>
             {
                 Saves.Add(Settings.Config.FieldOfView);
                 return Task.CompletedTask;
@@ -72,6 +72,91 @@ namespace Tests.Viewer
             TestApp.OpenTab("a");
 
             await Assert.That(Settings.Config).IsSameReferenceAs(config);
+        }
+
+        [Test]
+        public async Task SelectedSectionFollowsThePageExceptAfterAClick()
+        {
+            TestApp.ShowMainPage();
+            OpenSettings();
+
+            var sections = Find("Sections", Role.ListBox);
+            var page = Find("Settings page", Role.ScrollArea);
+
+            // Too short to reach the top, as is the section behind it
+            Input.Click(sections.DescribeRow(5).Bounds!.Value.Location);
+            TestApp.RunFrame();
+            var clicked = (sections.Value, page.ScrollPosition);
+            var fullRange = page.ScrollRange;
+
+            Input.Type(SDLK_UP);
+            TestApp.RunFrame();
+            var above = sections.Value;
+
+            Input.MoveTo(page);
+            Input.TurnWheel(20);
+            TestApp.RunFrame();
+            var start = (sections.Value, page.ScrollPosition);
+
+            // Home also scrolls while the first section is selected
+            Input.TurnWheel(-1);
+            Input.Type(SDLK_HOME);
+            TestApp.RunFrame();
+            var home = (sections.Value, page.ScrollPosition);
+
+            Input.TurnWheel(-20);
+            TestApp.RunFrame();
+            var end = sections.Value;
+
+            // In a lower window, the page no longer stands at its end
+            Input.Click(sections.DescribeRow(6).Bounds!.Value.Location);
+            TestApp.RunFrame();
+            TestApp.Window.RequestFrame(new Size(765, 700), 1);
+            TestApp.RunFrame();
+
+            await Assert.That(clicked).IsEqualTo(("Updates", fullRange));
+            await Assert.That(above).IsEqualTo("Search paths");
+            await Assert.That(start).IsEqualTo(("General", 0));
+            await Assert.That(home).IsEqualTo(("General", 0));
+            await Assert.That(end).IsEqualTo("About");
+            await Assert.That(sections.Value).IsNotEqualTo("About");
+        }
+
+        [Test]
+        public async Task OnlyAWidePageHasTheListOfSections()
+        {
+            TestApp.ShowMainPage();
+            OpenSettings();
+            var sections = Find("Sections", Role.ListBox);
+
+            TestApp.Window.RequestFrame(new Size(320, 700), 1);
+            TestApp.RunFrame();
+            var isHiddenWhenNarrow = sections.IsHidden;
+
+            TestApp.Window.RequestFrame(new Size(765, 700), 1);
+            TestApp.RunFrame();
+
+            await Assert.That(isHiddenWhenNarrow).IsTrue();
+            await Assert.That(sections.IsHidden).IsFalse();
+        }
+
+        [Test]
+        public async Task ListOfSectionsCanLoseTheFocusWithThePage()
+        {
+            TestApp.ShowMainPage();
+            TestApp.OpenTab("a");
+            OpenSettings();
+
+            Input.Click(Find("Sections", Role.ListBox).DescribeRow(1).Bounds!.Value.Location);
+            TestApp.RunFrame();
+            TestApp.Type(SDLK_TAB, SDL_KMOD_LCTRL);
+            TestApp.RunFrame();
+            var leftTitle = TestApp.App.ActiveTab.Title;
+            TestApp.Type(SDLK_TAB, SDL_KMOD_LCTRL | SDL_KMOD_LSHIFT);
+            TestApp.RunFrame();
+
+            await Assert.That(leftTitle).IsEqualTo("a");
+            await Assert.That(TestApp.Content.Describe().Exists(static entry => entry.Name == "Sections")).IsTrue();
         }
 
         /// <summary>Presses a button that opens a dialog, and waits until the path from there was handled.</summary>

@@ -100,7 +100,7 @@ public static class TabBarControl
                     tab.Position = index + 1;
                     tab.Total = tabs.Count;
 
-                    if (tab.IsChosen || i == bar.KeyTarget)
+                    if (tab.IsChosen || i == bar.Target)
                     {
                         chosen = item;
                     }
@@ -135,7 +135,7 @@ public static class TabBarControl
             }
         }
 
-        return new TabBarResult<T>(chosen, closed, moved, strip.DropIndex, IsByKey: bar.KeyTarget != null, menu, IsPlusClicked: false);
+        return new TabBarResult<T>(chosen, closed, moved, strip.DropIndex, IsByKey: bar.Target != null, menu, IsPlusClicked: false);
     }
 
     /// <summary>Gets the index of the tab that shows at a position, while the others make room for the dragged one.</summary>

@@ -45,26 +45,22 @@ internal sealed class MainPage(Application app, AppWindow window)
     private static readonly Shortcut CloseAllTabs = new(Key.Q, Ctrl: true);
     private static readonly Shortcut CloseTabsToRight = new(Key.E, Ctrl: true);
 
-    /// <summary>Whether the last build contains the tab with the settings.</summary>
-    private bool ShowsSettings;
+    /// <summary>Settings in the last build, or null while another tab is selected.</summary>
+    private SettingsView? ShownSettings;
 
-    /// <summary>Value of <see cref="ShowsSettings"/> in the frame before.</summary>
+    /// <summary>Whether the frame before had <see cref="ShownSettings"/>.</summary>
     private bool HasShownSettings;
-
-    /// <summary>Whether the last build contains the tab "About".</summary>
-    private bool ShowsAbout;
 
     /// <summary>Items of the app in the system menu of the window.</summary>
     public (string Text, Action Choose)[] SystemMenuItems => [
         ("Website", () => Choose(() => Links.OpenUrl(app, Links.WebsiteUrl))),
-        ("Settings", () => Choose(OpenSettings)),
-        ("About", () => Choose(OpenAbout)),
+        ("Settings", () => Choose(() => OpenSettings())),
+        ("About", () => Choose(() => OpenSettings(SettingsSection.About))),
     ];
 
     public void Build(Ui ui)
     {
-        ShowsSettings = false;
-        ShowsAbout = false;
+        ShownSettings = null;
 
         // Another tab or an error ends fullscreen
         if (window.FullscreenView != app.ActiveTab.ShownView)
@@ -223,11 +219,6 @@ internal sealed class MainPage(Application app, AppWindow window)
             {
                 OpenSettings();
             }
-
-            if (ui.MenuItem("About", AppIcons.Icons["About"]))
-            {
-                OpenAbout();
-            }
         }
     }
 
@@ -276,10 +267,20 @@ internal sealed class MainPage(Application app, AppWindow window)
     private void OpenExplorer(TabList tabs) => app.OpenPage(ExplorerView.CreateTab(app, Explorer), tabs, tabs.Tabs.Count);
 
     /// <summary>Selects the tab with the settings, or opens it right behind the console.</summary>
-    private void OpenSettings() => app.OpenPage(SettingsView.CreateTab(app), app.ActiveTabs, 1);
+    /// <param name="section">Section to scroll to, or null to leave an open page where it is.</param>
+    private void OpenSettings(SettingsSection? section = null)
+    {
+        var tab = app.OpenPage(SettingsView.CreateTab(app, section ?? SettingsSection.General), app.ActiveTabs, 1);
 
-    /// <summary>Selects the tab "About", or opens it right behind the console.</summary>
-    public void OpenAbout() => app.OpenPage(AboutView.CreateTab(app), app.ActiveTabs, 1);
+        // A new tab has no view yet, and opens at the section
+        if (section != null && tab.View is SettingsView settings)
+        {
+            settings.ScrollTo(section.Value);
+        }
+    }
+
+    /// <summary>Shows the updates in the tab with the settings.</summary>
+    public void OpenUpdates() => OpenSettings(SettingsSection.Updates);
 
     /// <summary>Runs an item of the system menu on the UI thread, unless a dialog is open.</summary>
     private void Choose(Action open) => app.UiQueue.Post(() =>
@@ -292,20 +293,28 @@ internal sealed class MainPage(Application app, AppWindow window)
 
     /// <summary>
     /// Saves the settings once they no longer show. A field has returned the last typed number by then.
-    /// Clears <see cref="UpdateChecker.HasNewError"/> while "About" shows.
+    /// Checks for updates when that section is first in sight, and clears <see cref="UpdateChecker.HasNewError"/>.
     /// </summary>
     public void OnFrameEnded()
     {
-        if (HasShownSettings && !ShowsSettings)
+        if (HasShownSettings && ShownSettings == null)
         {
             app.SaveSettings();
         }
 
-        HasShownSettings = ShowsSettings;
+        HasShownSettings = ShownSettings != null;
 
-        if (ShowsAbout)
+        if (ShownSettings is not { ShowsUpdates: true } settings)
         {
-            UpdateChecker.HasNewError = false;
+            return;
+        }
+
+        settings.CheckForUpdates();
+
+        if (UpdateChecker.HasNewError)
+        {
+            // In the queue, because the next frame then takes the button away
+            app.UiQueue.Post(static () => UpdateChecker.HasNewError = false);
         }
     }
 
@@ -521,8 +530,7 @@ internal sealed class MainPage(Application app, AppWindow window)
         using (ui.Area(SmallestPageHeight))
         {
             var tab = pane.Tabs.Selected;
-            ShowsSettings |= tab.View is SettingsView;
-            ShowsAbout |= tab.View is AboutView;
+            ShownSettings ??= tab.View as SettingsView;
             ui.BuildPage(tab.Page);
         }
     }
@@ -539,7 +547,7 @@ internal sealed class MainPage(Application app, AppWindow window)
 
             if (ui.PanelVersion(AppInfo.PanelVersion))
             {
-                OpenAbout();
+                OpenUpdates();
             }
         }
     }
@@ -549,7 +557,7 @@ internal sealed class MainPage(Application app, AppWindow window)
     {
         string text;
 
-        if (UpdateChecker.State.InstalledText != null)
+        if (UpdateChecker.State.IsInstalled)
         {
             text = "Restart to update";
         }
@@ -557,7 +565,7 @@ internal sealed class MainPage(Application app, AppWindow window)
         {
             text = "Update Available";
         }
-        else if (UpdateChecker.HasNewError && !ShowsAbout && UpdateChecker.Status == UpdateStatus.NewerDev)
+        else if (UpdateChecker.HasNewError && UpdateChecker.Status == UpdateStatus.NewerDev)
         {
             text = "Newer dev build available";
         }
@@ -568,7 +576,7 @@ internal sealed class MainPage(Application app, AppWindow window)
 
         if (ui.PanelUpdate(text, AppIcons.Icons["UpdateAvailable"], AppIcons.Icons["UpdateAvailableBlack"]))
         {
-            OpenAbout();
+            OpenUpdates();
         }
     }
 }

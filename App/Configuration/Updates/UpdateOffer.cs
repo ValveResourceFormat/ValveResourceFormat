@@ -12,7 +12,7 @@ internal sealed record UpdateOffer
     /// <summary>Whether the user can install the build, which is newer or a switch to the other channel.</summary>
     public bool CanInstall { get; private init; }
 
-    /// <summary>Text of the button that installs the build. The button is disabled unless <see cref="CanInstall"/> is true.</summary>
+    /// <summary>Text of the button that installs the build, or a text such as "Up to date" when <see cref="CanInstall"/> is false.</summary>
     public required string ButtonText { get; init; }
 
     /// <param name="manifest">Answer of the update server.</param>

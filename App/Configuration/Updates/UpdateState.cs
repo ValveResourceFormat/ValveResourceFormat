@@ -24,6 +24,6 @@ internal sealed record UpdateState
     /// <summary>Whether an update downloads, stops after a cancel, or gets installed.</summary>
     public bool IsInstalling { get; init; }
 
-    /// <summary>Text about the installed build that waits for the restart, such as "21.3 (installed)", or null.</summary>
-    public string? InstalledText { get; init; }
+    /// <summary>Whether an installed update waits for the restart.</summary>
+    public bool IsInstalled { get; init; }
 }

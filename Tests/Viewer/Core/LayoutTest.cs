@@ -45,6 +45,20 @@ namespace Tests.Viewer
         }
 
         [Test]
+        [Arguments(130, "105 25")]
+        [Arguments(201, "140 61")]
+        [Arguments(100, "80 20")]
+        public async Task ChildrenThatGrowEvenlyKeepTheirDifference(int width, string expected)
+        {
+            Enter(new() { Arrangement = Arrangement.Row, GrowsEvenly = true });
+            AddBox(100, style: Growing);
+            AddBox(20, style: Growing);
+            Layout.Calculate(new Size(width, 100));
+
+            await Assert.That(GetWidths()).IsEqualTo(expected);
+        }
+
+        [Test]
         [Arguments(400, "250 100 50")]
         [Arguments(300, "150 100 50")]
         [Arguments(230, "90 90 50")]

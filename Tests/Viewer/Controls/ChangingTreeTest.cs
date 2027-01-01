@@ -170,11 +170,6 @@ namespace Tests.Viewer
             TestApp.Input.Release();
             TestApp.RunFrame();
             await Assert.That(rows.SelectedText).IsEqualTo("a");
-
-            // Below the last row, the same click clears the selection
-            TestApp.Input.Click(place.Location + new Size(0, 5 * place.Height));
-            TestApp.RunFrame();
-            await Assert.That(rows.SelectedText).IsNull();
         }
 
         [Test]

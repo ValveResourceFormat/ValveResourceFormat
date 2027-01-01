@@ -80,14 +80,16 @@ internal sealed class GalleryButtons(Tab tab) : GalleryPage(tab, "Buttons")
 
     private static void BuildAccentButtons(Ui ui)
     {
-        using (ui.Group("Buttons in the accent color"))
+        using (ui.Group("Buttons that stand out"))
         using (ui.Row(wraps: true, hasSpacing: true))
         {
             foreach (var state in GalleryState.All)
             {
-                using (state.Open(ui))
+                using (state.OpenNamed(ui))
                 {
-                    ui.Button(state.Name, isAccented: true);
+                    ui.Button("Strong", accent: ButtonAccent.Strong);
+                    state.ApplyTo(ui);
+                    ui.Button("Soft", accent: ButtonAccent.Soft);
                 }
             }
         }

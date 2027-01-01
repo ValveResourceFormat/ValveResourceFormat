@@ -302,9 +302,9 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
 
     /// <summary>Draws the frame of a button, with the fill for the state.</summary>
     /// <param name="isOn">Whether a toggle is on or the list of a dropdown is open. Looks the same under the pointer.</param>
-    /// <param name="isAccented">Whether the fill is <see cref="Theme.Accent"/>, and <see cref="Theme.HoverAccent"/> under the pointer and while pressed.</param>
+    /// <param name="accent">How much the button stands out.</param>
     /// <inheritdoc cref="Frame"/>
-    public void ButtonFrame(Rectangle place, ControlLook look, bool isDefault = false, bool isOn = false, bool isAccented = false)
+    public void ButtonFrame(Rectangle place, ControlLook look, bool isDefault = false, bool isOn = false, ButtonAccent accent = ButtonAccent.None)
     {
         var theme = Theme.Current;
 
@@ -313,20 +313,23 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
             look = look with { State = ControlState.Normal };
         }
 
+        var isFilled = isOn || accent == ButtonAccent.Soft;
+
         var fill = look.State switch
         {
-            ControlState.Hovered or ControlState.Pressed when isAccented => theme.HoverAccent,
+            ControlState.Hovered when isFilled || accent == ButtonAccent.Strong => theme.HoverAccent,
+            ControlState.Pressed when accent == ButtonAccent.Strong => theme.HoverAccent,
 
             // Weaker than a button that is on
             ControlState.Hovered => Theme.Mix(theme.Border, theme.HoverAccent, 0.5f),
             ControlState.Pressed => theme.Accent,
             ControlState.Disabled => theme.DisabledButton,
-            _ when isOn => theme.HoverAccent,
-            _ when isAccented => theme.Accent,
+            _ when isFilled => theme.HoverAccent,
+            _ when accent == ButtonAccent.Strong => theme.Accent,
             _ => theme.Border,
         };
 
-        var standsOut = isDefault || isOn || isAccented;
+        var standsOut = isDefault || isOn || accent != ButtonAccent.None;
         Frame(place, fill, look, standsOut);
     }
 
@@ -439,9 +442,9 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
     /// <param name="fontSize">Font size in pixels per em.</param>
     /// <param name="color">Color of all glyphs but emoji.</param>
     /// <param name="wraps">Whether the lines wrap at the width of the place.</param>
-    /// <param name="isCentered">Whether each line that fits is centered in the width of the place.</param>
+    /// <param name="alignment">Position of each line that fits in the width of the place.</param>
     /// <param name="lineLimit">Largest number of lines of a text that wraps. The last one is cut with "...".</param>
-    public void Text(Rectangle place, ShapedText text, int fontSize, Color color, bool wraps = false, bool isCentered = false, int lineLimit = int.MaxValue)
+    public void Text(Rectangle place, ShapedText text, int fontSize, Color color, bool wraps = false, Alignment alignment = Alignment.Start, int lineLimit = int.MaxValue)
     {
         var wrapWidth = wraps ? place.Width : int.MaxValue;
         var baseline = place.Y + text.Font.GetBaseline(fontSize);
@@ -455,7 +458,7 @@ internal sealed class Painter(DrawList drawList, Fonts fonts)
 
             if (line.Width <= place.Width)
             {
-                var indent = isCentered ? (place.Width - line.Width) / 2 : 0;
+                var indent = Layout.GetOffset(alignment, place.Width - line.Width);
                 DrawGlyphs(text, line, line.EndGlyph, place.X + indent, baseline, fontSize, color);
             }
             else

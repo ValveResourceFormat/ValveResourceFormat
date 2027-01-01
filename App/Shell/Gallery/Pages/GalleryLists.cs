@@ -1,6 +1,7 @@
 #if DEBUG
 using System.Collections.Immutable;
 using System.Linq;
+using ValveResourceFormat.App.Files;
 using ValveResourceFormat.App.Main;
 using ValveResourceFormat.UI.Controls;
 using ValveResourceFormat.UI.Core;
@@ -37,9 +38,9 @@ internal sealed class GalleryLists : GalleryPage
     private static readonly ListLine[] NoLines = [new("No events", IsSoft: true)];
 
     private readonly TextRows SelectedPaths = new(Paths) { SelectedText = Paths[1] };
-    private readonly TextRows FocusedPaths = new(Paths);
+    private readonly TextRows FocusedPaths = new(Paths[..3], getIcon: static _ => AppIcons.ForExtension("vpk"));
     private readonly TextRows DisabledPaths = new(Paths) { SelectedText = Paths[1] };
-    private readonly TextRows NoPaths = new([]);
+    private readonly TextRows NoPaths = new([], "No paths");
     private readonly GalleryChecks Checks;
 
     public GalleryLists(Tab tab) : base(tab, "Lists and check lists")

@@ -175,7 +175,7 @@ internal static class UpdateChecker
     /// <param name="asksAgain">Whether the user wants to know the latest builds.</param>
     public static void Check(bool asksAgain = false)
     {
-        if (IsLocalBuild || State.InstalledText != null)
+        if (IsLocalBuild || State.IsInstalled)
         {
             return;
         }
