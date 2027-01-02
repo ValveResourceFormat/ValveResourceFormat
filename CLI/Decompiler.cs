@@ -248,7 +248,7 @@ namespace CLI
             }
 
             // Paths can be relative to a Steam app, such as "steam:730/game/csgo"
-            var inputs = input.Split(',');
+            string[] inputs = Path.Exists(input) ? [input] : input.Split(',');
 
             for (var i = 0; i < inputs.Length; i++)
             {
@@ -258,8 +258,6 @@ namespace CLI
                     return 1;
                 }
             }
-
-            input = string.Join(',', inputs);
 
             if (game != null && !GameFolderLocator.TryResolveSteamAppPath(game, out game, out var gameError))
             {
@@ -276,7 +274,12 @@ namespace CLI
             var isSteamInput = input.Equals("steam", StringComparison.OrdinalIgnoreCase) && !Path.Exists(input);
             var hasFilters = vpk_extensions != null || vpk_filepath != null || LinkedFilePath != null;
 
-            InputFile = isSteamInput ? "steam" : Path.GetFullPath(input);
+            InputFile = input;
+            if (inputs.Length == 1)
+            {
+                InputFile = isSteamInput ? "steam" : Path.GetFullPath(inputs[0]);
+            }
+
             OutputFile = output;
             Decompile = decompile;
             ExtractOptions = new FileExtractOptions { ReconstructSoftbody = !skip_softbody_reconstruction };
@@ -466,7 +469,7 @@ namespace CLI
             }
 
             // Output
-            if (OutputFile != null && !inputIsFolder && !inputIsFile && InputFile.Contains(',', StringComparison.Ordinal))
+            if (OutputFile != null && inputs.Length > 1)
             {
                 Console.Error.WriteLine("Multiple inputs are not supported with --output.");
                 return 1;
@@ -547,10 +550,10 @@ namespace CLI
 
             FileLoaderLogger = new StderrLogger(Quiet ? LogLevel.Warning : LogLevel.Information);
 
-            return Execute();
+            return Execute(inputs);
         }
 
-        private int Execute()
+        private int Execute(string[] inputs)
         {
             if (VpkCreatePath != null)
             {
@@ -611,12 +614,17 @@ namespace CLI
                     }
                 }
             }
-            else if (InputFile.Contains(',', StringComparison.Ordinal))
+            else if (inputs.Length > 1)
             {
                 IsInputFolder = true;
 
-                foreach (var splitPath in InputFile.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                foreach (var splitPath in inputs)
                 {
+                    if (splitPath.Length == 0)
+                    {
+                        continue;
+                    }
+
                     var path = Path.GetFullPath(splitPath);
 
                     if (File.Exists(path))
